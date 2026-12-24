@@ -508,6 +508,58 @@ export class OverlayLayouts {
     return this.screen();
   }
 
+  /**
+   * Copy any saved layout under a fresh id and a derived name. The copy is not
+   * made active: the layout that is showing stays where it is.
+   */
+  async duplicateLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const source = loaded.layouts.find((item) => item.id === layoutId);
+    if (!source) throw new Error("That layout is not in this file.");
+    return this.copyNamed(loaded, layoutId, uniqueLayoutName(`${source.name} copy`, loaded.layouts.map((item) => item.name)));
+  }
+
+  /** Create a layout from a saved source and give it the caller's name. It is not made active. */
+  async createLayout(sourceLayoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    if (!loaded.layouts.some((item) => item.id === sourceLayoutId)) throw new Error("That layout is not in this file.");
+    return this.copyNamed(loaded, sourceLayoutId, layoutName(name));
+  }
+
+  /** Rename a saved layout. The layout that is showing may be renamed. */
+  async renameLayout(layoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const wanted = layoutName(name);
+    const layout = loaded.layouts.find((item) => item.id === layoutId);
+    if (!layout) throw new Error("That layout is not in this file.");
+    if (layout.name === wanted) return this.screen();
+    const next = structuredClone(loaded);
+    const target = next.layouts.find((item) => item.id === layoutId);
+    if (!target) throw new Error("That layout is not in this file.");
+    target.name = wanted;
+    return this.saveLayout(next);
+  }
+
+  /**
+   * Delete a saved layout and everything that pointed at it: its scene
+   * bindings, and the default when that pointed at it too. The layout that is
+   * showing and the last remaining layout are refused, so the file always
+   * keeps a layout and an active id that exists.
+   */
+  async deleteLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    if (!loaded.layouts.some((item) => item.id === layoutId)) throw new Error("That layout is not in this file.");
+    if (loaded.layouts.length <= 1) throw new Error("The last layout cannot be deleted.");
+    if (loaded.activeId === layoutId) throw new Error("That layout is showing. Show a different layout first.");
+    const next = structuredClone(loaded);
+    next.layouts = next.layouts.filter((item) => item.id !== layoutId);
+    // A binding or a default that names a layout that is gone is a corrupt
+    // file, so they leave in the same save as the layout itself.
+    next.scenes.map = next.scenes.map.filter((row) => row.layoutId !== layoutId);
+    if (next.scenes.defaultLayoutId === layoutId) next.scenes.defaultLayoutId = next.activeId || next.layouts[0]?.id || "";
+    return this.saveLayout(next);
+  }
+
   async saveScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen> {
     const loaded = this.ready();
     const next = structuredClone(loaded);
@@ -696,6 +748,32 @@ export class OverlayLayouts {
     return widget;
   }
 
+  /**
+   * Copy one saved layout, name the copy, and save. The file the shared
+   * helper returns is already normalized; the name is set after the copy is
+   * found so a uniquified name can be chosen from the saved names.
+   */
+  private async copyNamed(loaded: OverlayLayoutFile, sourceId: string, name: string): Promise<OverlayLayoutScreen> {
+    const before = new Set(loaded.layouts.map((item) => item.id));
+    const next = duplicateLayout(loaded, sourceId);
+    const added = next.layouts.find((item) => !before.has(item.id));
+    if (!added) throw new Error("The copy could not be made.");
+    added.name = name;
+    return this.saveLayout(next);
+  }
+
+  /**
+   * Normalize, write, and answer with the screen. Nothing about the layout
+   * that is showing changes in these calls, so no frame is broadcast.
+   */
+  private async saveLayout(file: OverlayLayoutFile): Promise<OverlayLayoutScreen> {
+    const normalized = normalizeOverlayLayout(file);
+    if (!normalized.ok) throw new Error(normalized.message);
+    await saveOverlayLayout(this.deps.dir, normalized.file, this.deps.guard);
+    this.changed();
+    return screenFrom(normalized.file, this.deps.dir);
+  }
+
   private async persist(file: OverlayLayoutFile): Promise<OverlayLayoutScreen> {
     const normalized = normalizeOverlayLayout(file);
     if (!normalized.ok) throw new Error(normalized.message);
@@ -817,6 +895,30 @@ function screenFrom(file: OverlayLayoutFile, dir: string): OverlayLayoutScreen {
 
 function frameFor(dir: string, file: OverlayLayoutFile): ReturnType<typeof layoutFrame> {
   return layoutFrame(file, { installedPackageIds: readInstalledPackageIds(dir) });
+}
+
+/** A layout name the way the normalizer keeps one: trimmed, control characters dropped, capped at 80. Empty is refused. */
+function layoutName(value: string): string {
+  let clean = "";
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 32 || code === 127) continue;
+    clean += char;
+  }
+  const trimmed = clean.trim();
+  if (!trimmed) throw new Error("Every layout needs a name.");
+  return trimmed.slice(0, 80);
+}
+
+/** A name no saved layout uses, the way package widget names are uniquified: the base, then " 2", " 3", and so on. */
+function uniqueLayoutName(base: string, used: readonly string[]): string {
+  const clipped = base.trim().slice(0, 80) || "Layout";
+  if (!used.includes(clipped)) return clipped;
+  for (let n = 2; n < 100; n += 1) {
+    const name = `${clipped.slice(0, 76)} ${n}`;
+    if (!used.includes(name)) return name;
+  }
+  return clipped;
 }
 
 function uniquePackageName(base: string, used: readonly string[]): string {

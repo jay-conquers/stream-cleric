@@ -62,6 +62,17 @@ function harness(patch: Partial<AssistantDeskDeps> = {}) {
     pinTwitchMessage: async () => ({ pin: null, canRead: true, canManage: true, reconnect: "" }),
     unpinTwitchMessage: async () => ({ pin: null, canRead: true, canManage: true, reconnect: "" }),
     showOverlayLayout: async (layoutId) => layoutId,
+    saveOverlayScenes: async (patch) => patch,
+    duplicateOverlayLayout: async (layoutId) => layoutId,
+    createOverlayLayout: async (sourceLayoutId, name) => ({ sourceLayoutId, name }),
+    renameOverlayLayout: async (layoutId, name) => ({ layoutId, name }),
+    deleteOverlayLayout: async (layoutId) => layoutId,
+    resetOverlayGoal: async (widgetId) => widgetId,
+    commandOverlayTimer: () => undefined,
+    pressOverlayWidgetButton: () => undefined,
+    widgetPackages: () => [],
+    widgetRegistryUpdates: async () => [],
+    obsScenes: () => [],
     testRedeem: async () => undefined,
     triggerAction: async (ruleId) => ruleId,
     moderate: async () => undefined,
@@ -410,5 +421,49 @@ describe("assistant desk", () => {
     expect(saveTimer).toHaveBeenCalledWith({ name: "Soon" });
     expect(deleteHook).toHaveBeenCalledWith("hook-1");
     expect(testHook).toHaveBeenCalledWith("hook-1");
+  });
+
+  it("forwards the overlay layout, scene, and widget entries through the desk, and answers a failed registry check with no updates", async () => {
+    const saveOverlayScenes = vi.fn(async (patch: unknown) => patch);
+    const duplicateOverlayLayout = vi.fn(async (layoutId: string) => layoutId);
+    const renameOverlayLayout = vi.fn(async (layoutId: string, name: string) => ({ layoutId, name }));
+    const deleteOverlayLayout = vi.fn(async (layoutId: string) => layoutId);
+    const resetOverlayGoal = vi.fn(async (widgetId: string) => widgetId);
+    const commandOverlayTimer = vi.fn((_widgetId: string, _command: string) => undefined);
+    const pressOverlayWidgetButton = vi.fn((_widgetId: string, _fieldId: string) => undefined);
+    const widgetPackages = vi.fn(() => [{ id: "com.example.horn" }]);
+    const desk = harness({
+      saveOverlayScenes,
+      duplicateOverlayLayout,
+      renameOverlayLayout,
+      deleteOverlayLayout,
+      resetOverlayGoal,
+      commandOverlayTimer,
+      pressOverlayWidgetButton,
+      widgetPackages,
+      widgetRegistryUpdates: async () => {
+        throw new Error("No registries are configured.");
+      },
+      obsScenes: () => [{ sceneUuid: "b6c1e2a0-0000-4000-8000-000000000001", sceneName: "Live" }],
+    });
+    const map = [{ sceneUuid: "b6c1e2a0-0000-4000-8000-000000000001", sceneName: "Live", layoutId: "main" }];
+    await desk.saveOverlayScenes!({ map });
+    await desk.duplicateOverlayLayout!("main");
+    await desk.renameOverlayLayout!("main", "Main camera");
+    await desk.deleteOverlayLayout!("brb");
+    await desk.resetOverlayGoal!("goal-1");
+    await desk.commandOverlayTimer!("timer-1", "pause");
+    await desk.pressOverlayWidgetButton!("widget-1", "honk");
+    expect(saveOverlayScenes).toHaveBeenCalledWith({ map });
+    expect(duplicateOverlayLayout).toHaveBeenCalledWith("main");
+    expect(renameOverlayLayout).toHaveBeenCalledWith("main", "Main camera");
+    expect(deleteOverlayLayout).toHaveBeenCalledWith("brb");
+    expect(resetOverlayGoal).toHaveBeenCalledWith("goal-1");
+    expect(commandOverlayTimer).toHaveBeenCalledWith("timer-1", "pause");
+    expect(pressOverlayWidgetButton).toHaveBeenCalledWith("widget-1", "honk");
+    expect(desk.widgetPackages!()).toEqual([{ id: "com.example.horn" }]);
+    // A registry check that cannot run leaves the update state unknown, not the read failed.
+    await expect(desk.widgetRegistryUpdates!()).resolves.toEqual([]);
+    expect(desk.obsScenes!()).toEqual([{ sceneUuid: "b6c1e2a0-0000-4000-8000-000000000001", sceneName: "Live" }]);
   });
 });

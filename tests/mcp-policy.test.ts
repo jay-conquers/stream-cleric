@@ -570,11 +570,11 @@ describe("mcp call policy", () => {
     expect(MCP_CATEGORIES.map(({ key }) => [key, guardedIn(key)])).toEqual([
       ["moderation", ["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban", "unban_request_resolve", "shield_set"]],
       ["channel", ["stream_update", "chat_send_self", "redeem_create", "redeem_update"]],
-      ["deletes", ["redeem_delete", "command_delete", "timer_delete", "actions_delete", "hook_delete", "sound_timers_delete"]],
+      ["deletes", ["redeem_delete", "command_delete", "timer_delete", "actions_delete", "hook_delete", "sound_timers_delete", "layouts_delete"]],
       // No tool has shipped in these yet. A tool filed under one of them is covered by the two tests above with no change here.
       ["speech", []],
       ["highlights", []],
-      ["overlays", ["event_alerts_save"]],
+      ["overlays", ["event_alerts_save", "layouts_scene_map_set", "layouts_create", "layouts_duplicate", "layouts_rename"]],
       ["botconfig", ["actions_save", "command_save", "command_set_enabled", "timer_save", "timer_set_enabled", "sound_timers_save"]],
       ["settings", ["volumes_set", "polls_graph_style"]],
       ["safety", []],

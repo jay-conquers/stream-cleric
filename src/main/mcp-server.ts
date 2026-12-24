@@ -23,16 +23,20 @@ import {
   redactEventAlerts,
   redactEvents,
   redactHooks,
+  redactLayoutNames,
   redactLayouts,
   redactLiveValues,
+  redactOverlaySettings,
   redactRedeems,
   redactPolls,
+  redactSceneMap,
   redactShield,
   redactSoundTimers,
   redactStatus,
   redactStreamInfo,
   redactTts,
   redactUnbanRequests,
+  redactWidgetState,
   readToolDescription,
   findSavedVoice,
   savedVoices,
@@ -45,9 +49,12 @@ import {
   type AuditedReadToolName,
   type McpCategoryRow,
   type McpChatLine,
+  type McpLayoutNameRow,
   type McpMediaRef,
   type McpRedeemRow,
   type McpUnbanRequestRow,
+  type McpWidgetInstanceRow,
+  type McpWidgetState,
   type ReadToolName,
 } from "../shared/mcp-tools";
 import { defaultMcpGrants, defaultMcpOptOut, MCP_BODY_MAX, MCP_INSTRUCTIONS, type McpGrants, type McpOptOut, type McpTokenRecord } from "../shared/mcp";
@@ -83,6 +90,7 @@ import { MAX_SOUND_TIMERS, newSoundTimerId, soundTimerFromInput, type SoundTimer
 import { DEFAULT_ALERT_VOLUME } from "../shared/overlay-audio";
 import type { PollGraphStyle } from "../shared/poll-graph";
 import type { PollDraft } from "../shared/polls";
+import type { SceneBinding } from "../shared/overlay-layout";
 import { planStreamEdits, type PlatformStreamDraft, type StreamEditRequest } from "../shared/stream-edit";
 import { AskBoard } from "./ask-board";
 import { localAlertMedia } from "./alert-media";
@@ -187,6 +195,23 @@ export interface McpReadDesk {
   /** Approve or deny one pending unban request through `app:resolve-unban-request`. */
   resolveUnbanRequest?(requestId: string, decision: "approved" | "denied", resolutionText?: string): Promise<unknown>;
   layoutShow?(layoutId: string): Promise<unknown>;
+  /** Save the whole scene map through the same entry `app:overlay-layout-scenes` reaches. Bindings carry resolved uuids. */
+  saveOverlayScenes?(patch: { defaultLayoutId?: string; map?: SceneBinding[] }): Promise<unknown>;
+  /** The four layout authoring entries behind the MCP layout tools. Ids only; no layout body crosses. */
+  duplicateOverlayLayout?(layoutId: string): Promise<unknown>;
+  createOverlayLayout?(sourceLayoutId: string, name: string): Promise<unknown>;
+  renameOverlayLayout?(layoutId: string, name: string): Promise<unknown>;
+  deleteOverlayLayout?(layoutId: string): Promise<unknown>;
+  /** The same entries `app:overlay-widget-button`, `app:overlay-layout-goal-reset`, and `app:overlay-layout-timer` reach. */
+  pressOverlayWidgetButton?(widgetId: string, fieldId: string): unknown;
+  resetOverlayGoal?(widgetId: string): Promise<unknown>;
+  commandOverlayTimer?(widgetId: string, command: "start" | "pause" | "reset"): unknown;
+  /** Installed overlay packages, with each package's declared fields. */
+  widgetPackages?(): unknown;
+  /** The registry check's update rows, or an empty list when the check could not run. */
+  widgetRegistryUpdates?(): unknown;
+  /** The OBS scene names and uuids the connection already holds. A desk with no OBS read has none. */
+  obsScenes?(): unknown;
   redeemTest?(rewardId: string): Promise<unknown>;
   actionTrigger?(ruleId: string): Promise<unknown>;
   moderate?(command: { action: string; messageId: string; seconds?: number }): Promise<unknown>;
@@ -262,6 +287,8 @@ const READERS: Record<DeskReadToolName, (desk: McpReadDesk) => Promise<unknown>>
   chat_recent: async (desk) => redactChat(await desk.chat()),
   unban_requests_list: async (desk) => redactUnbanRequests(await must(desk.unbanRequests, "The unban queue is not available.")()),
   layouts_list: async (desk) => redactLayouts(await desk.layouts()),
+  overlay_settings_read: async (desk) => redactOverlaySettings(await desk.layouts()),
+  widget_state_read: async (desk) => widgetStateView(desk),
   actions_list: async (desk) => redactActions(await desk.actions()),
   redeems_list: async (desk) => redactRedeems(await desk.redeems()),
   sound_timers_list: async (desk) => redactSoundTimers(soundTimerRows(await desk.soundTimers())),
@@ -325,6 +352,14 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   polls_announce: "Turn the poll start and end announcements in chat on or off.",
   polls_graph_show: "Show or hide the live poll graph on the overlay.",
   polls_graph_style: "Set the poll graph style: horizontal bars, vertical bars, or a pie chart.",
+  layouts_scene_map_set: "Replace the saved scene map, so the named OBS scenes show the named saved layouts. The whole map is replaced; an empty list clears every binding. Scene names only: this writes the app's own map and never talks to OBS.",
+  layouts_create: "Create a saved overlay layout from an existing one and give it a name. The new layout is not made active.",
+  layouts_duplicate: "Copy a saved overlay layout under a new name. The copy is not made active.",
+  layouts_rename: "Rename a saved overlay layout. The layout that is showing may be renamed.",
+  layouts_delete: "Delete a saved overlay layout. Its scene bindings and its default go with it, the layout that is showing cannot be deleted, and this cannot be undone.",
+  widget_button: "Press one button a widget declares. The widget must be on a layout and the field must be one of its buttons.",
+  overlay_goal_reset: "Reset a goal widget's progress to zero.",
+  overlay_timer_set: "Set a timer widget's state: start, pause, or reset to zero. It does not set a duration.",
 };
 
 const noArgs = fromJsonSchema<Record<string, never>>({ type: "object", properties: {} });
@@ -698,6 +733,196 @@ async function readCategorySearch(desk: McpReadDesk, call: { query: string; plat
   return redactCategorySearch(await desk.searchCategories(call.query, call.platform));
 }
 
+/* ---- overlay: the scene map, the layout tools, and the widget tools ---- */
+
+/** A scene uuid, the shape the layout normalizer stores and OBS reports. It never leaves this file. */
+const SCENE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The saved layout file behind a layouts() read, or null when it is missing or refused. Desk-internal. */
+function layoutFileOf(input: unknown): Record<string, unknown> | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  if (row.status === "missing" || row.status === "refused") return null;
+  if (row.status === "ready") return jsonObject(row.file);
+  return row;
+}
+
+/** The scene bindings the file holds, with their uuids. Nothing from this row is put in a call, a result, or an audit row. */
+function sceneBindingsOf(file: Record<string, unknown>): { sceneUuid: string; sceneName: string; layoutId: string }[] {
+  const rows = jsonObject(file.scenes)?.map;
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((item) => {
+    const row = jsonObject(item);
+    const sceneUuid = typeof row?.sceneUuid === "string" ? row.sceneUuid.trim().toLowerCase() : "";
+    const sceneName = typeof row?.sceneName === "string" ? row.sceneName.trim() : "";
+    const layoutId = typeof row?.layoutId === "string" ? row.layoutId.trim() : "";
+    if (!SCENE_UUID.test(sceneUuid) || !layoutId) return [];
+    return [{ sceneUuid, sceneName, layoutId }];
+  });
+}
+
+/** The OBS scene list the connection already holds. A desk with no OBS read, or a row that is not one, contributes nothing. */
+async function obsSceneRows(desk: McpReadDesk): Promise<{ sceneUuid: string; sceneName: string }[]> {
+  if (!desk.obsScenes) return [];
+  let value: unknown;
+  try {
+    value = await desk.obsScenes();
+  } catch {
+    return [];
+  }
+  const rows = Array.isArray(value) ? value : [];
+  return rows.flatMap((item) => {
+    const row = jsonObject(item);
+    const sceneUuid = typeof row?.sceneUuid === "string" ? row.sceneUuid.trim().toLowerCase() : "";
+    const sceneName = typeof row?.sceneName === "string" ? row.sceneName.trim() : "";
+    return SCENE_UUID.test(sceneUuid) && sceneName ? [{ sceneUuid, sceneName }] : [];
+  });
+}
+
+/** The three reads widget_state_read is built from. A desk with no package or registry seam answers an empty list. */
+async function widgetStateView(desk: McpReadDesk): Promise<McpWidgetState> {
+  const layout = await desk.layouts();
+  const packages = desk.widgetPackages ? await desk.widgetPackages() : [];
+  const updates = desk.widgetRegistryUpdates ? await desk.widgetRegistryUpdates() : [];
+  return redactWidgetState({ layout, packages, updates });
+}
+
+/** One widget instance across every saved layout, or null when no layout has it. */
+function findWidget(state: McpWidgetState, widgetId: string): McpWidgetInstanceRow | null {
+  for (const layout of state.layouts) {
+    const found = layout.widgets.find((widget) => widget.id === widgetId);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** One widget's saved settings, read from the layout file for the server's own checks. Nothing from it crosses. */
+function widgetSettingsOf(load: unknown, widgetId: string): Record<string, unknown> | null {
+  const file = layoutFileOf(load);
+  if (!file) return null;
+  const shared = Array.isArray(file.sharedWidgets) ? file.sharedWidgets : [];
+  const local = Array.isArray(file.layouts)
+    ? file.layouts.flatMap((layout) => {
+        const row = jsonObject(layout);
+        return Array.isArray(row?.widgets) ? row.widgets : [];
+      })
+    : [];
+  for (const item of [...shared, ...local]) {
+    const row = jsonObject(item);
+    if (row?.id !== widgetId) continue;
+    return jsonObject(row.settings) ?? {};
+  }
+  return null;
+}
+
+/** The plan for one scene map call: every name resolved to the uuid the app already holds, and every layout checked. */
+type ScenePrepared = { ok: true; map: SceneBinding[] } | { ok: false; message: string };
+
+/**
+ * Resolve the scene map's names to the uuids the app already holds, before the
+ * dialog and again at dispatch. The stored map's own rows are asked first,
+ * then the OBS connection's scene list. A name found in neither is refused by
+ * name: this tool writes the app's mapping file and cannot invent a uuid, and
+ * it never asks OBS for anything. Every layout id must be a saved layout.
+ */
+async function prepareSceneMap(desk: McpReadDesk, call: McpCall): Promise<ScenePrepared | null> {
+  if (call.tool !== "layouts_scene_map_set") return null;
+  let load: unknown;
+  try {
+    load = await desk.layouts();
+  } catch {
+    return { ok: false, message: "The saved layouts could not be read." };
+  }
+  const file = layoutFileOf(load);
+  if (!file) return { ok: false, message: "The layout editor is off." };
+  const known = new Set(redactLayoutNames(load).map((row) => row.id));
+  if (call.defaultLayoutId !== undefined && !known.has(call.defaultLayoutId)) {
+    return { ok: false, message: "That default layout is not saved." };
+  }
+  const byName = new Map<string, string>();
+  for (const row of sceneBindingsOf(file)) {
+    if (row.sceneName && !byName.has(row.sceneName)) byName.set(row.sceneName, row.sceneUuid);
+  }
+  for (const row of await obsSceneRows(desk)) {
+    if (!byName.has(row.sceneName)) byName.set(row.sceneName, row.sceneUuid);
+  }
+  const map: SceneBinding[] = [];
+  for (const row of call.map) {
+    if (!known.has(row.layoutId)) {
+      return { ok: false, message: `The layout for the scene "${row.sceneName}" is not saved.` };
+    }
+    const sceneUuid = byName.get(row.sceneName);
+    if (!sceneUuid) return { ok: false, message: `There is no OBS scene named "${row.sceneName}".` };
+    map.push({ sceneUuid, sceneName: row.sceneName, layoutId: row.layoutId });
+  }
+  return { ok: true, map };
+}
+
+/** The layout row one layout call names, or the clean refusal. */
+type LayoutPrepared = { ok: true; row: McpLayoutNameRow } | { ok: false; message: string };
+
+/**
+ * The layout a create, duplicate, rename, or delete would touch, checked
+ * against the saved file before the dialog and again at dispatch. A delete
+ * also refuses the layout that is showing and the last remaining layout, with
+ * the service's own sentences, so a doomed call never opens a dialog.
+ */
+async function prepareLayoutCall(desk: McpReadDesk, call: McpCall): Promise<LayoutPrepared | null> {
+  if (call.tool !== "layouts_create" && call.tool !== "layouts_duplicate" && call.tool !== "layouts_rename" && call.tool !== "layouts_delete") {
+    return null;
+  }
+  let load: unknown;
+  try {
+    load = await desk.layouts();
+  } catch {
+    return { ok: false, message: "The saved layouts could not be read." };
+  }
+  const rows = redactLayoutNames(load);
+  const id = call.tool === "layouts_create" ? call.sourceLayoutId : call.layoutId;
+  const row = rows.find((item) => item.id === id);
+  if (!row) return { ok: false, message: "That layout is not saved." };
+  if (call.tool !== "layouts_delete") return { ok: true, row };
+  if (rows.length <= 1) return { ok: false, message: "The last layout cannot be deleted." };
+  if (redactLayouts(load).showingId === id) return { ok: false, message: "That layout is showing. Show a different layout first." };
+  return { ok: true, row };
+}
+
+/** The widget one live overlay call names, checked against its declarations. */
+type WidgetPrepared = { ok: true; name: string; label?: string } | { ok: false; message: string };
+
+/**
+ * The state-dependent check for the three live overlay tools, before the
+ * dialog and again at dispatch: the widget is on a layout, a goal reset names
+ * a goal, a timer command names a timer that has something to do, and a button
+ * is one the widget declares. The desk's own sentences are used where it has
+ * one.
+ */
+async function prepareWidgetCall(desk: McpReadDesk, call: McpCall): Promise<WidgetPrepared | null> {
+  if (call.tool !== "widget_button" && call.tool !== "overlay_goal_reset" && call.tool !== "overlay_timer_set") return null;
+  let state: McpWidgetState;
+  try {
+    state = await widgetStateView(desk);
+  } catch {
+    return { ok: false, message: "The overlay widgets could not be read." };
+  }
+  const widget = findWidget(state, call.widgetId);
+  if (!widget) return { ok: false, message: "That widget is not on a layout." };
+  if (call.tool === "overlay_goal_reset") {
+    return widget.type === "builtin.goal" ? { ok: true, name: widget.name } : { ok: false, message: "That widget is not a goal." };
+  }
+  if (call.tool === "overlay_timer_set") {
+    if (widget.type !== "builtin.timer") return { ok: false, message: "That timer is not on this layout." };
+    // An uptime timer reads the session clock: the engine ignores every
+    // command, so a call that said it started or reset it would be a lie.
+    const settings = widgetSettingsOf(await desk.layouts(), call.widgetId);
+    if (settings?.mode === "uptime") return { ok: false, message: "That timer counts uptime, so there is nothing to start, pause, or reset." };
+    return { ok: true, name: widget.name };
+  }
+  const button = widget.buttons.find((item) => item.id === call.fieldId);
+  if (!button) return { ok: false, message: "That button is not on this widget." };
+  return { ok: true, name: widget.name, label: button.label };
+}
+
 /**
  * The media id a saved path is known by: the first 16 hex characters of the
  * SHA-256 of the exact stored path string. It is stable for a path and distinct
@@ -952,6 +1177,25 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     await ctx.audit?.record(writeRecord(ctx, call, unbanRefusal, { result: "error", confirm: "none" }));
     return fail(unbanRefusal);
   }
+  // An overlay call is checked against the saved file the same way: every
+  // scene name resolves to a uuid the app already holds, every layout it names
+  // exists, and a widget call names a widget that declares that button or is
+  // that kind. The same checks run again at dispatch.
+  const scenePrepared = await prepareSceneMap(desk, call);
+  if (scenePrepared && !scenePrepared.ok) {
+    await ctx.audit?.record(writeRecord(ctx, call, scenePrepared.message, { result: "error", confirm: "none" }));
+    return fail(scenePrepared.message);
+  }
+  const layoutPrepared = await prepareLayoutCall(desk, call);
+  if (layoutPrepared && !layoutPrepared.ok) {
+    await ctx.audit?.record(writeRecord(ctx, call, layoutPrepared.message, { result: "error", confirm: "none" }));
+    return fail(layoutPrepared.message);
+  }
+  const widgetPrepared = await prepareWidgetCall(desk, call);
+  if (widgetPrepared && !widgetPrepared.ok) {
+    await ctx.audit?.record(writeRecord(ctx, call, widgetPrepared.message, { result: "error", confirm: "none" }));
+    return fail(widgetPrepared.message);
+  }
   const kind = toolClass(call.tool);
   let held = false;
   if (kind === "guarded") {
@@ -1191,6 +1435,37 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
         const row = state.history.find((item) => item.id === call.id);
         return row ? { name: row.question } : {};
       }
+      case "layouts_scene_map_set": {
+        if (call.defaultLayoutId === undefined) return {};
+        const row = redactLayoutNames(await desk.layouts()).find((item) => item.id === call.defaultLayoutId);
+        return row ? { name: row.name } : {};
+      }
+      case "layouts_create": {
+        const row = redactLayoutNames(await desk.layouts()).find((item) => item.id === call.sourceLayoutId);
+        return row ? { name: row.name } : {};
+      }
+      case "layouts_duplicate":
+      case "layouts_rename": {
+        const row = redactLayoutNames(await desk.layouts()).find((item) => item.id === call.layoutId);
+        return row ? { name: row.name } : {};
+      }
+      case "layouts_delete": {
+        const load = await desk.layouts();
+        const row = redactLayoutNames(load).find((item) => item.id === call.layoutId);
+        const map = redactSceneMap(load);
+        return {
+          ...(row ? { name: row.name } : {}),
+          bindings: map.scenes.filter((scene) => scene.layoutId === call.layoutId).length,
+          defaultLayout: map.defaultLayoutId === call.layoutId,
+        };
+      }
+      case "widget_button":
+      case "overlay_goal_reset":
+      case "overlay_timer_set": {
+        const prepared = await prepareWidgetCall(desk, call);
+        if (!prepared || !prepared.ok) return {};
+        return prepared.label === undefined ? { name: prepared.name } : { name: prepared.name, label: prepared.label };
+      }
       default:
         return {};
     }
@@ -1279,6 +1554,16 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       }
       case "volumes_set":
         return volumePercents(desk);
+      case "layouts_scene_map_set":
+        return redactSceneMap(await desk.layouts());
+      case "layouts_create":
+      case "layouts_duplicate":
+        return null;
+      case "layouts_rename":
+      case "layouts_delete": {
+        const row = redactLayoutNames(await desk.layouts()).find((item) => item.id === call.layoutId);
+        return row ?? null;
+      }
       default:
         return undefined;
     }
@@ -2072,9 +2357,27 @@ function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | u
       const shoutout = row?.shoutoutVolume;
       return typeof alert === "number" && typeof shoutout === "number" ? { alertVolume: alert, shoutoutVolume: shoutout } : null;
     }
+    case "layouts_scene_map_set":
+      return redactSceneMap(value);
+    case "layouts_create":
+    case "layouts_duplicate":
+    case "layouts_rename": {
+      const row = jsonObject(value);
+      const id = typeof row?.id === "string" ? row.id : "";
+      const name = typeof row?.name === "string" ? row.name : "";
+      return id && name ? { id, name } : null;
+    }
+    case "layouts_delete":
+      return null;
     default:
       return undefined;
   }
+}
+
+/** The layout a create or duplicate added, found by comparing the screen's rows with the rows read before the call. */
+function addedLayout(value: unknown, before: ReadonlySet<string>): { ok: true; id?: string; name?: string } {
+  const row = redactLayoutNames(value).find((item) => !before.has(item.id));
+  return row ? { ok: true, id: row.id, name: row.name } : { ok: true };
 }
 
 /**
@@ -2313,6 +2616,60 @@ async function dispatch(
       return must(desk.pollsShowGraph, "Polls are still starting.")(call.on);
     case "polls_graph_style":
       return must(desk.pollsGraphStyle, "Polls are still starting.")(call.style);
+    case "layouts_scene_map_set": {
+      // Re-resolve at dispatch: a layout may have been deleted, or a scene may
+      // have left OBS, while the dialog was open.
+      const fresh = await prepareSceneMap(desk, call);
+      if (!fresh || !fresh.ok) throw new Error(fresh ? fresh.message : "The saved layouts could not be read.");
+      return must(desk.saveOverlayScenes, "The scene map could not be saved.")({
+        map: fresh.map,
+        ...(call.defaultLayoutId === undefined ? {} : { defaultLayoutId: call.defaultLayoutId }),
+      });
+    }
+    case "layouts_create": {
+      const fresh = await prepareLayoutCall(desk, call);
+      if (!fresh || !fresh.ok) throw new Error(fresh ? fresh.message : "That layout is not saved.");
+      const before = new Set(redactLayoutNames(await desk.layouts()).map((row) => row.id));
+      const screen = await must(desk.createOverlayLayout, "The saved layouts cannot be changed.")(call.sourceLayoutId, call.name);
+      return addedLayout(screen, before);
+    }
+    case "layouts_duplicate": {
+      const fresh = await prepareLayoutCall(desk, call);
+      if (!fresh || !fresh.ok) throw new Error(fresh ? fresh.message : "That layout is not saved.");
+      const before = new Set(redactLayoutNames(await desk.layouts()).map((row) => row.id));
+      const screen = await must(desk.duplicateOverlayLayout, "The saved layouts cannot be changed.")(call.layoutId);
+      return addedLayout(screen, before);
+    }
+    case "layouts_rename": {
+      const fresh = await prepareLayoutCall(desk, call);
+      if (!fresh || !fresh.ok) throw new Error(fresh ? fresh.message : "That layout is not saved.");
+      const screen = await must(desk.renameOverlayLayout, "The saved layouts cannot be changed.")(call.layoutId, call.name);
+      const row = redactLayoutNames(screen).find((item) => item.id === call.layoutId);
+      return row ? { ok: true, id: row.id, name: row.name } : { ok: true, id: call.layoutId, name: call.name };
+    }
+    case "layouts_delete": {
+      const fresh = await prepareLayoutCall(desk, call);
+      if (!fresh || !fresh.ok) throw new Error(fresh ? fresh.message : "That layout is not saved.");
+      await must(desk.deleteOverlayLayout, "The saved layouts cannot be changed.")(call.layoutId);
+      return { ok: true, id: call.layoutId };
+    }
+    case "widget_button": {
+      const fresh = await prepareWidgetCall(desk, call);
+      if (!fresh || !fresh.ok) throw new Error(fresh ? fresh.message : "That widget is not on a layout.");
+      must(desk.pressOverlayWidgetButton, "That widget is not on a layout.")(call.widgetId, call.fieldId);
+      return { ok: true, id: call.widgetId };
+    }
+    case "overlay_goal_reset": {
+      const fresh = await prepareWidgetCall(desk, call);
+      if (!fresh || !fresh.ok) throw new Error(fresh ? fresh.message : "That widget is not on a layout.");
+      return must(desk.resetOverlayGoal, "That widget is not on a layout.")(call.widgetId);
+    }
+    case "overlay_timer_set": {
+      const fresh = await prepareWidgetCall(desk, call);
+      if (!fresh || !fresh.ok) throw new Error(fresh ? fresh.message : "That widget is not on a layout.");
+      must(desk.commandOverlayTimer, "That timer is not on this layout.")(call.widgetId, call.command);
+      return { ok: true, id: call.widgetId, command: call.command };
+    }
     default:
       throw new Error("That tool is not available.");
   }
@@ -2408,6 +2765,22 @@ function publicResult(call: McpCall, value: unknown): unknown {
       detail: scrubPublicText(typeof row?.detail === "string" ? row.detail : "", 120),
     };
   }
+  if (call.tool === "layouts_scene_map_set") {
+    const map = redactSceneMap(value);
+    return { ok: true, bindings: map.scenes.length, defaultLayoutId: map.defaultLayoutId };
+  }
+  if (call.tool === "layouts_create" || call.tool === "layouts_duplicate" || call.tool === "layouts_rename") {
+    const row = jsonObject(value);
+    return {
+      ok: true,
+      id: typeof row?.id === "string" ? row.id : "",
+      name: typeof row?.name === "string" ? row.name : "",
+    };
+  }
+  if (call.tool === "layouts_delete") return { ok: true, id: call.layoutId };
+  if (call.tool === "widget_button") return { ok: true, id: call.widgetId };
+  if (call.tool === "overlay_goal_reset") return { ok: true, id: call.widgetId };
+  if (call.tool === "overlay_timer_set") return { ok: true, id: call.widgetId, command: call.command };
   return { ok: true };
 }
 

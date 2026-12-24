@@ -121,6 +121,11 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   volumes_set: "settings",
   hook_delete: "deletes",
   polls_graph_style: "settings",
+  layouts_scene_map_set: "overlays",
+  layouts_create: "overlays",
+  layouts_duplicate: "overlays",
+  layouts_rename: "overlays",
+  layouts_delete: "deletes",
 };
 
 /**
@@ -176,6 +181,16 @@ export interface McpActionSaveCall {
   steps?: McpActionStep[];
 }
 
+/**
+ * One scene binding for layouts_scene_map_set: the scene by name and the saved
+ * layout it shows. The server resolves the name to the uuid the app already
+ * holds, so no uuid is ever part of a call.
+ */
+export interface McpSceneMapInput {
+  sceneName: string;
+  layoutId: string;
+}
+
 export type McpCall =
   | { tool: "sound_timer_test"; id: string }
   | { tool: "tts_skip" }
@@ -227,7 +242,15 @@ export type McpCall =
   | { tool: "polls_rerun"; id: string }
   | { tool: "polls_announce"; on: boolean }
   | { tool: "polls_graph_show"; on: boolean }
-  | { tool: "polls_graph_style"; style: PollGraphStyle };
+  | { tool: "polls_graph_style"; style: PollGraphStyle }
+  | { tool: "layouts_scene_map_set"; map: McpSceneMapInput[]; defaultLayoutId?: string }
+  | { tool: "layouts_create"; sourceLayoutId: string; name: string }
+  | { tool: "layouts_duplicate"; layoutId: string }
+  | { tool: "layouts_rename"; layoutId: string; name: string }
+  | { tool: "layouts_delete"; layoutId: string }
+  | { tool: "widget_button"; widgetId: string; fieldId: string }
+  | { tool: "overlay_goal_reset"; widgetId: string }
+  | { tool: "overlay_timer_set"; widgetId: string; command: "start" | "pause" | "reset" };
 
 /**
  * One command_save call. Only the fields the caller provided are present, so
@@ -499,6 +522,12 @@ export interface McpConfirmDetail {
    * as a create.
    */
   created?: boolean;
+  /** For a widget button press: the button's own label, scrubbed. */
+  label?: string;
+  /** For a layout delete: how many scene bindings point at that layout. */
+  bindings?: number;
+  /** For a layout delete: whether that layout is also the default for unmatched scenes. */
+  defaultLayout?: boolean;
 }
 
 /**
@@ -684,6 +713,37 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
         : `${who} wants to hide the live poll graph${forPoll(detail?.name)}.`;
     case "polls_graph_style":
       return `${who} wants to change the poll graph style to ${pollStylePhrase(call.style)}.`;
+    case "layouts_scene_map_set": {
+      const count = call.map.length;
+      const bindings = count === 1 ? "1 scene binding" : `${count} scene bindings`;
+      const base = `${who} wants to replace the overlay scene map with ${bindings}`;
+      const fallback = call.defaultLayoutId === undefined
+        ? ""
+        : `, and set "${displayOrId(detail?.name, call.defaultLayoutId)}" as the default layout for unmatched scenes`;
+      return `${base}${fallback}.`;
+    }
+    case "layouts_create":
+      return `${who} wants to create the overlay layout "${scrubPublicText(call.name, 80)}" from the layout "${displayOrId(detail?.name, call.sourceLayoutId)}".`;
+    case "layouts_duplicate":
+      return `${who} wants to duplicate the overlay layout "${displayOrId(detail?.name, call.layoutId)}". The copy is not made active.`;
+    case "layouts_rename":
+      return `${who} wants to rename the overlay layout "${displayOrId(detail?.name, call.layoutId)}" to "${scrubPublicText(call.name, 80)}".`;
+    case "layouts_delete": {
+      const bindings = detail?.bindings ?? 0;
+      const removed = bindings === 1 ? " 1 scene binding will be removed with it." : bindings > 1 ? ` ${bindings} scene bindings will be removed with it.` : "";
+      const fallback = detail?.defaultLayout === true ? " It is also the default layout for unmatched scenes." : "";
+      return `${who} wants to delete the overlay layout "${displayOrId(detail?.name, call.layoutId)}". This cannot be undone.${removed}${fallback}`;
+    }
+    case "widget_button":
+      return `${who} wants to press the "${scrubPublicText(detail?.label ?? "", 80) || "button"}" button on the overlay widget "${displayOrId(detail?.name, call.widgetId)}".`;
+    case "overlay_goal_reset":
+      return `${who} wants to reset the goal "${displayOrId(detail?.name, call.widgetId)}", so its progress starts again from zero.`;
+    case "overlay_timer_set": {
+      const name = `"${displayOrId(detail?.name, call.widgetId)}"`;
+      return call.command === "reset"
+        ? `${who} wants to reset the timer ${name} to zero.`
+        : `${who} wants to ${call.command} the timer ${name}.`;
+    }
     default:
       return `${who} wants to run a tool.`;
   }
@@ -810,6 +870,14 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "polls_rerun") return idCall("polls_rerun", row, "id", "That poll is not in the recent list.");
   if (name === "polls_announce" || name === "polls_graph_show") return planPollToggle(name, row);
   if (name === "polls_graph_style") return planPollGraphStyle(row);
+  if (name === "layouts_scene_map_set") return planSceneMapSet(row);
+  if (name === "layouts_create") return planLayoutCreate(row);
+  if (name === "layouts_duplicate") return planLayoutIdTool("layouts_duplicate", row);
+  if (name === "layouts_rename") return planLayoutRename(row);
+  if (name === "layouts_delete") return planLayoutIdTool("layouts_delete", row);
+  if (name === "widget_button") return planWidgetButton(row);
+  if (name === "overlay_goal_reset") return planGoalReset(row);
+  if (name === "overlay_timer_set") return planOverlayTimerSet(row);
   return { ok: false, refused: false, message: "That tool is not available." };
 }
 
@@ -2074,6 +2142,142 @@ function planPollGraphStyle(row: Record<string, unknown>): { ok: true; call: Mcp
     return { ok: false, refused: true, message: "That call is refused." };
   }
   return { ok: true, call: { tool: "polls_graph_style", style: style as PollGraphStyle } };
+}
+
+/** The most scene bindings one call may replace the map with. An OBS scene list is far smaller. */
+const SCENE_MAP_MAX = 200;
+/** A scene name's cap. It is a name the person can read, not a body. */
+const SCENE_NAME_MAX = 80;
+/** A layout name's cap, the same 80 characters the layout normalizer keeps. */
+const LAYOUT_NAME_MAX = 80;
+/** A widget button field id, the shape the engine's own press entry accepts. */
+const WIDGET_FIELD_ID = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
+
+/**
+ * Replace the whole scene map: every row names a scene and the saved layout it
+ * shows. The map may be empty, which clears every binding. Names are names:
+ * trimmed, non-empty, capped, and never a URL or a path shape. Two rows may not
+ * name the same scene. The uuids the file stores are resolved on the server,
+ * so they are never part of a call.
+ */
+function planSceneMapSet(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "map" && key !== "defaultLayoutId");
+  if (extra.length > 0) return refusedAction();
+  if (!Array.isArray(row.map)) return incompleteAction("List the scenes to bind, or an empty list to clear the map.");
+  if (row.map.length > SCENE_MAP_MAX) return incompleteAction(`A scene map holds up to ${SCENE_MAP_MAX} scenes.`);
+  const map: McpSceneMapInput[] = [];
+  const seen = new Set<string>();
+  for (const item of row.map) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return refusedAction();
+    const entry = item as Record<string, unknown>;
+    for (const key of Object.keys(entry)) {
+      if (key !== "sceneName" && key !== "layoutId") return refusedAction();
+    }
+    if (typeof entry.sceneName !== "string") return incompleteAction("Every scene needs a name.");
+    const sceneName = sceneNameText(entry.sceneName);
+    if (sceneName === "refused") return refusedAction();
+    if (!sceneName) return incompleteAction("Every scene needs a name.");
+    if (seen.has(sceneName)) return incompleteAction(`The scene "${sceneName}" is listed twice.`);
+    seen.add(sceneName);
+    const layoutId = safeId(entry.layoutId);
+    if (layoutId === "refused") return refusedAction();
+    if (!layoutId) return incompleteAction("Every scene needs a saved layout.");
+    map.push({ sceneName, layoutId });
+  }
+  if (row.defaultLayoutId === undefined) return { ok: true, call: { tool: "layouts_scene_map_set", map } };
+  const defaultLayoutId = safeId(row.defaultLayoutId);
+  if (defaultLayoutId === "refused") return refusedAction();
+  if (!defaultLayoutId) return incompleteAction("That layout is not saved.");
+  return { ok: true, call: { tool: "layouts_scene_map_set", map, defaultLayoutId } };
+}
+
+/** One scene name: trimmed, control characters dropped, capped, and never URL- or path-shaped. */
+function sceneNameText(value: string): string {
+  const raw = stripControl(value).trim();
+  if (!raw) return "";
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return "refused";
+  return scrubPublicText(raw, SCENE_NAME_MAX);
+}
+
+/** A layout the tool names by id: exactly one plain id, never a layout body. */
+function planLayoutIdTool(tool: "layouts_duplicate" | "layouts_delete", row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "layoutId");
+  if (extra.length > 0) return refusedAction();
+  const layoutId = safeId(row.layoutId);
+  if (layoutId === "refused") return refusedAction();
+  if (!layoutId) return incompleteAction("That layout is not saved.");
+  return { ok: true, call: { tool, layoutId } };
+}
+
+/** Create a layout from a saved source under a new name. The source is an id, never a layout body. */
+function planLayoutCreate(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "sourceLayoutId" && key !== "name");
+  if (extra.length > 0) return refusedAction();
+  const sourceLayoutId = safeId(row.sourceLayoutId);
+  if (sourceLayoutId === "refused") return refusedAction();
+  if (!sourceLayoutId) return incompleteAction("That layout is not saved.");
+  const name = plannedLayoutName(row.name);
+  if (!name.ok) return name;
+  return { ok: true, call: { tool: "layouts_create", sourceLayoutId, name: name.name } };
+}
+
+/** Rename a saved layout. Renaming the layout that is showing is allowed. */
+function planLayoutRename(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "layoutId" && key !== "name");
+  if (extra.length > 0) return refusedAction();
+  const layoutId = safeId(row.layoutId);
+  if (layoutId === "refused") return refusedAction();
+  if (!layoutId) return incompleteAction("That layout is not saved.");
+  const name = plannedLayoutName(row.name);
+  if (!name.ok) return name;
+  return { ok: true, call: { tool: "layouts_rename", layoutId, name: name.name } };
+}
+
+/** One layout name, scrubbed and capped the way the normalizer caps it; a URL or a path is refused. */
+function plannedLayoutName(value: unknown): { ok: true; name: string } | { ok: false; refused: boolean; message: string } {
+  if (typeof value !== "string") return refusedAction();
+  const raw = stripControl(value).trim();
+  if (!raw) return incompleteAction("Every layout needs a name.");
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return refusedAction();
+  if (Array.from(raw).length > LAYOUT_NAME_MAX) return incompleteAction(`Keep the layout name to ${LAYOUT_NAME_MAX} characters.`);
+  const name = scrubPublicText(raw, LAYOUT_NAME_MAX);
+  return name ? { ok: true, name } : incompleteAction("Every layout needs a name.");
+}
+
+/** Press one button a widget declares. The field id's shape is checked here; the declaration is the desk's read. */
+function planWidgetButton(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "widgetId" && key !== "fieldId");
+  if (extra.length > 0) return refusedAction();
+  const widgetId = safeId(row.widgetId);
+  if (widgetId === "refused") return refusedAction();
+  if (!widgetId) return incompleteAction("That widget is not on a layout.");
+  if (typeof row.fieldId !== "string") return refusedAction();
+  const fieldId = row.fieldId.trim();
+  if (!WIDGET_FIELD_ID.test(fieldId)) return refusedAction();
+  return { ok: true, call: { tool: "widget_button", widgetId, fieldId } };
+}
+
+/** Reset one goal widget's progress. The widget id is the whole call. */
+function planGoalReset(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "widgetId");
+  if (extra.length > 0) return refusedAction();
+  const widgetId = safeId(row.widgetId);
+  if (widgetId === "refused") return refusedAction();
+  if (!widgetId) return incompleteAction("That widget is not on a layout.");
+  return { ok: true, call: { tool: "overlay_goal_reset", widgetId } };
+}
+
+/** Start, pause, or reset one timer widget. The command is exactly the three words the IPC entry takes. */
+function planOverlayTimerSet(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "widgetId" && key !== "command");
+  if (extra.length > 0) return refusedAction();
+  const widgetId = safeId(row.widgetId);
+  if (widgetId === "refused") return refusedAction();
+  if (!widgetId) return incompleteAction("That widget is not on a layout.");
+  if (row.command !== "start" && row.command !== "pause" && row.command !== "reset") {
+    return incompleteAction("Choose start, pause, or reset.");
+  }
+  return { ok: true, call: { tool: "overlay_timer_set", widgetId, command: row.command } };
 }
 
 function planStream(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {

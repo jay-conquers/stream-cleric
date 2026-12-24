@@ -22,6 +22,7 @@ import type { McpConfirmer } from "./mcp-server";
 import { OverlaySpeechService } from "./overlay-speech-service";
 import { RedeemImportService } from "./redeem-import-service";
 import { RuntimeBot } from "./runtime-bot";
+import { listInstalledPackages } from "./widget-packages";
 import { HighlightsService } from "./highlights/service";
 import { askHighlightsConnections } from "./highlights/connections";
 import { buildDiagnostics } from "./diagnostics";
@@ -94,6 +95,21 @@ export class Runtime extends RuntimeBot {
     pinTwitchMessage: (messageId, durationSeconds) => this.pinTwitchMessage(messageId, durationSeconds),
     unpinTwitchMessage: (messageId) => this.unpinTwitchMessage(messageId),
     showOverlayLayout: (layoutId) => this.showOverlayLayout(layoutId),
+    saveOverlayScenes: (patch) => this.saveOverlayScenes(patch),
+    duplicateOverlayLayout: (layoutId) => this.duplicateOverlayLayout(layoutId),
+    createOverlayLayout: (sourceLayoutId, name) => this.createOverlayLayout(sourceLayoutId, name),
+    renameOverlayLayout: (layoutId, name) => this.renameOverlayLayout(layoutId, name),
+    deleteOverlayLayout: (layoutId) => this.deleteOverlayLayout(layoutId),
+    resetOverlayGoal: (widgetId) => this.resetOverlayGoal(widgetId),
+    commandOverlayTimer: (widgetId, command) => {
+      this.commandOverlayTimer(widgetId, command);
+    },
+    pressOverlayWidgetButton: (widgetId, fieldId) => {
+      this.pressOverlayWidgetButton(widgetId, fieldId);
+    },
+    widgetPackages: () => listInstalledPackages(path.dirname(this.settings.file)),
+    widgetRegistryUpdates: async () => (await this.checkOverlayRegistries()).updates,
+    obsScenes: () => this.host.chat?.obsConnection().scenes ?? [],
     testRedeem: (rewardId) => this.testRedeem(rewardId),
     triggerAction: (ruleId) => this.triggerAction(ruleId),
     moderate: (command) => this.moderate(command),
@@ -425,6 +441,22 @@ export class Runtime extends RuntimeBot {
 
   copyOverlayLayout(): Promise<OverlayLayoutScreen> {
     return this.overlaySpeech.copyOverlayLayout();
+  }
+
+  duplicateOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.overlaySpeech.duplicateOverlayLayout(layoutId);
+  }
+
+  createOverlayLayout(sourceLayoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    return this.overlaySpeech.createOverlayLayout(sourceLayoutId, name);
+  }
+
+  renameOverlayLayout(layoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    return this.overlaySpeech.renameOverlayLayout(layoutId, name);
+  }
+
+  deleteOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.overlaySpeech.deleteOverlayLayout(layoutId);
   }
 
   saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen> {

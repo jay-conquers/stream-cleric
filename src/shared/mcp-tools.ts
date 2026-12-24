@@ -11,6 +11,7 @@ import type { UserLevel } from "./bot-model";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
 import { ALERT_KINDS, type AlertKind, type AlertPlatforms } from "./alerts";
 import { clampInt } from "./values";
+import { resolveLayout, normalizeOverlayLayout } from "./overlay-layout";
 import { MCP_RECENT_CAP, type McpStatus, type McpStatusPlatform } from "./mcp";
 import { normalizePlatformTarget, type PlatformTarget } from "./platform/target";
 import { parsePollGraphStyle, type PollGraphStyle } from "./poll-graph";
@@ -31,6 +32,8 @@ export const READ_TOOL_NAMES = [
   "chat_recent",
   "unban_requests_list",
   "layouts_list",
+  "overlay_settings_read",
+  "widget_state_read",
   "actions_list",
   "redeems_list",
   "sound_timers_list",
@@ -73,6 +76,9 @@ export const LIVE_TOOL_NAMES = [
   "hook_test",
   "event_alerts_test",
   "shoutout_clips_test",
+  "widget_button",
+  "overlay_goal_reset",
+  "overlay_timer_set",
 ] as const;
 
 export const GUARDED_TOOL_NAMES = [
@@ -92,7 +98,12 @@ export const GUARDED_TOOL_NAMES = [
   "actions_delete",
   "hook_delete",
   "sound_timers_delete",
+  "layouts_delete",
   "event_alerts_save",
+  "layouts_scene_map_set",
+  "layouts_create",
+  "layouts_duplicate",
+  "layouts_rename",
   "actions_save",
   "command_save",
   "command_set_enabled",
@@ -162,6 +173,8 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   chat_recent: "Newest chat lines the desk shows, capped at 50. Desk-only lines are omitted.",
   unban_requests_list: "Twitch unban requests, oldest first: id, requester, scrubbed request text, and when it was created. No user ids.",
   layouts_list: "Saved overlay layouts, which one is showing, and which OBS scene names map to which layout.",
+  overlay_settings_read: "The overlay's own settings: the active layout's id and name, its canvas size, the scene map's defaults and binding count, and how many layouts are saved. No widget settings and nothing about the OBS connection.",
+  widget_state_read: "Installed widget packages with their state, and each saved layout's widget instances with the button fields a widget declares. No file path and no web address.",
   actions_list: "Saved action rules: id, name, enabled, event kinds, and step kinds. No URLs, paths, or chat text.",
   redeems_list: "Channel point rewards: id, title, cost, enabled, and whether a mapping exists. No media path.",
   sound_timers_list: "Sound timers: id, name, enabled, interval, and each file as a media id with its name and whether it is on disk. No file path.",
@@ -205,6 +218,61 @@ export interface McpLayoutRow {
 export interface McpSceneRow {
   sceneName: string;
   layoutId: string;
+}
+
+/** One saved layout as the layout tools name it: id and name, never a body. */
+export interface McpLayoutNameRow {
+  id: string;
+  name: string;
+}
+
+/** The scene map as the scene tool reads and audits it: the bindings and the default layout. */
+export interface McpSceneMapView {
+  scenes: McpSceneRow[];
+  defaultLayoutId: string;
+}
+
+/** The overlay's own non-secret settings. No widget settings, no path, and nothing about the OBS connection. */
+export interface McpOverlaySettings {
+  active: { id: string; name: string } | null;
+  canvas: { width: number; height: number } | null;
+  scenes: { defaultLayoutId: string; transition: "cut" | "fade"; fadeMs: number; bindings: number } | null;
+  layouts: number;
+}
+
+/** One installed widget package as widget_state_read shows it. No path, no URL, and no manifest body. */
+export interface McpWidgetPackageRow {
+  id: string;
+  name: string;
+  version: string;
+  state: "installed" | "update available";
+}
+
+/** One button a widget declares: the field id widget_button takes and the label a person sees. */
+export interface McpWidgetButtonRow {
+  id: string;
+  label: string;
+}
+
+/** One widget instance on a layout, with the buttons its package declares. */
+export interface McpWidgetInstanceRow {
+  id: string;
+  type: string;
+  name: string;
+  buttons: McpWidgetButtonRow[];
+}
+
+/** One saved layout's widget instances. */
+export interface McpWidgetLayoutRow {
+  id: string;
+  name: string;
+  widgets: McpWidgetInstanceRow[];
+}
+
+/** The widget registry state: installed packages, and every layout's widget instances. */
+export interface McpWidgetState {
+  packages: McpWidgetPackageRow[];
+  layouts: McpWidgetLayoutRow[];
 }
 
 export interface McpLayouts {
@@ -451,8 +519,8 @@ export interface McpAuditModerationTarget {
  * What a state-changing call was about to change, read the way the read tool
  * for it shows it: the redeem, bot command, or bot timer row a delete names,
  * one stream row per platform a stream_update touches, a moderation target,
- * or the layout that was showing. A fire-and-forget tool records neither
- * before nor after.
+ * the layout that was showing, the scene map, or the layout row a layout write
+ * names. A fire-and-forget tool records neither before nor after.
  */
 export type McpAuditBefore =
   | McpRedeemRow
@@ -465,6 +533,8 @@ export type McpAuditBefore =
   | McpAuditStreamRow[]
   | McpAuditModerationTarget
   | McpUnbanRequestRow
+  | McpSceneMapView
+  | McpLayoutNameRow
   | ShieldModeView
   | { showingId: string | null }
   | { graphStyle: PollGraphStyle }
@@ -488,6 +558,8 @@ export type McpAuditAfter =
   | McpBotTimerRow
   | McpSoundTimerRow
   | McpAlertRow
+  | McpSceneMapView
+  | McpLayoutNameRow
   | { showingId: string }
   | { graphStyle: PollGraphStyle }
   | { alertVolume: number; shoutoutVolume: number };
@@ -786,7 +858,25 @@ export function redactLayouts(input: unknown): McpLayouts {
     if (!id) return [];
     return [{ id, name: scrubPublicText(text(row.name, 80), 80), showing: id === activeId }];
   });
-  const scenes = arrayOf(jsonObject(file?.scenes)?.map).flatMap((item) => {
+  const scenes = sceneRows(input);
+  return { showingId: activeId || null, layouts, scenes };
+}
+
+/** The saved layout rows the layout tools name and audit. Only an id and a name cross. */
+export function redactLayoutNames(input: unknown): McpLayoutNameRow[] {
+  const file = layoutFile(input);
+  return arrayOf(file?.layouts).flatMap((item) => {
+    const row = jsonObject(item);
+    const id = text(row?.id, 80);
+    if (!id) return [];
+    return [{ id, name: scrubPublicText(text(row?.name, 80), 80) }];
+  });
+}
+
+/** The scene map rows, rebuilt here and never taken as given. No uuid is part of this view. */
+function sceneRows(input: unknown): McpSceneRow[] {
+  const file = layoutFile(input);
+  return arrayOf(jsonObject(file?.scenes)?.map).flatMap((item) => {
     const row = jsonObject(item);
     if (!row) return [];
     const sceneName = scrubPublicText(text(row.sceneName, 80), 80);
@@ -794,7 +884,117 @@ export function redactLayouts(input: unknown): McpLayouts {
     if (!sceneName || !layoutId) return [];
     return [{ sceneName, layoutId }];
   });
-  return { showingId: activeId || null, layouts, scenes };
+}
+
+/** The scene map as the scene tool shows and audits it: the binding rows plus the default layout. */
+export function redactSceneMap(input: unknown): McpSceneMapView {
+  const file = layoutFile(input);
+  return {
+    scenes: sceneRows(input),
+    defaultLayoutId: text(jsonObject(file?.scenes)?.defaultLayoutId, 80),
+  };
+}
+
+/**
+ * The overlay's own settings, built field by field: the active layout's id and
+ * name, the canvas size, the scene map's defaults and binding count, and the
+ * layout count. Widget bodies, paths, and anything about the OBS connection
+ * are not part of this view, so none of them can cross.
+ */
+export function redactOverlaySettings(input: unknown): McpOverlaySettings {
+  const file = layoutFile(input);
+  const activeId = text(file?.activeId, 80);
+  const rows = arrayOf(file?.layouts).flatMap((item) => {
+    const row = jsonObject(item);
+    const id = text(row?.id, 80);
+    if (!id) return [];
+    return [{ id, name: scrubPublicText(text(row?.name, 80), 80), width: row?.width, height: row?.height }];
+  });
+  const active = rows.find((row) => row.id === activeId) ?? null;
+  const canvas = active && typeof active.width === "number" && typeof active.height === "number"
+    ? { width: numberOf(active.width), height: numberOf(active.height) }
+    : null;
+  if (!file) return { active: null, canvas: null, scenes: null, layouts: 0 };
+  const scenes = jsonObject(file.scenes);
+  const map = redactSceneMap(file);
+  return {
+    active: active ? { id: active.id, name: active.name } : null,
+    canvas,
+    scenes: {
+      defaultLayoutId: map.defaultLayoutId,
+      transition: scenes?.transition === "fade" ? "fade" : "cut",
+      fadeMs: numberOf(scenes?.fadeMs),
+      bindings: map.scenes.length,
+    },
+    layouts: rows.length,
+  };
+}
+
+/** A package id: the same shape the package loader accepts. */
+const WIDGET_PACKAGE_ID = /^[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?$/;
+/** A widget field id, the shape every button press accepts. */
+const WIDGET_FIELD_ID = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
+
+/**
+ * The widget registry state, rebuilt field by field: installed packages with
+ * their id, display name, version, and state, and every layout's widget
+ * instances with the buttons their package declares. A package's address,
+ * homepage, license text, file list, and settings never cross, and neither
+ * does a widget's settings body: only the four row fields and a button's field
+ * id and label are read.
+ */
+export function redactWidgetState(input: unknown): McpWidgetState {
+  const row = jsonObject(input);
+  const updates = arrayOf(row?.updates).flatMap((item) => {
+    const update = jsonObject(item);
+    const id = typeof update?.id === "string" ? update.id.trim().toLowerCase() : "";
+    return WIDGET_PACKAGE_ID.test(id) ? [id] : [];
+  });
+  const updated = new Set(updates);
+  const packages: McpWidgetPackageRow[] = [];
+  // Buttons per package version: the manifest the press path validates against.
+  const buttons = new Map<string, McpWidgetButtonRow[]>();
+  for (const item of arrayOf(row?.packages)) {
+    const pkg = jsonObject(item);
+    const id = typeof pkg?.id === "string" ? pkg.id.trim().toLowerCase() : "";
+    const version = text(pkg?.version, 20);
+    if (!WIDGET_PACKAGE_ID.test(id) || !version) continue;
+    packages.push({
+      id,
+      name: scrubPublicText(text(pkg?.name, 80), 80) || id,
+      version,
+      state: updated.has(id) ? "update available" : "installed",
+    });
+    const declared = arrayOf(pkg?.fields).flatMap((entry) => {
+      const field = jsonObject(entry);
+      if (field?.type !== "button") return [];
+      const fieldId = text(field.id, 32);
+      if (!WIDGET_FIELD_ID.test(fieldId)) return [];
+      return [{ id: fieldId, label: scrubPublicText(text(field.label, 80), 80) || fieldId }];
+    });
+    buttons.set(`${id}\n${version}`, declared);
+  }
+  const file = layoutFile(row?.layout);
+  const normalized = file ? normalizeOverlayLayout(file) : null;
+  const parsed = normalized?.ok ? normalized.file : null;
+  const layouts: McpWidgetLayoutRow[] = [];
+  for (const layout of parsed?.layouts ?? []) {
+    const layoutId = text(layout.id, 80);
+    if (!layoutId) continue;
+    const resolved = parsed ? resolveLayout(parsed, layoutId) : null;
+    const widgets = (resolved?.widgets ?? []).flatMap((widget) => {
+      const version = typeof widget.settings.packageVersion === "string" ? widget.settings.packageVersion : "";
+      const declared = widget.packageId ? buttons.get(`${widget.packageId}\n${version}`) ?? [] : [];
+      return [{
+        id: text(widget.id, 80),
+        type: text(widget.type, 79),
+        name: scrubPublicText(text(widget.name, 80), 80),
+        buttons: declared.map((button) => ({ ...button })),
+      }];
+    });
+    layouts.push({ id: layoutId, name: scrubPublicText(text(layout.name, 80), 80), widgets });
+  }
+  return { packages, layouts };
 }
 
 export function redactActions(input: unknown): McpActionRow[] {

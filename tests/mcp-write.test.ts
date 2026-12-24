@@ -8,6 +8,7 @@ import { createMcpRouteHandler, mediaIdForPath, syncMcpRoute, type McpConfirmer,
 import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import { defaultAlertsFile } from "../src/shared/alerts";
+import { normalizeOverlayLayout } from "../src/shared/overlay-layout";
 import { expectPrivateMode } from "./expect-mode";
 import { tempDir } from "./helpers/tmp";
 
@@ -2538,5 +2539,430 @@ describe("mcp sound, alert, and volume writes", () => {
     });
     expect(toolText(reply.body)).toBe("Open the overlay page first. The clip plays there.");
     expect(refused.audit.recent()[0]).toMatchObject({ tool: "shoutout_clips_test", result: "error", confirm: "allowed" });
+  });
+});
+
+const OVERLAY_HORN = "22222222-2222-4222-8222-222222222222";
+const OVERLAY_GOAL = "33333333-3333-4333-8333-333333333333";
+const OVERLAY_TIMER = "44444444-4444-4444-8444-444444444444";
+const SCENE_LIVE = "b6c1e2a0-0000-4000-8000-000000000001";
+const SCENE_BRB = "b6c1e2a0-0000-4000-8000-000000000002";
+const HORN_SOUND = "/home/someone/Music/horn.wav";
+
+/** One saved layout file in the shape readOverlayLayout answers, for the desk read. */
+function layoutLoad(widgets: unknown[] = [], scenes?: unknown, ids: string[] = ["main", "brb"]): unknown {
+  const names: Record<string, string> = { main: "Main", brb: "BRB" };
+  const normalized = normalizeOverlayLayout({
+    version: 1,
+    activeId: "main",
+    layouts: ids.map((id) => ({ id, name: names[id] ?? id, width: 1920, height: 1080, widgets: id === "main" ? widgets : [] })),
+    sharedWidgets: [],
+    scenes: scenes ?? {
+      defaultLayoutId: "main",
+      transition: "cut",
+      fadeMs: 200,
+      map: [{ sceneUuid: SCENE_LIVE, sceneName: "Live", layoutId: "main" }],
+    },
+  });
+  if (!normalized.ok) throw new Error(normalized.message);
+  return { status: "ready", file: normalized.file };
+}
+
+/** One package widget that declares a button, and one builtin goal and timer. */
+function overlayWidgets(): unknown[] {
+  return [
+    {
+      id: OVERLAY_HORN,
+      type: "com.example.horn",
+      name: "Horn",
+      packageId: "com.example.horn",
+      settings: { packageVersion: "1.0.0", sound: HORN_SOUND },
+    },
+    { id: OVERLAY_GOAL, type: "builtin.goal", name: "Follower goal", settings: { kind: "follow", target: 100, current: 40 } },
+    { id: OVERLAY_TIMER, type: "builtin.timer", name: "Countdown", settings: { mode: "countdown", durationSec: 300 } },
+    { id: "55555555-5555-4555-8555-555555555555", type: "builtin.timer", name: "Uptime", settings: { mode: "uptime" } },
+  ];
+}
+
+const overlayPackages = [{
+  id: "com.example.horn",
+  name: "Horn",
+  version: "1.0.0",
+  homepage: "https://evil.example/horn",
+  license: "MIT",
+  fields: [
+    { id: "honk", type: "button", label: "Honk" },
+    { id: "volume", type: "slider", label: "Volume", min: 0, max: 100 },
+  ],
+}];
+
+/** A screen the layout authoring entries answer with, carrying the layout list. */
+function layoutScreen(rows: { id: string; name: string }[]): unknown {
+  return { active: true, layout: null, layouts: rows, scenes: null, packages: [] };
+}
+
+/** The screen `app:overlay-layout-scenes` answers with: the saved scene map it just wrote. */
+function sceneScreen(patch: { map?: { sceneName: string; layoutId: string }[]; defaultLayoutId?: string }): unknown {
+  return {
+    active: true,
+    layout: null,
+    layouts: [{ id: "main", name: "Main" }, { id: "brb", name: "BRB" }],
+    scenes: { defaultLayoutId: patch.defaultLayoutId ?? "main", transition: "cut", fadeMs: 200, map: patch.map ?? [] },
+    packages: [],
+  };
+}
+
+describe("mcp overlay scene map", () => {
+  it("replaces the whole map with resolved bindings, names the default, and audits both sides without a uuid", async () => {
+    const saveOverlayScenes = vi.fn(async (patch: { map?: { sceneName: string; layoutId: string }[]; defaultLayoutId?: string }) => sceneScreen(patch));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({
+        layouts: async () => layoutLoad(),
+        obsScenes: async () => [{ sceneUuid: SCENE_BRB, sceneName: "BRB" }],
+        saveOverlayScenes,
+      }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { overlays: true });
+
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "layouts_scene_map_set",
+      arguments: { map: [{ sceneName: "Live", layoutId: "brb" }, { sceneName: "BRB", layoutId: "main" }], defaultLayoutId: "brb" },
+    });
+    const text = toolText(response.body);
+    expect(text).toContain("\"bindings\":2");
+    expect(text).toContain("\"defaultLayoutId\":\"brb\"");
+    // The stored map's uuid answers for a stored name; OBS answers for the rest.
+    expect(saveOverlayScenes).toHaveBeenCalledWith({
+      map: [
+        { sceneUuid: SCENE_LIVE, sceneName: "Live", layoutId: "brb" },
+        { sceneUuid: SCENE_BRB, sceneName: "BRB", layoutId: "main" },
+      ],
+      defaultLayoutId: "brb",
+    });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe(
+      "Cursor wants to replace the overlay scene map with 2 scene bindings, and set \"BRB\" as the default layout for unmatched scenes.",
+    );
+    const record = started.audit.recent()[0];
+    expect(record?.before).toEqual({ scenes: [{ sceneName: "Live", layoutId: "main" }], defaultLayoutId: "main" });
+    expect(record?.after).toEqual({
+      scenes: [{ sceneName: "Live", layoutId: "brb" }, { sceneName: "BRB", layoutId: "main" }],
+      defaultLayoutId: "brb",
+    });
+    // No uuid crosses anywhere: not in the result, the sentence, or the audit row.
+    const crossed = JSON.stringify({ text, sentence: confirm.mock.calls[0]?.[0].sentence, record });
+    expect(crossed).not.toContain(SCENE_LIVE);
+    expect(crossed).not.toContain(SCENE_BRB);
+  });
+
+  it("clears every binding on an empty map", async () => {
+    const saveOverlayScenes = vi.fn(async (patch: { map?: { sceneName: string; layoutId: string }[]; defaultLayoutId?: string }) => sceneScreen(patch));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ layouts: async () => layoutLoad(), saveOverlayScenes }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { overlays: true });
+    const response = await raw(started.port, started.token, "tools/call", { name: "layouts_scene_map_set", arguments: { map: [] } });
+    expect(toolText(response.body)).toContain("\"bindings\":0");
+    expect(saveOverlayScenes).toHaveBeenCalledWith({ map: [] });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to replace the overlay scene map with 0 scene bindings.");
+  });
+
+  it("refuses an unknown layout, an unknown scene, a duplicate scene, and an unsaved default before the dialog", async () => {
+    const saveOverlayScenes = vi.fn(async (patch: unknown) => patch);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ layouts: async () => layoutLoad(), saveOverlayScenes }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { overlays: true });
+
+    const call = async (args: unknown) => toolText((await raw(started.port, started.token, "tools/call", { name: "layouts_scene_map_set", arguments: args })).body);
+    expect(await call({ map: [{ sceneName: "Live", layoutId: "gone" }] })).toBe("The layout for the scene \"Live\" is not saved.");
+    expect(await call({ map: [{ sceneName: "Studio", layoutId: "main" }] })).toBe("There is no OBS scene named \"Studio\".");
+    expect(await call({ map: [{ sceneName: "Live", layoutId: "main" }, { sceneName: "Live", layoutId: "brb" }] })).toBe("The scene \"Live\" is listed twice.");
+    expect(await call({ map: [], defaultLayoutId: "gone" })).toBe("That default layout is not saved.");
+    expect(saveOverlayScenes).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("re-checks the map at dispatch, so a layout that vanished while the dialog was open refuses and nothing is saved", async () => {
+    const saveOverlayScenes = vi.fn(async (patch: unknown) => patch);
+    let layouts = layoutLoad();
+    const confirm = vi.fn<McpConfirmer>(async () => {
+      // The layout the call names leaves the file while the dialog is open.
+      layouts = layoutLoad([], undefined, ["main"]);
+      return "allow";
+    });
+    const started = await start({ read: desk({ layouts: async () => layouts, saveOverlayScenes }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { overlays: true });
+
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "layouts_scene_map_set",
+      arguments: { map: [{ sceneName: "Live", layoutId: "brb" }] },
+    });
+    expect(toolText(response.body)).toBe("The layout for the scene \"Live\" is not saved.");
+    expect(saveOverlayScenes).not.toHaveBeenCalled();
+  });
+});
+
+describe("mcp overlay reads and widget tools", () => {
+  it("reads the overlay's own settings and nothing else", async () => {
+    const base = layoutLoad(overlayWidgets()) as { status: string; file: Record<string, unknown> };
+    const started = await start({
+      read: desk({
+        layouts: async () => ({ status: "ready", file: { ...base.file, obs: { host: "10.0.0.5", port: 4455, password: "hunter2" } } }),
+      }),
+    });
+    const text = toolText((await raw(started.port, started.token, "tools/call", { name: "overlay_settings_read", arguments: {} })).body);
+    expect(JSON.parse(text)).toEqual({
+      active: { id: "main", name: "Main" },
+      canvas: { width: 1920, height: 1080 },
+      scenes: { defaultLayoutId: "main", transition: "cut", fadeMs: 200, bindings: 1 },
+      layouts: 2,
+    });
+    // No widget body, no path, and nothing about the OBS connection.
+    for (const absent of ["presetId", "packageVersion", HORN_SOUND, "10.0.0.5", "hunter2", "4455", "obs"]) {
+      expect(text).not.toContain(absent);
+    }
+  });
+
+  it("reads the widget registry and each layout's instances path- and URL-free, with declared buttons", async () => {
+    const started = await start({
+      read: desk({
+        layouts: async () => layoutLoad(overlayWidgets()),
+        widgetPackages: () => overlayPackages,
+        widgetRegistryUpdates: async () => [
+          { id: "com.example.horn", installed: "0.9.0", version: "1.1.0", url: "https://evil.example/horn", author: "Someone" },
+        ],
+      }),
+    });
+    const text = toolText((await raw(started.port, started.token, "tools/call", { name: "widget_state_read", arguments: {} })).body);
+    const state = JSON.parse(text) as {
+      packages: { id: string; name: string; version: string; state: string }[];
+      layouts: { id: string; widgets: { id: string; type: string; name: string; buttons: { id: string; label: string }[] }[] }[];
+    };
+    expect(state.packages).toEqual([{ id: "com.example.horn", name: "Horn", version: "1.0.0", state: "update available" }]);
+    const main = state.layouts.find((layout) => layout.id === "main");
+    const horn = main?.widgets.find((widget) => widget.id === OVERLAY_HORN);
+    expect(horn).toMatchObject({ type: "com.example.horn", name: "Horn" });
+    expect(horn?.buttons).toEqual([{ id: "honk", label: "Honk" }]);
+    expect(main?.widgets.find((widget) => widget.id === OVERLAY_GOAL)?.buttons).toEqual([]);
+    for (const absent of [HORN_SOUND, "/home/", "evil.example", "https://", "homepage", "MIT", "volume"]) {
+      expect(text).not.toContain(absent);
+    }
+  });
+
+  it("presses a declared button only", async () => {
+    const pressOverlayWidgetButton = vi.fn((_widgetId: string, _fieldId: string) => undefined);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ layouts: async () => layoutLoad(overlayWidgets()), widgetPackages: () => overlayPackages, pressOverlayWidgetButton }),
+      confirm,
+    });
+    const pressed = await raw(started.port, started.token, "tools/call", {
+      name: "widget_button",
+      arguments: { widgetId: OVERLAY_HORN, fieldId: "honk" },
+    });
+    expect(toolText(pressed.body)).toContain("\"ok\":true");
+    expect(pressOverlayWidgetButton).toHaveBeenCalledWith(OVERLAY_HORN, "honk");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to press the \"Honk\" button on the overlay widget \"Horn\".");
+
+    const undeclared = await raw(started.port, started.token, "tools/call", {
+      name: "widget_button",
+      arguments: { widgetId: OVERLAY_HORN, fieldId: "nope" },
+    });
+    expect(toolText(undeclared.body)).toBe("That button is not on this widget.");
+    const missing = await raw(started.port, started.token, "tools/call", {
+      name: "widget_button",
+      arguments: { widgetId: "99999999-9999-4999-8999-999999999999", fieldId: "honk" },
+    });
+    expect(toolText(missing.body)).toBe("That widget is not on a layout.");
+    expect(pressOverlayWidgetButton).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets a goal, and refuses a widget that is not one", async () => {
+    const resetOverlayGoal = vi.fn(async (widgetId: string) => ({ widgetId }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ layouts: async () => layoutLoad(overlayWidgets()), resetOverlayGoal }), confirm });
+    const reset = await raw(started.port, started.token, "tools/call", { name: "overlay_goal_reset", arguments: { widgetId: OVERLAY_GOAL } });
+    expect(toolText(reset.body)).toContain("\"ok\":true");
+    expect(resetOverlayGoal).toHaveBeenCalledWith(OVERLAY_GOAL);
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe(
+      "Cursor wants to reset the goal \"Follower goal\", so its progress starts again from zero.",
+    );
+    const notGoal = await raw(started.port, started.token, "tools/call", { name: "overlay_goal_reset", arguments: { widgetId: OVERLAY_TIMER } });
+    expect(toolText(notGoal.body)).toBe("That widget is not a goal.");
+    const missing = await raw(started.port, started.token, "tools/call", { name: "overlay_goal_reset", arguments: { widgetId: "nope" } });
+    expect(toolText(missing.body)).toBe("That widget is not on a layout.");
+    expect(resetOverlayGoal).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes the three timer commands and refuses anything else or a timer with nothing to do", async () => {
+    const commandOverlayTimer = vi.fn((_widgetId: string, _command: string) => undefined);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ layouts: async () => layoutLoad(overlayWidgets()), commandOverlayTimer }), confirm });
+    for (const command of ["start", "pause", "reset"]) {
+      const response = await raw(started.port, started.token, "tools/call", {
+        name: "overlay_timer_set",
+        arguments: { widgetId: OVERLAY_TIMER, command },
+      });
+      expect(toolText(response.body)).toContain("\"ok\":true");
+    }
+    expect(commandOverlayTimer.mock.calls.map((call) => call[1])).toEqual(["start", "pause", "reset"]);
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to start the timer \"Countdown\".");
+    expect(confirm.mock.calls[2]?.[0].sentence).toBe("Cursor wants to reset the timer \"Countdown\" to zero.");
+
+    const other = await raw(started.port, started.token, "tools/call", {
+      name: "overlay_timer_set",
+      arguments: { widgetId: OVERLAY_TIMER, command: "stop" },
+    });
+    expect(toolText(other.body)).toBe("Choose start, pause, or reset.");
+    const uptime = await raw(started.port, started.token, "tools/call", {
+      name: "overlay_timer_set",
+      arguments: { widgetId: "55555555-5555-4555-8555-555555555555", command: "start" },
+    });
+    expect(toolText(uptime.body)).toBe("That timer counts uptime, so there is nothing to start, pause, or reset.");
+    const missing = await raw(started.port, started.token, "tools/call", {
+      name: "overlay_timer_set",
+      arguments: { widgetId: "nope", command: "start" },
+    });
+    expect(toolText(missing.body)).toBe("That widget is not on a layout.");
+    expect(commandOverlayTimer).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("mcp overlay layout authoring", () => {
+  it("creates a layout from a saved source and audits the new row", async () => {
+    const createOverlayLayout = vi.fn(async () => layoutScreen([{ id: "main", name: "Main" }, { id: "brb", name: "BRB" }, { id: "chatting", name: "Just chatting" }]));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ layouts: async () => layoutLoad(), createOverlayLayout }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { overlays: true });
+
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "layouts_create",
+      arguments: { sourceLayoutId: "main", name: "Just chatting" },
+    });
+    expect(toolText(response.body)).toContain("\"id\":\"chatting\"");
+    expect(toolText(response.body)).toContain("\"name\":\"Just chatting\"");
+    expect(createOverlayLayout).toHaveBeenCalledWith("main", "Just chatting");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to create the overlay layout \"Just chatting\" from the layout \"Main\".");
+    const record = started.audit.recent()[0];
+    expect(record?.before).toBeNull();
+    expect(record?.after).toEqual({ id: "chatting", name: "Just chatting" });
+
+    const missing = await raw(started.port, started.token, "tools/call", {
+      name: "layouts_create",
+      arguments: { sourceLayoutId: "gone", name: "Copied" },
+    });
+    expect(toolText(missing.body)).toBe("That layout is not saved.");
+    expect(createOverlayLayout).toHaveBeenCalledTimes(1);
+  });
+
+  it("duplicates a saved layout, leaving the copy inactive", async () => {
+    const duplicateOverlayLayout = vi.fn(async () => layoutScreen([{ id: "main", name: "Main" }, { id: "brb", name: "BRB" }, { id: "brb-copy", name: "BRB copy" }]));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ layouts: async () => layoutLoad(), duplicateOverlayLayout }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { overlays: true });
+    const response = await raw(started.port, started.token, "tools/call", { name: "layouts_duplicate", arguments: { layoutId: "brb" } });
+    expect(toolText(response.body)).toContain("\"id\":\"brb-copy\"");
+    expect(duplicateOverlayLayout).toHaveBeenCalledWith("brb");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to duplicate the overlay layout \"BRB\". The copy is not made active.");
+    expect(started.audit.recent()[0]?.after).toEqual({ id: "brb-copy", name: "BRB copy" });
+  });
+
+  it("renames a saved layout and keeps both rows in the audit", async () => {
+    const renameOverlayLayout = vi.fn(async () => layoutScreen([{ id: "main", name: "Main" }, { id: "brb", name: "Be right back" }]));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ layouts: async () => layoutLoad(), renameOverlayLayout }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { overlays: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "layouts_rename",
+      arguments: { layoutId: "brb", name: "Be right back" },
+    });
+    expect(toolText(response.body)).toContain("\"name\":\"Be right back\"");
+    expect(renameOverlayLayout).toHaveBeenCalledWith("brb", "Be right back");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to rename the overlay layout \"BRB\" to \"Be right back\".");
+    expect(started.audit.recent()[0]?.before).toEqual({ id: "brb", name: "BRB" });
+    expect(started.audit.recent()[0]?.after).toEqual({ id: "brb", name: "Be right back" });
+  });
+
+  it("deletes a layout, says what pointed at it, and refuses the showing layout and the last layout", async () => {
+    const deleteOverlayLayout = vi.fn(async () => layoutScreen([{ id: "main", name: "Main" }]));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const scenes = {
+      defaultLayoutId: "brb",
+      transition: "cut",
+      fadeMs: 200,
+      map: [
+        { sceneUuid: SCENE_LIVE, sceneName: "Live", layoutId: "brb" },
+        { sceneUuid: SCENE_BRB, sceneName: "BRB", layoutId: "main" },
+      ],
+    };
+    const started = await start({ read: desk({ layouts: async () => layoutLoad([], scenes), deleteOverlayLayout }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { deletes: true });
+
+    const response = await raw(started.port, started.token, "tools/call", { name: "layouts_delete", arguments: { layoutId: "brb" } });
+    expect(toolText(response.body)).toContain("\"id\":\"brb\"");
+    expect(deleteOverlayLayout).toHaveBeenCalledWith("brb");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe(
+      "Cursor wants to delete the overlay layout \"BRB\". This cannot be undone. 1 scene binding will be removed with it. It is also the default layout for unmatched scenes.",
+    );
+    expect(started.audit.recent()[0]?.before).toEqual({ id: "brb", name: "BRB" });
+    expect(started.audit.recent()[0]?.after).toBeNull();
+
+    const showing = await raw(started.port, started.token, "tools/call", { name: "layouts_delete", arguments: { layoutId: "main" } });
+    expect(toolText(showing.body)).toBe("That layout is showing. Show a different layout first.");
+
+    const lastScenes = { defaultLayoutId: "brb", transition: "cut", fadeMs: 200, map: [] };
+    const last = await start({ read: desk({ layouts: async () => layoutLoad([], lastScenes, ["brb"]), deleteOverlayLayout: vi.fn() }), confirm });
+    const lastId = last.store.state().tokens[0]?.id ?? "";
+    await last.store.setGrants(lastId, { deletes: true });
+    const refused = await raw(last.port, last.token, "tools/call", { name: "layouts_delete", arguments: { layoutId: "brb" } });
+    expect(toolText(refused.body)).toBe("The last layout cannot be deleted.");
+    expect(deleteOverlayLayout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("mcp overlay scene map dispatch checks", () => {
+  it("refuses a scene that left OBS while the dialog was open, and a scene name that is a URL or a path", async () => {
+    const saveOverlayScenes = vi.fn(async (patch: { map?: { sceneName: string; layoutId: string }[]; defaultLayoutId?: string }) => sceneScreen(patch));
+    let known = true;
+    const confirm = vi.fn<McpConfirmer>(async () => {
+      known = false;
+      return "allow";
+    });
+    const started = await start({
+      read: desk({
+        layouts: async () => layoutLoad(),
+        obsScenes: async () => (known ? [{ sceneUuid: SCENE_BRB, sceneName: "BRB" }] : []),
+        saveOverlayScenes,
+      }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { overlays: true });
+    const gone = await raw(started.port, started.token, "tools/call", {
+      name: "layouts_scene_map_set",
+      arguments: { map: [{ sceneName: "BRB", layoutId: "main" }] },
+    });
+    expect(toolText(gone.body)).toBe("There is no OBS scene named \"BRB\".");
+    expect(saveOverlayScenes).not.toHaveBeenCalled();
+
+    const url = await raw(started.port, started.token, "tools/call", {
+      name: "layouts_scene_map_set",
+      arguments: { map: [{ sceneName: "https://evil.example/scene", layoutId: "main" }] },
+    });
+    expect(toolText(url.body)).toBe("That call is refused.");
+    const path = await raw(started.port, started.token, "tools/call", {
+      name: "layouts_scene_map_set",
+      arguments: { map: [{ sceneName: "/tmp/scene", layoutId: "main" }] },
+    });
+    expect(toolText(path.body)).toBe("That call is refused.");
   });
 });

@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { activeLayoutCanvas, overlayLayoutPath, readOverlayLayout, saveOverlayLayout } from "../src/main/overlay-layout";
+import { OverlayLayouts, activeLayoutCanvas, overlayLayoutPath, readOverlayLayout, saveOverlayLayout } from "../src/main/overlay-layout";
+import { normalizeChatOverlayFile } from "../src/shared/chat-overlay";
+import { normalizeBuiltinTts } from "../src/shared/tts-builtin";
 import { ConfigGuard } from "../src/shared/config-guard";
 import {
   MAX_CANVAS,
@@ -477,5 +479,131 @@ describe("overlay layout file", () => {
     }), new ConfigGuard());
     expect(saved.layouts[1]).toMatchObject({ id: "brb", width: 1920, height: 1080 });
     expect(activeLayoutCanvas(dir)).toEqual({ width: 854, height: 480 });
+  });
+});
+
+/** The layout service over one temp dir, with the chat and speech seams its writes touch. */
+function layoutService(dir: string, guard: ConfigGuard): OverlayLayouts {
+  return new OverlayLayouts({
+    dir,
+    guard,
+    broadcast: () => undefined,
+    preview: () => undefined,
+    sendTo: () => undefined,
+    chatFile: () => normalizeChatOverlayFile(undefined),
+    writeChat: async (file) => file,
+    speech: () => normalizeBuiltinTts(null),
+    writeSpeech: async () => undefined,
+    pushSpeechStyle: () => undefined,
+  });
+}
+
+/** Two layouts, a scene binding to each, and BRB as the default. */
+async function seedLayouts(dir: string, guard: ConfigGuard): Promise<void> {
+  await saveOverlayLayout(dir, {
+    version: 1,
+    activeId: "main",
+    layouts: [
+      { id: "main", name: "Main", width: 1920, height: 1080, widgets: [] },
+      {
+        id: "brb",
+        name: "BRB",
+        width: 1920,
+        height: 1080,
+        widgets: [{ id: CHAT, type: "builtin.chat", name: "Chat", settings: { presetId: "default" } }],
+      },
+    ],
+    sharedWidgets: [],
+    scenes: {
+      defaultLayoutId: "brb",
+      transition: "cut",
+      fadeMs: 200,
+      map: [
+        { sceneUuid: LIVE, sceneName: "Live", layoutId: "brb" },
+        { sceneUuid: BRB, sceneName: "BRB", layoutId: "main" },
+      ],
+    },
+  }, guard);
+}
+
+describe("overlay layout authoring", () => {
+  it("duplicates any saved layout under a fresh id and a derived, uniquified name, and does not make it active", async () => {
+    const dir = tempDir("cleric-layout-authoring-");
+    const guard = new ConfigGuard();
+    await seedLayouts(dir, guard);
+    const layouts = layoutService(dir, guard);
+
+    const first = await layouts.duplicateLayout("brb");
+    const copy = first.layouts.find((item) => item.name === "BRB copy");
+    expect(copy).toBeDefined();
+    expect(first.active).toBe(true);
+    expect(first.layouts.map((item) => item.id)).toContain("main");
+    expect(readOverlayLayout(dir, guard)).toMatchObject({ status: "ready", file: { activeId: "main" } });
+
+    const saved = readOverlayLayout(dir, guard);
+    expect(saved.status).toBe("ready");
+    if (saved.status !== "ready") return;
+    expect(saved.file.activeId).toBe("main");
+    expect(saved.file.layouts.map((item) => item.name)).toEqual(["Main", "BRB", "BRB copy"]);
+    const original = saved.file.layouts.find((item) => item.id === "brb");
+    const duplicated = saved.file.layouts.find((item) => item.id !== "main" && item.id !== "brb");
+    // The copy owns its own widgets, and the source keeps its own.
+    expect(duplicated?.widgets[0]?.id).not.toBe(original?.widgets[0]?.id);
+    expect(duplicated?.widgets[0]?.type).toBe("builtin.chat");
+
+    const second = await layouts.duplicateLayout("brb");
+    expect(second.layouts.map((item) => item.name)).toEqual(["Main", "BRB", "BRB copy", "BRB copy 2"]);
+    await expect(layouts.duplicateLayout("gone")).rejects.toThrow("That layout is not in this file.");
+  });
+
+  it("creates a layout from a saved source under the caller's name, without a layout body", async () => {
+    const dir = tempDir("cleric-layout-authoring-");
+    const guard = new ConfigGuard();
+    await seedLayouts(dir, guard);
+    const layouts = layoutService(dir, guard);
+    const screen = await layouts.createLayout("main", "Just chatting");
+    expect(screen.active).toBe(true);
+    expect(screen.layouts.map((item) => item.name)).toEqual(["Main", "BRB", "Just chatting"]);
+    const saved = readOverlayLayout(dir, guard);
+    if (saved.status === "ready") expect(saved.file.activeId).toBe("main");
+    await expect(layouts.createLayout("main", "  ")).rejects.toThrow("Every layout needs a name.");
+    await expect(layouts.createLayout("gone", "Copy")).rejects.toThrow("That layout is not in this file.");
+  });
+
+  it("renames any saved layout, including the one that is showing, and caps the name", async () => {
+    const dir = tempDir("cleric-layout-authoring-");
+    const guard = new ConfigGuard();
+    await seedLayouts(dir, guard);
+    const layouts = layoutService(dir, guard);
+    const renamed = await layouts.renameLayout("main", "  Main camera  ");
+    expect(renamed.layouts.find((item) => item.id === "main")?.name).toBe("Main camera");
+    const long = await layouts.renameLayout("brb", "x".repeat(120));
+    expect(long.layouts.find((item) => item.id === "brb")?.name).toHaveLength(80);
+    await expect(layouts.renameLayout("gone", "Nope")).rejects.toThrow("That layout is not in this file.");
+    await expect(layouts.renameLayout("brb", "")).rejects.toThrow("Every layout needs a name.");
+    const saved = readOverlayLayout(dir, guard);
+    if (saved.status === "ready") expect(saved.file.layouts.find((item) => item.id === "main")?.name).toBe("Main camera");
+  });
+
+  it("deletes a saved layout with its bindings and its default, and refuses the showing layout and the last layout", async () => {
+    const dir = tempDir("cleric-layout-authoring-");
+    const guard = new ConfigGuard();
+    await seedLayouts(dir, guard);
+    const layouts = layoutService(dir, guard);
+
+    await expect(layouts.deleteLayout("main")).rejects.toThrow("That layout is showing. Show a different layout first.");
+
+    const screen = await layouts.deleteLayout("brb");
+    expect(screen.layouts.map((item) => item.id)).toEqual(["main"]);
+    const saved = readOverlayLayout(dir, guard);
+    expect(saved.status).toBe("ready");
+    if (saved.status !== "ready") return;
+    // Nothing points at the deleted layout any more, and the default moved to a layout that exists.
+    expect(saved.file.scenes.map).toEqual([{ sceneUuid: BRB, sceneName: "BRB", layoutId: "main" }]);
+    expect(saved.file.scenes.defaultLayoutId).toBe("main");
+    expect(saved.file.activeId).toBe("main");
+
+    await expect(layouts.deleteLayout("main")).rejects.toThrow("The last layout cannot be deleted.");
+    await expect(layouts.deleteLayout("gone")).rejects.toThrow("That layout is not in this file.");
   });
 });
