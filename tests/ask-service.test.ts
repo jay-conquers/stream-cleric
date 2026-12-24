@@ -1069,4 +1069,59 @@ describe("ask desk", () => {
     });
     expect(box.service.screen().profiles[0]?.voiceNote).toBe("");
   });
+
+  it("returns the answer from the silent test entry in audio, both, and chat, with no speech plan, no post, and the persona actually used", async () => {
+    for (const output of ["audio", "both", "chat"] as const) {
+      const box = await profile(tmp(), {
+        output,
+        memoryEnabled: true,
+        personas: [{ ...newAskPersona("Jeeves", "PERSONA-MARKER"), characterVoice: "Robot" }],
+      }, {
+        // A silent call must never reach the speech seam. Throwing here makes a
+        // plan or a queue call a failing test, not a silent one.
+        speech: {
+          speak() {
+            throw new Error("the silent test entry spoke");
+          },
+          warmCharacterVoice() {
+            throw new Error("the silent test entry warmed a voice");
+          },
+        },
+      });
+      const text = await box.service.testText(box.id, "where is the tower");
+      expect(text, output).toBe("The dragon is east.");
+      expect(box.spoken, output).toEqual([]);
+      expect(box.posts, output).toEqual([]);
+      expect(box.warmed, output).toEqual([]);
+      expect(box.calls, output).toHaveLength(1);
+      const body = box.calls[0]?.body as { messages?: { role: string; content: string }[] };
+      expect(body.messages?.[0]?.content, output).toContain("PERSONA-MARKER");
+      // The real pipeline ran: the exchange is in memory and the history has it.
+      expect(box.service.screen().profiles[0]?.recall.exchanges, output).toBe(1);
+      expect(box.service.recentHistory()[0]?.outcome, output).toBe("answered");
+      expect(box.service.recentHistory()[0]?.answer, output).toBe("The dragon is east.");
+    }
+  });
+
+  it("answers a silent skip and a provider failure as rejections, and speaks neither", async () => {
+    const skipped = await profile(tmp(), { prefilter: ["sudo"] });
+    await expect(skipped.service.testText(skipped.id, "sudo reboot")).rejects.toThrow("filters");
+    expect(skipped.spoken).toEqual([]);
+    expect(skipped.calls).toHaveLength(0);
+    expect(skipped.service.recentHistory()[0]?.outcome).toBe("skipped");
+
+    const failed = await profile(tmp(), { retries: 0 }, {
+      fetchCompletion: async () => ({ status: 500, json: null, timedOut: false }),
+    });
+    await expect(failed.service.testText(failed.id, "where is the tower")).rejects.toThrow("Something went wrong.");
+    expect(failed.spoken).toEqual([]);
+    expect(failed.service.recentHistory()[0]?.outcome).toBe("error");
+  });
+
+  it("sets no cooldown on the silent test entry, the same as the window's test path", async () => {
+    const box = await profile(tmp(), { userCooldownMs: 120_000 });
+    expect(await box.service.testText(box.id, "where is the tower")).toBe("The dragon is east.");
+    expect(await box.service.testText(box.id, "where is the castle")).toBe("The dragon is east.");
+    expect(box.calls).toHaveLength(2);
+  });
 });

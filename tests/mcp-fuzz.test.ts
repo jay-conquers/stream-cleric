@@ -102,6 +102,7 @@ const VALID_RAW: Record<string, string> = {
   ask_profiles_save: `{"command":"ask2","personas":[{"name":"Jeeves","prompt":"Be kind."}]}`,
   ask_profiles_delete: `{"id":"ask"}`,
   ask_memory_clear: `{"id":"ask"}`,
+  ask_test: `{"id":"ask","question":"What is a lab?"}`,
 };
 
 /** The single id-like field per tool that takes one. moderate_timeout shares messageId and is looped with its seconds. */
@@ -138,6 +139,7 @@ const ID_FIELD: Record<string, string> = {
   overlay_timer_set: "widgetId",
   ask_profiles_delete: "id",
   ask_memory_clear: "id",
+  ask_test: "id",
 };
 
 function plan(tool: string, raw: string): ReturnType<typeof planMcpCall> {
@@ -181,6 +183,7 @@ describe("mcp fuzz enumeration sanity", () => {
       "ask_memory_clear",
       "ask_profiles_delete",
       "ask_profiles_save",
+      "ask_test",
       "chat_pin",
       "chat_send",
       "chat_send_self",
