@@ -204,6 +204,41 @@ describe("raid shoutout playback on /overlay", () => {
   });
 });
 
+describe("shoutout clip done-signal pin", () => {
+  it("leaves the clip waiter and speech hold in place for a wrong or empty id", async () => {
+    const harness = await openHarness();
+    harness.clips.offer(soMessage());
+    await waitFor(() => harness.plays.length === 1);
+    const id = String(harness.plays[0]?.id ?? "");
+    expect(id).toMatch(/^[a-f0-9]{32}$/);
+    expect(harness.lock.holder()).toBe("clip");
+
+    for (const body of [{}, { id: "" }, { id: "0".repeat(32) }]) {
+      const res = await fetch(`http://127.0.0.1:${harness.port}/overlay/shoutout-clip/done`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(204);
+      await res.arrayBuffer();
+    }
+    await delay(100);
+    // Only the real per-play media id resolves the waiter and releases the lock.
+    expect(harness.lock.holder()).toBe("clip");
+    expect(harness.plays).toHaveLength(1);
+
+    const done = await fetch(`http://127.0.0.1:${harness.port}/overlay/shoutout-clip/done`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    expect(done.status).toBe(204);
+    await done.arrayBuffer();
+    await waitFor(() => harness.lock.holder() === null);
+    harness.clips.stop();
+  });
+});
+
 describe("shoutout clip log lines", () => {
   it("names the command source and the requester on a command clip", async () => {
     const harness = await openHarness();
@@ -320,6 +355,7 @@ async function openHarness(): Promise<{
   clips: ShoutoutClips;
   plays: Array<Record<string, unknown>>;
   logs: Array<{ message: string; extra?: Record<string, unknown> }>;
+  port: number;
 }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sc-clip-speech-"));
   dirs.push(dir);
@@ -371,7 +407,7 @@ async function openHarness(): Promise<{
     if (body.type === "shoutout-play") plays.push(body);
   });
   await clips.save({ raidEnabled: true, player: "official", maxSeconds: 30 });
-  return { dir, lock, clips, plays, logs };
+  return { dir, lock, clips, plays, logs, port };
 }
 
 function delay(ms: number): Promise<void> {

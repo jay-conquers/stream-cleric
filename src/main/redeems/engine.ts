@@ -154,6 +154,10 @@ export class RedeemEngine {
       if (message.overlayHash !== this.overlay.hash) {
         this.staleOverlay = true;
         this.ctx.log.error("stale overlay connected", { overlayHash: message.overlayHash, expected: this.overlay.hash });
+      } else {
+        // The page reloaded and now reports the current hash. Clear before
+        // publish(), so the next desk snapshot stops showing the stale banner.
+        this.staleOverlay = false;
       }
       this.publish();
     });

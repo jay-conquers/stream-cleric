@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { isAlertPing, isTtsPing } from "../shared/alert-overlay";
 import { brand } from "../shared/brand";
-import { redactChat } from "../shared/mcp-tools";
+import { redactChat, redactChatLine } from "../shared/mcp-tools";
 import type { ChatMessage } from "../shared/types";
 import type { Logger } from "./logger";
 import { isAllowedOverlayOrigin, isLoopbackHost } from "./loopback-guard";
@@ -16,6 +16,8 @@ const MAX_CLIENTS = 40;
 const MAX_MESSAGE_BYTES = 1_000_000;
 /** A client that lets more than this pile up unsent in its socket buffer is closed. */
 const MAX_SOCKET_BUFFER_BYTES = 4_000_000;
+/** Protocol ping interval. A client that has not answered the previous ping is closed on the next tick. */
+const LIVENESS_PING_MS = 30_000;
 
 export type RouteHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean | void> | boolean | void;
 
@@ -53,11 +55,16 @@ export class OverlayServer {
   private openListeners = new Set<(pathname: string, info: SocketOpenInfo) => void>();
   private closeListeners = new Set<(pathname: string, info: SocketOpenInfo) => void>();
   private chatRecentGuard: ((req: IncomingMessage) => boolean) | null = null;
+  private livenessTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly livenessMs: number;
 
   constructor(
     private readonly recent: () => ChatMessage[],
     private readonly log: Logger,
-  ) {}
+    options: { livenessMs?: number } = {},
+  ) {
+    this.livenessMs = options.livenessMs ?? LIVENESS_PING_MS;
+  }
 
   registerRoute(method: string, pathname: string, handler: RouteHandler): void {
     this.routes.push({ method: method.toUpperCase(), path: pathname, handler });
@@ -127,6 +134,8 @@ export class OverlayServer {
         this.httpServer = server;
         this.closing = false;
         this.port = actual;
+        this.livenessTimer = setInterval(() => this.checkLiveness(), this.livenessMs);
+        this.livenessTimer.unref?.();
         this.log.info("overlay server listening", { host: this.host, port: actual });
         return actual;
       } catch (err) {
@@ -139,6 +148,10 @@ export class OverlayServer {
 
   async stop(): Promise<void> {
     this.closing = true;
+    if (this.livenessTimer) {
+      clearInterval(this.livenessTimer);
+      this.livenessTimer = null;
+    }
     const server = this.httpServer;
     this.httpServer = null;
     for (const client of this.clients) client.close();
@@ -151,11 +164,27 @@ export class OverlayServer {
     await closed;
   }
 
-  broadcast(event: unknown, onlyPath?: string): void {
+  broadcast(event: unknown, onlyPath?: string | readonly string[]): void {
     const payload = JSON.stringify(event);
+    const paths = typeof onlyPath === "string" ? new Set([onlyPath]) : onlyPath ? new Set(onlyPath) : null;
     for (const client of this.clients) {
-      if (onlyPath && client.path !== onlyPath) continue;
+      if (paths && !paths.has(client.path)) continue;
       client.send(payload);
+    }
+  }
+
+  /**
+   * One protocol liveness tick. A client that did not answer the previous ping
+   * is closed (its normal close cleanup removes it and frees a MAX_CLIENTS slot);
+   * everyone else gets a new ping. The browser/OBS WebSocket stack answers
+   * pings itself, so no page JavaScript is involved.
+   */
+  private checkLiveness(): void {
+    // close() destroys the socket, whose "close" event removes the client on a
+    // later tick, so iterating the live set is safe here.
+    for (const client of this.clients) {
+      if (client.awaitingPong) client.close();
+      else client.ping();
     }
   }
 
@@ -372,7 +401,16 @@ export class OverlayServer {
       // The owning stage sends hello with that page's build hash.
     } else {
       client.send(JSON.stringify({ type: "hello", service: brand.healthService, stage: 1 }));
-      client.send(JSON.stringify({ type: "snapshot", messages: this.recent().filter((m) => !m.deskOnly && !m.deleted).slice(-200) }));
+      client.send(JSON.stringify({
+        type: "snapshot",
+        messages: this.recent()
+          .filter((m) => !m.deskOnly && !m.deleted)
+          .slice(-200)
+          .flatMap((m) => {
+            const line = redactChatLine(m);
+            return line ? [line] : [];
+          }),
+      }));
     }
     for (const listener of this.openListeners) listener(url.pathname, info);
   }
@@ -395,6 +433,12 @@ class WsClient {
   private fragments: Buffer[] = [];
   private fragmentBytes = 0;
   private closed = false;
+  private pendingPing = false;
+
+  /** True while the previous protocol ping is still unanswered. */
+  get awaitingPong(): boolean {
+    return this.pendingPing;
+  }
 
   constructor(
     private readonly socket: Duplex,
@@ -411,6 +455,24 @@ class WsClient {
     }
     try {
       this.socket.write(encodeFrame(0x1, Buffer.from(text)));
+    } catch {
+      this.close();
+    }
+  }
+
+  /**
+   * Send a protocol ping (opcode 0x9). This is a control frame, not text:
+   * encoding it as one would make the page's JS see a message.
+   */
+  ping(): void {
+    if (this.closed || this.socket.destroyed) return;
+    if (this.socket.writableLength > MAX_SOCKET_BUFFER_BYTES) {
+      this.fail(1009);
+      return;
+    }
+    try {
+      this.socket.write(encodeFrame(0x9, Buffer.alloc(0)));
+      this.pendingPing = true;
     } catch {
       this.close();
     }
@@ -508,7 +570,10 @@ class WsClient {
       if (!this.closed) this.socket.write(encodeFrame(0xa, payload));
       return;
     }
-    if (opcode === 0xa) return;
+    if (opcode === 0xa) {
+      this.pendingPing = false;
+      return;
+    }
     if (opcode === 0x1 || opcode === 0x0) {
       this.fragmentBytes += payload.length;
       if (this.fragmentBytes > MAX_MESSAGE_BYTES) {

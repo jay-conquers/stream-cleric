@@ -268,7 +268,9 @@ export class BuiltinSpeech {
 
   done(id: string): void {
     const current = this.queue.speaking();
-    if (!current || (id && current.id !== id)) return;
+    // Only the line that is actually speaking may be released. An empty id is
+    // not a wildcard: the internal skip/clear paths bypass done().
+    if (!current || current.id !== id) return;
     this.release(current, true);
   }
 
