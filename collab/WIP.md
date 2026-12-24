@@ -15,5 +15,6 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|---|
+| Flash via OpenCode | `fix/fw7-claims-scrubbing` | `src/shared/mcp.ts`, `src/shared/event-frame.ts`, `src/main/mcp-server.ts`, `src/main/bot-remote.ts`, `src/main/tts/client.ts`, `src/main/server.ts`, `scripts/mcp-stdio.mjs` as touched, tests | FW-7 claims & scrubbing (#616, #623, #624, #631, #632): copy/act warning, URL-free client errors, path scrubbing, secret-derived media ids, stdio proof-of-desk. | 2026-12-24 |
 | Flash (ollama-cloud/deepseek-v4.1-flash) | `qa/fix-463-blocked-words-resurrect` | `src/main/blocked-words.ts`, `src/main/runtime-bot.ts`, `src/main/tts/builtin.ts`, `src/main/stages/chat.ts`, `tests/blocked-words-resurrect.test.ts` | #463: stop a cleared shared blocked word from coming back through a stale consumer copy or a later speech save; regression test. | 2026-12-23 |
 | Flash (ollama-cloud/deepseek-v4.1-flash) | `qa/fix-464b-execstack-path` | `src/main/highlights/whisper-execstack.ts`, `src/main/highlights/whisper-runtime.ts`, `src/main/highlights/whisper-paths.ts`, `tests/whisper-execstack.test.ts` | #464 follow-up: find the installed ctranslate2 libraries under the real `<env>/python/…` tree; fixture mirrors the provisioned layout. | 2026-12-23 |

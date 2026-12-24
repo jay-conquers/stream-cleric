@@ -8,7 +8,7 @@ import type { McpAskPushCall, McpAskReplyCall, McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. It is held to 600 characters, so a new power means tightening another phrase, never dropping one. */
 export const MCP_ACT_WARNING =
-  "Post/pin, speak as you, run bot commands with any argument, overlays/widgets/goals/timers, ban/timeout/delete, unban decisions, toggle Shield, poll controls, webhooks (opt-in), run/toggle/create/edit/delete actions/commands/timers/sounds/hooks/redeems, edit/test alerts, test redeems/hooks/clips/Ask, edit stream, settings/Ask profiles/blocklist/volumes, clear memory, answer Ask, highlights: start/stop/retry/discard/review/approve/reject/render/export, save/draft/submit/revise picks/titles, make/choose thumbnails, no confirmation. Leave this off unless you trust this assistant with the channel.";
+  "Post/pin or speak as bot/you, run bot commands any args, overlays/widgets/goals/timers, layouts/scenes, ban/timeout/delete, unban, toggle Shield, polls, webhooks opt-in, run/toggle/save/delete actions/commands/timers/sounds/hooks/redeems, edit/test alerts, test sounds/redeems/hooks/clips/Ask, edit stream/settings/Ask/blocklist/volumes, delete Ask profiles, clear memory, answer Ask, pause/resume/skip speech/alerts, marker, panic, highlights start/cancel/retry/review/render/thumbnails/discard/approve/reject/export, picks/titles, no confirmation. Leave this off unless you trust this assistant.";
 
 /**
  * The guarded categories, in the order Settings shows them.
@@ -34,12 +34,12 @@ export const MCP_CATEGORIES = [
   {
     key: "channel",
     label: "Edit the stream",
-    detail: "Edit the stream title, category, and tags, and create or edit channel point rewards.",
+    detail: "Edit the stream title, category, and tags, and create or edit channel point rewards. Testing a redeem or turning one on or off is always on for any token.",
   },
   {
     key: "deletes",
     label: "Delete saved items",
-    detail: "Delete a redeem, a bot command, a bot timer, a sound timer, a saved action rule, a chat hook, an overlay layout, an Ask profile, or a highlights run.",
+    detail: "Delete a redeem, a bot command, a bot timer, a sound timer, a saved action rule, a chat hook, an overlay layout, or an Ask profile, or discard a highlights run.",
   },
   {
     key: "speech",
@@ -49,22 +49,22 @@ export const MCP_CATEGORIES = [
   {
     key: "highlights",
     label: "Edit highlights",
-    detail: "Start, cancel, retry, review, approve, render, or discard a highlights run, save its picks, draft picks or titles with a model, submit or revise picks or titles as the streamer's agent, choose a thumbnail, or export its bundle.",
+    detail: "Save its picks, draft picks or titles with a model, submit or revise picks or titles as the streamer's agent, approve or reject the review, choose a thumbnail, or export its bundle. Starting, cancelling, or retrying a run, starting or rendering its review, and generating thumbnails are always on for any token.",
   },
   {
     key: "overlays",
     label: "Change the overlay",
-    detail: "Change or test the saved event alerts, change the scene map, create, duplicate, or rename saved layouts, press a widget's button, reset a goal, or start, pause, or reset a timer.",
+    detail: "Change the saved event alerts, change the scene map, or create, duplicate, or rename saved layouts. Testing an alert, pressing a widget's button, resetting a goal, or starting, pausing, or resetting a timer is always on for any token.",
   },
   {
     key: "botconfig",
     label: "Change bot setup",
-    detail: "Create or edit saved action rules, bot commands, bot timers, and sound timers, turn commands and timers on or off, and change other bot settings.",
+    detail: "Create or edit saved action rules, bot commands, bot timers, and sound timers, turn commands and timers on or off, and change other bot settings. Running a bot command or an action, or turning actions on or off, is always on for any token.",
   },
   {
     key: "settings",
     label: "Change app settings",
-    detail: "Change app settings such as the channel ids, overlay port, chat feed, platforms, appearance, alert and shoutout volumes, and the poll graph style.",
+    detail: "Change app settings such as the channel ids, overlay port, chat feed, platforms, appearance, alert and shoutout volumes, and the poll graph style. Starting, ending, or announcing a poll, and showing or hiding the poll graph, are always on for any token.",
   },
   {
     key: "safety",
@@ -135,6 +135,12 @@ export interface McpFile {
   version: 1;
   enabled: boolean;
   tokens: McpTokenRecord[];
+  /**
+   * A per-install secret, 32 random bytes as hex, generated once and kept in
+   * this private file. Media and source ids are HMACs under it. It is not a
+   * Settings field, never crosses to an agent, and is never logged.
+   */
+  secret?: string;
 }
 
 /**

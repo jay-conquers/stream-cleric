@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Logger } from "../src/shared/logger";
@@ -7,6 +6,7 @@ import { McpService } from "../src/main/mcp-service";
 import {
   candidateIdFor,
   createMcpRouteHandler,
+  mediaIdForPath,
   syncMcpRoute,
   type McpConfirmer,
   type McpReadDesk,
@@ -28,7 +28,8 @@ const RUN = "run-1";
 const CANDIDATE_A = candidateIdFor(RUN, { startSec: 10, endSec: 40 });
 const CANDIDATE_B = candidateIdFor(RUN, { startSec: 50, endSec: 80 });
 const SOURCE_PATH = "/Users/alice/Recordings/Secret Folder/stream.mp4";
-const SOURCE_ID = createHash("sha256").update(SOURCE_PATH).digest("hex").slice(0, 16);
+/** The id is secret-derived, so it is read after the store that owns the install has loaded. */
+const sourceId = () => mediaIdForPath(SOURCE_PATH);
 
 interface RawRun {
   runId: string;
@@ -670,7 +671,7 @@ describe("highlights state checks at both checkpoints", () => {
       return "allow";
     });
     const second = await start(changed.desk, confirm);
-    const text = await call(second.port, second.token, "highlights_run_start", { sourceId: SOURCE_ID });
+    const text = await call(second.port, second.token, "highlights_run_start", { sourceId: sourceId() });
     expect(text).toBe("That recording is not in the recordings folder.");
     expect(changed.start).not.toHaveBeenCalled();
   });
@@ -751,14 +752,14 @@ describe("highlights confirm sentences and guarded audit rows", () => {
   it("names the run and the worst case for every run action", async () => {
     const startRun = fake({ run: null, review: null });
     const started = await start(startRun.desk, vi.fn<McpConfirmer>(async () => "allow"));
-    await call(started.port, started.token, "highlights_run_start", { sourceId: SOURCE_ID });
+    await call(started.port, started.token, "highlights_run_start", { sourceId: sourceId() });
     const startRow = started.audit.recent().find((row) => row.tool === "highlights_run_start");
     expect(startRow?.before).toBeNull();
     expect(startRow?.after).toEqual({ runId: RUN, status: "running", step: "shortlist" });
 
     const startConfirm = vi.fn<McpConfirmer>(async () => "allow");
     const startAgain = await start(fake({ run: null, review: null }).desk, startConfirm);
-    await call(startAgain.port, startAgain.token, "highlights_run_start", { sourceId: SOURCE_ID });
+    await call(startAgain.port, startAgain.token, "highlights_run_start", { sourceId: sourceId() });
     expect(startConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to start a highlights run on "stream.mp4".');
 
     const cancelConfirm = vi.fn<McpConfirmer>(async () => "allow");

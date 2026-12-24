@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import {
   defaultMcpGrants,
@@ -19,6 +19,7 @@ import {
   type McpTokenRecord,
 } from "../shared/mcp";
 import { ensurePrivateDir, readJson, writePrivateJson } from "../shared/private-file";
+import { useInstallSecret } from "./install-ids";
 
 /**
  * Private token file. The secret is returned once from create() and is not written.
@@ -34,7 +35,23 @@ export class McpStore {
   constructor(dir: string) {
     ensurePrivateDir(dir);
     this.file = path.join(dir, "mcp.json");
-    this.data = readMcpFile(readJson(this.file));
+    const loaded = readMcpFile(readJson(this.file));
+    const generated = !loaded.secret;
+    const secret = loaded.secret ?? randomBytes(32).toString("hex");
+    this.data = { ...loaded, secret };
+    useInstallSecret(secret);
+    // A first run saves the secret with the rest of the file. Any later write
+    // carries it too, so a crash before this one still leaves the id stable
+    // from the first Settings change onward. Queueing the write here, rather
+    // than through a microtask, lets a test flush it at once.
+    if (generated) {
+      this.writing = writePrivateJson(this.file, this.fileSnapshot()).catch(() => undefined);
+    }
+  }
+
+  /** The per-install secret media and source ids derive from. Never a public state field. */
+  installSecret(): string {
+    return this.data.secret ?? "";
   }
 
   state(): McpPublicState {
@@ -191,6 +208,7 @@ export class McpStore {
       version: 1,
       enabled: this.data.enabled,
       tokens: this.data.tokens.map((token) => ({ ...token, grants: { ...token.grants }, optOut: { ...token.optOut } })),
+      ...(this.data.secret ? { secret: this.data.secret } : {}),
     };
   }
 }
@@ -234,6 +252,17 @@ export function digestSecret(secret: string): string {
   return createHash("sha256").update(secret).digest("hex");
 }
 
+/**
+ * The desk's proof for one health challenge. The desk holds each token's
+ * digest, never the secret; the shim holds the raw secret, hashes it the same
+ * way, and computes the same value. A fresh challenge per health request binds
+ * the proof, so a recording cannot be replayed. The digest is a token
+ * derivative and stays on the desk.
+ */
+export function tokenProof(digest: string, challenge: string): string {
+  return createHmac("sha256", digest).update(challenge).digest("hex");
+}
+
 function flags<T extends Record<string, boolean>>(patch: Partial<T>): Partial<T> {
   const out: Partial<T> = {};
   for (const [key, value] of Object.entries(patch)) {
@@ -251,7 +280,8 @@ function readMcpFile(input: unknown): McpFile {
   const row = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : null;
   if (!row || row.version !== 1) return emptyMcpFile();
   const tokens = Array.isArray(row.tokens) ? row.tokens.flatMap(readToken) : [];
-  return { version: 1, enabled: row.enabled === true, tokens };
+  const secret = typeof row.secret === "string" && /^[0-9a-f]{64}$/i.test(row.secret) ? row.secret : undefined;
+  return { version: 1, enabled: row.enabled === true, tokens, ...(secret ? { secret } : {}) };
 }
 
 function readToken(input: unknown): McpTokenRecord[] {

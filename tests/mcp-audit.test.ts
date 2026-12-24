@@ -679,9 +679,10 @@ describe("mcp audit full detail", () => {
     expect(entry?.error).not.toContain("zzz99");
     expect(entry?.error).not.toContain("evil.example");
     expect(entry?.args).toEqual({ tool: "stream_update", request: { applyAll: false, title: "", edits: [{ platform: "twitch", title: "New title" }] } });
-    // The client still gets redactError's text, as before.
+    // The client gets the same redacted line, now scrubbed of the URL too (#623).
     expect(reply).toContain(detail);
     expect(reply).not.toContain("abc123def456");
+    expect(reply).not.toContain("evil.example");
   });
 
   it("stores no args and no error on a refused plan, and the refused value never reaches the file", async () => {

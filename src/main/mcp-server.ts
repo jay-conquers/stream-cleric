@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createHash } from "node:crypto";
 import { readBodyBuffer } from "./http-body";
+import { mediaIdForPath, sourceIdForPath } from "./install-ids";
 import { jsonObject } from "../shared/record";
 import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
@@ -97,6 +97,7 @@ import { emptyRule, emptyStep, RULE_CAP, slug } from "../shared/actions-form";
 import {
   confirmationSkippedForToken,
   confirmSentence,
+  MCP_AUDIT_ERROR_MAX,
   MCP_CHAT_SUMMARY,
   MCP_CONFIRM_MS,
   MCP_MEDIA_UNKNOWN,
@@ -1012,17 +1013,11 @@ async function recordFailedSensitiveRead(name: string, err: unknown): Promise<vo
   await ctx.audit.record({ label: ctx.token.label, tool: name, summary: message, result: "error", confirm: "none", session: ctx.session, error: message });
 }
 
-/** A 16-hex id for one exact stored value. Same shape as a media reference id. */
-function shortHash(value: string): string {
-  return createHash("sha256").update(value).digest("hex").slice(0, 16);
-}
+// The path derivations live in install-ids, under the per-install secret. They
+// are re-exported here for the callers that already imported them from this module.
+export { mediaIdForPath } from "./install-ids";
 
-/** A source's id: derived from its saved path and never the path itself. */
-function sourceIdForPath(sourcePath: string): string {
-  return shortHash(sourcePath);
-}
-
-// The derivation itself lives beside the Highlights engine, which resolves agent submissions to candidates with it. It is re-exported here for the callers that already imported it from this module.
+// The candidate derivation lives beside the Highlights engine, which resolves agent submissions to candidates with it. It is re-exported here for the callers that already imported it from this module.
 export { candidateIdFor } from "./highlights/candidate-id";
 
 /** The source listing with each path replaced by its id, before the shared redactor rebuilds it. */
@@ -1335,16 +1330,6 @@ async function prepareWidgetCall(desk: McpReadDesk, call: McpCall): Promise<Widg
   const button = widget.buttons.find((item) => item.id === call.fieldId);
   if (!button) return { ok: false, message: "That button is not on this widget." };
   return { ok: true, name: widget.name, label: button.label };
-}
-
-/**
- * The media id a saved path is known by: the first 16 hex characters of the
- * SHA-256 of the exact stored path string. It is stable for a path and distinct
- * across paths. It is derived here, in the desk, because the shared redactor
- * has no hash and must not see a path. Nothing reverses it.
- */
-export function mediaIdForPath(filePath: string): string {
-  return createHash("sha256").update(filePath, "utf8").digest("hex").slice(0, 16);
 }
 
 /** The basename of a saved path, scrubbed, as a tool may show it. Never the path. */
@@ -4653,8 +4638,19 @@ function ok(value: unknown): ToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
 }
 
+/**
+ * One client-facing error line. The audit has always scrubbed the message it
+ * stores; the client gets the same treatment here, at the one exit every tool
+ * error passes through, so a URL or path in a desk failure never reaches the
+ * agent. A message that scrubs to nothing still says the call failed.
+ */
+function errorText(message: string): string {
+  if (!message) return "";
+  return scrubPublicText(redactError(message), MCP_AUDIT_ERROR_MAX) || "That call failed.";
+}
+
 function fail(message: string): ToolResult {
-  return { content: [{ type: "text", text: message }], isError: true };
+  return { content: [{ type: "text", text: errorText(message) }], isError: true };
 }
 
 export function bearer(header: string): string {
@@ -4681,7 +4677,7 @@ function sendToolError(res: ServerResponse, id: number | string | null, message:
   sendJson(res, 200, {
     jsonrpc: "2.0",
     id,
-    result: { content: [{ type: "text", text: message }], isError: true },
+    result: { content: [{ type: "text", text: errorText(message) }], isError: true },
   });
 }
 

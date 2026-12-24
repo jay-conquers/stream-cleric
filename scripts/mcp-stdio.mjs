@@ -5,6 +5,7 @@
  * The desk closes a session that hears nothing for 30 minutes. A request that then finds the
  * session gone is answered by opening a fresh one, from the client's own initialize request.
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 
@@ -95,9 +96,13 @@ function dropSession(id) {
 
 /**
  * Ask the loopback port who it is before presenting a token. /health answers
- * with the app's service name and no secret; anything else is refused. The
- * token is never the probe. Concurrent requests share one probe; the next
- * request asks again, so a server that changes on the port is refused too.
+ * with the app's service name, a fresh challenge, and a proof the desk derives
+ * from each stored token digest. The shim derives the same proof from the raw
+ * token it holds and refuses unless one matches. Nothing that carries the
+ * bearer is sent before this passes. The token is never the probe.
+ * Concurrent requests share one probe; the next request asks again, so a
+ * server that changes on the port is refused too, and a recorded proof cannot
+ * answer a new challenge.
  */
 function verifyDesk() {
   if (!verifying) {
@@ -134,7 +139,7 @@ function probeDesk() {
         } catch {
           body = null;
         }
-        done(!!body && body.ok === true && body.service === "stream-cleric");
+        done(deskProofMatches(body));
       });
       res.on("error", () => done(false));
     });
@@ -144,6 +149,26 @@ function probeDesk() {
     }, 5000);
     req.on("error", () => done(false));
     req.end();
+  });
+}
+
+/**
+ * The health answer proves it came from a desk that holds this token. The desk
+ * stores only each token's SHA-256 digest, so the proof is HMAC(digest,
+ * challenge); the shim derives the digest from the raw token and checks the
+ * same value. A right service name alone is not enough.
+ */
+function deskProofMatches(body) {
+  if (!body || body.ok !== true || body.service !== "stream-cleric") return false;
+  if (typeof body.challenge !== "string" || !body.challenge) return false;
+  const proofs = Array.isArray(body.proofs) ? body.proofs.filter((item) => typeof item === "string") : [];
+  if (proofs.length === 0) return false;
+  const digest = crypto.createHash("sha256").update(token).digest("hex");
+  const expected = Buffer.from(crypto.createHmac("sha256", digest).update(body.challenge).digest("hex"), "hex");
+  return proofs.some((proof) => {
+    if (!/^[0-9a-f]{64}$/i.test(proof)) return false;
+    const given = Buffer.from(proof, "hex");
+    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
   });
 }
 
