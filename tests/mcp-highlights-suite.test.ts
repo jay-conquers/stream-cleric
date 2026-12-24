@@ -576,7 +576,7 @@ describe("highlights state checks at both checkpoints", () => {
       { name: "highlights_selection_save", args: { runId: RUN, candidateIds: [CANDIDATE_A] }, accepts: ["draft"] },
       { name: "highlights_propose_selection", args: { runId: RUN }, accepts: ["draft"] },
       { name: "highlights_titles_draft", args: { runId: RUN }, accepts: ["draft"] },
-      { name: "highlights_thumbnail_generate", args: { runId: RUN, reelTitleLine: "Reel", vodTitleLine: "VOD" }, accepts: ["draft", "in-review", "approved", "rendered"] },
+      { name: "highlights_thumbnail_generate", args: { runId: RUN, reelTitleLine: "Reel", vodTitleLine: "VOD" }, accepts: ["draft", "in-review"] },
       { name: "highlights_thumbnail_choose", args: { runId: RUN, option: "option-a" }, accepts: ["draft", "in-review", "approved", "rendered"] },
     ];
     const states: ReviewState[] = ["draft", "in-review", "approved", "rendered"];
@@ -591,6 +591,19 @@ describe("highlights state checks at both checkpoints", () => {
         expect(text, `${item.name} from ${state}`).not.toContain("\"ok\":true");
         expect(confirm, `${item.name} from ${state}`).not.toHaveBeenCalled();
       }
+    }
+  });
+
+  it("refuses thumbnail generation once the review is approved or rendered, before any dialog", async () => {
+    for (const state of ["approved", "rendered"] as const) {
+      const f = fake({ run: run("success"), review: review(state, { thumbnails: { "option-a": "a.jpg", "option-b": "b.jpg" } }) });
+      f.selections.set(RUN, { version: 1, picks: [{ startSec: 10, endSec: 40 }], updatedAt: 1 });
+      const confirm = vi.fn<McpConfirmer>(async () => "allow");
+      const started = await start(f.desk, confirm);
+      const text = await call(started.port, started.token, "highlights_thumbnail_generate", { runId: RUN, reelTitleLine: "Hostile", vodTitleLine: "Lines" });
+      expect(text, state).toBe("The thumbnails can only be generated before the review is approved.");
+      expect(confirm, state).not.toHaveBeenCalled();
+      expect(f.generateThumbs, state).not.toHaveBeenCalled();
     }
   });
 

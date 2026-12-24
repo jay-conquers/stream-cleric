@@ -2007,7 +2007,8 @@ async function highlightsProposalAudit(desk: McpReadDesk, runId: string, step: H
  *   submit/revise   review draft, the step's brain still the agent, and the
  *                   run parked for that step (submit) or the step's landed
  *                   proposal the agent's own (revise); see highlightsAgentPreflight
- *   thumbnail_*     any review state, with picks / the named option present
+ *   thumbnail_generate  review draft or in-review, with picks
+ *   thumbnail_choose    any review state, with the named option present
  *   export          review rendered and an export folder saved
  */
 async function highlightsPreflight(desk: McpReadDesk, call: McpCall): Promise<string | null> {
@@ -2086,6 +2087,9 @@ async function highlightsPreflight(desk: McpReadDesk, call: McpCall): Promise<st
     case "highlights_thumbnail_generate": {
       const prepared = await readHighlightReview(desk, call.runId);
       if (!prepared.ok) return prepared.message;
+      if (prepared.review.state !== "draft" && prepared.review.state !== "in-review") {
+        return "The thumbnails can only be generated before the review is approved.";
+      }
       return (await readHighlightPicks(desk, call.runId)).length > 0 ? null : "Pick the moments to cut before generating thumbnails.";
     }
     case "highlights_thumbnail_choose": {
