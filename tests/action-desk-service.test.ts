@@ -198,6 +198,9 @@ describe("action desk controls", () => {
     rule.allowTest = false;
     rule.steps = [emptyStep("chat")];
     await box.service.save([rule]);
+    // trigger() refuses while the global switch is off (#610), so the rule
+    // is reached with actions on.
+    await box.service.setEnabled(true);
     await expect(box.service.trigger("missing")).rejects.toThrow("That action is not saved.");
     await expect(box.service.trigger("thanks")).resolves.toBe("");
     expect(box.posted.map((row) => row.text)).toEqual(["Thanks Test"]);
@@ -213,6 +216,8 @@ describe("action desk controls", () => {
     rule.allowTest = false;
     rule.steps = [emptyStep("chat")];
     await box.service.save([rule]);
+    // Actions are on, so it is the rule's own flag that refuses (#610).
+    await box.service.setEnabled(true);
     await expect(box.service.trigger("thanks")).rejects.toThrow("That action is turned off.");
     expect(box.posted).toEqual([]);
     await expect(box.service.test({ ...rule, allowTest: true })).resolves.toBe("");

@@ -507,10 +507,10 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   overlay_goal_reset: "Reset a goal widget's progress to zero.",
   overlay_timer_set: "Set a timer widget's state: start, pause, or reset to zero. It does not set a duration.",
   speech_settings_set: "Change the built-in speech settings. Only the fields provided change. The saved voice is chosen by its installed id; a file path is never accepted.",
-  ask_profiles_save: "Create or edit one Ask profile: its command, preset, model, characters, memory settings, and its two outbound web addresses. A web address can only reuse one already saved on a profile. There is no key field.",
+  ask_profiles_save: "Create or edit one Ask profile: its command, preset, model, characters, memory settings, and its two outbound web addresses. A web address can only reuse one already saved on a profile in the same field: a base URL for the base URL, a webhook URL for the webhook URL. There is no key field.",
   ask_profiles_delete: "Delete an Ask profile. Its saved key and webhook secret go with it. This cannot be undone.",
   ask_memory_clear: "Clear one Ask profile's stored memory. The questions and facts it remembers are erased.",
-  ask_test: "Run one Ask profile's answer pipeline in text only and return the answer. Nothing is spoken and nothing is posted. Confirmed in the app unless this token opts out.",
+  ask_test: "Run one Ask profile's answer pipeline in text only and return the answer. Nothing is spoken and nothing is posted. Confirmed in the app unless this token opts out. Needs the speech grant, because it uses the profile's stored memory.",
   highlights_run_start: "Start a highlights run on one recording from the recordings folder, by its source id. No file path is accepted. Confirmed in the app unless this token opts out.",
   highlights_run_cancel: "Cancel a running highlights run. A run that already ended refuses. Confirmed in the app unless this token opts out.",
   highlights_run_retry: "Retry the step a failed or interrupted highlights run stopped on. Any other status refuses. Confirmed in the app unless this token opts out.",
@@ -1509,23 +1509,30 @@ export const MCP_ASK_PROFILE_MISSING = "That Ask profile is not saved.";
 export const MCP_ASK_PERSONA_MISSING = "That Ask character is not saved.";
 
 /**
- * What a web address that is not already saved on a profile is answered. It
- * names the Settings remedy and never names a saved value or the refused one.
+ * What a web address that is not already saved in the same field of a saved
+ * profile is answered. It names the Settings remedy and never names a saved
+ * value or the refused one.
  */
 export const MCP_ASK_NEW_URL =
-  "An Ask profile can only reuse a web address that is already saved on a profile. Add it on the Ask page in Settings first, or leave the field empty to turn it off. This assistant cannot introduce a new web address.";
+  "An Ask profile can only reuse a web address that is already saved on a profile in the same field: a base URL for the base URL, or a webhook URL for the webhook URL. Add it on the Ask page in Settings first, or leave the field empty to turn it off. This assistant cannot introduce a new web address.";
+
+/** The two outbound address fields of an Ask profile, each with its own reuse universe. */
+type AskProfileUrls = Record<"baseUrl" | "webhookUrl", Set<string>>;
 
 /**
- * The D3 reuse universe for ask_profiles_save: every web address a saved
- * profile already carries, base URL and webhook URL alike. A profile's own
- * current value is in the set, so an edit that leaves it alone passes.
+ * The D3 reuse universe for ask_profiles_save, kept per field (#612): the
+ * base URLs saved profiles carry are what a base URL may reuse, and the
+ * webhook URLs they carry are what a webhook URL may reuse. A profile's own
+ * current value is in its field's set, so an edit that leaves it alone
+ * passes. The two sets never join: a webhook URL saved on one profile is not
+ * a base URL another profile's stored key may be sent to.
  */
-function savedProfileUrls(rows: readonly Record<string, unknown>[]): Set<string> {
-  const urls = new Set<string>();
+function savedProfileUrls(rows: readonly Record<string, unknown>[]): AskProfileUrls {
+  const urls: AskProfileUrls = { baseUrl: new Set<string>(), webhookUrl: new Set<string>() };
   for (const row of rows) {
     for (const key of ["baseUrl", "webhookUrl"] as const) {
       const value = typeof row[key] === "string" ? row[key].trim() : "";
-      if (value) urls.add(value);
+      if (value) urls[key].add(value);
     }
   }
   return urls;
@@ -1539,8 +1546,8 @@ type AskProfilePrepared =
  * The desk-side plan for one ask_profiles_save call, or null when the call is
  * another tool. Only the fields the call provided are applied to the saved row,
  * so everything else survives, and a web address is only accepted when a saved
- * profile already carries it. Runs before the dialog and again at dispatch,
- * against the state the dialog left behind.
+ * profile already carries it in the same field. Runs before the dialog and
+ * again at dispatch, against the state the dialog left behind.
  */
 async function prepareAskProfileSave(desk: McpReadDesk, call: McpCall): Promise<AskProfilePrepared | null> {
   if (call.tool !== "ask_profiles_save") return null;
@@ -1571,11 +1578,11 @@ async function prepareAskProfileSave(desk: McpReadDesk, call: McpCall): Promise<
     if (call.baseUrl && preset !== "custom") {
       return { ok: false, message: "The xAI preset uses the app's own address. Choose the custom preset to set a base URL." };
     }
-    if (call.baseUrl && !urls.has(call.baseUrl)) return { ok: false, message: MCP_ASK_NEW_URL };
+    if (call.baseUrl && !urls.baseUrl.has(call.baseUrl)) return { ok: false, message: MCP_ASK_NEW_URL };
     merged.baseUrl = call.baseUrl;
   }
   if (call.webhookUrl !== undefined) {
-    if (call.webhookUrl && !urls.has(call.webhookUrl)) return { ok: false, message: MCP_ASK_NEW_URL };
+    if (call.webhookUrl && !urls.webhookUrl.has(call.webhookUrl)) return { ok: false, message: MCP_ASK_NEW_URL };
     merged.webhookUrl = call.webhookUrl;
   }
   if (call.memory) {
@@ -2203,7 +2210,8 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
   }
   // An Ask call is checked against the saved profiles: the profile exists when
   // it must, a create's id is free, and a web address the call would save must
-  // already be on a saved profile. The same check runs again at dispatch.
+  // already be on a saved profile, in the same field. The same check runs
+  // again at dispatch.
   const askPrepared = await prepareAskProfileSave(desk, call);
   if (askPrepared && !askPrepared.ok) {
     await ctx.audit?.record(writeRecord(ctx, call, askPrepared.message, { result: "error", confirm: "none" }));
@@ -4488,7 +4496,12 @@ async function waitForConfirm(confirm: McpConfirmer, sentence: string, ms: numbe
 function screened(token: McpTokenRecord, name: string): boolean {
   const kind = toolClass(name);
   if (kind === "refused") return true;
-  if (kind === "local" || kind === "live") return true;
+  if (kind === "local") return true;
+  // A live tool that needs a category (ask_test under speech, #626) is planned
+  // only for a token that holds it, the way a guarded tool is. A token without
+  // the grant is answered as if the tool were not there, before any of its
+  // argument checks run.
+  if (kind === "live") return toolGranted(token.grants, name);
   return kind === "guarded" && toolGranted(token.grants, name);
 }
 

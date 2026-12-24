@@ -44,7 +44,7 @@ export const MCP_CATEGORIES = [
   {
     key: "speech",
     label: "Control speech",
-    detail: "Change the speech settings, edit the Ask characters and their profiles, or clear one profile's stored memory.",
+    detail: "Change the speech settings, edit the Ask characters and their profiles, test one profile with a question, or clear one profile's stored memory.",
   },
   {
     key: "highlights",

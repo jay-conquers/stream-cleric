@@ -609,8 +609,13 @@ describe("mcp call policy", () => {
     const reads = READ_TOOL_NAMES.filter((name) => toolGranted(grants, name));
     expect(reads.includes("unban_requests_list")).toBe(key === "moderation");
     expect(reads.includes("ask_memory_read")).toBe(key === "speech");
+    // The one gated live tool (ask_test under speech, #626) comes with its
+    // category the same way; every other live tool is always visible.
+    const live = LIVE_TOOL_NAMES.filter((name) => toolGranted(grants, name));
+    expect(live.includes("ask_test")).toBe(key === "speech");
+    expect(live.filter((name) => name !== "ask_test")).toEqual(LIVE_TOOL_NAMES.filter((name) => name !== "ask_test"));
     // The list is the always-visible tools plus this category's, in the order the tool list names them.
-    expect(visibleToolNames(grants)).toEqual([...reads, ...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES, ...mine]);
+    expect(visibleToolNames(grants)).toEqual([...reads, ...LOCAL_TOOL_NAMES, ...live, ...mine]);
     for (const name of GUARDED_TOOL_NAMES) expect(toolGranted(grants, name)).toBe(mine.includes(name));
     // Every other category's grant leaves this category's tools hidden, and reveals nothing of its own beyond the base list.
     for (const other of MCP_CATEGORIES) {
@@ -623,7 +628,7 @@ describe("mcp call policy", () => {
     }
     // The grant does not touch Ask, and Ask does not reveal a guarded tool.
     expect(toolGranted(grants, "ask_pending")).toBe(false);
-    expect(visibleToolNames({ ...grants, ask: true })).toEqual([...reads, ...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES, ...mine, ...ASK_TOOL_NAMES]);
+    expect(visibleToolNames({ ...grants, ask: true })).toEqual([...reads, ...LOCAL_TOOL_NAMES, ...live, ...mine, ...ASK_TOOL_NAMES]);
   });
 
   it("grants nothing to a tool that is not in the guarded list, however many categories are on", () => {

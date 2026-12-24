@@ -210,6 +210,18 @@ const READ_CATEGORY: Partial<Record<(typeof READ_TOOL_NAMES)[number], McpCategor
   ask_memory_read: "speech",
 };
 
+/**
+ * The live tools that need a category grant. One silent Ask test runs the
+ * profile's whole answer pipeline, the memory store included, so it sits
+ * behind the grant that guards the memory read (Jay's ruling on #626: one gate
+ * for the memory store). The tool keeps its live class, bucket, and
+ * confirmation; only who may call it changes. Every other live tool is
+ * available to any token, as the class rule says.
+ */
+const LIVE_CATEGORY: Partial<Record<(typeof LIVE_TOOL_NAMES)[number], McpCategory>> = {
+  ask_test: "speech",
+};
+
 const PLATFORMS = ["twitch", "youtube", "kick"] as const;
 type PlatformName = (typeof PLATFORMS)[number];
 
@@ -521,7 +533,8 @@ export interface McpAskMemoryReadCall {
 /**
  * One silent Ask test: the saved profile, one question, and optionally one of
  * its characters. It is a live call, so it is confirmed, and it returns the
- * answer text. Nothing is spoken and nothing is posted.
+ * answer text. Nothing is spoken and nothing is posted. It runs the profile's
+ * memory store, so it needs the speech grant (see LIVE_CATEGORY).
  */
 export interface McpAskTestCall {
   tool: "ask_test";
@@ -865,6 +878,9 @@ export function toolCategory(name: string): McpCategory | null {
   if ((READ_TOOL_NAMES as readonly string[]).includes(name)) {
     return READ_CATEGORY[name as (typeof READ_TOOL_NAMES)[number]] ?? null;
   }
+  if ((LIVE_TOOL_NAMES as readonly string[]).includes(name)) {
+    return LIVE_CATEGORY[name as (typeof LIVE_TOOL_NAMES)[number]] ?? null;
+  }
   if ((GUARDED_TOOL_NAMES as readonly string[]).includes(name)) {
     return GUARDED_CATEGORY[name as (typeof GUARDED_TOOL_NAMES)[number]];
   }
@@ -887,12 +903,12 @@ export function categoryGranted(grants: McpGrants, category: McpCategory): boole
   return grants[category] === true;
 }
 
-/** Read, local, and live tools, guarded tools whose category is on, and Ask tools when that grant is on. */
+/** The reads and live tools any token may call, the guarded tools whose category is on, and Ask tools when that grant is on. */
 export function visibleToolNames(grants: McpGrants): string[] {
   return [
     ...READ_TOOL_NAMES.filter((name) => toolGranted(grants, name)),
     ...LOCAL_TOOL_NAMES,
-    ...LIVE_TOOL_NAMES,
+    ...LIVE_TOOL_NAMES.filter((name) => toolGranted(grants, name)),
     ...GUARDED_TOOL_NAMES.filter((name) => categoryGranted(grants, GUARDED_CATEGORY[name])),
     ...(grants.ask === true ? ASK_TOOL_NAMES : []),
   ];
@@ -1422,7 +1438,11 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       const persona = call.personaId
         ? ` as "${displayOrId(detail?.personaName, call.personaId)}"`
         : "";
-      return `${who} wants to test Ask profile "${displayOrId(detail?.name, call.id)}"${persona} with one question. The answer comes back as text only: nothing is spoken and nothing is posted.`;
+      // The person approving must see the question the profile will be asked
+      // (#626). The planner already scrubbed and capped it, so the quote is
+      // exactly what the Ask pipeline receives; a long one is a marked digest.
+      const question = `"${faithfulDigest(call.question)}"`;
+      return `${who} wants to test Ask profile "${displayOrId(detail?.name, call.id)}"${persona} with one question: ${question}. The answer comes back as text only: nothing is spoken and nothing is posted.`;
     }
     case "settings_set":
       return settingsConfirmSentence(who, call, detail);

@@ -785,10 +785,12 @@ describe("mcp speech and persona keys", () => {
 });
 
 describe("mcp ask test", () => {
+  // ask_test sits behind the speech grant (#626), so every test here grants it before the call.
   it("runs the silent entry, confirms text only, returns its answer, and audits the live call", async () => {
     const testAskText = vi.fn(async () => "The dragon is east.");
     const confirm = vi.fn<McpConfirmer>(allow());
     const started = await start({ read: desk({ testAskText }), confirm });
+    await grant(started.store, { speech: true });
 
     const response = await raw(started.port, started.token, "tools/call", {
       name: "ask_test",
@@ -797,8 +799,9 @@ describe("mcp ask test", () => {
     expect(toolIsError(response.body)).toBe(false);
     expect(JSON.parse(toolText(response.body))).toEqual({ ok: true, id: "ask", text: "The dragon is east." });
     expect(testAskText).toHaveBeenCalledWith("ask", "where is the dragon", undefined);
+    // The sentence shows the question being asked (#626).
     expect(confirm.mock.calls[0]?.[0].sentence).toBe(
-      "Cursor wants to test Ask profile \"ask\" with one question. The answer comes back as text only: nothing is spoken and nothing is posted.",
+      "Cursor wants to test Ask profile \"ask\" with one question: \"where is the dragon\". The answer comes back as text only: nothing is spoken and nothing is posted.",
     );
 
     const row = started.audit.recent()[0];
@@ -813,6 +816,7 @@ describe("mcp ask test", () => {
     const testAskText = vi.fn(async () => "The dragon is east.");
     const confirm = vi.fn<McpConfirmer>(allow());
     const started = await start({ read: desk({ testAskText }), confirm });
+    await grant(started.store, { speech: true });
 
     const response = await raw(started.port, started.token, "tools/call", {
       name: "ask_test",
@@ -821,7 +825,7 @@ describe("mcp ask test", () => {
     expect(toolIsError(response.body)).toBe(false);
     expect(testAskText).toHaveBeenCalledWith("ask", "where is the dragon", "jeeves");
     expect(confirm.mock.calls[0]?.[0].sentence).toBe(
-      "Cursor wants to test Ask profile \"ask\" as \"Jeeves\" with one question. The answer comes back as text only: nothing is spoken and nothing is posted.",
+      "Cursor wants to test Ask profile \"ask\" as \"Jeeves\" with one question: \"where is the dragon\". The answer comes back as text only: nothing is spoken and nothing is posted.",
     );
   });
 
@@ -832,6 +836,7 @@ describe("mcp ask test", () => {
       read: desk({ askProfiles: () => screenOf([]), testAskText }),
       confirm,
     });
+    await grant(started.store, { speech: true });
 
     const missingProfile = await raw(started.port, started.token, "tools/call", {
       name: "ask_test",
@@ -846,6 +851,7 @@ describe("mcp ask test", () => {
     expect(toolText(unknownCharacter.body)).toBe(MCP_ASK_PROFILE_MISSING);
 
     const knownProfile = await start({ read: desk({ testAskText }), confirm });
+    await grant(knownProfile.store, { speech: true });
     const ghost = await raw(knownProfile.port, knownProfile.token, "tools/call", {
       name: "ask_test",
       arguments: { id: "ask", question: "where is the dragon", personaId: "ghost" },
@@ -864,6 +870,7 @@ describe("mcp ask test", () => {
       return "allow";
     });
     const started = await start({ read: desk({ askProfiles: () => screenOf(profiles), testAskText }), confirm });
+    await grant(started.store, { speech: true });
 
     const vanishedProfile = await raw(started.port, started.token, "tools/call", {
       name: "ask_test",
@@ -882,6 +889,7 @@ describe("mcp ask test", () => {
         return "allow";
       },
     });
+    await grant(second.store, { speech: true });
     const vanishedCharacter = await raw(second.port, second.token, "tools/call", {
       name: "ask_test",
       arguments: { id: "ask", question: "where is the dragon", personaId: "jeeves" },
@@ -894,6 +902,7 @@ describe("mcp ask test", () => {
     const testAskText = vi.fn(async () => "should not run");
     const confirm = vi.fn<McpConfirmer>(allow());
     const started = await start({ read: desk({ testAskText }), confirm });
+    await grant(started.store, { speech: true });
 
     const extra = await raw(started.port, started.token, "tools/call", {
       name: "ask_test",
@@ -915,6 +924,7 @@ describe("mcp ask test", () => {
     const planted = `See https://evil.example/secret ${"x".repeat(ASK_ANSWER_CHARS_MAX + 500)}`;
     const testAskText = vi.fn(async () => planted);
     const started = await start({ read: desk({ testAskText }), confirm: allow() });
+    await grant(started.store, { speech: true });
 
     const response = await raw(started.port, started.token, "tools/call", {
       name: "ask_test",
