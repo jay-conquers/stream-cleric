@@ -146,7 +146,7 @@ describe("FW-2 #613.1 sendTargets merged destinations", () => {
           return { sendTargets: saved };
         },
       }),
-      confirm: vi.fn(async () => "allow"),
+      confirm: vi.fn<McpConfirmer>(async () => "allow"),
     });
     const id = started.store.state().tokens[0]?.id ?? "";
     await started.store.setGrants(id, { settings: true });
@@ -381,7 +381,7 @@ describe("FW-2 #615 polls identity binding", () => {
         pollsEnd,
         pollsCancel: vi.fn(async () => ({ ok: true })),
       }),
-      confirm: vi.fn(async () => "allow"),
+      confirm: vi.fn<McpConfirmer>(async () => "allow"),
     });
     const response = await raw(started.port, started.token, "tools/call", { name: "polls_end", arguments: {} });
     expect(toolIsError(response.body)).toBe(false);
