@@ -193,12 +193,29 @@ describe("action desk controls", () => {
     const rule = emptyRule();
     rule.id = "thanks";
     rule.name = "Thanks";
+    rule.enabled = true;
     rule.kinds = ["follow"];
     rule.allowTest = false;
     rule.steps = [emptyStep("chat")];
     await box.service.save([rule]);
     await expect(box.service.trigger("missing")).rejects.toThrow("That action is not saved.");
     await expect(box.service.trigger("thanks")).resolves.toBe("");
+    expect(box.posted.map((row) => row.text)).toEqual(["Thanks Test"]);
+  });
+
+  it("refuses to trigger a disabled rule but still tests it in the editor", async () => {
+    const box = harness();
+    const rule = emptyRule();
+    rule.id = "thanks";
+    rule.name = "Thanks";
+    rule.enabled = false;
+    rule.kinds = ["follow"];
+    rule.allowTest = false;
+    rule.steps = [emptyStep("chat")];
+    await box.service.save([rule]);
+    await expect(box.service.trigger("thanks")).rejects.toThrow("That action is turned off.");
+    expect(box.posted).toEqual([]);
+    await expect(box.service.test({ ...rule, allowTest: true })).resolves.toBe("");
     expect(box.posted.map((row) => row.text)).toEqual(["Thanks Test"]);
   });
 

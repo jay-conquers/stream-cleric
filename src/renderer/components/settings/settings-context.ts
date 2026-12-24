@@ -100,6 +100,7 @@ export interface SettingsViewModel {
   logoutYoutubeChannel: () => Promise<void>;
   connectYoutubeBot: () => Promise<void>;
   logoutYoutubeBot: () => Promise<void>;
+  connectKick: () => Promise<void>;
 }
 
 const SettingsContext = createContext<SettingsViewModel | null>(null);

@@ -6,7 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { HighlightsConnectionSummary, HighlightsModelLink, HighlightsRunView, HighlightsSettings, HighlightsSourceListing } from "../../shared/highlights";
+import type { HighlightsConnectionSummary, HighlightsModelLink, HighlightsRunIndexRow, HighlightsRunView, HighlightsSettings, HighlightsSourceListing, RunReport } from "../../shared/highlights";
 import type { HighlightsCandidatesView } from "../../shared/highlights-candidates";
 import { parsePicks, type HighlightsSelection } from "../../shared/highlights-selection";
 import { foldTitleLine, transitionReview, type HighlightsReviewView } from "../../shared/highlights-review";
@@ -23,8 +23,9 @@ import {
   type ProposeSelectionResult,
 } from "../../shared/highlights-proposal";
 import { fetchChatCompletion } from "../ask-service";
-import { HighlightsJobStore, runsRoot, viewFromManifest } from "./job-store";
+import { HighlightsJobStore, highlightsRoot, runsRoot, viewFromManifest } from "./job-store";
 import { fetchModelList } from "./models";
+import { HighlightsRunIndex } from "./run-index";
 import { HighlightsRunner } from "./runner";
 import { MediaRunner } from "./media";
 import { readCandidates } from "./candidates";
@@ -63,6 +64,7 @@ const NO_CONNECTIONS: HighlightsConnections = {
 export class HighlightsService {
   private readonly store: HighlightsJobStore;
   private readonly runner: HighlightsRunner;
+  private readonly index: HighlightsRunIndex;
   private readonly media: MediaRunner;
   private readonly settings: () => HighlightsSettings;
   private readonly connections: HighlightsConnections;
@@ -73,11 +75,14 @@ export class HighlightsService {
   private readonly now: () => number;
 
   constructor(options: HighlightsServiceOptions) {
-    this.store = new HighlightsJobStore({ root: runsRoot(options.configDir), log: options.log });
+    // One index for the runner and the job store: a run ends in the runner, or
+    // is found interrupted at load by the store, and each puts it here.
+    this.index = new HighlightsRunIndex({ dir: highlightsRoot(options.configDir) });
+    this.store = new HighlightsJobStore({ root: runsRoot(options.configDir), log: options.log, index: this.index });
     const media = options.media ?? new MediaRunner();
-    const whisper = options.whisper ?? new WhisperHelper();
-    const runtime = options.runtime ?? new WhisperRuntime();
-    this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings });
+    const whisper = options.whisper ?? new WhisperHelper({ log: options.log });
+    const runtime = options.runtime ?? new WhisperRuntime({ log: options.log });
+    this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings, index: this.index });
     this.media = media;
     this.settings = options.settings;
     this.connections = options.connections ?? NO_CONNECTIONS;
@@ -92,6 +97,24 @@ export class HighlightsService {
 
   listRuns(): HighlightsRunView[] {
     return this.store.listRuns().runs;
+  }
+
+  /** Every run the index knows about, oldest first, for the diagnostics export (#489). */
+  runIndex(): HighlightsRunIndexRow[] {
+    return this.index.rows();
+  }
+
+  /**
+   * A run's full report when its folder and manifest are still on disk, and
+   * null when the folder is gone or unreadable. The run index is what
+   * remembers a discarded run; its report is deliberately absent (#489).
+   */
+  runReport(runId: string): RunReport | null {
+    try {
+      return this.store.read(runId)?.report ?? null;
+    } catch {
+      return null;
+    }
   }
 
   getRun(runId: string): HighlightsRunView {

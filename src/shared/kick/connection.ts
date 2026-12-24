@@ -78,6 +78,11 @@ export class KickConnection {
     return this.prompt ? { url: this.prompt.url, expiresAt: this.prompt.expiresAt } : null;
   }
 
+  /** True while beginLogin is waiting. The abort controller is set for exactly that window. */
+  loginWaiting(): boolean {
+    return this.abort !== null;
+  }
+
   broadcasterUserId(): string {
     return this.identity?.userId || this.deps.tokens()?.userId || "";
   }

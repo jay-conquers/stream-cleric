@@ -31,6 +31,7 @@ import { brand } from "../shared/brand";
 import { moderationOffer, youtubeModLogConnected, type DeskModerationAction } from "../shared/moderation";
 import type { DashboardLayoutSettings } from "../shared/dashboard";
 import type { HighlightsPatch } from "../shared/highlights";
+import { beginOrRecoverLogin, youtubeLoginPending } from "../shared/login-recovery";
 import type { ObsStreamHealth } from "../shared/obs-connection";
 import type { HypeTrainView } from "../shared/hype-train";
 import { canManageUnbanRequests, type UnbanRequest } from "../shared/unban-requests";
@@ -192,6 +193,7 @@ export function App() {
           }),
         );
       } else if (event.type === "status") setStatus(event.status);
+      else if (event.type === "youtube-desk") setYoutubeDesk(event.desk);
       else if (event.type === "auth") setAuth(event.auth);
       else if (event.type === "optional-counts") setCountNotices(event.notices);
       else if (event.type === "login") setLogin(event.login);
@@ -520,15 +522,41 @@ export function App() {
     if (failed) setOpenFallback(failed);
   }
 
+  /**
+   * A reconnect replaces this channel's own waiting login, so closing the
+   * Google page no longer dead-ends. A login for the bot or members purpose
+   * belongs to another button and is left alone.
+   */
   async function reconnectYoutube(): Promise<void> {
     const bridge = api();
     if (!bridge) return;
     try {
-      const desk = await bridge.youtubeConnect();
+      const desk = await beginOrRecoverLogin({
+        pending: youtubeLoginPending(youtubeDesk, "desk"),
+        cancel: () => bridge.youtubeCancel(),
+        begin: () => bridge.youtubeConnect(),
+      });
       setYoutubeDesk(desk);
       if (desk.login?.verificationUri) await openExternal(desk.login.verificationUri);
     } catch (err) {
       noteYoutubeConnectError(err);
+    }
+  }
+
+  /** Kick has one login, so a waiting one is always this button's to replace. */
+  async function connectKick(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      const desk = await beginOrRecoverLogin({
+        pending: kickDesk?.loginWaiting === true,
+        cancel: () => bridge.kickCancel(),
+        begin: () => bridge.kickConnect(),
+      });
+      setKickDesk(desk);
+      setKickPreview(await bridge.kickStream());
+    } catch (err) {
+      setToast({ tone: "error", text: err instanceof Error ? err.message : "Kick login did not start." });
     }
   }
 
@@ -1039,24 +1067,8 @@ export function App() {
           onStreamLogin={() => void loginFlow()}
           onStreamOpenSettings={() => openSettingsField("platforms", "settings-client-id")}
           onOpenExternal={(url) => void api()?.openExternal(url)}
-          onYoutubeLogin={() => {
-            void (async () => {
-              try {
-                const desk = await api()!.youtubeConnect();
-                setYoutubeDesk(desk);
-                if (desk.login?.verificationUri) await openExternal(desk.login.verificationUri);
-              } catch (err) {
-                noteYoutubeConnectError(err);
-              }
-            })();
-          }}
-          onKickLogin={() => {
-            void (async () => {
-              const desk = await api()!.kickConnect();
-              setKickDesk(desk);
-              setKickPreview(await api()!.kickStream());
-            })();
-          }}
+          onYoutubeLogin={() => void reconnectYoutube()}
+          onKickLogin={() => void connectKick()}
           onOpenStreamInfo={openStreamInfo}
           focusStreamInfo={focusStreamInfo}
           onStreamInfoFocusHandled={clearStreamInfoFocus}

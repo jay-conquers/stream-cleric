@@ -43,6 +43,19 @@ export const ASK_MEMORY_EXCHANGES = 10;
 export const ASK_MEMORY_FACTS = 5;
 /** Hard cap on the memory text added to one question. 800 characters is about 200 tokens. */
 export const ASK_MEMORY_CHARS = 800;
+/**
+ * The most characters of a question Ask accepts. A profile's maxQuestionChars
+ * clamps to at most this many, so no question that reaches a persona, a
+ * webhook, or the assistant is longer, and the card handed out needs no more
+ * room than this.
+ */
+export const ASK_QUESTION_CHARS_MAX = 2_000;
+/**
+ * The most characters of an answer Ask keeps. The provider read, the speech
+ * plan, and the chat copy all cap an answer here, so a tool that returns an
+ * answer uses the same bound the Ask surfaces already use.
+ */
+export const ASK_ANSWER_CHARS_MAX = 2_000;
 /** A ready answer that has waited longer than this is posted to chat as text instead of spoken. */
 export const ASK_SPEAK_FRESH_MS = 90_000;
 /** Bounds on the Out loud chat-backup wait, in seconds. The default is ASK_SPEAK_FRESH_MS. */
@@ -344,6 +357,47 @@ export interface AskLogRecord {
   cost?: number | null;
   question?: string;
   answer?: string;
+}
+
+/** How many questions the persistent history (`ask-history.json`) keeps. */
+export const ASK_HISTORY_CAP = 1_000;
+/** The longest question or answer the history keeps, in characters. */
+export const ASK_HISTORY_TEXT_MAX = 2_000;
+
+/**
+ * How one offered question ended. `answered` and `agent` both mean an answer
+ * was delivered: `agent` is for the agent-backed Ask mode, and nothing
+ * produces it yet. `error` is a failure the provider or the setup reported,
+ * `timeout` is one that ran out of time, and `skipped` is a question the gate
+ * never offered to a provider.
+ */
+export type AskHistoryOutcome = "answered" | "agent" | "error" | "timeout" | "skipped";
+
+/**
+ * One offered question in the persistent history (`ask-history.json`), written
+ * once when the question ends. `answer` is present only when an answer was
+ * delivered. The text is what was asked and answered, redacted and clipped.
+ * Nothing here is a key, an endpoint, or a user id.
+ */
+export interface AskHistoryEntry {
+  /** Epoch ms when the question ended. */
+  at: number;
+  question: string;
+  displayName: string;
+  platform: string;
+  persona: string;
+  /**
+   * The connection the question was for: the provider or host a call from
+   * this profile uses. The MCP and webhook answerers call no provider, so
+   * theirs is the answerer's name.
+   */
+  connectionLabel: string;
+  /** The model that was asked. Empty when no model was. */
+  model: string;
+  answer?: string;
+  outcome: AskHistoryOutcome;
+  /** How long the question took, from accepted to ended. A skip ends at once. */
+  durationMs: number;
 }
 
 export function emptyAskMemory(): AskMemory {
@@ -852,7 +906,7 @@ export function limitAnswerWords(text: string, words: number): string {
  * persisted.
  */
 export function normalizeExternalAnswer(text: string, answerWords: number): string {
-  return scrubPublicText(limitAnswerWords(text, answerWords), 2_000);
+  return scrubPublicText(limitAnswerWords(text, answerWords), ASK_ANSWER_CHARS_MAX);
 }
 
 export function readChatCompletion(body: unknown, answerWords: number): { text: string; usage: ProviderUsage; refusal: boolean } {
@@ -995,7 +1049,7 @@ export function planOutput(
   const name = scrubPublicText(input.displayName, 40) || "someone";
   const personaName = scrubPublicText(input.personaName ?? "", 40);
   const question = scrubPublicText(input.question, 2_000);
-  const answer = scrubPublicText(input.answer, 2_000);
+  const answer = scrubPublicText(input.answer, ASK_ANSWER_CHARS_MAX);
   const speech =
     profile.output === "chat"
       ? null
@@ -1042,7 +1096,7 @@ export function planFallbackChat(
   const name = scrubPublicText(input.displayName, 40) || "someone";
   const personaName = scrubPublicText(input.personaName ?? "", 40);
   const question = scrubPublicText(input.question, 2_000);
-  const answer = scrubPublicText(input.answer, 2_000);
+  const answer = scrubPublicText(input.answer, ASK_ANSWER_CHARS_MAX);
   const test = input.platform === "test";
   const template = profile.chatTemplate.trim();
   const attributed = !template && personaName && answer ? `${personaName}: "${answer}"` : answer;
@@ -1310,7 +1364,7 @@ function normalizeProfile(raw: unknown): AskProfile | null {
     cooldownMs: nonNegative(row.cooldownMs, base.cooldownMs),
     userCooldownMs: nonNegative(row.userCooldownMs, base.userCooldownMs),
     pendingCap: clampInt(row.pendingCap, 1, 20, base.pendingCap),
-    maxQuestionChars: clampInt(row.maxQuestionChars, 1, 2_000, base.maxQuestionChars),
+    maxQuestionChars: clampInt(row.maxQuestionChars, 1, ASK_QUESTION_CHARS_MAX, base.maxQuestionChars),
     output: row.output === "chat" || row.output === "both" ? row.output : "audio",
     chatBackup: row.chatBackup !== false,
     chatBackupAfterSec: clampInt(row.chatBackupAfterSec, ASK_CHAT_BACKUP_MIN_SEC, ASK_CHAT_BACKUP_MAX_SEC, base.chatBackupAfterSec),

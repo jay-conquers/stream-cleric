@@ -1,6 +1,6 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 import type { ChatMessage } from "../src/shared/types";
 import { RawWs, clientFrame, rawExchange } from "./helpers/raw-ws";
@@ -20,7 +20,7 @@ const sample: ChatMessage = {
 };
 
 describe("overlay server", () => {
-  it("serves health, recent chat, a stage route, and websocket events on loopback", async () => {
+  it("serves health, refuses recent chat without a guard, a stage route, and websocket events on loopback", async () => {
     const server = new OverlayServer(() => [sample], new Logger(null));
     server.registerRoute("GET", "/overlays/redeem", (_req, res) => {
       res.writeHead(200, { "Content-Type": "text/plain" });
@@ -32,8 +32,9 @@ describe("overlay server", () => {
     const health = await fetch(`http://127.0.0.1:${port}/health`).then((res) => res.json());
     expect(health).toMatchObject({ ok: true, service: "stream-cleric", stage: 1 });
 
-    const recent = await fetch(`http://127.0.0.1:${port}/api/chat/recent`).then((res) => res.json());
-    expect(recent.messages[0].plainText).toBe("hi");
+    const recent = await fetch(`http://127.0.0.1:${port}/api/chat/recent`);
+    expect(recent.status).toBe(401);
+    expect(await recent.json()).toEqual({ error: "Unauthorized" });
 
     const slot = await fetch(`http://127.0.0.1:${port}/overlays/redeem`).then((res) => res.text());
     expect(slot).toBe("stage2");

@@ -6,14 +6,14 @@ Kick chat arrives through a relay you run. Hosted Kick is not available yet.
 
 ## Downloads
 
-[v0.37.2](https://github.com/jay-conquers/stream-cleric/releases/tag/v0.37.2) is the current public release. Installers are named `StreamCleric-<version>`.
+[v0.38.0](https://github.com/jay-conquers/stream-cleric/releases/tag/v0.38.0) is the current public release. Installers are named `StreamCleric-<version>`.
 
 | Platform | File |
 |---|---|
-| Linux x64 | [StreamCleric-0.37.2.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.37.2/StreamCleric-0.37.2.AppImage) |
-| Windows x64 (NSIS) | [StreamCleric-0.37.2-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.37.2/StreamCleric-0.37.2-win-x64.exe) |
-| macOS Apple Silicon (arm64) | [StreamCleric-0.37.2-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.37.2/StreamCleric-0.37.2-mac-arm64.dmg) |
-| Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.37.2/SHA256SUMS.txt) |
+| Linux x64 | [StreamCleric-0.38.0.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.38.0/StreamCleric-0.38.0.AppImage) |
+| Windows x64 (NSIS) | [StreamCleric-0.38.0-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.38.0/StreamCleric-0.38.0-win-x64.exe) |
+| macOS Apple Silicon (arm64) | [StreamCleric-0.38.0-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.38.0/StreamCleric-0.38.0-mac-arm64.dmg) |
+| Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.38.0/SHA256SUMS.txt) |
 
 macOS is Apple Silicon only. An Intel Mac build is not produced.
 
@@ -31,9 +31,9 @@ sha256sum -c SHA256SUMS.txt       # Linux
 shasum -a 256 -c SHA256SUMS.txt   # macOS
 ```
 
-On Windows, `Get-FileHash .\StreamCleric-0.37.2-win-x64.exe -Algorithm SHA256` should match that file's line. Letter case does not matter.
+On Windows, `Get-FileHash .\StreamCleric-0.38.0-win-x64.exe -Algorithm SHA256` should match that file's line. Letter case does not matter.
 
-On Linux, `chmod +x StreamCleric-0.37.2.AppImage` and run it. If FUSE 2 is missing, install `fuse2`, or start with `APPIMAGE_EXTRACT_AND_RUN=1`.
+On Linux, `chmod +x StreamCleric-0.38.0.AppImage` and run it. If FUSE 2 is missing, install `fuse2`, or start with `APPIMAGE_EXTRACT_AND_RUN=1`.
 
 ## Features
 
@@ -201,9 +201,11 @@ Settings → Integrations → Assistants lets a program on this computer read th
 
 Generate a token on that screen. It is shown once. Category grants, **Act without asking**, and **Don't ask for this** are checkboxes on that token. You do not edit the token file.
 
-Live tools ask in the app before they run: post in chat, show a layout, test a redeem, and run a saved action. Local tools do not ask: test a sound timer, skip speech, skip the alert that is playing, and clear the alert queue. They are still listed under Recent assistant actions. Moderation, channel edits, and deletes stay hidden until that token's category is on, and each of those still asks until **Don't ask for this** is on for that category. **Act without asking** skips the confirmation for live tools and for every granted category. Logout, reading token files, installing a package, and changing the OBS program scene are refused.
+Live tools ask in the app before they run: post in chat, speak aloud, show a layout, test a redeem, run a saved action, and test an Ask profile in text only (nothing is spoken or posted). Pinning and unpinning a Twitch message do not ask, because they are reversible. Local tools do not ask: test a sound timer, skip speech, skip the alert that is playing, and clear the alert queue. They are still listed under Recent assistant actions. Moderation, channel edits, and deletes stay hidden until that token's category is on, and each of those still asks until **Don't ask for this** is on for that category. **Act without asking** skips the confirmation for live tools and for every granted category. Two more boxes let an assistant post in chat as you, and use new webhook addresses in saved actions; each explains the risk under it, and both are off by default. Logout, reading token files, installing a package, and changing the OBS program scene are refused.
 
-Recent assistant actions is the last 200 of those calls, newest first. Clear removes them. You can filter the list by token, tool, or outcome.
+Guarded tools also change the allowlisted app settings and the shared blocked-word list; both ask first unless that category's **Don't ask for this** is on. The settings read leaves the Twitch client id, the Kick relay address, and the chime file path out (the two credentials as set or not set), and the update status read never starts a check.
+
+Recent assistant actions keeps up to 1,000 of those calls, newest first. A read of recent chat or of recent events is listed too, since both show what viewers typed. When the list is full, those reads are dropped first, the oldest first, so that a long run of reads never pushes an action out. Choose **Show detail** on a row to see the full call, the error, and what the call changed. You can filter the list by token, tool, outcome, or session. Export saves the whole list, with every detail, as JSON. Clear removes them.
 
 An assistant that only speaks on its standard input can run `scripts/mcp-stdio.mjs` from a checkout of this repo. The script does not listen. It forwards to the address above. Set `STREAM_CLERIC_MCP_TOKEN` in the environment, or `STREAM_CLERIC_MCP_TOKEN_FILE` to a file that is mode `0600`. Do not pass the token as an argument. Set `STREAM_CLERIC_MCP_PORT` when the overlay port is not 4777.
 
@@ -237,7 +239,7 @@ npm run build:win
 npm run build:mac
 ```
 
-`npm run lint` checks the TypeScript, React, and Electron sources for problems typecheck does not catch. `npm run build:appimage` writes `release/StreamCleric-0.37.2.AppImage` on Linux. `npm run build:win` packages the unsigned x64 NSIS installer on Windows. `npm run build:mac` packages the unsigned Apple Silicon DMG on macOS. `npm run dev` starts Vite and Electron from source. Tests do not contact Twitch, YouTube, Kick, or Rumble.
+`npm run lint` checks the TypeScript, React, and Electron sources for problems typecheck does not catch. `npm run build:appimage` writes `release/StreamCleric-0.38.0.AppImage` on Linux. `npm run build:win` packages the unsigned x64 NSIS installer on Windows. `npm run build:mac` packages the unsigned Apple Silicon DMG on macOS. `npm run dev` starts Vite and Electron from source. Tests do not contact Twitch, YouTube, Kick, or Rumble.
 
 After an AppImage build, `./scripts/install-local.sh` copies it to `~/Applications/StreamCleric.AppImage` and writes `stream-cleric.desktop`.
 

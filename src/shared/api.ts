@@ -32,7 +32,7 @@ import type { ModerationCommand } from "./moderation";
 import type { TwitchPinState } from "./twitch-pins";
 import type { StreamEditRequest, StreamEditResult } from "./stream-edit";
 import type { UpdateScreen } from "./app-update";
-import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "./mcp";
+import type { McpAllow, McpAuditView, McpGrants, McpOptOut, McpPublicState } from "./mcp";
 import type { AskProfile } from "./ask-ai";
 import type { AskImportView, AskScreen } from "./ask-desk";
 import type { PollDraft, PollScreen } from "./polls";
@@ -360,14 +360,24 @@ export interface StreamClericApi {
   rumbleSaveApi(patch: { url?: string }): Promise<RumbleDeskState>;
   rumbleClearApi(): Promise<RumbleDeskState>;
   mcpState(): Promise<McpPublicState>;
+  /** The non-secret values the client-config copy needs: the bound port and the bundled shim's path. */
+  mcpClientInfo(): Promise<{ port: number; shimPath: string }>;
   mcpSetEnabled(enabled: boolean): Promise<McpPublicState>;
   /** The secret is in this result only. It is not written to disk and is not returned again. */
   mcpGenerate(label: string): Promise<{ secret: string; state: McpPublicState }>;
   mcpRevoke(id: string): Promise<McpPublicState>;
   mcpSetGrants(id: string, patch: Partial<McpGrants>): Promise<McpPublicState>;
   mcpSetOptOut(id: string, patch: Partial<McpOptOut>): Promise<McpPublicState>;
+  /** When this token stops working, in ms since the epoch. null takes the expiry off. */
+  mcpSetExpiry(id: string, expiresAt: number | null): Promise<McpPublicState>;
+  /** The two per-token allowances. Only Settings writes them; no tool can read or change them. */
+  mcpSetAllow(id: string, patch: Partial<McpAllow>): Promise<McpPublicState>;
   mcpAudit(): Promise<McpAuditView[]>;
   mcpAuditClear(): Promise<McpAuditView[]>;
+  /** null when the save dialog was cancelled. The entries never leave the main process to be saved. */
+  mcpAuditExport(): Promise<{ saved: boolean } | null>;
+  /** One support bundle of every audit surface. Assembled and saved in main; null when cancelled. */
+  diagnosticsExport(): Promise<{ saved: boolean } | null>;
   /** The sentence in the confirmation window. Empty when this page is not that window. */
   mcpConfirmRead(): Promise<string>;
   mcpConfirmAnswer(answer: "allow" | "deny"): Promise<void>;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildChatOverlayPage } from "../src/main/chat/page";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { buildCombinedOverlay } from "../src/main/redeems/combined-overlay";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { OverlayServer } from "../src/main/server";

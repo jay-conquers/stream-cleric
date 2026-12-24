@@ -152,6 +152,18 @@ describe("whisper helper", () => {
     helper.close();
   });
 
+  it("logs a failed worker's stderr and carries it as the failure detail", async () => {
+    const session = new Scripted("die");
+    session.logs.push("model load failed: TypeError: open() got an unexpected keyword argument 'metadata_errors'");
+    const logged: string[] = [];
+    const helper = new WhisperHelper({ command: "/fake/python", open: () => session, log: (message) => logged.push(message) });
+    const result = await helper.transcribe({ audio: "/tmp/audio.wav", model: "small" });
+    expect(result).toMatchObject({ ok: false, code: "internal" });
+    expect(logged.join("\n")).toContain("metadata_errors");
+    expect(result.ok === false && result.detail).toContain("TypeError");
+    helper.close();
+  });
+
   it("ignores replies whose id does not match and keeps reading", async () => {
     // A wrong-id reply arrives first; the client ignores it and resolves the correct-id reply that follows.
     const helper = new WhisperHelper({ command: "/fake/python", open: () => new Scripted("badreply") });
@@ -232,6 +244,8 @@ describe("whisper helper", () => {
     expect(fs.existsSync(whisperHelperScript())).toBe(true);
     const protocol = spawnSync("python3", ["helper/whisper/tests/test_protocol.py"], { encoding: "utf8" });
     expect(protocol.status, `${protocol.stdout}\n${protocol.stderr}`).toBe(0);
+    const errors = spawnSync("python3", ["helper/whisper/tests/test_errors.py"], { encoding: "utf8" });
+    expect(errors.status, `${errors.stdout}\n${errors.stderr}`).toBe(0);
   });
 });
 

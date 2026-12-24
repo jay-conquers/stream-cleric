@@ -5,28 +5,72 @@ import {
   defaultMcpOptOut,
   filterMcpAudit,
   MCP_ACT_WARNING,
+  MCP_CATEGORIES,
   type McpAuditView,
   type McpPublicState,
+  type McpPublicToken,
 } from "../../shared/mcp";
+import { mcpClientConfigJson } from "../../shared/mcp-client-config";
 import { CheckRow } from "./CheckRow";
 import { useAsyncAction } from "./useAsyncAction";
 
 const EMPTY: McpPublicState = { enabled: false, tokens: [] };
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The expiry choices, in the order the control lists them. Never is no expiry; a duration is counted from now. */
+const EXPIRY_CHOICES = [
+  { value: "never", label: "Never", ms: null },
+  { value: "7", label: "7 days", ms: 7 * DAY_MS },
+  { value: "30", label: "30 days", ms: 30 * DAY_MS },
+  { value: "90", label: "90 days", ms: 90 * DAY_MS },
+];
+
+/** The choice a control shows for an expiry: Never with none, the shortest listed window the time left still fits, or Expired. */
+function expiryChoice(expiresAt: number | null, now: number): string {
+  if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt) || expiresAt <= 0) return "never";
+  if (expiresAt <= now) return "expired";
+  // The longest window listed stands in for a time left beyond all of them, which only a hand-edited file has.
+  return EXPIRY_CHOICES.find((choice) => choice.ms !== null && expiresAt - now <= choice.ms)?.value
+    ?? EXPIRY_CHOICES[EXPIRY_CHOICES.length - 1].value;
+}
+
+/** The choice's duration from now, or null for Never. */
+function expiryDuration(choice: string): number | null {
+  return EXPIRY_CHOICES.find((entry) => entry.value === choice)?.ms ?? null;
+}
+
 /**
  * Assistants: the switch, a token, the category grants, the opt-out, and the audit list.
+ * A row of that list opens to show the call's full detail, and the whole list exports to a file.
  * The secret is shown once. Grants and the opt-out are written here, not by editing the file.
+ * Every category comes from the shared list, so a category added there gets its checkbox here.
  */
 export function McpSettings({ overlayPort }: { overlayPort: number }) {
   const [state, setState] = useState<McpPublicState>(EMPTY);
   const [audit, setAudit] = useState<McpAuditView[]>([]);
   const [label, setLabel] = useState("");
+  const [newExpiry, setNewExpiry] = useState("never");
   const [secret, setSecret] = useState("");
+  const [copiedConfig, setCopiedConfig] = useState(false);
+  const [clientInfo, setClientInfo] = useState<{ port: number; shimPath: string } | null>(null);
   const { busy, error, run } = useAsyncAction("Could not update the assistant token.");
   const [tokenFilter, setTokenFilter] = useState("");
   const [toolFilter, setToolFilter] = useState("");
   const [outcomeFilter, setOutcomeFilter] = useState("");
+  const [sessionFilter, setSessionFilter] = useState("");
+  const [openRows, setOpenRows] = useState<readonly number[]>([]);
+  // The clock the token rows measure an expiry against. It is set once when the screen mounts and is then
+  // moved once a minute by an effect, so a render never reads the clock itself and a token that expires
+  // while this screen is open then reads as expired.
+  const [now, setNow] = useState(() => Date.now());
   const port = Number.isInteger(overlayPort) && overlayPort > 0 ? overlayPort : 4777;
+
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const timer = window.setInterval(tick, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const bridge = api();
@@ -43,12 +87,48 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
     };
   }, []);
 
-  const shown = filterMcpAudit(audit, { label: tokenFilter, tool: toolFilter, result: outcomeFilter });
+  // The copy uses the port the server actually bound. Re-read it when the
+  // Settings port changes, so the copied entry follows a restart on a new port.
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge || typeof bridge.mcpClientInfo !== "function") return;
+    let gone = false;
+    void bridge.mcpClientInfo().then((next) => {
+      if (!gone) setClientInfo(next);
+    }).catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [overlayPort]);
+
+  // Each row carries its place in the unfiltered list, so a row that is open stays open while the filters change.
+  const shown = filterMcpAudit(audit.map((entry, index) => ({ ...entry, index })), {
+    label: tokenFilter,
+    tool: toolFilter,
+    result: outcomeFilter,
+    session: sessionFilter,
+  });
   const tokenNames = unique(audit.map((entry) => entry.label));
   const toolNames = unique(audit.map((entry) => entry.tool));
+  const sessions = unique(audit.flatMap((entry) => (entry.session ? [entry.session] : [])));
   // A live token is a working credential even when the mode switch is off, so
   // any token keeps the surface open. Only "off and no tokens" demotes it.
   const inUse = state.enabled || state.tokens.length > 0;
+
+  /**
+   * Copy both client entries. The secret is the one the reveal is showing, or
+   * the placeholder; this action never asks the desk for a token.
+   */
+  function copyConfig(): void {
+    if (!navigator.clipboard || !clientInfo) return;
+    void navigator.clipboard
+      .writeText(mcpClientConfigJson({ port: clientInfo.port, shimPath: clientInfo.shimPath, secret: secret || null }))
+      .then(() => {
+        setCopiedConfig(true);
+        window.setTimeout(() => setCopiedConfig(false), 1500);
+      })
+      .catch(() => undefined);
+  }
 
   const content = (
     <>
@@ -90,6 +170,12 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
           onChange={(event) => setLabel(event.target.value)}
         />
       </label>
+      <ExpiryControl
+        id="settings-mcp-expiry-new"
+        value={newExpiry}
+        disabled={busy}
+        onChange={(choice) => setNewExpiry(choice)}
+      />
       <button
         type="button"
         className="ghost"
@@ -99,10 +185,18 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
           void run(async () => {
             const bridge = api();
             if (!bridge) return;
+            const known = new Set(state.tokens.map((token) => token.id));
             const next = await bridge.mcpGenerate(label);
+            // The secret is shown first. It is shown this once, whatever happens to the expiry after it.
             setState(next.state);
             setSecret(next.secret);
             setLabel("");
+            setNewExpiry("never");
+            // Generate takes only a label, so a duration chosen here is applied to the new token right after.
+            const duration = expiryDuration(newExpiry);
+            const created = next.state.tokens.find((token) => !known.has(token.id));
+            if (duration === null || !created) return;
+            setState(await bridge.mcpSetExpiry(created.id, Date.now() + duration));
           });
         }}
       >
@@ -132,6 +226,13 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
           </button>
         </div>
       ) : null}
+      <CopyClientConfig
+        busy={busy}
+        copied={copiedConfig}
+        info={clientInfo}
+        secret={secret}
+        onCopy={copyConfig}
+      />
       {state.tokens.length > 0 ? (
         <ul className="scope-list mcp-tokens" data-testid="settings-mcp-tokens">
           {state.tokens.map((token) => {
@@ -157,6 +258,20 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                     Revoke
                   </button>
                 </div>
+                <p className="count" data-testid={`settings-mcp-last-used-${token.id}`}>{tokenTimes(token, now)}</p>
+                <ExpiryControl
+                  id={`settings-mcp-expiry-${token.id}`}
+                  value={expiryChoice(token.expiresAt, now)}
+                  disabled={busy}
+                  onChange={(choice) => {
+                    void run(async () => {
+                      const bridge = api();
+                      if (!bridge) return;
+                      const duration = expiryDuration(choice);
+                      setState(await bridge.mcpSetExpiry(token.id, duration === null ? null : Date.now() + duration));
+                    });
+                  }}
+                />
                 <CheckRow
                   id={`settings-mcp-act-${token.id}`}
                   checked={optOut.actWithoutAsking}
@@ -173,6 +288,40 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                 </CheckRow>
                 <p className="count" data-testid={`settings-mcp-warning-${token.id}`}>{MCP_ACT_WARNING}</p>
                 <CheckRow
+                  id={`settings-mcp-chat-as-self-${token.id}`}
+                  checked={token.allowChatAsSelf === true}
+                  disabled={busy}
+                  onChange={(checked) => {
+                    void run(async () => {
+                      const bridge = api();
+                      if (!bridge) return;
+                      setState(await bridge.mcpSetAllow(token.id, { allowChatAsSelf: checked }));
+                    });
+                  }}
+                >
+                  Let this assistant post in chat as you
+                </CheckRow>
+                <p className="count" data-testid={`settings-mcp-chat-as-self-warning-${token.id}`}>
+                  Messages it sends appear under your name, as if you typed them. Only turn this on for an assistant you trust completely.
+                </p>
+                <CheckRow
+                  id={`settings-mcp-new-webhooks-${token.id}`}
+                  checked={token.allowNewWebhooks === true}
+                  disabled={busy}
+                  onChange={(checked) => {
+                    void run(async () => {
+                      const bridge = api();
+                      if (!bridge) return;
+                      setState(await bridge.mcpSetAllow(token.id, { allowNewWebhooks: checked }));
+                    });
+                  }}
+                >
+                  Let this assistant use new webhook addresses in actions
+                </CheckRow>
+                <p className="count" data-testid={`settings-mcp-new-webhooks-warning-${token.id}`}>
+                  A webhook can send stream events to an address the assistant chooses. Only turn this on for an assistant you trust.
+                </p>
+                <CheckRow
                   id={`settings-mcp-ask-${token.id}`}
                   checked={grants.ask}
                   disabled={busy}
@@ -187,75 +336,30 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                   Answer Ask questions
                 </CheckRow>
                 <p className="count">Answer Ask questions only.</p>
-                <CategoryGrant
-                  id={token.id}
-                  name="moderation"
-                  title="Moderate chat"
-                  detail="Delete, time out, ban, or unban a chat message."
-                  granted={grants.moderation}
-                  skip={optOut.moderation}
-                  busy={busy}
-                  onGrant={(checked) => {
-                    void run(async () => {
-                      const bridge = api();
-                      if (!bridge) return;
-                      setState(await bridge.mcpSetGrants(token.id, { moderation: checked }));
-                    });
-                  }}
-                  onSkip={(checked) => {
-                    void run(async () => {
-                      const bridge = api();
-                      if (!bridge) return;
-                      setState(await bridge.mcpSetOptOut(token.id, { moderation: checked }));
-                    });
-                  }}
-                />
-                <CategoryGrant
-                  id={token.id}
-                  name="channel"
-                  title="Edit the stream"
-                  detail="Edit the stream title."
-                  granted={grants.channel}
-                  skip={optOut.channel}
-                  busy={busy}
-                  onGrant={(checked) => {
-                    void run(async () => {
-                      const bridge = api();
-                      if (!bridge) return;
-                      setState(await bridge.mcpSetGrants(token.id, { channel: checked }));
-                    });
-                  }}
-                  onSkip={(checked) => {
-                    void run(async () => {
-                      const bridge = api();
-                      if (!bridge) return;
-                      setState(await bridge.mcpSetOptOut(token.id, { channel: checked }));
-                    });
-                  }}
-                />
-                <CategoryGrant
-                  id={token.id}
-                  name="deletes"
-                  title="Delete saved items"
-                  detail="Delete a redeem, a bot command, or a bot timer."
-                  granted={grants.deletes}
-                  skip={optOut.deletes}
-                  busy={busy}
-                  onGrant={(checked) => {
-                    void run(async () => {
-                      const bridge = api();
-                      if (!bridge) return;
-                      setState(await bridge.mcpSetGrants(token.id, { deletes: checked }));
-                    });
-                  }}
-                  onSkip={(checked) => {
-                    void run(async () => {
-                      const bridge = api();
-                      if (!bridge) return;
-                      setState(await bridge.mcpSetOptOut(token.id, { deletes: checked }));
-                    });
-                  }}
-                />
+                {MCP_CATEGORIES.map((category) => (
+                  <CategoryGrant
+                    key={category.key}
+                    id={token.id}
+                    category={category}
+                    granted={grants[category.key]}
+                    skip={optOut[category.key]}
+                    busy={busy}
+                    onGrant={(checked) => {
+                      void run(async () => {
+                        const bridge = api();
+                        if (!bridge) return;
+                        setState(await bridge.mcpSetGrants(token.id, { [category.key]: checked }));
+                      });
+                    }}
+                    onSkip={(checked) => {
+                      void run(async () => {
+                        const bridge = api();
+                        if (!bridge) return;
+                        setState(await bridge.mcpSetOptOut(token.id, { [category.key]: checked }));
+                      });
+                    }}
+                  />
+                ))}
               </li>
             );
           })}
@@ -305,36 +409,84 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
               <option value="timed out">timed out</option>
             </select>
           </label>
+          <label htmlFor="settings-mcp-audit-session">
+            Session
+            <select
+              id="settings-mcp-audit-session"
+              data-testid="settings-mcp-audit-session"
+              value={sessionFilter}
+              onChange={(event) => setSessionFilter(event.target.value)}
+            >
+              <option value="">All sessions</option>
+              {sessions.map((id) => (
+                <option key={id} value={id}>
+                  {sessionLabel(audit.find((entry) => entry.session === id)?.label ?? "", id)}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
         {shown.length > 0 ? (
           <ul className="scope-list">
-            {shown.map((entry, index) => (
-              <li key={`${entry.at}-${entry.tool}-${index}`} data-testid="settings-mcp-audit-row">
-                <span>{entry.label}</span>
-                <span>{entry.tool}</span>
-                <span>{entry.result}</span>
-                <span>{entry.summary}</span>
-              </li>
-            ))}
+            {shown.map((entry) => {
+              const open = openRows.includes(entry.index);
+              return (
+                <li key={`${entry.at}-${entry.tool}-${entry.index}`} data-testid="settings-mcp-audit-row">
+                  <span>{entry.label}</span>
+                  <span>{entry.tool}</span>
+                  <span>{entry.result}</span>
+                  <span>{entry.summary}</span>
+                  <button
+                    type="button"
+                    className="ghost"
+                    data-testid="settings-mcp-audit-detail-toggle"
+                    aria-expanded={open}
+                    onClick={() => {
+                      setOpenRows(open ? openRows.filter((index) => index !== entry.index) : [...openRows, entry.index]);
+                    }}
+                  >
+                    {open ? "Hide detail" : "Show detail"}
+                  </button>
+                  {open ? <AuditDetail entry={entry} /> : null}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="count">{audit.length === 0 ? "No assistant actions yet." : "Nothing matches these filters."}</p>
         )}
-        <button
-          type="button"
-          className="ghost"
-          data-testid="settings-mcp-audit-clear"
-          disabled={busy || audit.length === 0}
-          onClick={() => {
-            void run(async () => {
-              const bridge = api();
-              if (!bridge) return;
-              setAudit(await bridge.mcpAuditClear());
-            });
-          }}
-        >
-          Clear
-        </button>
+        <div className="mcp-audit-actions">
+          <button
+            type="button"
+            className="ghost"
+            data-testid="settings-mcp-audit-export"
+            disabled={busy || audit.length === 0}
+            onClick={() => {
+              void run(async () => {
+                const bridge = api();
+                if (!bridge) return;
+                await bridge.mcpAuditExport();
+              });
+            }}
+          >
+            Export
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            data-testid="settings-mcp-audit-clear"
+            disabled={busy || audit.length === 0}
+            onClick={() => {
+              void run(async () => {
+                const bridge = api();
+                if (!bridge) return;
+                setAudit(await bridge.mcpAuditClear());
+              });
+            }}
+          >
+            Clear
+          </button>
+        </div>
       </div>
       {error ? <p className="count">{error}</p> : null}
     </>
@@ -352,11 +504,10 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
   );
 }
 
+/** One guarded category on a token: its grant, the line on what it gates, and its own "Don't ask for this" box. */
 function CategoryGrant({
   id,
-  name,
-  title,
-  detail,
+  category,
   granted,
   skip,
   busy,
@@ -364,9 +515,7 @@ function CategoryGrant({
   onSkip,
 }: {
   id: string;
-  name: "moderation" | "channel" | "deletes";
-  title: string;
-  detail: string;
+  category: (typeof MCP_CATEGORIES)[number];
   granted: boolean;
   skip: boolean;
   busy: boolean;
@@ -376,16 +525,16 @@ function CategoryGrant({
   return (
     <div className="mcp-grant">
       <CheckRow
-        id={`settings-mcp-grant-${name}-${id}`}
+        id={`settings-mcp-grant-${category.key}-${id}`}
         checked={granted}
         disabled={busy}
         onChange={onGrant}
       >
-        {title}
+        {category.label}
       </CheckRow>
-      <p className="count">{detail}</p>
+      <p className="count" data-testid={`settings-mcp-detail-${category.key}-${id}`}>{category.detail}</p>
       <CheckRow
-        id={`settings-mcp-skip-${name}-${id}`}
+        id={`settings-mcp-skip-${category.key}-${id}`}
         checked={skip}
         disabled={busy}
         onChange={onSkip}
@@ -394,6 +543,137 @@ function CategoryGrant({
       </CheckRow>
     </div>
   );
+}
+
+/** The copy button, the note on what the config carries, and the real stdio shim path. */
+function CopyClientConfig({
+  busy,
+  copied,
+  info,
+  secret,
+  onCopy,
+}: {
+  busy: boolean;
+  copied: boolean;
+  info: { shimPath: string } | null;
+  secret: string;
+  onCopy: () => void;
+}) {
+  return (
+    <div data-testid="settings-mcp-copy-config-block">
+      <button
+        type="button"
+        className="ghost"
+        data-testid="settings-mcp-copy-config"
+        disabled={busy || !info}
+        onClick={onCopy}
+      >
+        {copied ? "Config copied" : "Copy client config"}
+      </button>
+      <p className="count" data-testid="settings-mcp-copy-note">{copyNote(secret, info)}</p>
+      {info ? (
+        <p className="count" data-testid="settings-mcp-shim-path">
+          stdio shim <code>{info.shimPath}</code>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * What the copied client config contains, and whether the token in it is the
+ * revealed one or the placeholder. The placeholder is the only thing shown
+ * once the reveal is gone; nothing here can bring a secret back.
+ */
+function copyNote(secret: string, info: { shimPath: string } | null): string {
+  if (!info) return "The bundled shim's path is not available yet, so the client config cannot be copied.";
+  if (!secret) {
+    return "No token is revealed now, so the copied config has a placeholder in place of the token. Generate a new token and leave it showing to copy the config with it.";
+  }
+  return "Copies one HTTP entry and one stdio entry under mcpServers; keep the one your assistant uses. The stdio entry points at the shim bundled with the app, and the token shown above is included.";
+}
+
+/** The expiry choice for one token, or for the token about to be made. Choosing Never takes the expiry off; a duration sets it from now. */
+function ExpiryControl({
+  id,
+  value,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  disabled: boolean;
+  onChange: (choice: string) => void;
+}) {
+  return (
+    <label htmlFor={id}>
+      Expires
+      <select
+        id={id}
+        data-testid={id}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {EXPIRY_CHOICES.map((choice) => (
+          <option key={choice.value} value={choice.value}>{choice.label}</option>
+        ))}
+        {/* Not a choice: it is what the control shows for a token that has already expired, so every choice stays one the person can pick. */}
+        {value === "expired" ? <option value="expired" disabled>Expired</option> : null}
+      </select>
+    </label>
+  );
+}
+
+/**
+ * When the token was made, when it stops working, and when a request last
+ * used it, on one line under the token's name. The last-used part reads
+ * "Last used ..." or "Never" until a request has used the token. A row
+ * without a usable creation time shows only the last-used part. A token
+ * with no expiry says nothing about one; with one it reads "Expires ..." or
+ * "Expired".
+ */
+function tokenTimes(token: McpPublicToken, now: number): string {
+  const used = token.lastUsedAt === null ? "Never" : `Last used ${localTime(token.lastUsedAt)}`;
+  const line = token.createdAt > 0 ? `Created ${localTime(token.createdAt)} · ${used}` : used;
+  if (typeof token.expiresAt !== "number" || !Number.isFinite(token.expiresAt) || token.expiresAt <= 0) return line;
+  return token.expiresAt <= now ? `${line} · Expired` : `${line} · Expires ${localTime(token.expiresAt)}`;
+}
+
+/** A time in ms as this computer shows it: the date and the time of day. */
+function localTime(at: number): string {
+  return new Date(at).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+/** Everything the list line leaves out. A field is shown only when the entry has it, as the export shows it. */
+function AuditDetail({ entry }: { entry: McpAuditView }) {
+  const parts: { name: string; text: string }[] = [];
+  if (entry.session !== undefined) parts.push({ name: "Session", text: entry.session });
+  if (entry.args !== undefined) parts.push({ name: "Args", text: prettyText(entry.args) });
+  if (entry.error !== undefined) parts.push({ name: "Error", text: entry.error });
+  if (entry.before !== undefined) parts.push({ name: "Before", text: prettyText(entry.before) });
+  if (entry.after !== undefined) parts.push({ name: "After", text: prettyText(entry.after) });
+  if (parts.length === 0) parts.push({ name: "Detail", text: "Nothing was recorded for this entry beyond its list line." });
+  return (
+    <div className="mcp-audit-detail" data-testid="settings-mcp-audit-detail">
+      {parts.map((part) => (
+        <div key={part.name}>
+          <span>{part.name}</span>
+          <pre>{part.text}</pre>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function prettyText(value: unknown): string {
+  return JSON.stringify(value, null, 2) ?? String(value);
+}
+
+/** A session id is long. The token's name and the id's first eight characters tell two apart on screen. */
+function sessionLabel(label: string, id: string): string {
+  const short = id.length > 12 ? `${id.slice(0, 8)}…` : id;
+  return label ? `${label} — ${short}` : short;
 }
 
 function unique(values: string[]): string[] {

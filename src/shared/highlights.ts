@@ -80,6 +80,24 @@ function modelLinkFromPatch(value: unknown, base: HighlightsModelLink): Highligh
   return { connectionId, model };
 }
 
+/**
+ * The notice shown while OBS is disconnected. The automatic half of
+ * Highlights (auto-prepare and session signals) hangs off OBS WebSocket
+ * events, so it cannot run; manual analysis of an existing recording still
+ * can, and the copy says so only by describing the automatic half.
+ * Null when connected or before the connection state has been read.
+ */
+export function highlightsObsNotice(
+  obs: { connected: boolean; hasPassword: boolean } | null | undefined,
+): string | null {
+  if (!obs || obs.connected) return null;
+  const first = "Not connected to OBS, so recordings will not be prepared automatically and no stream signals are being captured.";
+  if (!obs.hasPassword) {
+    return `${first} Add the OBS WebSocket password under Settings → Accounts & connections → OBS.`;
+  }
+  return `${first} Check that OBS is running and that the saved settings match it.`;
+}
+
 /** The renderer's view of one usable Ask connection. Never carries a key or endpoint. */
 export interface HighlightsConnectionSummary {
   id: string;
@@ -144,6 +162,32 @@ export interface StepRecord {
 
 /** Terminal statuses that a run can land in. `running` is the only non-terminal one. */
 export type RunStatus = "running" | "success" | "partial" | "failed" | "cancelled" | "interrupted";
+
+/** How many runs the run index (`highlights-index.json`) keeps. The oldest go first. */
+export const HIGHLIGHTS_RUN_INDEX_CAP = 500;
+/** The longest failure reason a run index row keeps, in characters. */
+export const HIGHLIGHTS_RUN_INDEX_REASON_MAX = 500;
+
+/**
+ * One run in the run index (`highlights-index.json`), which sits in the
+ * Highlights folder and outlives the run's own folder: after a run is
+ * discarded, this row is what still says it happened. A row is written when
+ * the run ends, and an ending that follows replaces the row, so a run that
+ * was retried keeps one row. `failedStep` and `reason` are present only when
+ * the run's report has them.
+ */
+export interface HighlightsRunIndexRow {
+  runId: string;
+  /** The recording's file name, without its folder. */
+  sourceName: string;
+  status: Exclude<RunStatus, "running">;
+  /** When the run was created. */
+  startedAt: number;
+  /** When the run reached the status it is recorded with. */
+  finishedAt: number;
+  failedStep?: HighlightStepId;
+  reason?: string;
+}
 
 /** The delivery report. A highlights run NEVER ends without one. */
 export interface RunReport {

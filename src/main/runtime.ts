@@ -5,6 +5,8 @@ import { redactError } from "../shared/redact";
 import type { RedeemMapping, RedeemSnapshot } from "../shared/redeems";
 import type { ChatOverlayFile } from "../shared/chat-overlay";
 import type { ObsConnectionPublic } from "../shared/obs-connection";
+import type { UpdateScreen } from "../shared/app-update";
+import { asSettingsPatch } from "./ipc-args";
 import type { LayoutWidget, OverlayCanvasPatch, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "../shared/overlay-layout";
 import type { TtsPanel } from "../shared/tts";
 import type { ShortcutHooks } from "./stages/chat";
@@ -13,15 +15,19 @@ import { overlayEndpoint } from "../shared/overlay-address";
 import { flushDurableWrites } from "../shared/durable-write";
 import path from "node:path";
 import type { SoundTimerInput, SoundTimersSnapshot } from "../shared/sound-timers";
-import { mcpGrantPatch, mcpOptOutPatch, type McpAuditView, type McpGrants, type McpOptOut, type McpPublicState } from "../shared/mcp";
+import { DEFAULT_ALERT_VOLUME } from "../shared/overlay-audio";
+import { mcpAllowPatch, mcpGrantPatch, mcpOptOutPatch, type McpAuditView, type McpGrants, type McpOptOut, type McpPublicState } from "../shared/mcp";
 import { AssistantDesk } from "./assistant-desk";
 import { McpService } from "./mcp-service";
+import { mcpShimScript } from "./mcp-shim";
 import type { McpConfirmer } from "./mcp-server";
 import { OverlaySpeechService } from "./overlay-speech-service";
 import { RedeemImportService } from "./redeem-import-service";
 import { RuntimeBot } from "./runtime-bot";
+import { listInstalledPackages } from "./widget-packages";
 import { HighlightsService } from "./highlights/service";
 import { askHighlightsConnections } from "./highlights/connections";
+import { buildDiagnostics } from "./diagnostics";
 
 export class Runtime extends RuntimeBot {
   private readonly overlaySpeech = new OverlaySpeechService({
@@ -48,20 +54,96 @@ export class Runtime extends RuntimeBot {
     actions: () => this.actionsState(),
     rewards: () => this.host.redeems?.snapshot().rewards ?? [],
     soundTimers: () => this.soundTimersState().timers,
+    saveSoundTimer: (input) => this.saveSoundTimer(input),
+    deleteSoundTimer: (id) => this.deleteSoundTimer(id),
+    eventAlerts: () => this.eventAlertsScreen(),
+    saveEventAlerts: (file) => this.saveEventAlerts(file),
+    testEventAlert: (draft) => this.testEventAlert(draft),
+    alertVolume: () => this.host.redeems?.snapshot().alertVolume ?? DEFAULT_ALERT_VOLUME,
+    shoutoutVolume: () => this.shoutoutClipState().volume,
+    saveAlertVolume: (volume) => this.saveAlertVolume(volume),
+    saveShoutoutVolume: (volume) => this.saveShoutoutVolume(volume),
+    testShoutoutClip: (login) => this.testShoutoutClip(login),
     ttsPanel: () => this.ttsPanel(),
+    saveTtsSettings: (patch) => this.saveTtsSettings(patch),
+    saveSettings: (patch) => this.updateSettings(asSettingsPatch(patch), "mcp"),
+    setUpdateAutoCheck: (on) => this.setUpdateAutoCheck(on),
+    connectionStatus: () => this.status,
+    obsConnection: () => this.obsConnection(),
+    updateStatus: () => this.updateStatus(),
+    blockedWords: () => this.syncBlockedWords(),
+    saveBlockedWords: (input) => this.saveBlockedWords(input),
+    askScreen: () => this.askScreen(),
+    saveAskProfile: (profile) => this.askSave(profile),
+    deleteAskProfile: (id) => this.askDelete(id),
+    clearAskMemory: (id) => this.askClearMemory(id),
+    testAskText: (id, question, personaId) => this.askTestText(id, question, personaId),
     botState: () => this.botState(),
+    botLink: () => this.botLink(),
+    saveCommand: (input) => this.botSaveCommand(input),
+    saveTimer: (input) => this.botSaveTimer(input),
+    deleteHook: (id) => this.botDeleteHook(id),
+    testHook: (id) => this.botTestHook(id),
+    polls: () => this.pollsScreen(),
+    pollsStart: (draft) => this.pollsStart(draft),
+    pollsEnd: () => this.pollsEnd(),
+    pollsCancel: () => this.pollsCancel(),
+    pollsRerun: (id) => this.pollsRerun(id),
+    pollsAnnounce: (on) => Promise.resolve(this.pollsAnnounce(on)),
+    pollsShowGraph: (on) => Promise.resolve(this.pollsShowGraph(on)),
+    pollsGraphStyle: (style) => Promise.resolve(this.pollsGraphStyle(style)),
+    searchCategories: (query, platform) => this.searchCategories(query, platform),
+    streamTags: () => this.stream?.tags ?? null,
     soundTimerTest: (id) => this.testSoundTimer(id),
+    ttsInject: (payload) => this.ttsInject(payload),
+    ttsCommand: (command, id) => this.ttsCommand(command, id),
     alertSkip: () => this.skipAlert(),
     alertClear: () => this.clearAlerts(),
     postBotChat: (text, platforms) => this.postBotChat(text, platforms),
+    sendChatAsSelf: (text, platforms) => this.sendChat(text, {
+      twitch: platforms.includes("twitch"),
+      youtube: platforms.includes("youtube"),
+      kick: platforms.includes("kick"),
+    }),
+    unbanRequests: () => this.snapshot().unbanRequests,
+    resolveUnbanRequest: (requestId, decision, resolutionText) => this.resolveUnbanRequest(requestId, decision, resolutionText),
+    pinTwitchMessage: (messageId, durationSeconds) => this.pinTwitchMessage(messageId, durationSeconds),
+    unpinTwitchMessage: (messageId) => this.unpinTwitchMessage(messageId),
     showOverlayLayout: (layoutId) => this.showOverlayLayout(layoutId),
+    saveOverlayScenes: (patch) => this.saveOverlayScenes(patch),
+    duplicateOverlayLayout: (layoutId) => this.duplicateOverlayLayout(layoutId),
+    createOverlayLayout: (sourceLayoutId, name) => this.createOverlayLayout(sourceLayoutId, name),
+    renameOverlayLayout: (layoutId, name) => this.renameOverlayLayout(layoutId, name),
+    deleteOverlayLayout: (layoutId) => this.deleteOverlayLayout(layoutId),
+    resetOverlayGoal: (widgetId) => this.resetOverlayGoal(widgetId),
+    commandOverlayTimer: (widgetId, command) => {
+      this.commandOverlayTimer(widgetId, command);
+    },
+    pressOverlayWidgetButton: (widgetId, fieldId) => {
+      this.pressOverlayWidgetButton(widgetId, fieldId);
+    },
+    widgetPackages: () => listInstalledPackages(path.dirname(this.settings.file)),
+    widgetRegistryUpdates: async () => (await this.checkOverlayRegistries()).updates,
+    obsScenes: () => this.host.chat?.obsConnection().scenes ?? [],
     testRedeem: (rewardId) => this.testRedeem(rewardId),
     triggerAction: (ruleId) => this.triggerAction(ruleId),
     moderate: (command) => this.moderate(command),
+    shieldMode: () => this.shieldModeView(),
+    setShieldMode: (active) => this.setShieldMode(active),
     updateStreams: (request) => this.updateStreams(request),
     deleteReward: (rewardId, title) => this.deleteReward(rewardId, title),
+    createReward: (title, cost) => this.createReward(title, cost),
+    updateReward: (rewardId, patch) => this.updateReward(rewardId, patch),
+    redeemCapability: () => {
+      // The two flags only: the snapshot's overlay address and sound folder stay in the desk.
+      const snapshot = this.host.redeems?.snapshot();
+      return snapshot ? { canManage: snapshot.canManage, scopeMissing: snapshot.scopeMissing } : null;
+    },
     deleteCommand: (id) => this.botDeleteCommand(id),
     deleteTimer: (id) => this.botDeleteTimer(id),
+    actionsSave: (rules) => this.actionsSave(rules),
+    actionsSetEnabled: (enabled) => this.actionsSetEnabled(enabled),
+    actionsPanic: () => this.actionsPanic(),
     messageTarget: (messageId) => this.messageTarget(messageId),
     settings: () => this.settings.load(),
     auth: () => this.auth.state(),
@@ -75,6 +157,24 @@ export class Runtime extends RuntimeBot {
   private mcpService: McpService | null = null;
   private mcpConfirm: McpConfirmer = async () => "deny";
   private highlightsService: HighlightsService | null = null;
+  /** The updater's own session, attached once index.ts builds it. Reads and the auto-check write only. */
+  private updateSession: { screen(): UpdateScreen; setAutoCheck(on: boolean, source?: "ui" | "mcp" | "app"): Promise<UpdateScreen> } | null = null;
+
+  /** Attach the updater session the window's `app:update-*` entries already use. */
+  attachUpdates(session: { screen(): UpdateScreen; setAutoCheck(on: boolean, source?: "ui" | "mcp" | "app"): Promise<UpdateScreen> }): void {
+    this.updateSession = session;
+  }
+
+  /** The last recorded update screen. This never starts a check. */
+  updateStatus(): UpdateScreen | null {
+    return this.updateSession?.screen() ?? null;
+  }
+
+  /** The updater's own `setAutoCheck`, the entry `app:update-auto` reaches. */
+  setUpdateAutoCheck(on: boolean): Promise<UpdateScreen> {
+    if (!this.updateSession) return Promise.reject(new Error("The update check is not available."));
+    return this.updateSession.setAutoCheck(on, "mcp");
+  }
 
   /** The in-app dialog. A missing window denies the call. */
   setMcpConfirm(confirm: McpConfirmer): void {
@@ -376,6 +476,22 @@ export class Runtime extends RuntimeBot {
     return this.overlaySpeech.copyOverlayLayout();
   }
 
+  duplicateOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.overlaySpeech.duplicateOverlayLayout(layoutId);
+  }
+
+  createOverlayLayout(sourceLayoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    return this.overlaySpeech.createOverlayLayout(sourceLayoutId, name);
+  }
+
+  renameOverlayLayout(layoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    return this.overlaySpeech.renameOverlayLayout(layoutId, name);
+  }
+
+  deleteOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.overlaySpeech.deleteOverlayLayout(layoutId);
+  }
+
   saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen> {
     return this.overlaySpeech.saveOverlayScenes(patch);
   }
@@ -486,6 +602,19 @@ export class Runtime extends RuntimeBot {
     return this.mcp().state();
   }
 
+  /**
+   * The two non-secret values the Settings copy action needs. The token is not
+   * here and there is no read of the store's digests: the window already has
+   * the secret only while the show-once reveal is on screen.
+   */
+  mcpClientInfo(): { port: number; shimPath: string } {
+    const bound = this.server.port;
+    return {
+      port: bound > 0 ? bound : this.settings.load().overlayPort,
+      shimPath: mcpShimScript(),
+    };
+  }
+
   mcpSetEnabled(enabled: boolean): Promise<McpPublicState> {
     return this.mcp().setEnabled(enabled);
   }
@@ -506,12 +635,49 @@ export class Runtime extends RuntimeBot {
     return this.mcp().setOptOut(id, mcpOptOutPatch(patch));
   }
 
+  mcpSetExpiry(id: string, expiresAt: number | null): Promise<McpPublicState> {
+    return this.mcp().setExpiry(id, expiresAt);
+  }
+
+  mcpSetAllow(id: string, patch: unknown): Promise<McpPublicState> {
+    return this.mcp().setAllow(id, mcpAllowPatch(patch));
+  }
+
   mcpAudit(): McpAuditView[] {
     return this.mcp().auditRecent();
   }
 
   mcpAuditClear(): Promise<McpAuditView[]> {
     return this.mcp().auditClear();
+  }
+
+  mcpAuditExport(): { name: string; text: string } {
+    return this.mcp().auditExport();
+  }
+
+  /**
+   * One JSON bundle for support (#489). The save dialog and file write stay
+   * in the window IPC handler; this call assembles in the main process and
+   * returns the text to that handler, never to the window.
+   */
+  diagnosticsExport(): { name: string; text: string } {
+    const dir = path.dirname(this.settings.file);
+    return buildDiagnostics({
+      dir,
+      settings: this.settings,
+      mcpAuditExport: () => this.mcp().auditExport(),
+      mcpEnabled: () => this.mcp().state().enabled,
+      modLog: () => this.host.bot?.service.modLog() ?? [],
+      changeLog: () => this.host.bot?.service.changeLog() ?? [],
+      highlightsIndex: () => this.highlights().runIndex(),
+      highlightsReport: (runId) => this.highlights().runReport(runId),
+      askHistory: () => this.askHistory(),
+      appVersion: this.version,
+      platform: process.platform,
+      arch: process.arch,
+      now: () => Date.now(),
+      botMode: () => this.botLink().mode,
+    });
   }
 
   private mcp(): McpService {

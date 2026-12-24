@@ -50,7 +50,7 @@ function TwitchAppRecipeBody({ saved, children }: { saved: boolean; children: Re
 
 export function AccountsSection() {
   const vm = useSettingsView();
-  const { auth, botMode, botNote, botSnap, botToken, botTokenSet, botUrl, botUrlSet, busy, changePlatform, channel, cipherAvailable, clientId, connectTwitchBot, connectYoutubeBot, connectYoutubeChannel, fieldError, focusField, kickClientId, kickClientSecret, kickDesk, kickOn, kickSecret, kickUrl, logoutTwitchBot, logoutYoutubeBot, logoutYoutubeChannel, obs, onAllowCount, onKickDeskChange, onLogin, onLogout, onOpenConsole, onSave, rumbleOn, saveBotConnection, saveObs, setBotMode, setBotSnap, setBotToken, setBotUrl, setChannel, setClientId, setError, setKickClientId, setKickClientSecret, setKickSecret, setKickUrl, setYoutube, settings, stageDraft, status, twitchBotError, twitchCountNote, twitchOn, youtube, youtubeCountNote, youtubeDesk, youtubeError, youtubeOn } = vm;
+  const { auth, botMode, botNote, botSnap, botToken, botTokenSet, botUrl, botUrlSet, busy, changePlatform, channel, cipherAvailable, clientId, connectKick, connectTwitchBot, connectYoutubeBot, connectYoutubeChannel, fieldError, focusField, kickClientId, kickClientSecret, kickDesk, kickOn, kickSecret, kickUrl, logoutTwitchBot, logoutYoutubeBot, logoutYoutubeChannel, obs, onAllowCount, onKickDeskChange, onLogin, onLogout, onOpenConsole, onSave, rumbleOn, saveBotConnection, saveObs, setBotMode, setBotSnap, setBotToken, setBotUrl, setChannel, setClientId, setError, setKickClientId, setKickClientSecret, setKickSecret, setKickUrl, setYoutube, settings, stageDraft, status, twitchBotError, twitchCountNote, twitchOn, youtube, youtubeCountNote, youtubeDesk, youtubeError, youtubeOn } = vm;
   return (
     <SettingsSection id="platforms">
               <p className="count">
@@ -358,12 +358,7 @@ export function AccountsSection() {
                         className="primary"
                         disabled={busy}
                         aria-label="Log in to Kick"
-                        onClick={() =>
-                          void api()
-                            ?.kickConnect()
-                            .then((next) => onKickDeskChange?.(next))
-                            .catch((err: unknown) => setError(err instanceof Error ? err.message : "Kick login failed."))
-                        }
+                        onClick={() => void connectKick()}
                       >
                         Log in
                       </button>

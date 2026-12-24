@@ -56,6 +56,10 @@ type OverlayDesk = Pick<
   | "exportOverlayLayoutPackage"
   | "showOverlayLayout"
   | "copyOverlayLayout"
+  | "duplicateOverlayLayout"
+  | "createOverlayLayout"
+  | "renameOverlayLayout"
+  | "deleteOverlayLayout"
   | "saveOverlayScenes"
   | "setOverlayPrimary"
   | "useOverlayPositionEverywhere"
@@ -248,6 +252,22 @@ export class OverlaySpeechService {
     return this.overlay().copyOverlayLayout();
   }
 
+  duplicateOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.overlay().duplicateOverlayLayout(layoutId);
+  }
+
+  createOverlayLayout(sourceLayoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    return this.overlay().createOverlayLayout(sourceLayoutId, name);
+  }
+
+  renameOverlayLayout(layoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    return this.overlay().renameOverlayLayout(layoutId, name);
+  }
+
+  deleteOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.overlay().deleteOverlayLayout(layoutId);
+  }
+
   saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen> {
     return this.overlay().saveOverlayScenes(patch);
   }
@@ -406,6 +426,7 @@ export class OverlaySpeechService {
       characterDevice: row.characterDevice === "auto" || row.characterDevice === "cpu" || row.characterDevice === "cuda" || row.characterDevice === "rocm" || row.characterDevice === "mps" ? row.characterDevice : undefined,
       characterVoicesDir: typeof row.characterVoicesDir === "string" ? row.characterVoicesDir : undefined,
       characterVoiceEngineEnabled: typeof row.characterVoiceEngineEnabled === "boolean" ? row.characterVoiceEngineEnabled : undefined,
+      characterVoicePrecision: row.characterVoicePrecision === "fp16" || row.characterVoicePrecision === "fp32" ? row.characterVoicePrecision : undefined,
     });
     return this.overlay().panel();
   }

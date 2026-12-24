@@ -5,41 +5,175 @@
 
 import { scrubPublicText } from "./event-frame";
 import { jsonObject } from "./record";
+import { STREAM_EVENT_KINDS } from "./stream-event";
+import { parseBlockedWord, BLOCKED_WORDS_MAX, BLOCKED_WORD_MAX } from "./blocked-words";
+import type { FilterWord } from "./bot-model";
+import type { ShieldModeView } from "./chat-settings";
+import type { UserLevel } from "./bot-model";
+import type { ConnectionSide, Settings } from "./types";
+import type { UpdatePhase } from "./app-update";
+import { appearanceFrom } from "./appearance";
+import { parseDashboardLayout, type DashboardLayoutSettings } from "./dashboard";
+import { defaultFeed, mergeFeed, type FeedToggles } from "./feed-toggles";
+import { defaultSendTargets, mergeSendTargets, type SendTargets } from "./send-targets";
+import { defaultChatAlert, mergeChatAlert } from "./chat-alert";
+import { defaultOptionalCounts, optionalCountsFrom, type OptionalCountSettings } from "./optional-counts";
+import { parseSavedSelection, type PlatformSelection } from "./platform/selection";
+import { DEFAULT_OVERLAY_PORT } from "./defaults";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
+import { ALERT_KINDS, type AlertKind, type AlertPlatforms } from "./alerts";
+import type { CharacterVoiceStatus } from "./character-voice";
+import { normalizeCharacterVoiceId } from "./character-voice";
+import { DEFAULT_BUILTIN_TTS, DEFAULT_TEMPLATES, TTS_TRIGGERS, type BuiltinTtsSettings, type TtsTemplateKey } from "./tts-builtin";
+import { ASK_PROMPT_MAX } from "./ask-ai";
+import { clampInt } from "./values";
+import { resolveLayout, normalizeOverlayLayout } from "./overlay-layout";
 import { MCP_RECENT_CAP, type McpStatus, type McpStatusPlatform } from "./mcp";
+import { normalizePlatformTarget, type PlatformTarget } from "./platform/target";
+import { parsePollGraphStyle, type PollGraphStyle } from "./poll-graph";
+import {
+  POLL_ANNOUNCE_LIMIT,
+  POLL_HISTORY_LIMIT,
+  POLL_MAX_OPTIONS,
+  POLL_OPTION_LIMIT,
+  POLL_QUESTION_LIMIT,
+} from "./polls";
 
 export const READ_TOOL_NAMES = [
   "status_read",
   "live_values_read",
+  "stream_info_read",
+  "category_search",
   "events_recent",
   "chat_recent",
+  "unban_requests_list",
   "layouts_list",
+  "overlay_settings_read",
+  "widget_state_read",
   "actions_list",
   "redeems_list",
   "sound_timers_list",
+  "event_alerts_read",
   "tts_status",
+  "speech_settings_read",
+  "character_voices_read",
+  "ask_profiles_read",
+  "ask_memory_read",
   "bot_state_read",
+  "hooks_list",
+  "bot_link_read",
+  "polls_state",
+  "settings_read",
+  "connections_read",
+  "update_status_read",
+  "blocked_terms_read",
   "audit_recent",
 ] as const;
 
-export const LOCAL_TOOL_NAMES = ["sound_timer_test", "tts_skip", "alert_skip", "alert_clear"] as const;
+export const LOCAL_TOOL_NAMES = [
+  "sound_timer_test",
+  "tts_skip",
+  "tts_pause",
+  "tts_resume",
+  "alert_skip",
+  "alert_clear",
+  "highlights_marker",
+  "actions_panic",
+] as const;
 
-export const LIVE_TOOL_NAMES = ["chat_send", "layout_show", "redeem_test", "action_trigger"] as const;
+export const LIVE_TOOL_NAMES = [
+  "chat_send",
+  "chat_pin",
+  "chat_unpin",
+  "tts_speak",
+  "layout_show",
+  "redeem_test",
+  "redeem_set_enabled",
+  "action_trigger",
+  "polls_start",
+  "polls_end",
+  "polls_cancel",
+  "polls_rerun",
+  "polls_announce",
+  "polls_graph_show",
+  "actions_set_enabled",
+  "hook_test",
+  "event_alerts_test",
+  "shoutout_clips_test",
+  "widget_button",
+  "overlay_goal_reset",
+  "overlay_timer_set",
+  "ask_test",
+] as const;
 
 export const GUARDED_TOOL_NAMES = [
   "moderate_delete",
   "moderate_timeout",
   "moderate_ban",
   "moderate_unban",
+  "unban_request_resolve",
+  "shield_set",
   "stream_update",
+  "chat_send_self",
+  "redeem_create",
+  "redeem_update",
   "redeem_delete",
   "command_delete",
   "timer_delete",
+  "actions_delete",
+  "hook_delete",
+  "sound_timers_delete",
+  "layouts_delete",
+  "ask_profiles_delete",
+  "speech_settings_set",
+  "ask_profiles_save",
+  "ask_memory_clear",
+  "event_alerts_save",
+  "layouts_scene_map_set",
+  "layouts_create",
+  "layouts_duplicate",
+  "layouts_rename",
+  "actions_save",
+  "command_save",
+  "command_set_enabled",
+  "timer_save",
+  "timer_set_enabled",
+  "sound_timers_save",
+  "volumes_set",
+  "polls_graph_style",
+  "settings_set",
+  "blocked_terms_set",
 ] as const;
 
 export const ASK_TOOL_NAMES = ["ask_pending", "ask_reply"] as const;
 
 export type ReadToolName = (typeof READ_TOOL_NAMES)[number];
+
+/** Longest category search query the planner accepts. Kick's own search path stops at 100 characters. */
+export const MCP_CATEGORY_QUERY_MAX = 100;
+/** Twitch's own limits: ten tags, each up to 25 letters and numbers. */
+export const MCP_STREAM_TAG_MAX = 25;
+const MCP_STREAM_TAGS_MAX = 10;
+const MCP_CATEGORY_ROWS_MAX = 8;
+
+/**
+ * The read tools the audit records: each one shows what people typed. This
+ * list is the one place that decides it. The server records a read whose tool
+ * is here, and the audit's ring lets an entry for one of these go before any
+ * write record.
+ */
+export const AUDITED_READ_TOOL_NAMES = ["chat_recent", "events_recent", "ask_memory_read"] as const satisfies readonly ReadToolName[];
+
+export type AuditedReadToolName = (typeof AUDITED_READ_TOOL_NAMES)[number];
+
+/**
+ * Whether a tool name is one the audit records as a read. An audit entry's
+ * tool name is the only thing that marks it as a read, in the live ring and
+ * in a stored file alike.
+ */
+export function isAuditedReadTool(name: string): name is AuditedReadToolName {
+  return (AUDITED_READ_TOOL_NAMES as readonly string[]).includes(name);
+}
 
 export interface McpResourceSpec {
   name: string;
@@ -56,6 +190,7 @@ export const MCP_RESOURCES: readonly McpResourceSpec[] = [
   { name: "actions", uri: "streamcleric://actions", tool: "actions_list" },
   { name: "redeems", uri: "streamcleric://redeems", tool: "redeems_list" },
   { name: "sound-timers", uri: "streamcleric://sound-timers", tool: "sound_timers_list" },
+  { name: "event-alerts", uri: "streamcleric://event-alerts", tool: "event_alerts_read" },
   { name: "tts", uri: "streamcleric://tts", tool: "tts_status" },
   { name: "bot", uri: "streamcleric://bot", tool: "bot_state_read" },
 ];
@@ -63,20 +198,105 @@ export const MCP_RESOURCES: readonly McpResourceSpec[] = [
 const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   status_read: "Logged-in platforms, live flags, whether OBS is connected, and whether the bot is in-process or remote.",
   live_values_read: "The scrubbed live-value map. Absent keys stay absent.",
+  stream_info_read: "Per-platform title and category as live_values_read shows them, plus the current Twitch tags. Scrubbed. A value the desk does not know stays null.",
+  category_search: "Search Twitch or Kick game categories and return ids and titles only, so a stream_update picks a real game id. An empty result is an empty list.",
   events_recent: "Newest scrubbed stream-event and alert frames, capped at 50.",
   chat_recent: "Newest chat lines the desk shows, capped at 50. Desk-only lines are omitted.",
+  unban_requests_list: "Twitch unban requests, oldest first: id, requester, scrubbed request text, and when it was created. No user ids.",
   layouts_list: "Saved overlay layouts, which one is showing, and which OBS scene names map to which layout.",
+  overlay_settings_read: "The overlay's own settings: the active layout's id and name, its canvas size, the scene map's defaults and binding count, and how many layouts are saved. No widget settings and nothing about the OBS connection.",
+  widget_state_read: "Installed widget packages with their state, and each saved layout's widget instances with the button fields a widget declares. No file path and no web address.",
   actions_list: "Saved action rules: id, name, enabled, event kinds, and step kinds. No URLs, paths, or chat text.",
   redeems_list: "Channel point rewards: id, title, cost, enabled, and whether a mapping exists. No media path.",
-  sound_timers_list: "Sound timers: id, name, enabled, and interval. No file path.",
+  sound_timers_list: "Sound timers: id, name, enabled, interval, and each file as a media id with its name and whether it is on disk. No file path.",
+  event_alerts_read: "Saved event alerts: id, kind, enabled, visual and sound as media ids, templates, timing, volume, fade, minimum amount, speech and chat flags, platforms, and gift or raid windows. No file path and no URL.",
   tts_status: "Speech mode, whether it is paused, and the queue length. No audio and no spoken text.",
+  speech_settings_read: "The built-in speech settings, field by field: the engine, the voices, the card's look and place, the queues and cooldowns, and the character-voice engine. The saved voice is its installed id. No file path, in any field.",
+  character_voices_read: "Whether the character-voice engine is on, which installed voice is selected, and every voice in the folder with its id, name, and status. No model file path.",
+  ask_profiles_read: "Ask profiles, field by field: id, name, preset, model, whether a base URL and a webhook URL are set, each character, and the memory settings. No web address value and no key.",
+  ask_memory_read: "The stored memory for one Ask profile: how many exchanges it holds and the facts saved for it, scrubbed. The exchange text is not part of this read. Needs the speech grant.",
   bot_state_read: "Command and timer names, enabled flags, and cooldowns. No keys, hooks, or token files.",
-  audit_recent: "Recent MCP write entries, already redacted. Reads are not listed.",
+  hooks_list: "Saved chat hooks: id, name, enabled, trigger, keywords, reply mode, level, platforms, cooldowns, and whether a secret is set. No address and no secret.",
+  bot_link_read: "Whether the bot runs in-process or on a server, whether a server address is set, and whether an admin token is stored. Neither the address nor the token.",
+  polls_state: "The current poll, its options and vote counts, the recent polls, and the announce, graph, and graph-style settings. Poll text is scrubbed.",
+  settings_read: "The allowlisted app settings, rebuilt field by field: channel and YouTube ids, the overlay port, the chat feed and send targets, the chime, enabled platforms, appearance, update checking, optional counts, and the dashboard layout. The Twitch client id and Kick relay address are set/not set only. The Firebot key, highlights, nav, and window bounds are absent.",
+  connections_read: "Each platform's connection state, detail, viewers, and sign-in facts, plus the OBS connection's host, port, connect flag, password set/not set, and live connected state. No token, password, or secret value.",
+  update_status_read: "The updater's last recorded state: the running version, the phase and the app's own message, whether an update is available, and its version. It records no check time and this tool never checks.",
+  blocked_terms_read: "The shared blocked-word list the Safety page edits: each word with its action and timeout, and which of Bot, Speech, and Ask enforce it.",
+  audit_recent: "Recent MCP audit entries, already redacted. Writes are listed, and so is each chat_recent, events_recent, and ask_memory_read read. Other reads are not listed, including this one.",
 };
 
 export function readToolDescription(name: ReadToolName): string {
   return READ_DESCRIPTIONS[name];
 }
+
+/**
+ * Every top-level Settings key sits in exactly one bucket. The record is the
+ * type-level floor: adding a key to Settings without naming its bucket here
+ * fails typecheck. `redactSettings` reads the full and presence buckets, and
+ * the excluded keys never cross at all. Tests enumerate the same record.
+ */
+export type SettingsBucket = "full" | "presence" | "excluded";
+
+export const SETTINGS_BUCKETS = {
+  twitchClientId: "presence",
+  twitchChannel: "full",
+  youtubeChannelId: "full",
+  kickRelayUrl: "presence",
+  overlayPort: "full",
+  alwaysOnTop: "full",
+  autoImportFirebot: "excluded",
+  feed: "full",
+  sendTargets: "full",
+  chatAlert: "full",
+  platforms: "full",
+  appearance: "full",
+  updateCheck: "full",
+  optionalCounts: "full",
+  dashboardLayout: "full",
+  highlights: "excluded",
+  nav: "excluded",
+  windowBounds: "excluded",
+} as const satisfies Record<keyof Settings, SettingsBucket>;
+
+export type SettingsBucketKey<B extends SettingsBucket> = {
+  [K in keyof Settings]-?: (typeof SETTINGS_BUCKETS)[K] extends B ? K : never;
+}[keyof Settings];
+export type SettingsFullKey = SettingsBucketKey<"full">;
+export type SettingsPresenceKey = SettingsBucketKey<"presence">;
+export type SettingsExcludedKey = SettingsBucketKey<"excluded">;
+
+/** The keys `settings_read` returns in full. */
+export const SETTINGS_FULL_KEYS = Object.keys(SETTINGS_BUCKETS)
+  .filter((key) => SETTINGS_BUCKETS[key as keyof Settings] === "full") as SettingsFullKey[];
+/** The keys `settings_read` returns as set/not set only. */
+export const SETTINGS_PRESENCE_KEYS = Object.keys(SETTINGS_BUCKETS)
+  .filter((key) => SETTINGS_BUCKETS[key as keyof Settings] === "presence") as SettingsPresenceKey[];
+/** The keys that never cross this surface. */
+export const SETTINGS_EXCLUDED_KEYS = Object.keys(SETTINGS_BUCKETS)
+  .filter((key) => SETTINGS_BUCKETS[key as keyof Settings] === "excluded") as SettingsExcludedKey[];
+
+/**
+ * The slices `settings_set` accepts. Every one is in the full-read bucket;
+ * the presence and excluded keys are refused as writes. `updateCheck` rides
+ * the updater's own `setAutoCheck` entry, the one `app:update-auto` reaches.
+ */
+export const SETTINGS_SETTABLE_KEYS = [
+  "twitchChannel",
+  "youtubeChannelId",
+  "overlayPort",
+  "alwaysOnTop",
+  "feed",
+  "sendTargets",
+  "chatAlert",
+  "platforms",
+  "appearance",
+  "updateCheck",
+  "optionalCounts",
+  "dashboardLayout",
+] as const satisfies readonly SettingsFullKey[];
+
+export type SettingsSettableKey = (typeof SETTINGS_SETTABLE_KEYS)[number];
 
 export interface McpChatLine {
   id: string;
@@ -84,6 +304,16 @@ export interface McpChatLine {
   displayName: string;
   text: string;
   timestamp: number;
+}
+
+/** One pending Twitch unban request as unban_requests_list shows it. No user id. */
+export interface McpUnbanRequestRow {
+  id: string;
+  /** The requester's display name, or the login when there is none. */
+  user: string;
+  /** The request text, scrubbed and capped. */
+  text: string;
+  createdAt: number;
 }
 
 export interface McpLayoutRow {
@@ -95,6 +325,61 @@ export interface McpLayoutRow {
 export interface McpSceneRow {
   sceneName: string;
   layoutId: string;
+}
+
+/** One saved layout as the layout tools name it: id and name, never a body. */
+export interface McpLayoutNameRow {
+  id: string;
+  name: string;
+}
+
+/** The scene map as the scene tool reads and audits it: the bindings and the default layout. */
+export interface McpSceneMapView {
+  scenes: McpSceneRow[];
+  defaultLayoutId: string;
+}
+
+/** The overlay's own non-secret settings. No widget settings, no path, and nothing about the OBS connection. */
+export interface McpOverlaySettings {
+  active: { id: string; name: string } | null;
+  canvas: { width: number; height: number } | null;
+  scenes: { defaultLayoutId: string; transition: "cut" | "fade"; fadeMs: number; bindings: number } | null;
+  layouts: number;
+}
+
+/** One installed widget package as widget_state_read shows it. No path, no URL, and no manifest body. */
+export interface McpWidgetPackageRow {
+  id: string;
+  name: string;
+  version: string;
+  state: "installed" | "update available";
+}
+
+/** One button a widget declares: the field id widget_button takes and the label a person sees. */
+export interface McpWidgetButtonRow {
+  id: string;
+  label: string;
+}
+
+/** One widget instance on a layout, with the buttons its package declares. */
+export interface McpWidgetInstanceRow {
+  id: string;
+  type: string;
+  name: string;
+  buttons: McpWidgetButtonRow[];
+}
+
+/** One saved layout's widget instances. */
+export interface McpWidgetLayoutRow {
+  id: string;
+  name: string;
+  widgets: McpWidgetInstanceRow[];
+}
+
+/** The widget registry state: installed packages, and every layout's widget instances. */
+export interface McpWidgetState {
+  packages: McpWidgetPackageRow[];
+  layouts: McpWidgetLayoutRow[];
 }
 
 export interface McpLayouts {
@@ -124,12 +409,106 @@ export interface McpSoundTimerRow {
   name: string;
   enabled: boolean;
   intervalMs: number;
+  /**
+   * Every saved file this timer may play, as a media reference. The id is
+   * derived from the stored path; the path itself never crosses into a tool
+   * result, a confirm sentence, or an audit row.
+   */
+  files: McpMediaRef[];
+}
+
+/**
+ * One media file as a tool sees it. The id is the first 16 hex characters of
+ * the SHA-256 of the exact stored path, derived in the desk. The name is the
+ * file's basename, scrubbed. The path never crosses.
+ */
+export interface McpMediaRef {
+  id: string;
+  name: string;
+  exists: boolean;
+}
+
+/** One saved event alert, rebuilt field by field. Media is ids and names only. */
+export interface McpAlertRow {
+  id: string;
+  kind: AlertKind;
+  enabled: boolean;
+  visual: McpMediaRef | null;
+  sound: McpMediaRef | null;
+  template: string;
+  durationMs: number;
+  volume: number;
+  fade: boolean;
+  minAmount: number | null;
+  speak: boolean;
+  speakTemplate: string;
+  chat: boolean;
+  chatTemplate: string;
+  platforms: AlertPlatforms;
+  giftWindowSec: number;
+  raidDelaySec: number;
 }
 
 export interface McpTtsStatus {
   mode: "builtin" | "external";
   paused: boolean;
   queueLength: number;
+}
+
+/** One saved voice or persona a tts_speak name may choose. Only the user's own names. */
+export interface McpSavedVoice {
+  id: string;
+  name: string;
+}
+
+/**
+ * The saved voice/persona list the speech panel publishes: the character
+ * voices in the voices folder, each with the id its speech line uses. Rows the
+ * scanner marks missing are left out, the same rows the panel's own Speech
+ * dropdown leaves out. A test double may publish the same rows at
+ * `voices`/`personas` instead of inside `characters`.
+ */
+export function savedVoices(input: unknown): McpSavedVoice[] {
+  const row = jsonObject(input);
+  const characters = jsonObject(row?.characters);
+  const rows = arrayOf(characters?.voices).length > 0
+    ? arrayOf(characters?.voices)
+    : arrayOf(characters?.personas).length > 0
+      ? arrayOf(characters?.personas)
+      : arrayOf(row?.voices).length > 0
+        ? arrayOf(row?.voices)
+        : arrayOf(row?.personas);
+  const seen = new Set<string>();
+  return rows.flatMap((item) => {
+    const voice = jsonObject(item);
+    if (!voice || voice.status === "missing") return [];
+    const id = text(voice.id, 80);
+    const name = scrubPublicText(text(voice.label ?? voice.name ?? voice.id, 80), 80) || id;
+    if (!id || !name || seen.has(id.toLowerCase())) return [];
+    seen.add(id.toLowerCase());
+    return [{ id, name }];
+  });
+}
+
+/** The saved voice whose id or display name matches, ignoring case. null when no saved row does. */
+export function findSavedVoice(voices: readonly McpSavedVoice[], name: string): McpSavedVoice | null {
+  const wanted = name.trim().toLowerCase();
+  if (!wanted) return null;
+  return voices.find((voice) => voice.id.toLowerCase() === wanted || voice.name.toLowerCase() === wanted) ?? null;
+}
+
+/**
+ * The clean error for a name the saved list does not have. The valid names are
+ * the user's own and may be named; every one is scrubbed and capped, and no
+ * folder or path is ever part of the answer.
+ */
+export function unknownVoiceMessage(name: string, voices: readonly McpSavedVoice[]): string {
+  const shown = scrubPublicText(name, 80) || "that name";
+  const valid = voices.slice(0, 12).map((voice) => `"${voice.name}"`).join(", ");
+  const more = voices.length > 12 ? `, and ${voices.length - 12} more` : "";
+  return valid
+    ? `There is no saved voice named "${shown}". Saved voices: ${valid}${more}.`
+    : `There is no saved voice named "${shown}". No saved voices are set up yet.`;
 }
 
 export interface McpBotCommandRow {
@@ -145,10 +524,162 @@ export interface McpBotTimerRow {
   intervalSec: number;
 }
 
+/**
+ * The saved hook row a delete names: enough to recognise it, and never the
+ * address or the secret it posts with.
+ */
+export interface McpBotHookRow {
+  id: string;
+  name: string;
+  trigger: string;
+}
+
+/** One saved hook as hooks_list shows it. No address, no secret, and no admin token. */
+export interface McpHookRow {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: string;
+  keywords: string[];
+  reply: "none" | "chat";
+  level: UserLevel;
+  platforms: PlatformTarget;
+  cooldownSec: number;
+  userCooldownSec: number;
+  /** Whether a secret is stored. The secret itself is never part of this row. */
+  secretSet: boolean;
+}
+
+/** Where the bot runs, as bot_link_read shows it. No server address and no admin token. */
+export interface McpBotLink {
+  mode: "embedded" | "server";
+  serverUrlSet: boolean;
+  tokenSet: boolean;
+}
+
 export interface McpBotState {
   commands: McpBotCommandRow[];
   timers: McpBotTimerRow[];
 }
+
+/** One option in the current poll, as polls_state shows it. */
+export interface McpPollOption {
+  letter: string;
+  text: string;
+  votes: number;
+  percent: number;
+  leading: boolean;
+}
+
+/** The current poll, as polls_state shows it. No voter ids, the same shape the Polls page reads. */
+export interface McpPollView {
+  id: string;
+  question: string;
+  status: "running" | "ended" | "cancelled";
+  startedAt: number;
+  endsAt: number;
+  endedAt: number | null;
+  options: McpPollOption[];
+  total: number;
+  winnerLetters: string[];
+  tie: boolean;
+}
+
+/** One poll in the recent list, as polls_state shows it. */
+export interface McpPollHistoryRow {
+  id: string;
+  question: string;
+  options: string[];
+  durationSec: number;
+  startedAt: number;
+  endedAt: number;
+  status: "ended" | "cancelled";
+  counts: number[];
+  total: number;
+  winnerLetters: string[];
+}
+
+/** The whole poll screen polls_state returns: the current poll, recent polls, and the saved settings. */
+export interface McpPollsState {
+  announce: boolean;
+  announceNote: string;
+  showGraph: boolean;
+  graphStyle: PollGraphStyle;
+  active: McpPollView | null;
+  history: McpPollHistoryRow[];
+}
+
+/** One platform's title and category before a stream_update, as live_values_read shows them. null means the desk did not know it. */
+export interface McpAuditStreamRow {
+  platform: string;
+  title: string | null;
+  game: string | null;
+}
+
+/** A moderation target before the action: the confirm sentence's author, and the line chat_recent shows for that message. */
+export interface McpAuditModerationTarget {
+  author: string;
+  message: McpChatLine | null;
+}
+
+/**
+ * What a state-changing call was about to change, read the way the read tool
+ * for it shows it: the redeem, bot command, or bot timer row a delete names,
+ * one stream row per platform a stream_update touches, a moderation target,
+ * the layout that was showing, the scene map, the layout row a layout write
+ * names, the speech settings row, or the Ask profile row an Ask write names. A
+ * fire-and-forget tool records neither before nor after.
+ */
+export type McpAuditBefore =
+  | McpRedeemRow
+  | McpBotCommandRow
+  | McpBotTimerRow
+  | McpBotHookRow
+  | McpActionRow
+  | McpSoundTimerRow
+  | McpAlertRow
+  | McpSpeechSettings
+  | McpAskProfileRow
+  | McpAuditStreamRow[]
+  | McpAuditModerationTarget
+  | McpUnbanRequestRow
+  | McpSceneMapView
+  | McpLayoutNameRow
+  | ShieldModeView
+  | { showingId: string | null }
+  | { graphStyle: PollGraphStyle }
+  | { alertVolume: number; shoutoutVolume: number }
+  | McpSettingsSliceAudit
+  | McpBlockedTerms;
+
+/**
+ * What a state-changing call left behind once it ran: the per-platform results
+ * of a stream_update, a timeout's seconds, whether the author is banned, the
+ * Shield Mode state Twitch reported after a change, the redeem row a create or
+ * edit left behind, the layout now showing, the poll graph style after a style
+ * change, the speech settings row after a speech edit, or the Ask profile row
+ * an Ask write left behind. A delete leaves nothing behind, so its after is null.
+ */
+export type McpAuditAfter =
+  | { results: { platform: string; ok: boolean; message: string }[] }
+  | { seconds: number }
+  | { banned: boolean }
+  | ShieldModeView
+  | McpRedeemRow
+  | McpActionRow
+  | McpBotCommandRow
+  | McpBotTimerRow
+  | McpSoundTimerRow
+  | McpAlertRow
+  | McpSpeechSettings
+  | McpAskProfileRow
+  | McpSceneMapView
+  | McpLayoutNameRow
+  | { showingId: string }
+  | { graphStyle: PollGraphStyle }
+  | { alertVolume: number; shoutoutVolume: number }
+  | McpSettingsSliceAudit
+  | McpBlockedTerms;
 
 export function redactStatus(input: unknown): McpStatus {
   const row = jsonObject(input);
@@ -175,27 +706,263 @@ export function redactLiveValues(input: unknown): Partial<Record<LiveValueKey, s
   return out;
 }
 
-/** Chronological frames in, newest first, capped. The frames are already the public ones. */
+/** One platform's stream state, as stream_info_read shows it. null means the desk did not know it. */
+export interface McpStreamPlatformInfo {
+  title: string | null;
+  category: string | null;
+  /** Twitch only. null means the desk has not read the channel yet, [] means it has and there are none. */
+  tags: string[] | null;
+}
+
+/** The per-platform map stream_info_read returns. The same platforms status_read and stream_update use. */
+export interface McpStreamInfo {
+  platforms: {
+    twitch: McpStreamPlatformInfo;
+    youtube: McpStreamPlatformInfo;
+    kick: McpStreamPlatformInfo;
+  };
+}
+
+/**
+ * The tool-shaped read of the stream form's own state. Title and category come
+ * from the live-value map, under the same scrub and cap live_values_read uses,
+ * so the two reads cannot disagree. Tags come from the same Twitch channel
+ * read the Stream Info page already has; other platforms ignore tags. A desk
+ * with no channel read yet answers tags: null, not an invented empty list.
+ */
+export function redactStreamInfo(input: unknown): McpStreamInfo {
+  const row = jsonObject(input);
+  const values = redactLiveValues(row?.values ?? row);
+  const tags = streamTags(row?.tags);
+  return {
+    platforms: {
+      twitch: streamPlatformInfo("twitch", values, tags),
+      youtube: streamPlatformInfo("youtube", values, null),
+      kick: streamPlatformInfo("kick", values, null),
+    },
+  };
+}
+
+function streamPlatformInfo(
+  platform: "twitch" | "youtube" | "kick",
+  values: Partial<Record<LiveValueKey, string>>,
+  tags: string[] | null,
+): McpStreamPlatformInfo {
+  return {
+    title: values[`${platform}.title`] ?? null,
+    category: values[`${platform}.game`] ?? null,
+    tags,
+  };
+}
+
+/** The current tags, scrubbed and capped the way stream_update caps them. null when the desk did not say. */
+function streamTags(input: unknown): string[] | null {
+  if (!Array.isArray(input)) return null;
+  const tags: string[] = [];
+  for (const item of input) {
+    if (typeof item !== "string") continue;
+    const tag = scrubPublicText(text(item, MCP_STREAM_TAG_MAX), MCP_STREAM_TAG_MAX);
+    if (tag && !tags.includes(tag)) tags.push(tag);
+    if (tags.length === MCP_STREAM_TAGS_MAX) break;
+  }
+  return tags;
+}
+
+/** One category search hit, as category_search shows it: the id stream_update needs and the title to show. */
+export interface McpCategoryRow {
+  id: string;
+  name: string;
+}
+
+/**
+ * The category search results, ids and titles only. Artwork URLs are dropped,
+ * and a title is scrubbed the way every other public text is. A row without a
+ * usable id or title is not a category stream_update could pick, so it is left
+ * out. An empty or unusable result is the normal empty list.
+ */
+export function redactCategorySearch(input: unknown): McpCategoryRow[] {
+  return arrayOf(input)
+    .flatMap((item) => {
+      const row = jsonObject(item);
+      if (!row) return [];
+      const id = categoryId(row.id);
+      const name = scrubPublicText(text(row.name, 80), 80);
+      if (!id || !name) return [];
+      return [{ id, name }];
+    })
+    .slice(0, MCP_CATEGORY_ROWS_MAX);
+}
+
+/** A game/category id both platforms use: a short run of letters, numbers, dash, or underscore. */
+function categoryId(input: unknown): string {
+  if (typeof input !== "string") return "";
+  const id = input.trim();
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id) ? id : "";
+}
+
+const STREAM_PLATFORMS: readonly string[] = ["twitch", "youtube", "kick", "rumble", "donation"];
+const STREAM_PROVIDERS: readonly string[] = ["", "kofi", "fourthwall", "streamelements", "streamlabs"];
+const STREAM_EVENT_FIELDS_MAX = 16;
+
+/**
+ * Chronological frames in, newest first, capped. Every frame is rebuilt here,
+ * field by field, and is never trusted as pre-scrubbed: the wrapper shape is
+ * kept, but no key the frame spec does not name survives, at any level. A
+ * frame that is not a usable stream-event or alert wrapper is dropped before
+ * the cap is taken, so it does not consume a slot.
+ */
 export function redactEvents(input: unknown): unknown[] {
   const frames = Array.isArray(input) ? input : [];
-  return frames.slice(-MCP_RECENT_CAP).reverse();
+  return frames
+    .map(redactEventFrame)
+    .filter((frame): frame is Record<string, unknown> => frame !== null)
+    .slice(-MCP_RECENT_CAP)
+    .reverse();
+}
+
+/** One frame, rebuilt by its type. null for anything this app could not have produced. */
+function redactEventFrame(input: unknown): Record<string, unknown> | null {
+  const frame = jsonObject(input);
+  if (!frame) return null;
+  if (frame.type === "stream-event") {
+    const event = redactStreamEventFrame(frame.event);
+    return event ? { v: 1, type: "stream-event", event } : null;
+  }
+  if (frame.type === "alert") {
+    const alert = redactAlertEventFrame(frame.alert);
+    return alert ? { v: 1, type: "alert", alert } : null;
+  }
+  return null;
+}
+
+/** One stream-event payload. null when its kind or platform is not one this app produces. */
+function redactStreamEventFrame(input: unknown): Record<string, unknown> | null {
+  const event = jsonObject(input);
+  if (!event) return null;
+  const kind = typeof event.kind === "string" && (STREAM_EVENT_KINDS as readonly string[]).includes(event.kind) ? event.kind : "";
+  if (!kind) return null;
+  const platform = typeof event.platform === "string" && STREAM_PLATFORMS.includes(event.platform) ? event.platform : "";
+  if (!platform) return null;
+  const actor = jsonObject(event.actor);
+  const amount = jsonObject(event.amount);
+  const minor = amount?.minor;
+  const at = event.at;
+  const count = event.count;
+  const fields = redactEventFields(event.fields);
+  return {
+    v: 1,
+    id: scrubPublicText(text(event.id, 180), 180),
+    sourceId: scrubPublicText(text(event.sourceId, 120), 120),
+    kind,
+    platform,
+    provider: typeof event.provider === "string" && STREAM_PROVIDERS.includes(event.provider) ? event.provider : "",
+    channel: scrubPublicText(text(event.channel, 40), 40),
+    at: typeof at === "number" && Number.isFinite(at) ? at : 0,
+    actor: {
+      id: scrubPublicText(text(actor?.id, 80), 80),
+      login: scrubPublicText(text(actor?.login, 40), 40),
+      displayName: scrubPublicText(text(actor?.displayName, 40), 40),
+    },
+    amount: amount
+      ? {
+          minor: typeof minor === "number" && Number.isInteger(minor) && minor >= 0 ? minor : 0,
+          currency: scrubPublicText(text(amount.currency, 8), 8),
+          display: scrubPublicText(text(amount.display, 40), 40),
+        }
+      : null,
+    text: scrubPublicText(text(event.text, 200), 200),
+    title: scrubPublicText(text(event.title, 80), 80),
+    ...(fields ? { fields } : {}),
+    count: typeof count === "number" && Number.isInteger(count) && count > 0 ? Math.min(count, 10_000) : 1,
+    test: event.test === true,
+    origin: event.origin === "shared" || event.origin === "replay" ? event.origin : "live",
+  };
+}
+
+/** The extra template values: a bad key or an empty value is skipped, and only the first 16 survive. */
+function redactEventFields(input: unknown): Record<string, string> | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const fields: Record<string, string> = {};
+  let kept = 0;
+  for (const [rawKey, rawValue] of Object.entries(row)) {
+    const key = scrubPublicText(text(rawKey, 40), 40);
+    if (!/^[a-z0-9_]+$/.test(key)) continue;
+    const value = scrubPublicText(text(rawValue, 80), 80);
+    if (!value) continue;
+    fields[key] = value;
+    kept += 1;
+    if (kept === STREAM_EVENT_FIELDS_MAX) break;
+  }
+  return kept > 0 ? fields : null;
+}
+
+/** One alert payload. Only a non-object alert is unusable; every missing field takes its default. */
+function redactAlertEventFrame(input: unknown): Record<string, unknown> | null {
+  const alert = jsonObject(input);
+  if (!alert) return null;
+  const duration = alert.durationMs;
+  return {
+    v: 1,
+    id: scrubPublicText(text(alert.id, 180), 180),
+    eventId: scrubPublicText(text(alert.eventId, 180), 180),
+    title: scrubPublicText(text(alert.title, 200), 200) || "Alert",
+    user: scrubPublicText(text(alert.user, 40), 40),
+    amount: scrubPublicText(text(alert.amount, 40), 40),
+    text: scrubPublicText(text(alert.text, 200), 200),
+    durationMs: typeof duration === "number" && Number.isFinite(duration) ? Math.min(30_000, Math.max(1_000, Math.round(duration))) : 5_000,
+  };
 }
 
 export function redactChat(input: unknown): McpChatLine[] {
   const rows = Array.isArray(input) ? input : [];
-  const kept: McpChatLine[] = [];
-  for (const item of rows) {
-    const row = jsonObject(item);
-    if (!row || row.deskOnly === true) continue;
-    kept.push({
-      id: text(row.id, 180),
-      platform: text(row.platform, 20),
-      displayName: scrubPublicText(text(row.displayName, 80), 80),
-      text: scrubPublicText(text(row.plainText ?? row.text, 500), 500),
-      timestamp: numberOf(row.timestamp),
-    });
-  }
-  return kept.slice(-MCP_RECENT_CAP).reverse();
+  return rows
+    .map(redactChatLine)
+    .filter((line): line is McpChatLine => line !== null)
+    .slice(-MCP_RECENT_CAP)
+    .reverse();
+}
+
+/**
+ * The pending unban queue, oldest first. Each row is rebuilt field by field:
+ * the queue id, the requester, the scrubbed request text, and when it
+ * arrived. The user id never crosses, and neither does anything else the
+ * queue holds. A row without an id is not one the resolve tool could name, so
+ * it is left out.
+ */
+export function redactUnbanRequests(input: unknown): McpUnbanRequestRow[] {
+  return arrayOf(input)
+    .flatMap((item) => {
+      const row = jsonObject(item);
+      if (!row) return [];
+      const id = text(row.id, 80);
+      if (!id) return [];
+      const user = scrubPublicText(text(row.userName, 40), 40) || scrubPublicText(text(row.userLogin, 40), 40);
+      return [{
+        id,
+        user,
+        text: scrubPublicText(text(row.text, 500), 500),
+        createdAt: numberOf(row.createdAt),
+      }];
+    })
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+}
+
+/**
+ * One chat line as chat_recent shows it. null for a desk-only or deleted line,
+ * or a row that is not an object. The audit reads a moderation target's line
+ * through this.
+ */
+export function redactChatLine(input: unknown): McpChatLine | null {
+  const row = jsonObject(input);
+  if (!row || row.deskOnly === true || row.deleted === true) return null;
+  return {
+    id: text(row.id, 180),
+    platform: text(row.platform, 20),
+    displayName: scrubPublicText(text(row.displayName, 80), 80),
+    text: scrubPublicText(text(row.plainText ?? row.text, 500), 500),
+    timestamp: numberOf(row.timestamp),
+  };
 }
 
 export function redactLayouts(input: unknown): McpLayouts {
@@ -208,7 +975,25 @@ export function redactLayouts(input: unknown): McpLayouts {
     if (!id) return [];
     return [{ id, name: scrubPublicText(text(row.name, 80), 80), showing: id === activeId }];
   });
-  const scenes = arrayOf(jsonObject(file?.scenes)?.map).flatMap((item) => {
+  const scenes = sceneRows(input);
+  return { showingId: activeId || null, layouts, scenes };
+}
+
+/** The saved layout rows the layout tools name and audit. Only an id and a name cross. */
+export function redactLayoutNames(input: unknown): McpLayoutNameRow[] {
+  const file = layoutFile(input);
+  return arrayOf(file?.layouts).flatMap((item) => {
+    const row = jsonObject(item);
+    const id = text(row?.id, 80);
+    if (!id) return [];
+    return [{ id, name: scrubPublicText(text(row?.name, 80), 80) }];
+  });
+}
+
+/** The scene map rows, rebuilt here and never taken as given. No uuid is part of this view. */
+function sceneRows(input: unknown): McpSceneRow[] {
+  const file = layoutFile(input);
+  return arrayOf(jsonObject(file?.scenes)?.map).flatMap((item) => {
     const row = jsonObject(item);
     if (!row) return [];
     const sceneName = scrubPublicText(text(row.sceneName, 80), 80);
@@ -216,7 +1001,117 @@ export function redactLayouts(input: unknown): McpLayouts {
     if (!sceneName || !layoutId) return [];
     return [{ sceneName, layoutId }];
   });
-  return { showingId: activeId || null, layouts, scenes };
+}
+
+/** The scene map as the scene tool shows and audits it: the binding rows plus the default layout. */
+export function redactSceneMap(input: unknown): McpSceneMapView {
+  const file = layoutFile(input);
+  return {
+    scenes: sceneRows(input),
+    defaultLayoutId: text(jsonObject(file?.scenes)?.defaultLayoutId, 80),
+  };
+}
+
+/**
+ * The overlay's own settings, built field by field: the active layout's id and
+ * name, the canvas size, the scene map's defaults and binding count, and the
+ * layout count. Widget bodies, paths, and anything about the OBS connection
+ * are not part of this view, so none of them can cross.
+ */
+export function redactOverlaySettings(input: unknown): McpOverlaySettings {
+  const file = layoutFile(input);
+  const activeId = text(file?.activeId, 80);
+  const rows = arrayOf(file?.layouts).flatMap((item) => {
+    const row = jsonObject(item);
+    const id = text(row?.id, 80);
+    if (!id) return [];
+    return [{ id, name: scrubPublicText(text(row?.name, 80), 80), width: row?.width, height: row?.height }];
+  });
+  const active = rows.find((row) => row.id === activeId) ?? null;
+  const canvas = active && typeof active.width === "number" && typeof active.height === "number"
+    ? { width: numberOf(active.width), height: numberOf(active.height) }
+    : null;
+  if (!file) return { active: null, canvas: null, scenes: null, layouts: 0 };
+  const scenes = jsonObject(file.scenes);
+  const map = redactSceneMap(file);
+  return {
+    active: active ? { id: active.id, name: active.name } : null,
+    canvas,
+    scenes: {
+      defaultLayoutId: map.defaultLayoutId,
+      transition: scenes?.transition === "fade" ? "fade" : "cut",
+      fadeMs: numberOf(scenes?.fadeMs),
+      bindings: map.scenes.length,
+    },
+    layouts: rows.length,
+  };
+}
+
+/** A package id: the same shape the package loader accepts. */
+const WIDGET_PACKAGE_ID = /^[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?$/;
+/** A widget field id, the shape every button press accepts. */
+const WIDGET_FIELD_ID = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
+
+/**
+ * The widget registry state, rebuilt field by field: installed packages with
+ * their id, display name, version, and state, and every layout's widget
+ * instances with the buttons their package declares. A package's address,
+ * homepage, license text, file list, and settings never cross, and neither
+ * does a widget's settings body: only the four row fields and a button's field
+ * id and label are read.
+ */
+export function redactWidgetState(input: unknown): McpWidgetState {
+  const row = jsonObject(input);
+  const updates = arrayOf(row?.updates).flatMap((item) => {
+    const update = jsonObject(item);
+    const id = typeof update?.id === "string" ? update.id.trim().toLowerCase() : "";
+    return WIDGET_PACKAGE_ID.test(id) ? [id] : [];
+  });
+  const updated = new Set(updates);
+  const packages: McpWidgetPackageRow[] = [];
+  // Buttons per package version: the manifest the press path validates against.
+  const buttons = new Map<string, McpWidgetButtonRow[]>();
+  for (const item of arrayOf(row?.packages)) {
+    const pkg = jsonObject(item);
+    const id = typeof pkg?.id === "string" ? pkg.id.trim().toLowerCase() : "";
+    const version = text(pkg?.version, 20);
+    if (!WIDGET_PACKAGE_ID.test(id) || !version) continue;
+    packages.push({
+      id,
+      name: scrubPublicText(text(pkg?.name, 80), 80) || id,
+      version,
+      state: updated.has(id) ? "update available" : "installed",
+    });
+    const declared = arrayOf(pkg?.fields).flatMap((entry) => {
+      const field = jsonObject(entry);
+      if (field?.type !== "button") return [];
+      const fieldId = text(field.id, 32);
+      if (!WIDGET_FIELD_ID.test(fieldId)) return [];
+      return [{ id: fieldId, label: scrubPublicText(text(field.label, 80), 80) || fieldId }];
+    });
+    buttons.set(`${id}\n${version}`, declared);
+  }
+  const file = layoutFile(row?.layout);
+  const normalized = file ? normalizeOverlayLayout(file) : null;
+  const parsed = normalized?.ok ? normalized.file : null;
+  const layouts: McpWidgetLayoutRow[] = [];
+  for (const layout of parsed?.layouts ?? []) {
+    const layoutId = text(layout.id, 80);
+    if (!layoutId) continue;
+    const resolved = parsed ? resolveLayout(parsed, layoutId) : null;
+    const widgets = (resolved?.widgets ?? []).flatMap((widget) => {
+      const version = typeof widget.settings.packageVersion === "string" ? widget.settings.packageVersion : "";
+      const declared = widget.packageId ? buttons.get(`${widget.packageId}\n${version}`) ?? [] : [];
+      return [{
+        id: text(widget.id, 80),
+        type: text(widget.type, 79),
+        name: scrubPublicText(text(widget.name, 80), 80),
+        buttons: declared.map((button) => ({ ...button })),
+      }];
+    });
+    layouts.push({ id: layoutId, name: scrubPublicText(text(layout.name, 80), 80), widgets });
+  }
+  return { packages, layouts };
 }
 
 export function redactActions(input: unknown): McpActionRow[] {
@@ -272,8 +1167,512 @@ export function redactSoundTimers(input: unknown): McpSoundTimerRow[] {
       name: scrubPublicText(text(row.name, 80), 80),
       enabled: row.enabled === true,
       intervalMs: interval,
+      files: mediaRefs(row.files),
     }];
   });
+}
+
+/**
+ * The saved event alerts, one rebuilt row each. Templates are the user's own
+ * text, scrubbed and capped the way the Alerts page caps them. `visual` and
+ * `sound` are media references the desk derived from the stored paths; a blank
+ * path is null, and no path or URL survives anywhere in the row.
+ */
+export function redactEventAlerts(input: unknown): McpAlertRow[] {
+  return arrayOf(input).flatMap((item) => {
+    const row = jsonObject(item);
+    if (!row) return [];
+    const kind = typeof row.kind === "string" && (ALERT_KINDS as readonly string[]).includes(row.kind)
+      ? row.kind as AlertKind
+      : null;
+    if (!kind) return [];
+    const id = text(row.id, 40) || kind;
+    const min = row.minAmount;
+    return [{
+      id,
+      kind,
+      enabled: row.enabled === true,
+      visual: mediaRef(row.visual),
+      sound: mediaRef(row.sound),
+      template: scrubPublicText(text(row.template, 200), 200),
+      durationMs: clampInt(row.durationMs, 1_000, 30_000, 6_000),
+      volume: unitNumber(row.volume, 0.7),
+      fade: row.fade === true,
+      minAmount: typeof min === "number" && Number.isFinite(min) && min > 0 ? Math.round(min) : null,
+      speak: row.speak === true,
+      speakTemplate: scrubPublicText(text(row.speakTemplate, 400), 400),
+      chat: row.chat === true,
+      chatTemplate: scrubPublicText(text(row.chatTemplate, 400), 400),
+      platforms: {
+        twitch: jsonObject(row.platforms)?.twitch === true,
+        youtube: jsonObject(row.platforms)?.youtube === true,
+        kick: jsonObject(row.platforms)?.kick === true,
+        rumble: jsonObject(row.platforms)?.rumble === true,
+      },
+      giftWindowSec: clampInt(row.giftWindowSec, 1, 60, 4),
+      raidDelaySec: clampInt(row.raidDelaySec, 0, 120, 0),
+    }];
+  });
+}
+
+/** One media reference the desk derived, or null for a blank path or a row that is not one. */
+function mediaRef(input: unknown): McpMediaRef | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const id = text(row.id, 32);
+  if (!/^[a-f0-9]{16}$/.test(id)) return null;
+  return {
+    id,
+    name: scrubPublicText(text(row.name, 80), 80) || "file",
+    exists: row.exists === true,
+  };
+}
+
+function mediaRefs(input: unknown): McpMediaRef[] {
+  return arrayOf(input).flatMap((item) => {
+    const ref = mediaRef(item);
+    return ref ? [ref] : [];
+  });
+}
+
+/** A 0–1 level. A value outside the range is pulled to its nearer end. */
+function unitNumber(input: unknown, fallback: number): number {
+  const value = typeof input === "number" ? input : Number(input);
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(1, Math.max(0, value));
+}
+
+/** The Shield Mode state the app shows, reduced to the three fields it already publishes. null when the desk has no state. */
+export function redactShield(input: unknown): ShieldModeView | null {
+  const row = jsonObject(input);
+  if (!row || typeof row.active !== "boolean") return null;
+  const activated = row.lastActivatedAt;
+  return {
+    active: row.active,
+    moderatorName: scrubPublicText(text(row.moderatorName, 80), 80),
+    lastActivatedAt: typeof activated === "number" && Number.isFinite(activated) ? activated : null,
+  };
+}
+
+/**
+ * The built-in speech settings as speech_settings_read shows them. The four
+ * path fields are absent by type and by construction: nothing here reads a
+ * stored path. The selected voice is its installed library id, the same id
+ * `speech_settings_set` takes.
+ */
+export type McpSpeechSettings = Omit<BuiltinTtsSettings, SpeechPathField>;
+
+/**
+ * Builtin speech settings fields that are filesystem locations, so they never
+ * cross a tool call in either direction: the read leaves them out entirely,
+ * and the set tool refuses them by name.
+ */
+export const SPEECH_PATH_FIELDS = ["piperBin", "modelPath", "cardImagePath", "characterVoicesDir"] as const;
+
+export type SpeechPathField = (typeof SPEECH_PATH_FIELDS)[number];
+
+/** One installed character voice as character_voices_read shows it. No model file path, in any field. */
+export interface McpCharacterVoiceRow {
+  id: string;
+  name: string;
+  status: CharacterVoiceStatus;
+}
+
+/** The character-voice surface: whether the engine is on, the selected voice, and every installed voice. */
+export interface McpCharacterVoices {
+  enabled: boolean;
+  /** The saved voice's installed id, or "" for the plain voice. Never a path. */
+  selected: string;
+  voices: McpCharacterVoiceRow[];
+}
+
+/** One character on an Ask profile, as ask_profiles_read shows it. Persona text is scrubbed. No voice model path. */
+export interface McpAskPersonaRow {
+  id: string;
+  name: string;
+  aliases: string[];
+  prompt: string;
+  voice: string;
+  characterVoice: string;
+  characterPitch: number;
+  characterLengthScale: number | null;
+  model: string;
+  temperature: number | null;
+  answerWords: number | null;
+  varietyCount: number | null;
+  jokeChance: number;
+  jokeHint: string;
+  cranky: boolean;
+  walkbackStyles: string[];
+  variables: { key: string; weight: number; hint: string }[];
+  avoidPhrases: string[] | null;
+  cannedLines: string[] | null;
+  blockedAnswer: string | null;
+}
+
+/** One Ask profile as ask_profiles_read shows it. Both web addresses are set/not set only. */
+export interface McpAskProfileRow {
+  id: string;
+  /** The profile's name: the command viewers type, without the `!`. A profile has no other name. */
+  name: string;
+  preset: "xai" | "custom";
+  model: string;
+  /** Whether a base URL is set. The address itself never crosses. */
+  baseUrlSet: boolean;
+  /** Whether a webhook URL is set. The address itself never crosses. */
+  webhookUrlSet: boolean;
+  personas: McpAskPersonaRow[];
+  memory: { enabled: boolean; exchanges: number; facts: number; chars: number };
+}
+
+/** One profile's stored memory as ask_memory_read shows it: the facts, and how many exchanges are held. */
+export interface McpAskMemoryRow {
+  id: string;
+  name: string;
+  /** How many stored exchanges this profile's memory holds. Their text is not part of the app's read surface. */
+  exchanges: number;
+  facts: string[];
+}
+
+/** The speech settings row behind a panel read, or the row itself. */
+function speechSettingsRow(input: unknown): Record<string, unknown> {
+  const row = jsonObject(input);
+  return jsonObject(row?.builtin) ?? row ?? {};
+}
+
+/**
+ * The built-in speech settings, rebuilt field by field. A string is scrubbed
+ * the way every public text is, so a stored path, URL, or email can never
+ * leave in one; the four path fields are not read at all. A number that is not
+ * finite takes the app's own default, and an enum or colour outside the app's
+ * set takes its default, so no value here is one the app could not have saved.
+ */
+export function redactSpeechSettings(input: unknown): McpSpeechSettings {
+  const row = speechSettingsRow(input);
+  return {
+    mode: row.mode === "external" ? "external" : "builtin",
+    speakerName: publicText(row.speakerName, 80),
+    lengthScale: numberOr(row.lengthScale, DEFAULT_BUILTIN_TTS.lengthScale),
+    noiseScale: numberOr(row.noiseScale, DEFAULT_BUILTIN_TTS.noiseScale),
+    noiseW: numberOr(row.noiseW, DEFAULT_BUILTIN_TTS.noiseW),
+    sentenceSilence: numberOr(row.sentenceSilence, DEFAULT_BUILTIN_TTS.sentenceSilence),
+    cardFontId: fontId(row.cardFontId),
+    cardSmoothing: row.cardSmoothing !== false,
+    cardX: wholeNumberOr(row.cardX, DEFAULT_BUILTIN_TTS.cardX),
+    cardY: wholeNumberOr(row.cardY, DEFAULT_BUILTIN_TTS.cardY),
+    cardWidth: wholeNumberOr(row.cardWidth, DEFAULT_BUILTIN_TTS.cardWidth),
+    cardFontSize: wholeNumberOr(row.cardFontSize, DEFAULT_BUILTIN_TTS.cardFontSize),
+    cardColor: hexColor(row.cardColor, DEFAULT_BUILTIN_TTS.cardColor),
+    cardAlign: oneOf(row.cardAlign, ["left", "center", "right"], "center"),
+    cardTextX: wholeNumberOr(row.cardTextX, DEFAULT_BUILTIN_TTS.cardTextX),
+    cardTextY: wholeNumberOr(row.cardTextY, DEFAULT_BUILTIN_TTS.cardTextY),
+    cardTextWidth: wholeNumberOr(row.cardTextWidth, DEFAULT_BUILTIN_TTS.cardTextWidth),
+    cardShow: row.cardShow !== false,
+    cardNameLayout: oneOf(row.cardNameLayout, ["name-above", "name-message", "message"], "name-message"),
+    cardNameColor: hexColor(row.cardNameColor, DEFAULT_BUILTIN_TTS.cardNameColor),
+    cardNameSize: wholeNumberOr(row.cardNameSize, DEFAULT_BUILTIN_TTS.cardNameSize),
+    cardPlate: row.cardPlate !== false,
+    cardPlateFill: hexColor(row.cardPlateFill, DEFAULT_BUILTIN_TTS.cardPlateFill),
+    cardPlateBorder: hexColor(row.cardPlateBorder, DEFAULT_BUILTIN_TTS.cardPlateBorder),
+    cardPlateBorderWidth: wholeNumberOr(row.cardPlateBorderWidth, DEFAULT_BUILTIN_TTS.cardPlateBorderWidth),
+    cardPlatePadding: wholeNumberOr(row.cardPlatePadding, DEFAULT_BUILTIN_TTS.cardPlatePadding),
+    cardPlateMaxWidth: wholeNumberOr(row.cardPlateMaxWidth, DEFAULT_BUILTIN_TTS.cardPlateMaxWidth),
+    cardPlateOpacity: numberOr(row.cardPlateOpacity, DEFAULT_BUILTIN_TTS.cardPlateOpacity),
+    cardPlateRadius: wholeNumberOr(row.cardPlateRadius, DEFAULT_BUILTIN_TTS.cardPlateRadius),
+    cardWidthMode: oneOf(row.cardWidthMode, ["fixed", "fit"], "fixed"),
+    cardOutline: row.cardOutline === true,
+    cardOutlineColor: hexColor(row.cardOutlineColor, DEFAULT_BUILTIN_TTS.cardOutlineColor),
+    cardOutlineWidth: wholeNumberOr(row.cardOutlineWidth, DEFAULT_BUILTIN_TTS.cardOutlineWidth),
+    cardInset: row.cardInset === true,
+    cardInsetColor: hexColor(row.cardInsetColor, DEFAULT_BUILTIN_TTS.cardInsetColor),
+    cardInsetWidth: wholeNumberOr(row.cardInsetWidth, DEFAULT_BUILTIN_TTS.cardInsetWidth),
+    cardShadow: oneOf(row.cardShadow, ["soft", "hard", "none"], "soft"),
+    cardShadowColor: hexColor(row.cardShadowColor, DEFAULT_BUILTIN_TTS.cardShadowColor),
+    cardShadowOffset: wholeNumberOr(row.cardShadowOffset, DEFAULT_BUILTIN_TTS.cardShadowOffset),
+    cardBadge: row.cardBadge !== false,
+    cardBadgeTwitch: hexColor(row.cardBadgeTwitch, DEFAULT_BUILTIN_TTS.cardBadgeTwitch),
+    cardBadgeYoutube: hexColor(row.cardBadgeYoutube, DEFAULT_BUILTIN_TTS.cardBadgeYoutube),
+    cardBadgeKick: hexColor(row.cardBadgeKick, DEFAULT_BUILTIN_TTS.cardBadgeKick),
+    cardBadgeTest: hexColor(row.cardBadgeTest, DEFAULT_BUILTIN_TTS.cardBadgeTest),
+    cardBadgeSize: wholeNumberOr(row.cardBadgeSize, DEFAULT_BUILTIN_TTS.cardBadgeSize),
+    cardBadgeColor: hexColor(row.cardBadgeColor, DEFAULT_BUILTIN_TTS.cardBadgeColor),
+    cardProgress: row.cardProgress !== false,
+    cardProgressFill: hexColor(row.cardProgressFill, DEFAULT_BUILTIN_TTS.cardProgressFill),
+    cardProgressTrack: hexColor(row.cardProgressTrack, DEFAULT_BUILTIN_TTS.cardProgressTrack),
+    cardProgressHeight: wholeNumberOr(row.cardProgressHeight, DEFAULT_BUILTIN_TTS.cardProgressHeight),
+    cardLineHeight: numberOr(row.cardLineHeight, DEFAULT_BUILTIN_TTS.cardLineHeight),
+    cardMotion: row.cardMotion !== false,
+    cardMotionStyle: oneOf(row.cardMotionStyle, ["smooth", "stepped"], "smooth"),
+    outputDeviceId: publicText(row.outputDeviceId, 200),
+    pronunciations: speechPronunciations(row.pronunciations),
+    maxChars: wholeNumberOr(row.maxChars, DEFAULT_BUILTIN_TTS.maxChars),
+    /** The app's Speech page cannot save these five, so no tool sets them either. They are still stored settings a person can read. */
+    alertMaxChars: wholeNumberOr(row.alertMaxChars, DEFAULT_BUILTIN_TTS.alertMaxChars),
+    maxQueue: wholeNumberOr(row.maxQueue, DEFAULT_BUILTIN_TTS.maxQueue),
+    cooldownMs: wholeNumberOr(row.cooldownMs, DEFAULT_BUILTIN_TTS.cooldownMs),
+    userCooldownMs: wholeNumberOr(row.userCooldownMs, DEFAULT_BUILTIN_TTS.userCooldownMs),
+    maxAgeSec: wholeNumberOr(row.maxAgeSec, DEFAULT_BUILTIN_TTS.maxAgeSec),
+    maxPlaySec: wholeNumberOr(row.maxPlaySec, DEFAULT_BUILTIN_TTS.maxPlaySec),
+    broadcasterExempt: row.broadcasterExempt !== false,
+    volume: wholeNumberOr(row.volume, DEFAULT_BUILTIN_TTS.volume),
+    gainDb: numberOr(row.gainDb, DEFAULT_BUILTIN_TTS.gainDb),
+    commandAudience: oneOf(row.commandAudience, ["everyone", "subs", "vips", "mods"], "everyone"),
+    bitsMin: wholeNumberOr(row.bitsMin, DEFAULT_BUILTIN_TTS.bitsMin),
+    superChatMin: numberOr(row.superChatMin, DEFAULT_BUILTIN_TTS.superChatMin),
+    giftWindowSec: wholeNumberOr(row.giftWindowSec, DEFAULT_BUILTIN_TTS.giftWindowSec),
+    raidDelaySec: wholeNumberOr(row.raidDelaySec, DEFAULT_BUILTIN_TTS.raidDelaySec),
+    alertPerMinute: wholeNumberOr(row.alertPerMinute, DEFAULT_BUILTIN_TTS.alertPerMinute),
+    blockedWords: speechWords(row.blockedWords, 40),
+    blockedUsers: speechWords(row.blockedUsers, 40),
+    eventKinds: speechWords(row.eventKinds, 40),
+    events: row.events === true,
+    readSubMessage: row.readSubMessage !== false,
+    dismissedBuiltinBanner: row.dismissedBuiltinBanner === true,
+    engine: oneOf(row.engine, ["piper", "system", "espeak"], "piper"),
+    scalesCustom: row.scalesCustom === true,
+    templates: speechTemplates(row.templates),
+    triggerPlatforms: speechTriggerPlatforms(row.triggerPlatforms),
+    characterVoice: speechVoiceId(row.characterVoice),
+    characterPitch: wholeNumberOr(row.characterPitch, DEFAULT_BUILTIN_TTS.characterPitch),
+    characterLengthScale: row.characterLengthScale == null ? null : numberOr(row.characterLengthScale, DEFAULT_BUILTIN_TTS.lengthScale),
+    characterIndexRate: numberOr(row.characterIndexRate, DEFAULT_BUILTIN_TTS.characterIndexRate),
+    characterDevice: oneOf(row.characterDevice, ["auto", "cpu", "cuda", "rocm", "mps"], "auto"),
+    characterVoiceEngineEnabled: row.characterVoiceEngineEnabled !== false,
+    characterVoicePrecision: oneOf(row.characterVoicePrecision, ["fp16", "fp32"], "fp32"),
+  };
+}
+
+const CHARACTER_VOICE_STATUSES: readonly CharacterVoiceStatus[] = [
+  "ready",
+  "needs-setup",
+  "unsafe",
+  "unsupported",
+  "index-ignored",
+  "missing",
+];
+
+/**
+ * The character-voice surface, rebuilt field by field: whether the engine is
+ * on, the selected voice's installed id, and one row per voice in the folder.
+ * A voice's label is the user's own name for it, scrubbed. The folder, the
+ * runtime report, and every file path are not read, so none can cross.
+ */
+export function redactCharacterVoices(input: unknown): McpCharacterVoices {
+  const panel = jsonObject(input);
+  const characters = jsonObject(panel?.characters);
+  const builtin = jsonObject(panel?.builtin);
+  const voices = arrayOf(characters?.voices).flatMap((item) => {
+    const voice = jsonObject(item);
+    const id = speechVoiceId(voice?.id);
+    if (!id) return [];
+    const status = (CHARACTER_VOICE_STATUSES as readonly string[]).includes(String(voice?.status))
+      ? voice?.status as CharacterVoiceStatus
+      : "needs-setup";
+    return [{ id, name: publicText(voice?.label, 80) || id, status }];
+  });
+  return {
+    enabled: builtin?.characterVoiceEngineEnabled !== false,
+    selected: speechVoiceId(builtin?.characterVoice),
+    voices,
+  };
+}
+
+/** The Ask profile rows behind a screen read, or the rows themselves. */
+function askProfileRows(input: unknown): Record<string, unknown>[] {
+  return arrayOf(jsonObject(input)?.profiles).flatMap((item) => {
+    const view = jsonObject(item);
+    const profile = jsonObject(view?.profile) ?? view;
+    return profile ? [profile] : [];
+  });
+}
+
+/**
+ * The Ask profiles, rebuilt field by field: id, name, preset, model, whether a
+ * base URL and a webhook URL are set, each character, and the memory settings.
+ * The two web addresses are never read into the row, and no key material
+ * exists in a profile to begin with.
+ */
+export function redactAskProfiles(input: unknown): McpAskProfileRow[] {
+  return askProfileRows(input).flatMap((row) => rowOrNull(redactAskProfile(row)));
+}
+
+/** One Ask profile row. null when the row has no usable id. */
+export function redactAskProfile(input: unknown): McpAskProfileRow | null {
+  const row = jsonObject(input);
+  const id = typeof row?.id === "string" ? row.id.trim() : "";
+  if (!row || !id) return null;
+  const personas = arrayOf(row.personas).flatMap((item) => rowOrNull(redactAskPersona(item)));
+  return {
+    id,
+    name: publicText(row.command, 40) || id,
+    preset: row.preset === "custom" ? "custom" : "xai",
+    model: publicText(row.model, 80),
+    baseUrlSet: setText(row.baseUrl),
+    webhookUrlSet: setText(row.webhookUrl),
+    personas,
+    memory: {
+      enabled: row.memoryEnabled === true,
+      exchanges: wholeNumberOr(row.memoryExchanges, 0),
+      facts: wholeNumberOr(row.memoryFacts, 0),
+      chars: wholeNumberOr(row.memoryChars, 0),
+    },
+  };
+}
+
+/** One character on an Ask profile. Persona text is scrubbed; the voice model path is not read. */
+export function redactAskPersona(input: unknown): McpAskPersonaRow | null {
+  const row = jsonObject(input);
+  const id = typeof row?.id === "string" ? row.id.trim() : "";
+  if (!row || !id) return null;
+  return {
+    id,
+    name: publicText(row.name, 40) || id,
+    aliases: speechWords(row.aliases, 40),
+    prompt: publicText(row.prompt, ASK_PROMPT_MAX),
+    voice: publicText(row.voice, 80),
+    characterVoice: speechVoiceId(row.characterVoice),
+    characterPitch: wholeNumberOr(row.characterPitch, 0),
+    characterLengthScale: row.characterLengthScale == null ? null : numberOr(row.characterLengthScale, 1),
+    model: publicText(row.model, 80),
+    temperature: row.temperature == null ? null : numberOr(row.temperature, 0),
+    answerWords: row.answerWords == null ? null : wholeNumberOr(row.answerWords, 0),
+    varietyCount: row.varietyCount == null ? null : wholeNumberOr(row.varietyCount, 0),
+    jokeChance: numberOr(row.jokeChance, 0),
+    jokeHint: publicText(row.jokeHint, 200),
+    cranky: row.cranky === true,
+    walkbackStyles: speechWords(row.walkbackStyles, 200),
+    variables: arrayOf(row.variables).flatMap((item) => {
+      const variable = jsonObject(item);
+      const key = publicText(variable?.key, 40);
+      if (!key) return [];
+      return [{ key, weight: numberOr(variable?.weight, 0), hint: publicText(variable?.hint, 200) }];
+    }),
+    avoidPhrases: row.avoidPhrases == null ? null : speechWords(row.avoidPhrases, 80),
+    cannedLines: row.cannedLines == null ? null : speechWords(row.cannedLines, 200),
+    blockedAnswer: row.blockedAnswer == null ? null : publicText(row.blockedAnswer, 200),
+  };
+}
+
+/**
+ * The stored memory for one profile, as the app's own read shows it: the facts
+ * saved for it, scrubbed, and how many exchanges it holds. The exchange text
+ * is not on the app's read surface, so it cannot cross here either.
+ */
+export function redactAskMemory(input: unknown, id: string): McpAskMemoryRow | null {
+  const view = arrayOf(jsonObject(input)?.profiles)
+    .map((item) => jsonObject(item))
+    .find((item) => (jsonObject(item?.profile) ?? item)?.id === id);
+  const profile = jsonObject(view?.profile) ?? view;
+  if (!profile) return null;
+  const recall = jsonObject(view?.recall);
+  return {
+    id,
+    name: publicText(profile.command, 40) || id,
+    exchanges: wholeNumberOr(recall?.exchanges, 0),
+    facts: speechWords(recall?.facts, 200),
+  };
+}
+
+/** A public text field: control characters out, URLs, emails, and paths out, capped. */
+function publicText(input: unknown, max: number): string {
+  return scrubPublicText(text(input, max), max);
+}
+
+/** Whether a stored value is set. The value itself is never returned. */
+function setText(input: unknown): boolean {
+  return typeof input === "string" && input.trim() !== "";
+}
+
+/** A finite number, or the fallback. */
+function numberOr(input: unknown, fallback: number): number {
+  const value = typeof input === "number" ? input : Number(input);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+/** A whole, non-negative number, or the fallback. */
+function wholeNumberOr(input: unknown, fallback: number): number {
+  const value = numberOr(input, fallback);
+  return Math.max(0, Math.round(value));
+}
+
+/** One member of a closed set, or the fallback. */
+function oneOf<T extends string>(input: unknown, values: readonly T[], fallback: T): T {
+  return typeof input === "string" && (values as readonly string[]).includes(input) ? input as T : fallback;
+}
+
+/** A six-digit hex colour, lowercase, or the fallback. A three-digit one is expanded the way the app expands it. */
+function hexColor(input: unknown, fallback: string): string {
+  if (typeof input !== "string") return fallback;
+  const value = input.trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(value)) return value;
+  if (/^#[0-9a-f]{3}$/.test(value)) return `#${value[1]}${value[1]}${value[2]}${value[2]}${value[3]}${value[3]}`;
+  return fallback;
+}
+
+/** An installed font id (32 lowercase hex characters), or "". A path or a CSS family is neither. */
+function fontId(input: unknown): string {
+  return typeof input === "string" && /^[a-f0-9]{32}$/.test(input.trim()) ? input.trim() : "";
+}
+
+/** An installed character voice id, or "" when the value is not one the app could have saved. */
+function speechVoiceId(input: unknown): string {
+  if (typeof input !== "string") return "";
+  const value = input.trim();
+  if (!value || value !== normalizeCharacterVoiceId(value)) return "";
+  if (isUrlShape(value) || isPathShape(value)) return "";
+  return value;
+}
+
+/** An http(s) address at the start of the string. An id the app saved never has one. */
+function isUrlShape(value: string): boolean {
+  return /^https?:\/\//i.test(value) || value.includes("://");
+}
+
+/** A filesystem path at the start of the string, or a backslash anywhere. An id the app saved never has one. */
+function isPathShape(value: string): boolean {
+  return /^(?:\/|~\/|\.\.\/|[A-Za-z]:[\\/])/.test(value) || value.includes("\\");
+}
+
+/** The saved pronunciations: a from and a to, both scrubbed and capped, at most 200 rules. */
+function speechPronunciations(input: unknown): { from: string; to: string }[] {
+  return arrayOf(input).flatMap((item) => {
+    const row = jsonObject(item);
+    const from = publicText(row?.from, 40);
+    if (!from) return [];
+    return [{ from, to: publicText(row?.to, 80) }];
+  }).slice(0, 200);
+}
+
+/** The saved spoken templates, one per event kind, each scrubbed and capped. Unknown keys are dropped. */
+function speechTemplates(input: unknown): BuiltinTtsSettings["templates"] {
+  const row = jsonObject(input);
+  return Object.fromEntries(
+    Object.keys(DEFAULT_TEMPLATES).map((key) => [key, publicText(row?.[key], 240) || DEFAULT_TEMPLATES[key as TtsTemplateKey]]),
+  ) as BuiltinTtsSettings["templates"];
+}
+
+/** Each trigger's three platform switches, rebuilt from the app's own default for that trigger. */
+function speechTriggerPlatforms(input: unknown): BuiltinTtsSettings["triggerPlatforms"] {
+  const row = jsonObject(input);
+  return Object.fromEntries(TTS_TRIGGERS.map((trigger) => {
+    const flags = jsonObject(row?.[trigger]);
+    return [trigger, {
+      twitch: flags?.twitch !== false,
+      youtube: flags?.youtube !== false,
+      kick: flags?.kick !== false,
+    }];
+  })) as BuiltinTtsSettings["triggerPlatforms"];
+}
+
+/** A scrubbed string list, capped in length and count, without blanks or repeats. */
+function speechWords(input: unknown, max: number): string[] {
+  const words: string[] = [];
+  for (const item of arrayOf(input)) {
+    const word = publicText(item, max);
+    if (word && !words.includes(word)) words.push(word);
+    if (words.length === 100) break;
+  }
+  return words;
 }
 
 export function redactTts(input: unknown): McpTtsStatus {
@@ -290,28 +1689,487 @@ export function redactTts(input: unknown): McpTtsStatus {
   return { mode, paused, queueLength };
 }
 
+/**
+ * The poll screen polls_state shows, with every free-text field scrubbed and
+ * capped the way the poll form caps it. Poll text is the user's own, so it is
+ * kept; a URL, an email address, a path, or a control character is not.
+ */export function redactPolls(input: unknown): McpPollsState {
+  const row = jsonObject(input);
+  return {
+    announce: row?.announce === true,
+    announceNote: scrubPublicText(text(row?.announceNote, POLL_ANNOUNCE_LIMIT), POLL_ANNOUNCE_LIMIT),
+    showGraph: row?.showGraph === true,
+    graphStyle: parsePollGraphStyle(row?.graphStyle),
+    active: redactPollView(row?.active),
+    history: arrayOf(row?.history)
+      .map(redactPollHistoryRow)
+      .filter((entry): entry is McpPollHistoryRow => entry !== null)
+      .slice(0, POLL_HISTORY_LIMIT),
+  };
+}
+
+/** The current poll, redacted. null when there is none or the row is unusable. */
+function redactPollView(input: unknown): McpPollView | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const status = row.status === "running" || row.status === "ended" || row.status === "cancelled" ? row.status : null;
+  if (!status) return null;
+  const ended = row.endedAt;
+  return {
+    id: text(row.id, 80),
+    question: scrubPublicText(text(row.question, POLL_QUESTION_LIMIT), POLL_QUESTION_LIMIT),
+    status,
+    startedAt: numberOf(row.startedAt),
+    endsAt: numberOf(row.endsAt),
+    endedAt: typeof ended === "number" && Number.isFinite(ended) ? ended : null,
+    options: arrayOf(row.options).slice(0, POLL_MAX_OPTIONS).map(redactPollOption),
+    total: numberOf(row.total),
+    winnerLetters: pollWinnerLetters(row.winnerLetters),
+    tie: row.tie === true,
+  };
+}
+
+function redactPollOption(input: unknown): McpPollOption {
+  const row = jsonObject(input);
+  return {
+    letter: text(row?.letter, 1),
+    text: scrubPublicText(text(row?.text, POLL_OPTION_LIMIT), POLL_OPTION_LIMIT),
+    votes: numberOf(row?.votes),
+    percent: numberOf(row?.percent),
+    leading: row?.leading === true,
+  };
+}
+
+/** One recent poll, redacted. null when it has no id or question to show. */
+function redactPollHistoryRow(input: unknown): McpPollHistoryRow | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const id = text(row.id, 80);
+  const question = scrubPublicText(text(row.question, POLL_QUESTION_LIMIT), POLL_QUESTION_LIMIT);
+  if (!id || !question) return null;
+  return {
+    id,
+    question,
+    options: arrayOf(row.options)
+      .slice(0, POLL_MAX_OPTIONS)
+      .map((item) => scrubPublicText(text(item, POLL_OPTION_LIMIT), POLL_OPTION_LIMIT)),
+    durationSec: numberOf(row.durationSec),
+    startedAt: numberOf(row.startedAt),
+    endedAt: numberOf(row.endedAt),
+    status: row.status === "cancelled" ? "cancelled" : "ended",
+    counts: arrayOf(row.counts).slice(0, POLL_MAX_OPTIONS).map(numberOf),
+    total: numberOf(row.total),
+    winnerLetters: pollWinnerLetters(row.winnerLetters),
+  };
+}
+
+/** The winner letters the poll screen publishes: one capital A–H each, and nothing else. */
+function pollWinnerLetters(input: unknown): string[] {
+  return arrayOf(input).flatMap((item) => (typeof item === "string" && /^[A-H]$/.test(item) ? [item] : []));
+}
+
 export function redactBot(input: unknown): McpBotState {
   const row = jsonObject(input);
-  const commands = arrayOf(row?.commands).flatMap((item) => {
-    const command = jsonObject(item);
-    if (!command) return [];
-    const name = scrubPublicText(text(command.name, 80), 80);
-    if (!name) return [];
-    return [{
-      name,
-      enabled: command.enabled === true,
-      cooldownSec: numberOf(command.cooldownSec),
-      userCooldownSec: numberOf(command.userCooldownSec),
-    }];
-  });
-  const timers = arrayOf(row?.timers).flatMap((item) => {
-    const timer = jsonObject(item);
-    if (!timer) return [];
-    const name = scrubPublicText(text(timer.name, 80), 80);
-    if (!name) return [];
-    return [{ name, enabled: timer.enabled === true, intervalSec: numberOf(timer.intervalSec) }];
-  });
-  return { commands, timers };
+  return {
+    commands: arrayOf(row?.commands).flatMap((item) => rowOrNull(redactBotCommand(item))),
+    timers: arrayOf(row?.timers).flatMap((item) => rowOrNull(redactBotTimer(item))),
+  };
+}
+
+/** The row bot_state_read shows for one raw command. null when it has no usable name. */
+export function redactBotCommand(input: unknown): McpBotCommandRow | null {
+  const command = jsonObject(input);
+  if (!command) return null;
+  const name = scrubPublicText(text(command.name, 80), 80);
+  if (!name) return null;
+  return {
+    name,
+    enabled: command.enabled === true,
+    cooldownSec: numberOf(command.cooldownSec),
+    userCooldownSec: numberOf(command.userCooldownSec),
+  };
+}
+
+/** The row bot_state_read shows for one raw timer. null when it has no usable name. */
+export function redactBotTimer(input: unknown): McpBotTimerRow | null {
+  const timer = jsonObject(input);
+  if (!timer) return null;
+  const name = scrubPublicText(text(timer.name, 80), 80);
+  if (!name) return null;
+  return { name, enabled: timer.enabled === true, intervalSec: numberOf(timer.intervalSec) };
+}
+
+/** The row a hook delete names: id, name, and the command that fires it. Never its address or secret. */
+export function redactBotHook(input: unknown): McpBotHookRow | null {
+  const hook = jsonObject(input);
+  if (!hook) return null;
+  const id = text(hook.id, 80);
+  if (!id) return null;
+  return {
+    id,
+    name: scrubPublicText(text(hook.name, 80), 80),
+    trigger: scrubPublicText(text(hook.trigger, 40), 40),
+  };
+}
+
+/** The five levels a saved command or hook may allow. */
+const HOOK_LEVELS: readonly UserLevel[] = ["everyone", "sub", "vip", "mod", "broadcaster"];
+/** The most hooks the bot keeps. Its save entry keeps the first 20. */
+const HOOK_ROWS_MAX = 20;
+/** The most keyword phrases a hook row echoes. The loader keeps the first 20. */
+const HOOK_KEYWORDS_MAX = 20;
+
+/**
+ * The saved hooks, as hooks_list shows them: one rebuilt row each, field by
+ * field, so the address and the secret never leave the desk. The keywords are
+ * the user's own trigger phrases, scrubbed and capped. `secretSet` says only
+ * whether a secret is stored, never what it is. A row with no id or name is
+ * not a hook the page could show, so it is left out.
+ */
+export function redactHooks(input: unknown): McpHookRow[] {
+  return arrayOf(jsonObject(input)?.hooks)
+    .flatMap((item) => {
+      const hook = jsonObject(item);
+      if (!hook) return [];
+      const id = text(hook.id, 80);
+      const name = scrubPublicText(text(hook.name, 80), 80);
+      if (!id || !name) return [];
+      const reply: McpHookRow["reply"] = hook.reply === "chat" ? "chat" : "none";
+      return [{
+        id,
+        name,
+        enabled: hook.enabled === true,
+        trigger: scrubPublicText(text(hook.trigger, 40), 40),
+        keywords: arrayOf(hook.keywords)
+          .flatMap((keyword) => {
+            const phrase = scrubPublicText(text(keyword, 80), 80);
+            return phrase ? [phrase] : [];
+          })
+          .slice(0, HOOK_KEYWORDS_MAX),
+        reply,
+        level: HOOK_LEVELS.includes(hook.level as UserLevel) ? hook.level as UserLevel : "everyone",
+        platforms: normalizePlatformTarget(hook.platforms),
+        cooldownSec: numberOf(hook.cooldownSec),
+        userCooldownSec: numberOf(hook.userCooldownSec),
+        secretSet: hook.secretSet === true || (typeof hook.secret === "string" && hook.secret.length > 0),
+      }];
+    })
+    .slice(0, HOOK_ROWS_MAX);
+}
+
+/**
+ * The bot link placement, as bot_link_read shows it: the mode the view
+ * reports, whether a server address is configured, and whether an admin token
+ * is stored. The address and the token themselves are never read into the
+ * result; only the two booleans are.
+ */
+export function redactBotLink(input: unknown): McpBotLink {
+  const row = jsonObject(input);
+  const server = row?.serverUrl;
+  return {
+    mode: row?.mode === "server" ? "server" : "embedded",
+    serverUrlSet: typeof server === "string" ? server.trim() !== "" : row?.serverUrlSet === true,
+    tokenSet: row?.tokenSet === true,
+  };
+}
+
+/** The chime view: the local sound file's path is never read, only whether one is saved. */
+export interface McpChatAlertView {
+  enabled: boolean;
+  volume: number;
+  cooldownMs: number;
+  notices: boolean;
+  outputDeviceId: string;
+  soundPathSet: boolean;
+}
+
+/** The allowlisted settings `settings_read` returns. No client id, relay address, or path value. */
+export interface McpSettingsRead {
+  twitchChannel: string;
+  youtubeChannelId: string;
+  overlayPort: number;
+  alwaysOnTop: boolean;
+  feed: FeedToggles;
+  sendTargets: SendTargets;
+  chatAlert: McpChatAlertView;
+  platforms: PlatformSelection;
+  appearance: Settings["appearance"];
+  updateCheck: boolean;
+  optionalCounts: OptionalCountSettings;
+  dashboardLayout: DashboardLayoutSettings;
+  /** Whether a Twitch client id is saved. The value never crosses. */
+  twitchClientIdSet: boolean;
+  /** Whether a Kick relay address is saved. The value never crosses. */
+  kickRelayUrlSet: boolean;
+}
+
+/**
+ * The allowlisted settings, rebuilt field by field. The two secret-shaped
+ * fields are present only as booleans; the excluded keys are not read at all.
+ * Nested slices go through the app's own normalizers, so a planted extra key
+ * cannot survive at any depth. The chime's local sound path is a filesystem
+ * location, so it is absent; whether one is saved is `soundPathSet`.
+ */
+export function redactSettings(input: unknown): McpSettingsRead {
+  const row = jsonObject(input) ?? {};
+  const alert = mergeChatAlert(defaultChatAlert(), row.chatAlert);
+  const port = row.overlayPort;
+  return {
+    twitchChannel: scrubPublicText(text(row.twitchChannel, 80), 80),
+    youtubeChannelId: scrubPublicText(text(row.youtubeChannelId, 80), 80),
+    overlayPort: typeof port === "number" && Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : DEFAULT_OVERLAY_PORT,
+    alwaysOnTop: row.alwaysOnTop === true,
+    feed: mergeFeed(defaultFeed(), row.feed),
+    sendTargets: mergeSendTargets(defaultSendTargets(), row.sendTargets),
+    chatAlert: {
+      enabled: alert.enabled,
+      volume: alert.volume,
+      cooldownMs: alert.cooldownMs,
+      notices: alert.notices,
+      outputDeviceId: publicText(alert.outputDeviceId, 200),
+      soundPathSet: alert.soundPath !== "",
+    },
+    platforms: parseSavedSelection(row.platforms),
+    appearance: appearanceFrom(row.appearance),
+    updateCheck: row.updateCheck !== false,
+    optionalCounts: optionalCountsFrom(row.optionalCounts, defaultOptionalCounts()),
+    dashboardLayout: parseDashboardLayout(row.dashboardLayout),
+    twitchClientIdSet: typeof row.twitchClientId === "string" && row.twitchClientId.trim() !== "",
+    kickRelayUrlSet: typeof row.kickRelayUrl === "string" && row.kickRelayUrl.trim() !== "",
+  };
+}
+
+/**
+ * The prior or new value of one settings slice, as the audit names it. The
+ * value is the same row `settings_read` shows for that slice.
+ */
+export interface McpSettingsSliceAudit {
+  slice: SettingsFullKey;
+  value: unknown;
+}
+
+/** The full-value slice a settings call or audit names, from the redacted read. */
+export function settingsSliceValue(row: McpSettingsRead, slice: SettingsSettableKey): unknown {
+  switch (slice) {
+    case "twitchChannel": return row.twitchChannel;
+    case "youtubeChannelId": return row.youtubeChannelId;
+    case "overlayPort": return row.overlayPort;
+    case "alwaysOnTop": return row.alwaysOnTop;
+    case "feed": return row.feed;
+    case "sendTargets": return row.sendTargets;
+    case "chatAlert": return row.chatAlert;
+    case "platforms": return row.platforms;
+    case "appearance": return row.appearance;
+    case "updateCheck": return row.updateCheck;
+    case "optionalCounts": return row.optionalCounts;
+    case "dashboardLayout": return row.dashboardLayout;
+  }
+}
+
+/** One platform's connection as connections_read shows it: state, detail, and viewers. */
+export interface McpPlatformConnection {
+  state: ConnectionSide["state"];
+  detail: string;
+  viewers: number | null;
+}
+
+/** The Twitch sign-in facts on top of the connection side. No token, ever. */
+export interface McpTwitchConnection extends McpPlatformConnection {
+  loggedIn: boolean;
+  login: string | null;
+  userId: string | null;
+  scopes: string[];
+  missingScopes: string[];
+  clientIdSet: boolean;
+}
+
+/** YouTube's connection side plus the send-account facts the status already carries. */
+export interface McpYoutubeConnection extends McpPlatformConnection {
+  sendAccount: string | null;
+  canSend: boolean | null;
+  sendGap: "client" | "account" | "permission" | null;
+  title: string | null;
+}
+
+/** Kick's connection side plus the account name, when signed in. */
+export interface McpKickConnection extends McpPlatformConnection {
+  account: string | null;
+}
+
+/** The OBS connection, with the password as a set/not set flag only. */
+export interface McpObsConnection {
+  host: string;
+  port: number;
+  connect: boolean;
+  allowRemote: boolean;
+  passwordSet: boolean;
+  connected: boolean;
+}
+
+/** Every connection the Accounts page and the OBS panel show. No token, password, or secret value. */
+export interface McpConnectionsRead {
+  platforms: {
+    twitch: McpTwitchConnection;
+    youtube: McpYoutubeConnection;
+    kick: McpKickConnection;
+    rumble: McpPlatformConnection;
+  };
+  obs: McpObsConnection | null;
+}
+
+const CONNECTION_STATES: readonly ConnectionSide["state"][] = ["idle", "connecting", "connected", "offline", "live", "reconnecting", "error"];
+const SEND_GAPS: readonly ("client" | "account" | "permission")[] = ["client", "account", "permission"];
+
+/**
+ * The platform connections and the OBS connection, rebuilt field by field from
+ * the same status and OBS views the window reads. Only state, detail, viewers,
+ * sign-in names and scopes, and OBS host/port/flags cross; tokens, passwords,
+ * addresses beyond the OBS host, and scene data do not.
+ */
+export function redactConnections(input: unknown): McpConnectionsRead {
+  const row = jsonObject(input) ?? {};
+  const status = jsonObject(row.status) ?? {};
+  const auth = jsonObject(row.auth) ?? {};
+  return {
+    platforms: {
+      twitch: {
+        ...connectionSide(status.twitch),
+        loggedIn: auth.loggedIn === true,
+        login: optionalText(auth.login, 40),
+        userId: optionalText(auth.userId, 80),
+        scopes: stringList(auth.scopes, 80, 50),
+        missingScopes: stringList(auth.missingScopes, 80, 50),
+        clientIdSet: auth.clientIdSet === true,
+      },
+      youtube: {
+        ...connectionSide(status.youtube),
+        sendAccount: optionalText(jsonObject(status.youtube)?.sendAccount, 80),
+        canSend: typeof jsonObject(status.youtube)?.canSend === "boolean" ? jsonObject(status.youtube)?.canSend as boolean : null,
+        sendGap: SEND_GAPS.includes(jsonObject(status.youtube)?.sendGap as "client") ? jsonObject(status.youtube)?.sendGap as "client" | "account" | "permission" : null,
+        title: optionalText(jsonObject(status.youtube)?.title, 120),
+      },
+      kick: {
+        ...connectionSide(status.kick),
+        account: optionalText(jsonObject(status.kick)?.account, 80),
+      },
+      rumble: connectionSide(status.rumble),
+    },
+    obs: obsConnectionView(row.obs),
+  };
+}
+
+function connectionSide(input: unknown): McpPlatformConnection {
+  const row = jsonObject(input);
+  const viewers = row?.viewers;
+  return {
+    state: CONNECTION_STATES.includes(row?.state as ConnectionSide["state"]) ? row?.state as ConnectionSide["state"] : "idle",
+    detail: scrubPublicText(text(row?.detail, 200), 200),
+    viewers: typeof viewers === "number" && Number.isFinite(viewers) && viewers >= 0 ? Math.round(viewers) : null,
+  };
+}
+
+function obsConnectionView(input: unknown): McpObsConnection | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const port = row.port;
+  return {
+    host: text(row.host, 120),
+    port: typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 0,
+    connect: row.connect === true,
+    allowRemote: row.allowRemote === true,
+    passwordSet: row.hasPassword === true,
+    connected: row.connected === true,
+  };
+}
+
+/** The updater's last recorded state, in the app's own terms. */
+export interface McpUpdateStatus {
+  version: string;
+  mode: "appimage" | "nsis" | "manual-dmg" | "inactive";
+  phase: UpdatePhase;
+  updateAvailable: boolean;
+  availableVersion: string | null;
+  message: string;
+  autoCheck: boolean;
+  /**
+   * The app records no last-check time. The read reports the recorded phase
+   * and message rather than inventing a time; this field says so plainly.
+   */
+  lastCheckedAt: null;
+}
+
+const UPDATE_PHASES: readonly UpdatePhase[] = ["idle", "checking", "current", "available", "downloading", "ready", "installing", "error"];
+const UPDATE_MODES: readonly McpUpdateStatus["mode"][] = ["appimage", "nsis", "manual-dmg", "inactive"];
+
+/**
+ * A pure rebuild of the update screen. It never calls check, download, or
+ * restart; the caller only reads the session's recorded view.
+ */
+export function redactUpdateStatus(input: unknown): McpUpdateStatus {
+  const row = jsonObject(input) ?? {};
+  const phase = UPDATE_PHASES.includes(row.phase as UpdatePhase) ? row.phase as UpdatePhase : "idle";
+  const updateAvailable = phase === "available" || phase === "downloading" || phase === "ready" || phase === "installing";
+  return {
+    version: text(row.version, 40),
+    mode: UPDATE_MODES.includes(row.mode as McpUpdateStatus["mode"]) ? row.mode as McpUpdateStatus["mode"] : "inactive",
+    phase,
+    updateAvailable,
+    availableVersion: updateAvailable ? text(row.remoteVersion, 40) || null : null,
+    message: scrubPublicText(text(row.message, 300), 300),
+    autoCheck: row.autoCheck === true,
+    lastCheckedAt: null,
+  };
+}
+
+/** One shared blocked word, as the Safety page shows it. */
+export interface McpBlockedTermRow {
+  word: string;
+  action: FilterWord["action"];
+  timeoutSec: number;
+}
+
+/** The shared blocked-word list and which features enforce it. */
+export interface McpBlockedTerms {
+  words: McpBlockedTermRow[];
+  bot: boolean;
+  speech: boolean;
+  ask: boolean;
+}
+
+/**
+ * The shared blocked-word list, rebuilt through the store's own parser and
+ * capped at the store's own bounds. These are the user's own rows, visible in
+ * Settings; the list is not secret-shaped.
+ */
+export function redactBlockedTerms(input: unknown): McpBlockedTerms {
+  const row = jsonObject(input) ?? {};
+  const words: McpBlockedTermRow[] = [];
+  const seen = new Set<string>();
+  for (const item of arrayOf(row.words)) {
+    const parsed = parseBlockedWord(item);
+    if (!parsed) continue;
+    const word = text(parsed.word, BLOCKED_WORD_MAX);
+    if (!word || seen.has(word)) continue;
+    seen.add(word);
+    words.push({ word, action: parsed.action, timeoutSec: parsed.timeoutSec });
+    if (words.length === BLOCKED_WORDS_MAX) break;
+  }
+  return { words, bot: row.bot === true, speech: row.speech === true, ask: row.ask === true };
+}
+
+function optionalText(input: unknown, max: number): string | null {
+  if (typeof input !== "string") return null;
+  const value = scrubPublicText(text(input, max), max);
+  return value ? value : null;
+}
+
+function stringList(input: unknown, max: number, cap: number): string[] {
+  return arrayOf(input)
+    .flatMap((item) => {
+      const value = typeof item === "string" ? scrubPublicText(text(item, max), max) : "";
+      return value ? [value] : [];
+    })
+    .slice(0, cap);
 }
 
 function platformOf(input: unknown): McpStatusPlatform {
@@ -335,6 +2193,11 @@ function layoutFile(input: unknown): Record<string, unknown> | null {
 
 function arrayOf(input: unknown): unknown[] {
   return Array.isArray(input) ? input : [];
+}
+
+/** One row for a flatMap, or nothing. */
+function rowOrNull<T>(row: T | null): T[] {
+  return row === null ? [] : [row];
 }
 
 function text(input: unknown, max: number): string {

@@ -4,13 +4,14 @@ import type { KickDeskState } from "../shared/kick/desk-state";
 import type { RumbleDeskState } from "../shared/rumble/desk-state";
 import type { AuthState, Settings } from "../shared/types";
 import type { BotSnapshot } from "../shared/bot-snapshot.ts";
-import { projectBlockedWords, sameFilterWords, sharedBlockedFromInput, type SharedBlockedWords } from "../shared/blocked-words.ts";
+import { sharedBlockedFromInput, type SharedBlockedWords } from "../shared/blocked-words.ts";
 import { redactError } from "../shared/redact.ts";
 import type { BotLinkView } from "./bot-link";
 import { saveSharedBlockedWords, syncBlockedWords } from "./blocked-words";
 import { AccountDeskService } from "./account-desk-service";
 import { stopEmbeddedBot, useEmbeddedBot } from "./stages/bot";
 import type { YoutubeDeskState } from "./youtube/desk";
+import type { SettingsChangeSource } from "./settings-history";
 import { RuntimeChat } from "./runtime-chat";
 
 export class RuntimeBot extends RuntimeChat {
@@ -88,12 +89,13 @@ export class RuntimeBot extends RuntimeChat {
     kickDetail: () => this.status.kick.detail,
     kickBeginLogin: () => this.kick.beginLogin(),
     kickCancelLogin: () => this.kick.cancelLogin(),
+    kickLoginWaiting: () => this.kick.loginWaiting(),
     kickLogout: () => this.kick.logout(),
     pushLive: (fact) => this.pushLive(fact),
   });
 
-  updateSettings(patch: SettingsPatch): Promise<Settings> {
-    return this.accounts.updateSettings(patch);
+  updateSettings(patch: SettingsPatch, source?: SettingsChangeSource): Promise<Settings> {
+    return this.accounts.updateSettings(patch, source);
   }
 
   allowOptionalCount(which: "twitch" | "youtube"): Promise<string | null> {
@@ -118,7 +120,7 @@ export class RuntimeBot extends RuntimeChat {
   }
 
   setAlwaysOnTop(value: boolean): Promise<void> {
-    return this.settings.update({ alwaysOnTop: value }).then(() => {
+    return this.settings.update({ alwaysOnTop: value }, { source: "ui" }).then(() => {
       this.hooks.alwaysOnTop?.(value);
     });
   }
@@ -202,13 +204,16 @@ export class RuntimeBot extends RuntimeChat {
     } catch {
       botWords = undefined;
     }
-    const projected = { current: projectBlockedWords({ words: botWords ?? [], bot: true, speech: true, ask: true, migrated: true }) };
     const apply = {
       botWords,
+      log: (message: string, extra?: Record<string, unknown>) => this.log.warn(message, extra),
+      /**
+       * Always push. The shared store decides whether this runs by comparing its
+       * copy on disk; a live list that disagreed with that copy used to skip the
+       * write, which is how a cleared word stayed behind in bot.json.
+       */
       bot: async (blacklist: SharedBlockedWords["words"]) => {
-        if (sameFilterWords(projected.current.bot, blacklist)) return;
         await this.botSaveFilters({ blacklist });
-        projected.current = { ...projected.current, bot: blacklist };
       },
       speech: async (words: string[]) => {
         const chat = this.host.chat;

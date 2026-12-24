@@ -1,8 +1,10 @@
 /**
  * Streamable HTTP sessions for tokens with the Ask grant.
- * Eight sessions. A session with nothing open closes after 30 minutes.
- * An open GET counts as activity, and that GET is the notification stream.
- * Tool calls with no session id stay on the stateless handler.
+ * Eight sessions, at most two per token. A session with no activity for 30
+ * minutes closes, even while its GET is open. Activity is a call through the
+ * session, a question pushed to it, or the GET opening; that GET is the
+ * notification stream. Tool calls with no session id stay on the stateless
+ * handler.
  */
 
 import { randomUUID } from "node:crypto";
@@ -14,6 +16,8 @@ import type { McpTokenRecord } from "../shared/mcp";
 import { ASK_NOTIFICATION, type AskBoard, type AskQuestionCard } from "./ask-board";
 
 export const ASK_SESSION_CAP = 8;
+/** How many of those sessions one token may hold. A token at this many is refused until it lets one go. */
+export const ASK_SESSION_SEATS_PER_TOKEN = 2;
 export const ASK_SESSION_IDLE_MS = 30 * 60 * 1000;
 
 export interface AskSessionSlot {
@@ -28,15 +32,16 @@ export class AskSessionTable {
 
   constructor(private readonly now: () => number) {}
 
-  /** Drop sessions with nothing open that have been quiet for 30 minutes. An open GET stays. */
+  /**
+   * Close the sessions that have been quiet for 30 minutes. An open GET was
+   * activity when it opened and is not activity after that: a session whose
+   * stream is open but that has heard nothing in that time goes too, and the
+   * client can initialize again.
+   */
   sweep(): string[] {
     const now = this.now();
     const closed: string[] = [];
     this.rows = this.rows.filter((row) => {
-      if (row.sseOpen) {
-        row.lastActivity = now;
-        return true;
-      }
       if (now - row.lastActivity >= ASK_SESSION_IDLE_MS) {
         closed.push(row.id);
         return false;
@@ -54,8 +59,15 @@ export class AskSessionTable {
     return this.rows.length < ASK_SESSION_CAP;
   }
 
-  /** Oldest session with no open GET, when the table is full. */
-  admit(): { action: "ok" } | { action: "evict"; id: string } | { action: "full" } {
+  /**
+   * Whether this token may open one more session, and what has to happen
+   * first. A token that already holds its own seats is refused, and nothing
+   * of any other token's is touched. Under its own seats, a token opening
+   * into a full table takes the oldest session with nothing open; when every
+   * session has its GET open, the table is full.
+   */
+  admit(tokenId: string): { action: "ok" } | { action: "seats" } | { action: "evict"; id: string } | { action: "full" } {
+    if (this.rows.filter((row) => row.tokenId === tokenId).length >= ASK_SESSION_SEATS_PER_TOKEN) return { action: "seats" };
     if (this.hasRoom()) return { action: "ok" };
     const quiet = this.rows.filter((row) => !row.sseOpen).sort((a, b) => a.lastActivity - b.lastActivity)[0];
     if (!quiet) return { action: "full" };
@@ -75,6 +87,7 @@ export class AskSessionTable {
     return this.rows.find((row) => row.id === id) ?? null;
   }
 
+  /** The GET opening or closing is something the client did, so it counts as activity too. */
   markSse(id: string, open: boolean): void {
     const row = this.get(id);
     if (!row) return;
@@ -133,6 +146,13 @@ export class AskSessions {
     return method === "POST" && isInitialize(parsed);
   }
 
+  /** True while `id` is a session this desk opened for this token. The audit adopts a session id only then. */
+  live(id: string, tokenId: string): boolean {
+    this.prune();
+    const row = this.table.get(id);
+    return row !== null && row.tokenId === tokenId;
+  }
+
   async handle(req: IncomingMessage, res: ServerResponse, parsed: unknown, token: McpTokenRecord): Promise<void> {
     const method = (req.method ?? "GET").toUpperCase();
     const sid = sessionHeader(req);
@@ -152,6 +172,7 @@ export class AskSessions {
       });
       return;
     }
+    // A request through the session is activity.
     this.table.touch(sid);
     if (method === "GET") {
       this.table.markSse(sid, true);
@@ -169,7 +190,15 @@ export class AskSessions {
 
   private async open(req: IncomingMessage, res: ServerResponse, parsed: unknown, token: McpTokenRecord): Promise<void> {
     this.prune();
-    const decision = this.table.admit();
+    const decision = this.table.admit(token.id);
+    if (decision.action === "seats") {
+      sendJson(res, 503, {
+        jsonrpc: "2.0",
+        id: requestId(parsed),
+        error: { code: -32000, message: `Ask has ${ASK_SESSION_SEATS_PER_TOKEN} sessions open for this token.` },
+      });
+      return;
+    }
     if (decision.action === "full") {
       sendJson(res, 503, {
         jsonrpc: "2.0",
@@ -221,6 +250,11 @@ export class AskSessions {
       },
     } as JSONRPCMessage;
     for (const held of this.held.values()) {
+      // A question reaches a session only through its open GET, so only that
+      // counts as activity. The transport drops a send to a session with no
+      // open stream, and a session nobody is listening to must not be kept
+      // alive by pushes it never receives.
+      if (this.table.get(held.id)?.sseOpen) this.table.touch(held.id);
       void held.transport.send(message).catch(() => undefined);
     }
   }

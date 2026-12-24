@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import { parseFourthwallWebhook, parseKofiWebhook, type DonationNotice } from "../../../src/shared/donations.ts";
 import { KICK_WEBHOOK_PATH, RELAY_SOCKET_PATH, relayEvent, type RelayEvent } from "../../../src/shared/kick/protocol.ts";
 import { pemFromPublicKeyBody, secretsMatch, verifyKickSignature } from "../../../src/shared/kick/signature.ts";
+import { Logger } from "../../../src/shared/logger.ts";
 import { acceptKey, encodeServerFrame, MAX_FRAME, readFrames } from "./ws.ts";
 
 const MAX_BODY = 1_000_000;
@@ -40,6 +41,10 @@ export interface RelayOptions {
   kofiToken?: string;
   /** Fourthwall shop webhook secret. Empty means POST /webhooks/fourthwall answers 404. */
   fourthwallSecret?: string;
+  /** Persistent log file. Defaults to RELAY_LOG_FILE, then ./relay.log in the working directory. */
+  logFile?: string;
+  /** Tests inject a logger to use a temp file or smaller rotation caps. */
+  logger?: Logger;
 }
 
 export interface RelayHandle {
@@ -76,21 +81,34 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
   const clients = new Set<Client>();
   const kofiToken = options.kofiToken?.trim() ?? "";
   const fourthwallSecret = options.fourthwallSecret?.trim() ?? "";
+  const listenHost = options.host ?? "127.0.0.1";
+  const log =
+    options.logger ??
+    new Logger(options.logFile?.trim() || process.env.RELAY_LOG_FILE?.trim() || "./relay.log");
 
   async function publicKey(force: boolean): Promise<string> {
     const fresh = Boolean(pem) && (Boolean(options.publicKeyPem) || now() - fetchedAt < KEY_HOUR_MS);
     if (fresh && !force) return pem;
     if (now() < nextFetchAt) {
+      log.warn("kick public key fetch deferred", { reason: "retry window", hasKey: Boolean(pem) });
       if (pem) return pem;
       throw new Error("Kick public key was not available.");
     }
     nextFetchAt = now() + KEY_RETRY_MS;
     const response = await fetchImpl(keyUrl, { redirect: "error" });
-    if (!response.ok) throw new Error("Kick public key was not available.");
+    if (!response.ok) {
+      log.warn("kick public key fetch failed", { reason: "http status", status: response.status });
+      throw new Error("Kick public key was not available.");
+    }
     const next = pemFromPublicKeyBody(await readPublicKeyBody(response));
-    if (!next.includes("BEGIN PUBLIC KEY")) throw new Error("Kick public key was not a PEM key.");
+    if (!next.includes("BEGIN PUBLIC KEY")) {
+      log.warn("kick public key fetch failed", { reason: "not a PEM key" });
+      throw new Error("Kick public key was not a PEM key.");
+    }
+    const rotated = Boolean(pem) && pem !== next;
     pem = next;
     fetchedAt = now();
+    log.info("kick public key fetched", { outcome: "ok", rotated, force });
     return pem;
   }
 
@@ -122,7 +140,16 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
     if (client.socket.writableLength > bufferCap) {
       const since = client.overSince ?? now();
       client.overSince = since;
-      if (now() - since >= bufferGrace) drop(client);
+      if (now() - since >= bufferGrace) {
+        log.warn("relay client dropped", {
+          reason: "buffer cap",
+          bufferedBytes: client.socket.writableLength,
+          capBytes: bufferCap,
+          frameBytes: frame.length,
+          authed: client.authed,
+        });
+        drop(client, "buffer cap");
+      }
       return false;
     }
     client.overSince = null;
@@ -130,7 +157,7 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
       client.socket.write(frame);
       return true;
     } catch {
-      drop(client);
+      drop(client, "write failed");
       return false;
     }
   }
@@ -144,11 +171,12 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
     }
   }
 
-  function drop(client: Client): void {
+  function drop(client: Client, reason: string): void {
     if (client.closed) return;
     client.closed = true;
     if (client.timer) clearTimeout(client.timer);
     clients.delete(client);
+    log.info("relay client disconnected", { reason, authed: client.authed, remaining: clients.size });
     client.socket.destroy();
   }
 
@@ -159,7 +187,7 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
   function onFrame(client: Client, opcode: number, payload: Buffer): void {
     if (client.closed) return;
     if (opcode === 0x8) {
-      drop(client);
+      drop(client, "client close frame");
       return;
     }
     if (opcode === 0x9) {
@@ -172,16 +200,19 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
     try {
       parsed = JSON.parse(payload.toString("utf8")) as { type?: unknown; secret?: unknown };
     } catch {
-      drop(client);
+      log.warn("relay client auth failed", { reason: "malformed auth frame" });
+      drop(client, "malformed auth frame");
       return;
     }
     if (parsed.type !== "auth" || typeof parsed.secret !== "string" || !secretsMatch(parsed.secret, secret)) {
-      drop(client);
+      log.warn("relay client auth failed", { reason: parsed.type !== "auth" ? "not an auth frame" : "secret mismatch" });
+      drop(client, "authentication failed");
       return;
     }
     client.authed = true;
     if (client.timer) clearTimeout(client.timer);
     client.timer = null;
+    log.info("relay client authenticated", { clients: clients.size });
     sendJson(client, { type: "ready" });
     replayTips(client);
   }
@@ -198,6 +229,7 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
       return;
     }
     if (clients.size >= maxClients) {
+      log.warn("relay client refused", { reason: "client cap", clients: clients.size, maxClients });
       socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
     }
@@ -209,7 +241,8 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
     // Bearer-at-upgrade path; the desk's relay client never sent one.
     const client: Client = { socket, authed: false, buffer: Buffer.from(head), timer: null, closed: false, overSince: null };
     clients.add(client);
-    client.timer = setTimeout(() => drop(client), AUTH_WAIT_MS);
+    log.info("relay client connected", { clients: clients.size });
+    client.timer = setTimeout(() => drop(client, "auth timeout"), AUTH_WAIT_MS);
     client.timer.unref?.();
     const consume = () => {
       if (client.closed) return;
@@ -219,7 +252,7 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
         if (client.buffer.length > MAX_FRAME + 14) throw new Error("frame too large");
         for (const frame of parsed.frames) onFrame(client, frame.opcode, frame.payload);
       } catch {
-        drop(client);
+        drop(client, "frame error");
       }
     };
     consume();
@@ -228,11 +261,14 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
       client.buffer = Buffer.concat([client.buffer, chunk]);
       consume();
     });
-    socket.on("error", () => drop(client));
+    socket.on("error", () => drop(client, "socket error"));
     socket.on("close", () => {
       if (client.timer) clearTimeout(client.timer);
-      client.closed = true;
-      clients.delete(client);
+      if (!client.closed) {
+        client.closed = true;
+        clients.delete(client);
+        log.info("relay client disconnected", { reason: "socket closed", authed: client.authed, remaining: clients.size });
+      }
     });
   }
 
@@ -243,6 +279,7 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
     const eventType = header(req, "kick-event-type");
     const version = header(req, "kick-event-version") || "1";
     if (!messageId || !timestamp || !signature) {
+      log.warn("kick webhook rejected", { platform: "kick", reason: "missing signature headers", status: 400 });
       reject(req, res, 400);
       return;
     }
@@ -251,13 +288,20 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
       raw = (await readBody(req)).toString("utf8");
     } catch (err) {
       const tooBig = err instanceof Error && err.message === "body too large";
+      log.warn("kick webhook rejected", { platform: "kick", reason: tooBig ? "body too large" : "body unreadable", status: tooBig ? 413 : 400 });
       reject(req, res, tooBig ? 413 : 400);
       return;
     }
     let key = "";
     try {
       key = await publicKey(false);
-    } catch {
+    } catch (err) {
+      log.warn("kick webhook rejected", {
+        platform: "kick",
+        reason: "public key unavailable",
+        error: err instanceof Error ? err.message : String(err),
+        status: 503,
+      });
       reject(req, res, 503);
       return;
     }
@@ -266,11 +310,17 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
       try {
         key = await publicKey(true);
         ok = verifyKickSignature({ publicKeyPem: key, messageId, timestamp, rawBody: raw, signature, now: now() });
-      } catch {
+        log.info("kick public key retry", { outcome: ok ? "verified" : "still failing", reason: "signature failure" });
+      } catch (err) {
+        log.warn("kick public key retry", {
+          outcome: "key fetch failed",
+          reason: err instanceof Error ? err.message : String(err),
+        });
         ok = false;
       }
     }
     if (!ok) {
+      log.warn("kick webhook signature verification failed", { platform: "kick", reason: "signature mismatch" });
       reject(req, res, 401);
       return;
     }
@@ -278,6 +328,7 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
     try {
       body = JSON.parse(raw) as unknown;
     } catch {
+      log.warn("kick webhook rejected", { platform: "kick", reason: "malformed body", status: 400 });
       reject(req, res, 400);
       return;
     }
@@ -315,6 +366,7 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
 
   async function kofiWebhook(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (!kofiToken) {
+      log.warn("kofi webhook rejected", { provider: "kofi", reason: "verification token not configured", status: 404 });
       reject(req, res, 404);
       return;
     }
@@ -323,20 +375,29 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
       raw = (await readBody(req)).toString("utf8");
     } catch (err) {
       const tooBig = err instanceof Error && err.message === "body too large";
+      log.warn("kofi webhook rejected", { provider: "kofi", reason: tooBig ? "body too large" : "body unreadable", status: tooBig ? 413 : 400 });
       reject(req, res, tooBig ? 413 : 400);
       return;
     }
     const parsed = parseKofiWebhook(raw, header(req, "content-type"), kofiToken);
     if (parsed.status !== 200) {
+      log.warn("kofi webhook rejected", { provider: "kofi", reason: parsed.status === 401 ? "verification failed" : "malformed payload", status: parsed.status });
       reject(req, res, parsed.status);
       return;
     }
-    if (parsed.notice?.sourceId && remember(`kofi:${parsed.notice.sourceId}`)) keepTip(parsed.notice);
+    const forwarded = Boolean(parsed.notice?.sourceId && remember(`kofi:${parsed.notice.sourceId}`));
+    if (forwarded && parsed.notice) keepTip(parsed.notice);
+    log.info("kofi webhook accepted", {
+      provider: "kofi",
+      reason: forwarded ? "tip forwarded" : parsed.notice ? "duplicate tip" : "no tip in payload",
+      status: 200,
+    });
     send(res, 200);
   }
 
   async function fourthwallWebhook(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (!fourthwallSecret) {
+      log.warn("fourthwall webhook rejected", { provider: "fourthwall", reason: "webhook secret not configured", status: 404 });
       reject(req, res, 404);
       return;
     }
@@ -345,15 +406,27 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
       raw = (await readBody(req)).toString("utf8");
     } catch (err) {
       const tooBig = err instanceof Error && err.message === "body too large";
+      log.warn("fourthwall webhook rejected", { provider: "fourthwall", reason: tooBig ? "body too large" : "body unreadable", status: tooBig ? 413 : 400 });
       reject(req, res, tooBig ? 413 : 400);
       return;
     }
     const parsed = parseFourthwallWebhook(raw, header(req, "x-fourthwall-hmac-sha256"), fourthwallSecret);
     if (parsed.status !== 200) {
+      log.warn("fourthwall webhook rejected", {
+        provider: "fourthwall",
+        reason: parsed.status === 401 ? "verification failed" : "malformed payload",
+        status: parsed.status,
+      });
       reject(req, res, parsed.status);
       return;
     }
-    if (parsed.notice?.sourceId && remember(`fourthwall:${parsed.notice.sourceId}`)) keepTip(parsed.notice);
+    const forwarded = Boolean(parsed.notice?.sourceId && remember(`fourthwall:${parsed.notice.sourceId}`));
+    if (forwarded && parsed.notice) keepTip(parsed.notice);
+    log.info("fourthwall webhook accepted", {
+      provider: "fourthwall",
+      reason: forwarded ? "tip forwarded" : parsed.notice ? "duplicate tip" : "no tip in payload",
+      status: 200,
+    });
     send(res, 200);
   }
 
@@ -384,17 +457,28 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
 
   await new Promise<void>((resolve, rejectListen) => {
     server.once("error", rejectListen);
-    server.listen(options.port ?? 0, options.host ?? "127.0.0.1", () => resolve());
+    server.listen(options.port ?? 0, listenHost, () => resolve());
   });
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : (options.port ?? 0);
+  log.info("relay starting", {
+    host: listenHost,
+    port,
+    relaySecret: true,
+    kickPublicKey: options.publicKeyPem?.trim() ? "set" : "fetch",
+    kofiToken: Boolean(kofiToken),
+    fourthwallSecret: Boolean(fourthwallSecret),
+  });
+  log.info(`relay listening on ${listenHost}:${port}`);
   return {
     port,
-    close: () =>
-      new Promise((resolve) => {
-        for (const client of clients) drop(client);
-        server.close(() => resolve());
-      }),
+    close: async () => {
+      log.info("relay closing");
+      for (const client of clients) drop(client, "server closing");
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      log.info("relay stopped");
+      await log.flush();
+    },
   };
 }
 

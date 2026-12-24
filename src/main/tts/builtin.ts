@@ -106,12 +106,27 @@ export class BuiltinSpeech {
     return this.settings;
   }
 
+  /**
+   * A speech save never writes the blocked-word list. The shared blocked-word
+   * store owns it; this reads the copy it last wrote so a stale in-memory list
+   * cannot be written back over a clear.
+   */
   save(patch: Partial<BuiltinTtsSettings>): Promise<BuiltinTtsSettings> {
     const next = { ...this.settings };
     for (const [key, value] of Object.entries(patch) as [keyof BuiltinTtsSettings, BuiltinTtsSettings[keyof BuiltinTtsSettings]][]) {
-      if (value === undefined) continue;
+      if (value === undefined || key === "blockedWords") continue;
       next[key] = value as never;
     }
+    next.blockedWords = loadTtsSettings(ttsSettingsPath(this.dir)).blockedWords;
+    return this.persist(next);
+  }
+
+  /** The shared blocked-word store's copy. The only writer of `blockedWords`. */
+  saveBlockedWords(words: readonly string[]): Promise<BuiltinTtsSettings> {
+    return this.persist({ ...this.settings, blockedWords: [...words] });
+  }
+
+  private persist(next: BuiltinTtsSettings): Promise<BuiltinTtsSettings> {
     const previous = this.settings;
     this.settings = next;
     return saveTtsSettings(ttsSettingsPath(this.dir), next).then(

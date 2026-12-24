@@ -4,7 +4,7 @@
  * rules for the same command, and hands speech and chat back to the desk.
  */
 
-import { ASK_CHARACTER_PLAIN, resolveAskCharacterVoice, type AskCharacterSetting, type AskChatLine } from "../shared/ask-ai";
+import { ASK_CHARACTER_PLAIN, resolveAskCharacterVoice, type AskCharacterSetting, type AskChatLine, type AskHistoryEntry } from "../shared/ask-ai";
 import { normalizeCharacterVoiceId } from "../shared/character-voice";
 import type { ActionSayPlatform } from "../shared/action-say";
 import type { AskImportView, AskScreen } from "../shared/ask-desk";
@@ -93,6 +93,16 @@ export class AskDesk {
 
   test(id: string, question: string, personaId = ""): Promise<AskScreen> {
     return this.ask().test(id, question, personaId);
+  }
+
+  /** The silent test entry: the same pipeline, with the answer returned and no speech plan built. */
+  testText(id: string, question: string, personaId = ""): Promise<string> {
+    return this.ask().testText(id, question, personaId);
+  }
+
+  /** Every stored Ask history entry, newest first, for the diagnostics export (#489). */
+  recentHistory(limit?: number): AskHistoryEntry[] {
+    return this.ask().recentHistory(limit);
   }
 
   clearMemory(id: string): Promise<AskScreen> {

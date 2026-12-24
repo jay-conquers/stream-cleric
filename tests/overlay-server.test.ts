@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 import { until } from "./helpers/fetch-router";
 import { RawWs, clientFrame, rawExchange } from "./helpers/raw-ws";

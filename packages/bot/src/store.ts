@@ -6,7 +6,9 @@ import { parseKickClient, parseKickRelay, parseKickTokens, type KickClientFile, 
 import { defaultConfigGuard, type ConfigGuard } from "../../../src/shared/config-guard.ts";
 import { tightenFile, writePrivateJson } from "../../../src/shared/private-file.ts";
 import { normalizeEnabledIds } from "../../../src/shared/platform/selection.ts";
-import { normalizeBotFile, type BotFile } from "./model.ts";
+import { BOT_CHANGE_FILE, readChangeLog, type BotChangeEntry } from "./change-log.ts";
+import { MOD_LOG_FILE, readModLog } from "./mod-log.ts";
+import { normalizeBotFile, type BotFile, type ModLogEntry } from "./model.ts";
 import { asRecord } from "../../../src/shared/record.ts";
 
 export interface BotTokens {
@@ -52,6 +54,9 @@ export class BotStore {
   readonly kickTokenFile: string;
   readonly kickRelayFile: string;
   readonly enabledPlatformsFile: string;
+  /** The moderation log and the change record. Kept beside bot.json, and loaded again on the next start. */
+  readonly logFile: string;
+  readonly changeLogFile: string;
   /** Newest Google client, including a save that has not reached disk yet. */
   private googleHeld: GoogleClientFile | null = null;
 
@@ -70,9 +75,13 @@ export class BotStore {
     this.kickTokenFile = path.join(dir, "kick-tokens.json");
     this.kickRelayFile = path.join(dir, "kick-relay.json");
     this.enabledPlatformsFile = path.join(dir, "enabled-platforms.json");
+    this.logFile = path.join(dir, "bot-log.json");
+    this.changeLogFile = path.join(dir, "bot-changes.json");
     tightenFile(this.kickClientFile);
     tightenFile(this.kickTokenFile);
     tightenFile(this.kickRelayFile);
+    tightenFile(this.logFile);
+    tightenFile(this.changeLogFile);
   }
 
   /**
@@ -88,6 +97,25 @@ export class BotStore {
 
   saveEnabledPlatforms(ids: readonly string[]): Promise<void> {
     return this.writeStored(this.enabledPlatformsFile, { enabled: [...ids] });
+  }
+
+  /** The moderation log bot-log.json holds. A missing, older, or damaged file is an empty log. */
+  loadModLog(): ModLogEntry[] {
+    return readModLog(this.readStored(this.logFile, "an empty moderation log"));
+  }
+
+  /** Saved the way bot.json is: through the store's private, queued write. */
+  saveModLog(entries: readonly unknown[]): Promise<void> {
+    return this.writeStored(this.logFile, { version: MOD_LOG_FILE.version, entries });
+  }
+
+  /** The change record bot-changes.json holds. A missing, older, or damaged file is an empty record. */
+  loadChangeLog(): BotChangeEntry[] {
+    return readChangeLog(this.readStored(this.changeLogFile, "an empty change record"));
+  }
+
+  saveChangeLog(entries: readonly unknown[]): Promise<void> {
+    return this.writeStored(this.changeLogFile, { version: BOT_CHANGE_FILE.version, entries });
   }
 
   loadConfig(): BotFile {

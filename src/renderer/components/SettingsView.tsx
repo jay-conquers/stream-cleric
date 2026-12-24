@@ -8,6 +8,7 @@ import type { FeedToggles, NoticeKind } from "../../shared/feed-toggles";
 import { defaultChatAlert, type ChatAlertSettings } from "../../shared/chat-alert";
 import { isPlatformEnabled, enableKick, requestPlatformToggle } from "../../shared/platform/selection";
 import type { KickDeskState } from "../../shared/kick/desk-state";
+import { beginOrRecoverLogin, youtubeLoginPending } from "../../shared/login-recovery";
 import { KickRelayDialog } from "./KickRelayNotice";
 import { useDesk } from "./DeskContext";
 import { countEditorNote } from "./OptionalCountPrompt";
@@ -372,7 +373,11 @@ export function SettingsView({
     setBusy(true);
     setYoutubeError(null);
     try {
-      onYoutubeDeskChange?.(await bridge.youtubeConnect());
+      onYoutubeDeskChange?.(await beginOrRecoverLogin({
+        pending: youtubeLoginPending(youtubeDesk, "desk"),
+        cancel: () => bridge.youtubeCancel(),
+        begin: () => bridge.youtubeConnect(),
+      }));
     } catch (err) {
       const message = err instanceof Error ? err.message : "YouTube login did not start.";
       setYoutubeError(message);
@@ -401,12 +406,42 @@ export function SettingsView({
     if (!bridge) return;
     setBusy(true);
     setYoutubeError(null);
+    const botPending = Boolean(botSnap?.youtubeLogin);
+    const deskPending = youtubeLoginPending(youtubeDesk, "bot");
     try {
-      setBotSnap(await bridge.botYoutubeLogin());
+      setBotSnap(await beginOrRecoverLogin({
+        pending: botPending || deskPending,
+        cancel: async () => {
+          // The embedded bot owns its own desk; a linked server bot signs the
+          // desk in through loginForBot, so that waiting attempt is the desk's.
+          if (deskPending) await bridge.youtubeCancel();
+          if (botPending) await bridge.botYoutubeCancel();
+        },
+        begin: () => bridge.botYoutubeLogin(),
+      }));
     } catch (err) {
       const message = err instanceof Error ? err.message : "YouTube bot login did not start.";
       setYoutubeError(message);
       if (/Google client ID/i.test(message)) focusField("platforms", "settings-google-client-id");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Kick has one login, so a waiting one is always this card's to replace. */
+  async function connectKick(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onKickDeskChange?.(await beginOrRecoverLogin({
+        pending: kickDesk?.loginWaiting === true,
+        cancel: () => bridge.kickCancel(),
+        begin: () => bridge.kickConnect(),
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Kick login did not start.");
     } finally {
       setBusy(false);
     }
@@ -547,7 +582,7 @@ export function SettingsView({
     twitchCountNote, youtubeCountNote, fieldError, focusField, focusTarget: fieldFocus ?? focusTarget, stageDraft, stageAlert,
     updateAlert, setEmote, setNotice, changePlatform, chooseAppearance,
     saveBotConnection, saveObs, connectTwitchBot, logoutTwitchBot, connectYoutubeChannel,
-    logoutYoutubeChannel, connectYoutubeBot, logoutYoutubeBot,
+    logoutYoutubeChannel, connectYoutubeBot, logoutYoutubeBot, connectKick,
   };
 
   return (

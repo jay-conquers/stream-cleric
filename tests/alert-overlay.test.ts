@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { registerAlertOverlayConnection, sanitizeAlertOverlayReport } from "../src/main/alert-overlay-log";
 import type { AlertMedia } from "../src/main/alert-media";
 import { EventAlerts } from "../src/main/event-alerts";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { OverlayServer } from "../src/main/server";
 import type { BuiltinSpeech } from "../src/main/tts/builtin";

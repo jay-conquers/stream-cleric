@@ -16,6 +16,7 @@ import type {
   BotFilters,
   BotTimer,
   FilterWord,
+  ModLogEntry as DeskLogEntry,
   ShoutoutSettings,
   TimerMode,
   UserLevel,
@@ -37,7 +38,6 @@ export type {
   FilterAction,
   FilterWord,
   HelixLookup,
-  ModLogEntry,
   PlatformTarget,
   Quote,
   ShoutoutSettings,
@@ -46,6 +46,39 @@ export type {
   TimerPhase,
   UserLevel,
 } from "../../../src/shared/bot-model.ts";
+
+/**
+ * The viewer a moderation action is about, as the bot read it right before
+ * acting: the login, the platform's id for them once it has one, and the
+ * chat line when the action is about a message (a filter's punishment). A
+ * moderator naming a viewer bans no message, so that one is null.
+ */
+export interface ModTarget {
+  author: string;
+  userId: string | null;
+  message: { id: string; text: string } | null;
+}
+
+/**
+ * What a moderation action left behind once it ran: the timeout it set,
+ * whether the viewer is banned now, and that it also removed the message.
+ * Null when the only thing it did was remove a message: nothing is left.
+ */
+export type ModResult = null | { deleted?: true; timeoutSec?: number; banned?: boolean };
+
+/**
+ * One line of the bot's moderation log. This is the row the desk shows, and
+ * `before` and `after` are on an entry only for an action that changes
+ * something: a ban, a timeout, an unban, or a deleted message. They are what
+ * the action found and what it left. An action that changes nothing (a
+ * command, a timer, a hook call) has neither. A `before` of null is a target
+ * the platform could not read for the bot; the action is never failed by
+ * reading it.
+ */
+export interface ModLogEntry extends DeskLogEntry {
+  before?: ModTarget | null;
+  after?: ModResult;
+}
 
 export const BOT_SCOPES = [
   "user:read:chat",
@@ -241,6 +274,9 @@ function ratioRule(
   };
 }
 
+/** The most commands the bot keeps. A save past the last one is not kept. */
+export const COMMAND_CAP = 400;
+
 function uniqueCommands(commands: BotCommand[]): BotCommand[] {
   const seen = new Set<string>();
   const out: BotCommand[] = [];
@@ -249,7 +285,7 @@ function uniqueCommands(commands: BotCommand[]): BotCommand[] {
     seen.add(command.name);
     out.push(command);
   }
-  return out.slice(0, 400);
+  return out.slice(0, COMMAND_CAP);
 }
 
 function stringList(value: unknown): string[] {

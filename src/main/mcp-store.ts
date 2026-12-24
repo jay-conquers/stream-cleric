@@ -4,10 +4,14 @@ import {
   defaultMcpGrants,
   defaultMcpOptOut,
   emptyMcpFile,
+  MCP_CATEGORIES,
   MCP_LABEL_MAX,
+  MCP_LAST_USED_WRITE_MS,
   MCP_TOKEN_CAP,
   nextMcpOptOut,
   publishMcpState,
+  type McpCategoryFlags,
+  type McpAllow,
   type McpFile,
   type McpGrants,
   type McpOptOut,
@@ -24,6 +28,8 @@ export class McpStore {
   readonly file: string;
   private data: McpFile = emptyMcpFile();
   private writing: Promise<void> = Promise.resolve();
+  /** Per token, the `now` of the last write its use caused. A token missing here has not been written for its use. */
+  private readonly usedWritten = new Map<string, number>();
 
   constructor(dir: string) {
     ensurePrivateDir(dir);
@@ -87,22 +93,105 @@ export class McpStore {
     return this.state();
   }
 
+  /**
+   * Set when this token stops working, in ms since the epoch, or take the
+   * expiry off with null. Like the other setters it writes at once and it
+   * answers for a token that is not there the way they do. A time that is
+   * not a finite positive number is refused, so nothing here ever writes one.
+   */
+  async setExpiry(id: string, expiresAt: number | null): Promise<McpPublicState> {
+    if (!this.data.tokens.some((token) => token.id === id)) throw new Error("That token is already revoked.");
+    if (expiresAt !== null && !isExpiryTime(expiresAt)) throw new Error(EXPIRY_MESSAGE);
+    this.data = {
+      ...this.data,
+      tokens: this.data.tokens.map((token) => (token.id === id ? withExpiry(token, expiresAt) : token)),
+    };
+    await this.persist();
+    return this.state();
+  }
+
+  /**
+   * Set the two per-token allowances Settings owns. A field the patch does
+   * not carry keeps its stored value; false takes the field off, which is the
+   * same as off. Only the Settings validator builds a patch, so no tool can
+   * reach this with a key it invented.
+   */
+  async setAllow(id: string, patch: Partial<McpAllow>): Promise<McpPublicState> {
+    if (!this.data.tokens.some((token) => token.id === id)) throw new Error("That token is already revoked.");
+    this.data = {
+      ...this.data,
+      tokens: this.data.tokens.map((token) => (token.id === id ? withAllow(token, patch) : token)),
+    };
+    await this.persist();
+    return this.state();
+  }
+
   async revoke(id: string): Promise<McpPublicState> {
     const next = this.data.tokens.filter((token) => token.id !== id);
     if (next.length === this.data.tokens.length) throw new Error("That token is already revoked.");
+    this.usedWritten.delete(id);
     this.data = { ...this.data, tokens: next };
     await this.persist();
     return this.state();
   }
 
+  /**
+   * A request authenticated with this token at `now`, in ms.
+   *
+   * The record in memory moves on every call, so Settings and the next read
+   * show the real time at once. The file is not written on every call: a use
+   * within MCP_LAST_USED_WRITE_MS of this token's last write for its use only
+   * moves the record, and the time that is waiting reaches the file with the
+   * next write for any reason, because every write saves the records as they
+   * are in memory now. So one token costs at most one write a minute, however
+   * often it calls.
+   *
+   * The result settles when the write this call made has finished, and at
+   * once when it made none. It never rejects, so a caller that does not wait
+   * on the file can leave it alone. A token that is not there, which means
+   * revoked, is left alone.
+   */
+  markUsed(id: string, now: number): Promise<void> {
+    // The load keeps only a finite positive time, so a record in memory never holds one it would drop.
+    if (!Number.isFinite(now) || now <= 0) return Promise.resolve();
+    if (!this.data.tokens.some((token) => token.id === id)) return Promise.resolve();
+    this.data = {
+      ...this.data,
+      tokens: this.data.tokens.map((token) => (token.id === id ? { ...token, lastUsedAt: now } : token)),
+    };
+    // Inside a minute of that token's last write the record only moves. A clock that has moved back is not inside it.
+    const written = this.usedWritten.get(id);
+    if (written !== undefined && now >= written && now - written < MCP_LAST_USED_WRITE_MS) return Promise.resolve();
+    this.usedWritten.set(id, now);
+    return this.persistUsed();
+  }
+
   private persist(): Promise<void> {
-    const snapshot: McpFile = {
+    const file = this.fileSnapshot();
+    this.writing = this.writing.then(() => writePrivateJson(this.file, file));
+    return this.writing;
+  }
+
+  /**
+   * The same save as persist, for a use. It waits its turn behind the writes
+   * already queued. Its failure is dropped here and is not left on the queue,
+   * so it does not reject the saves a later change makes: those still report
+   * their own failure as before.
+   */
+  private persistUsed(): Promise<void> {
+    const file = this.fileSnapshot();
+    const write = this.writing.then(() => writePrivateJson(this.file, file)).catch(() => undefined);
+    this.writing = write;
+    return write;
+  }
+
+  /** The file as the records are in memory now. A last-used time waiting there goes to the file with the next write, whatever caused it. */
+  private fileSnapshot(): McpFile {
+    return {
       version: 1,
       enabled: this.data.enabled,
       tokens: this.data.tokens.map((token) => ({ ...token, grants: { ...token.grants }, optOut: { ...token.optOut } })),
     };
-    this.writing = this.writing.then(() => writePrivateJson(this.file, snapshot));
-    return this.writing;
   }
 }
 
@@ -124,6 +213,21 @@ export function matchingToken<T extends { digest: string }>(presented: string, t
 /** SHA-256 of the presented secret, then a constant-time compare with the stored digest. */
 export function tokenAccepted(presented: string, tokens: readonly { digest: string }[]): boolean {
   return matchingToken(presented, tokens) !== null;
+}
+
+/**
+ * Whether a record has stopped working at `now`, in ms since the epoch. A
+ * record with no expiry never expires. One with an expiry is expired from
+ * that moment on, and an expiry that is not a finite positive time is
+ * expired already, so a record that reached memory without going through
+ * the load is refused as well. Every door asks this one question: the MCP
+ * route when a request arrives, its re-check before a write runs, and the
+ * gate on the recent-chat route.
+ */
+export function tokenExpired(token: Pick<McpTokenRecord, "expiresAt">, now: number): boolean {
+  const at = token.expiresAt;
+  if (at === undefined) return false;
+  return !isExpiryTime(at) || at <= now;
 }
 
 export function digestSecret(secret: string): string {
@@ -158,25 +262,88 @@ function readToken(input: unknown): McpTokenRecord[] {
   const digest = typeof row.digest === "string" ? row.digest : "";
   const createdAt = typeof row.createdAt === "number" && Number.isFinite(row.createdAt) ? row.createdAt : 0;
   if (!id || !label || !/^[0-9a-f]{64}$/i.test(digest)) return [];
-  return [{ id, label, digest, createdAt, grants: grantsOf(row.grants), optOut: optOutOf(row.optOut) }];
+  return [{
+    id,
+    label,
+    digest,
+    createdAt,
+    grants: grantsOf(row.grants),
+    optOut: optOutOf(row.optOut),
+    // A finite positive time is kept and anything else is never used, which is what a row written before the field existed is.
+    ...(typeof row.lastUsedAt === "number" && Number.isFinite(row.lastUsedAt) && row.lastUsedAt > 0 ? { lastUsedAt: row.lastUsedAt } : {}),
+    ...expiryOf(row),
+    // Only a literal true turns an allowance on. A missing key, and any other value, is off.
+    ...(row.allowChatAsSelf === true ? { allowChatAsSelf: true } : {}),
+    ...(row.allowNewWebhooks === true ? { allowNewWebhooks: true } : {}),
+  }];
+}
+
+/** The record with this expiry. null takes the field off, which is the state of a row that never had one. */
+function withExpiry(token: McpTokenRecord, expiresAt: number | null): McpTokenRecord {
+  const next: McpTokenRecord = { ...token };
+  delete next.expiresAt;
+  return expiresAt === null ? next : { ...next, expiresAt };
+}
+
+/**
+ * The record with this allowance patch applied. A field the patch does not
+ * carry keeps its stored value. false takes the field off, which is how a row
+ * written before the field existed reads: off.
+ */
+function withAllow(token: McpTokenRecord, patch: Partial<McpAllow>): McpTokenRecord {
+  const next: McpTokenRecord = { ...token };
+  if (patch.allowChatAsSelf !== undefined) {
+    delete next.allowChatAsSelf;
+    if (patch.allowChatAsSelf === true) next.allowChatAsSelf = true;
+  }
+  if (patch.allowNewWebhooks !== undefined) {
+    delete next.allowNewWebhooks;
+    if (patch.allowNewWebhooks === true) next.allowNewWebhooks = true;
+  }
+  return next;
+}
+
+/**
+ * The expiry a stored row loads with. No key is no expiry, and that token
+ * never expires. A key holding a finite positive time is kept. A key that is
+ * there with anything else loads as a time in the past: the record, its
+ * label, and its grants are kept and the person can repair it in Settings,
+ * but the token reads as expired. It is never read as no expiry, which would
+ * extend the token, and the record is never dropped, which would revoke it.
+ */
+function expiryOf(row: Record<string, unknown>): { expiresAt?: number } {
+  if (!("expiresAt" in row)) return {};
+  return { expiresAt: isExpiryTime(row.expiresAt) ? row.expiresAt : 1 };
+}
+
+/** A time the file can keep as an expiry: a finite number after the epoch. */
+function isExpiryTime(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+const EXPIRY_MESSAGE = "Choose Never, 7 days, 30 days, or 90 days for this token's expiry.";
+
+/** A stored flags row, or an empty one when the file has nothing there. */
+function flagRow(input: unknown): Record<string, unknown> {
+  return input && typeof input === "object" ? input as Record<string, unknown> : {};
+}
+
+/**
+ * The category flags of a stored row. Only literal true is true. A key an
+ * older file does not have, and any other value, loads as off.
+ */
+function categoryFlagsOf(row: Record<string, unknown>): McpCategoryFlags {
+  const flags = {} as McpCategoryFlags;
+  for (const { key } of MCP_CATEGORIES) flags[key] = row[key] === true;
+  return flags;
 }
 
 function grantsOf(input: unknown): McpGrants {
-  const row = input && typeof input === "object" ? input as Record<string, unknown> : {};
-  return {
-    moderation: row.moderation === true,
-    channel: row.channel === true,
-    deletes: row.deletes === true,
-    ask: row.ask === true,
-  };
+  const row = flagRow(input);
+  return { ...categoryFlagsOf(row), ask: row.ask === true };
 }
 
 function optOutOf(input: unknown): McpOptOut {
-  const row = input && typeof input === "object" ? input as Record<string, unknown> : {};
-  return {
-    actWithoutAsking: row.actWithoutAsking === true,
-    moderation: row.moderation === true,
-    channel: row.channel === true,
-    deletes: row.deletes === true,
-  };
+  const row = flagRow(input);
+  return { actWithoutAsking: row.actWithoutAsking === true, ...categoryFlagsOf(row) };
 }

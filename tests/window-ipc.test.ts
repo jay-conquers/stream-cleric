@@ -18,6 +18,9 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:always-on-top",
     "app:pick-media",
   ],
+  diagnostics: [
+    "app:diagnostics-export",
+  ],
   accounts: [
     "app:login",
     "app:allow-optional-count",
@@ -188,13 +191,17 @@ const GROUPS: Record<string, readonly string[]> = {
   ],
   mcp: [
     "app:mcp-state",
+    "app:mcp-client-info",
     "app:mcp-enabled",
     "app:mcp-generate",
     "app:mcp-revoke",
     "app:mcp-grants",
     "app:mcp-opt-out",
+    "app:mcp-expiry",
+    "app:mcp-allow",
     "app:mcp-audit",
     "app:mcp-audit-clear",
+    "app:mcp-audit-export",
   ],
   ask: [
     "app:ask-screen",
@@ -278,7 +285,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(210);
+    expect(seen.size).toBe(215);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

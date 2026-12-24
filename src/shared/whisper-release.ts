@@ -26,14 +26,23 @@
  * real install smoke test caught the omission.
  *
  * The macOS set targets macOS 11.0 arm64 (the first Apple Silicon release).
- * av 14.1.0 and onnxruntime 1.19.2 are the newest releases that still publish
- * macOS 11-compatible arm64/universal2 wheels, so macOS 11-13 Macs are not
- * left behind; the Linux and Windows sets use the newer av 19.1.0 and
- * onnxruntime 1.32.0.
+ * onnxruntime 1.19.2 is pinned there because it is the newest release that
+ * still publishes a macOS 11-compatible universal2 wheel, so macOS 11-13
+ * Macs are not left behind; the Linux and Windows sets use onnxruntime
+ * 1.32.0.
+ *
+ * PyAV is pinned to 12.3.0 on every platform. faster-whisper 1.1.1 calls
+ * `av.open(..., metadata_errors="ignore")`; PyAV dropped that keyword in 14,
+ * so the 19.1.0 / 14.1.0 pins made every transcription fail with
+ * `TypeError: open() got an unexpected keyword argument 'metadata_errors'`.
+ * 12.3.0 still publishes the macOS 11 arm64 wheel, so the macOS floor is
+ * unchanged. Do not raise this pin without checking faster-whisper's call
+ * site (issue #464).
  */
 
 export const FASTER_WHISPER_VERSION = "1.1.1";
 export const CTRANSLATE2_VERSION = "4.5.0";
+export const PYAV_VERSION = "12.3.0";
 
 export type WhisperModelName = "small" | "base";
 
@@ -226,10 +235,10 @@ const SHARED_WHEELS: readonly WhisperFilePin[] = [
 
 const LINUX_WHEELS: readonly WhisperFilePin[] = [
   {
-    label: "av 19.1.0",
-    url: `${PYPI}/ce/11/93c598ed5b6add25853444c65f0a7a74186d4f919d272ec20f27f28a9af4/av-19.1.0-cp312-abi3-manylinux_2_28_x86_64.whl`,
-    sha256: "11b038fd6a842030fb7d2bc9bb43c1fe3fe57009f98fe7c9ac9a5c26e1c4c190",
-    bytes: 29627860,
+    label: `av ${PYAV_VERSION}`,
+    url: `${PYPI}/27/08/220d5a1ae7e7830d66d041c71e607c1f5df2e3598b12fb406b0d7c2defa7/av-12.3.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl`,
+    sha256: "32f3eef56b2df289db6105f9fe2ebc9a8134a8adbd62190daeb8e22c4ff47794",
+    bytes: 34746451,
   },
   {
     label: "charset_normalizer 3.5.3",
@@ -283,10 +292,10 @@ const LINUX_WHEELS: readonly WhisperFilePin[] = [
 
 const WIN_WHEELS: readonly WhisperFilePin[] = [
   {
-    label: "av 19.1.0",
-    url: `${PYPI}/6b/d0/e684dc38aa450adc3734d3fd757d331728a90cb3e14812199ab874b7ed5d/av-19.1.0-cp312-abi3-win_amd64.whl`,
-    sha256: "08f65c244f6101d295d0562d7fccec842322c6835559054408d5a07a47b85bd7",
-    bytes: 30079904,
+    label: `av ${PYAV_VERSION}`,
+    url: `${PYPI}/96/67/9f1c444864d4f3e3773100b9ed20e670f80d5575b7a8fd53cca20de9d681/av-12.3.0-cp312-cp312-win_amd64.whl`,
+    sha256: "62d036ee8321d67190887012c3dbcd1ad83248603cc29ea75fbb75835b8d6e6e",
+    bytes: 25977611,
   },
   {
     label: "charset_normalizer 3.5.3",
@@ -340,10 +349,10 @@ const WIN_WHEELS: readonly WhisperFilePin[] = [
 
 const MAC_WHEELS: readonly WhisperFilePin[] = [
   {
-    label: "av 14.1.0",
-    url: `${PYPI}/d0/3f/9fb6a691f52a38917330d7025690445db1aff3eff5887852a44a0728511d/av-14.1.0-cp312-cp312-macosx_11_0_arm64.whl`,
-    sha256: "d2ca492e369b5628c8a1fc6889c1ac1f66ec8e4b99d2cc2633e7eaf4d2c82e66",
-    bytes: 22093254,
+    label: `av ${PYAV_VERSION}`,
+    url: `${PYPI}/ef/7d/9126abdafe20fa73d2c19fd108450363253cfea283c350618cc1434f473c/av-12.3.0-cp312-cp312-macosx_11_0_arm64.whl`,
+    sha256: "028d8b40308536f740dace3efd0178eb96825b414897c9594fb74136532901cb",
+    bytes: 19928928,
   },
   {
     label: "coloredlogs 15.0.1",

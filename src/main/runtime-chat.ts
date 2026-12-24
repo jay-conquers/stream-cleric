@@ -28,6 +28,7 @@ import { OptionalCountService } from "./optional-count-service";
 import { AskDesk } from "./ask-desk";
 import { AskBoard } from "./ask-board";
 import type { AskImportView, AskScreen } from "../shared/ask-desk";
+import type { AskHistoryEntry } from "../shared/ask-ai";
 
 export class RuntimeChat extends RuntimeCore {
   constructor(deps: ConstructorParameters<typeof RuntimeCore>[0]) {
@@ -791,7 +792,9 @@ export class RuntimeChat extends RuntimeCore {
   messageTarget(messageId: string): string {
     const message = this.bus.messages.find((item) => item.id === messageId);
     const name = message?.displayName || message?.username || "";
-    const cleaned = name.replace(/^@+/, "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    // Unicode format characters (bidi controls, zero-width marks) are stripped
+    // here so every consumer of this name gets the stripped form.
+    const cleaned = name.replace(/^@+/, "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\p{Cf}/gu, "").trim();
     if (!cleaned || cleaned.length > 40 || cleaned.includes("://")) return "";
     return `@${cleaned}`;
   }
@@ -831,6 +834,20 @@ export class RuntimeChat extends RuntimeCore {
 
   askTest(id: string, question: string, personaId = ""): Promise<AskScreen> {
     return this.ask.test(id, question, personaId);
+  }
+
+  /**
+   * The silent test entry: the same answer pipeline as `askTest`, but the
+   * answer text comes back and no speech plan is built, whatever the profile's
+   * output. The window's "Hear it" path still uses `askTest`.
+   */
+  askTestText(id: string, question: string, personaId = ""): Promise<string> {
+    return this.ask.testText(id, question, personaId);
+  }
+
+  /** Every stored Ask history entry, newest first, for the diagnostics export (#489). */
+  askHistory(): AskHistoryEntry[] {
+    return this.ask.recentHistory();
   }
 
   askClearMemory(id: string): Promise<AskScreen> {

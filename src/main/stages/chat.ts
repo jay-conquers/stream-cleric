@@ -790,6 +790,18 @@ export class ChatOverlayEngine {
     void this.signals.stopSession(outputPath);
   }
 
+  /**
+   * A marker in the live session signals, for the desk's MCP
+   * highlights_marker tool. A mark pressed while no recording is open is
+   * silently dropped by the recorder, but an agent cannot see the button, so
+   * the call reports that state instead of letting the agent assume it landed.
+   */
+  markHighlight(): { recording: boolean; startedAt: number | null } {
+    if (!this.signals.isRecording()) return { recording: false, startedAt: null };
+    this.signals.noteEvent(this.signals.now(), "marker");
+    return { recording: true, startedAt: this.signals.startedAt() };
+  }
+
   /** A recording just stopped: prep it when the setting is on and the path is known. */
   private autoPrepareOnRecordStopped(outputPath: string | null): void {
     const service = this.ctx.highlights?.();
@@ -911,6 +923,22 @@ export class ChatOverlayEngine {
     return this.layouts.copyLayout();
   }
 
+  duplicateOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.layouts.duplicateLayout(layoutId);
+  }
+
+  createOverlayLayout(sourceLayoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    return this.layouts.createLayout(sourceLayoutId, name);
+  }
+
+  renameOverlayLayout(layoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    return this.layouts.renameLayout(layoutId, name);
+  }
+
+  deleteOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.layouts.deleteLayout(layoutId);
+  }
+
   saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen> {
     return this.layouts.saveScenes(patch);
   }
@@ -981,7 +1009,7 @@ export class ChatOverlayEngine {
 
   /** The shared blocked-word list. This does not rewrite the overlay file. */
   saveSpeechBlockedWords(words: readonly string[]): Promise<void> {
-    return this.speech.save({ blockedWords: [...words] }).then(() => undefined);
+    return this.speech.saveBlockedWords(words).then(() => undefined);
   }
 
   async saveTts(patch: { baseUrl?: string; shortcuts?: boolean; cardFontPath?: string } & Partial<BuiltinTtsSettings>): Promise<ChatOverlayFile> {

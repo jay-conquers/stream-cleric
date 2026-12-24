@@ -18,8 +18,13 @@ import type { BotTokens, YoutubeBotTokens } from "./store.ts";
 import { portalRedirectUri, youtubePublicRedirect } from "./public-url.ts";
 import { BotChat } from "./bot-chat.ts";
 import type { BotLoginPrompt, BotSnapshot, PlatformSection } from "../../../src/shared/bot-snapshot.ts";
+import { VIA_DESK, type BotChange, type BotChangeEntry, type BotChangeVia } from "./change-log.ts";
+import type { ModLogEntry } from "./model.ts";
 
 export type { BotLoginPrompt, BotSnapshot, PlatformSection };
+
+/** How many moderation log rows the snapshot carries to the desk. */
+const DESK_LOG_ROWS = 80;
 
 export interface ChannelTokenBridge {
   loadTwitch(): BotTokens | null;
@@ -52,7 +57,8 @@ export class BotService extends BotChat {
       thanks: this.file.thanks,
       shoutout: this.file.shoutout,
       hooks: this.file.hooks.map((hook) => ({ ...hook, secret: "", secretSet: hook.secret.length > 0 })),
-      log: this.log.slice(-80),
+      // The desk reads these five fields. What a moderation action read and left stays in the log itself.
+      log: this.log.tail(DESK_LOG_ROWS, (entry) => ({ t: entry.t, action: entry.action, user: entry.user, text: entry.text, by: entry.by })),
       seJwtSet: this.secrets.seJwt.length > 0,
       platforms: this.platformSections(),
       youtubeLogin: youtube?.loginPrompt() ?? null,
@@ -68,6 +74,21 @@ export class BotService extends BotChat {
   /** Portal moderators may author commands, timers, and filters only when the owner turned it on. */
   portalWritesAllowed(): boolean {
     return this.file.portalModeratorWrites;
+  }
+
+  /**
+   * The moderation log, oldest first: every entry the bot keeps, with what
+   * each moderation action read before it ran and what it left. The desk's
+   * snapshot shows the last few rows without those two fields; the
+   * diagnostics export reads them here.
+   */
+  modLog(): ModLogEntry[] {
+    return this.log.entries();
+  }
+
+  /** The change record, oldest first: every config edit the bot keeps. The diagnostics export reads it here. */
+  changeLog(): BotChangeEntry[] {
+    return this.changes.entries();
   }
 
   /** Names and ids Stream Cleric posts as, so a message chime can ignore them. */
@@ -113,11 +134,18 @@ export class BotService extends BotChat {
   }
 
 
-  setAccounts(patch: { twitch?: unknown; youtube?: unknown; youtubeApiPoll?: unknown }): Promise<void> {
+  /** Choose which account posts, and whether YouTube chat is polled. A save that changes neither is not recorded. */
+  setAccounts(patch: { twitch?: unknown; youtube?: unknown; youtubeApiPoll?: unknown }, via: BotChangeVia = VIA_DESK): Promise<void> {
     const twitch = patch.twitch === "channel" ? "channel" : patch.twitch === "bot" ? "bot" : this.file.accounts.twitch;
     const youtube = patch.youtube === "channel" ? "channel" : patch.youtube === "bot" ? "bot" : this.file.accounts.youtube;
     const youtubeApiPoll = typeof patch.youtubeApiPoll === "boolean" ? patch.youtubeApiPoll : this.file.youtubeApiPoll;
-    const pending = this.rememberConfig({ ...this.file, accounts: { twitch, youtube }, youtubeApiPoll });
+    const before = { twitch: this.file.accounts.twitch, youtube: this.file.accounts.youtube, youtubeApiPoll: this.file.youtubeApiPoll };
+    const after = { twitch, youtube, youtubeApiPoll };
+    const changes: BotChange[] =
+      before.twitch === twitch && before.youtube === youtube && before.youtubeApiPoll === youtubeApiPoll
+        ? []
+        : [{ area: "accounts", op: "update", name: "posting accounts", before, after, via }];
+    const pending = this.rememberConfig({ ...this.file, accounts: { twitch, youtube }, youtubeApiPoll }, changes);
     for (const platform of this.registry.list()) platform.setOptIn?.(youtubeApiPoll);
     this.statusOverride = null;
     if (patch.twitch !== undefined && this.platformAllowed("twitch")) void this.connect();
@@ -231,6 +259,9 @@ export class BotService extends BotChat {
     this.stopped = true;
     if (this.giftTimer) clearTimeout(this.giftTimer);
     this.giftTimer = null;
+    // Rows pushed in this turn have not been handed to the store yet. Save them now, before the durable writes are flushed.
+    void this.log.save();
+    void this.changes.save();
     for (const platform of this.registry.list()) {
       platform.cancelAccountLogin();
       void platform.disconnect();

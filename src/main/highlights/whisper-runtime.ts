@@ -21,6 +21,7 @@ import { jsonObject, parseJsonOrNull } from "../../shared/record";
 import {
   CTRANSLATE2_VERSION,
   FASTER_WHISPER_VERSION,
+  PYAV_VERSION,
   WHISPER_PINS,
   WHISPER_PYTHON_VERSION,
   type WhisperFilePin,
@@ -30,6 +31,8 @@ import {
   whisperReleaseAsset,
   whisperUnsupportedReason,
 } from "../../shared/whisper-release";
+import { patchCtranslate2ExecStack } from "./whisper-execstack";
+import { WHISPER_PYTHON_DIR, whisperPythonRelative } from "./whisper-paths";
 import { extractPythonArchive } from "../tts/rvc-archive";
 import {
   commandEnv,
@@ -49,9 +52,8 @@ export function whisperRuntimeRoot(): string {
 export const WHISPER_ENV_DIR = "env";
 export const WHISPER_INSTALL_MARKER = "installed.json";
 
-export function whisperPythonRelative(platform: NodeJS.Platform): string {
-  return platform === "win32" ? path.join("python", "python.exe") : path.join("python", "bin", "python3");
-}
+/** The interpreter inside the environment tree. Layout lives in `whisper-paths`. */
+export { whisperPythonRelative } from "./whisper-paths";
 
 export function whisperInterpreterPath(root: string, platform: NodeJS.Platform = process.platform): string {
   return path.join(root, WHISPER_ENV_DIR, whisperPythonRelative(platform));
@@ -63,6 +65,8 @@ export interface WhisperMarker {
   pythonSha256: string;
   fasterWhisper: string;
   ctranslate2: string;
+  /** PyAV pin. A marker without it predates the #464 repin and is stale. */
+  pyav: string;
   platform: WhisperPlatformKey;
   wheels: string[];
 }
@@ -102,6 +106,8 @@ export interface WhisperRuntimeOptions {
   spawnImpl?: WhisperSpawn;
   /** Test pins. Production uses the hashed releases. */
   pins?: WhisperPlatformPins;
+  /** App log for a non-fatal provisioning repair (the execstack patch). */
+  log?: (message: string) => void;
 }
 
 const OFFLINE = "Could not download the transcription runtime. Check the connection and try again. Nothing was installed.";
@@ -144,6 +150,7 @@ export function whisperInstalledAt(
   if (marker.python !== WHISPER_PYTHON_VERSION) return false;
   if (marker.fasterWhisper !== FASTER_WHISPER_VERSION) return false;
   if (marker.ctranslate2 !== CTRANSLATE2_VERSION) return false;
+  if (marker.pyav !== PYAV_VERSION) return false;
   const expectedPython = pins?.python.sha256 ?? (key ? WHISPER_PINS[key].python.sha256 : "");
   if (!expectedPython || marker.pythonSha256 !== expectedPython) return false;
   const interpreter = whisperInterpreterPath(root, platform);
@@ -172,6 +179,7 @@ export class WhisperRuntime {
   private readonly fetchImpl: typeof fetch;
   private readonly spawnImpl: WhisperSpawn;
   private readonly pinOverride: WhisperPlatformPins | null;
+  private readonly log: (message: string) => void;
 
   constructor(options: WhisperRuntimeOptions = {}) {
     this.root = options.root ?? whisperRuntimeRoot();
@@ -180,6 +188,7 @@ export class WhisperRuntime {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.spawnImpl = options.spawnImpl ?? spawnRvcCommand;
     this.pinOverride = options.pins ?? null;
+    this.log = options.log ?? (() => undefined);
   }
 
   /** The install root, exposed for diagnostics and tests. */
@@ -224,7 +233,7 @@ export class WhisperRuntime {
       if (!fileInside(staging, staged)) {
         throw new WhisperStop("install", "The Python archive did not contain the interpreter. Nothing was installed.");
       }
-      if (this.platform !== "win32") makeRunnable(path.join(staging, "python", "bin"));
+      if (this.platform !== "win32") makeRunnable(path.join(staging, WHISPER_PYTHON_DIR, "bin"));
 
       await this.report(onProgress, {
         phase: "download-packages",
@@ -249,12 +258,22 @@ export class WhisperRuntime {
       await fs.promises.rm(wheelDir, { recursive: true, force: true });
 
       await replaceDir(staging, this.envDir());
+      // ctranslate2 4.5.0's Linux library requests an executable stack, which
+      // current kernels refuse. Clearing the ELF flag is a repair: a failure
+      // is logged and never fails the install.
+      patchCtranslate2ExecStack({
+        envDir: this.envDir(),
+        platform: this.platform,
+        pythonVersion: WHISPER_PYTHON_VERSION,
+        log: this.log,
+      });
       writeMarker(this.root, {
         version: 1,
         python: WHISPER_PYTHON_VERSION,
         pythonSha256: pins.python.sha256,
         fasterWhisper: FASTER_WHISPER_VERSION,
         ctranslate2: CTRANSLATE2_VERSION,
+        pyav: PYAV_VERSION,
         platform: whisperPlatformKey(this.platform, this.arch) ?? "linux-x64",
         wheels: pins.wheels.map((wheel) => fileNameOf(wheel.url)),
       });
@@ -388,6 +407,7 @@ function readMarker(file: string): WhisperMarker | null {
   if (typeof row.python !== "string" || typeof row.pythonSha256 !== "string") return null;
   if (!/^[a-f0-9]{64}$/.test(row.pythonSha256)) return null;
   if (typeof row.fasterWhisper !== "string" || typeof row.ctranslate2 !== "string") return null;
+  if (typeof row.pyav !== "string") return null;
   if (row.platform !== "linux-x64" && row.platform !== "win-x64" && row.platform !== "mac-arm64") return null;
   const wheels = readWheelNames(row.wheels);
   if (!wheels) return null;
@@ -397,6 +417,7 @@ function readMarker(file: string): WhisperMarker | null {
     pythonSha256: row.pythonSha256,
     fasterWhisper: row.fasterWhisper,
     ctranslate2: row.ctranslate2,
+    pyav: row.pyav,
     platform: row.platform,
     wheels,
   };

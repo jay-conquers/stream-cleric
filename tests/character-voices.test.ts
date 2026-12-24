@@ -9,7 +9,7 @@ import { registerCharacterVoiceIpc } from "../src/main/ipc/character-voice";
 import type { WindowIpc } from "../src/main/ipc/types";
 import { ChatBus } from "../src/main/chat-bus";
 import { DeskHost } from "../src/main/desk-host";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 import { SettingsStore } from "../src/main/settings";
 import { ChatOverlayEngine } from "../src/main/stages/chat";

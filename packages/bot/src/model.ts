@@ -4,6 +4,7 @@
  */
 export {
   BOT_SCOPES,
+  COMMAND_CAP,
   DEFAULT_PORTAL_PORT,
   PORTAL_SCOPES,
   commandName,
@@ -35,6 +36,8 @@ export type {
   FilterWord,
   HelixLookup,
   ModLogEntry,
+  ModResult,
+  ModTarget,
   PlatformTarget,
   Quote,
   ShoutoutSettings,
@@ -55,5 +58,6 @@ export {
   timerMessage,
 } from "./engine.ts";
 export type { DecideExtra, RuntimeMemory } from "./engine.ts";
+export type { BotChangeArea, BotChangeEntry, BotChangeOp, BotChangeVia } from "./change-log.ts";
 export { expandTemplate } from "./template.ts";
 export { defaultThanks, THANK_KINDS, type ThankKind } from "./thanks.ts";

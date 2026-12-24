@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { redact } from "../src/shared/redact";
 import { assertAllowedExternal } from "../src/main/browser";
 import { youtubeStudioUrl } from "../src/shared/platform/youtube-studio";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { writePrivateJson } from "../src/shared/private-file";
 import { mergeSettings, SettingsStore } from "../src/main/settings";
 import { loadKickClient } from "../src/main/kick/files";

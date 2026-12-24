@@ -8,6 +8,7 @@ import { assertAllowedExternal } from "./browser";
 import { flushDurableWrites } from "../shared/durable-write";
 import { bindQuitFlush } from "./quit-saves";
 import { RendererCrashBreaker } from "./renderer-crash-breaker";
+import type { McpConfirmPrompt } from "./mcp-server";
 import { Runtime } from "./runtime";
 import { registerWindowIpc } from "./ipc/register";
 import { installDeskSender, isDeskSender } from "./ipc/guard";
@@ -217,12 +218,13 @@ function startUpdates(runtime: Runtime): void {
     mode,
     live: () => runtime.desktopLiveFlags(),
     auto: () => updateAutoOn(runtime.settings.load().updateCheck),
-    setAuto: (on) => runtime.settings.update({ updateCheck: on }),
+    setAuto: (on, source) => runtime.settings.update({ updateCheck: on }, { source: source ?? "ui" }),
     previousRelease: () => readPreviousReleaseVersion(path.dirname(runtime.settings.file)),
     onChange: (screen) => runtime.broadcast({ type: "app-update", screen }),
     log,
   });
   updates = session;
+  runtime.attachUpdates(session);
   if (mode.kind !== "appimage" && mode.kind !== "nsis") return;
   const kind = mode.kind;
   const pending = configureDesktopUpdater({
@@ -322,6 +324,8 @@ function ensureThemeChannel(): void {
 /**
  * One small window in front of the desk. The model does not confirm itself.
  * Closing the window, or the 60 second timer in the handler, does not run the call.
+ * The dialogs go one at a time: a call that arrives while one is showing waits,
+ * and its 60 seconds begin only when its own window is shown.
  */
 function installMcpConfirm(runtime: Runtime): void {
   let dialogWin: BrowserWindow | null = null;
@@ -345,7 +349,8 @@ function installMcpConfirm(runtime: Runtime): void {
     return run;
   });
 
-  function openMcpConfirm(prompt: { sentence: string; signal: AbortSignal }): Promise<"allow" | "deny"> {
+  function openMcpConfirm(prompt: McpConfirmPrompt): Promise<"allow" | "deny"> {
+    // A call that timed out while it waited here is never shown.
     if (prompt.signal.aborted) return Promise.resolve("deny");
     return new Promise((resolve) => {
       let settled = false;
@@ -396,7 +401,11 @@ function installMcpConfirm(runtime: Runtime): void {
         event.preventDefault();
       });
       dialog.once("ready-to-show", () => {
-        if (!dialog.isDestroyed()) dialog.show();
+        if (!dialog.isDestroyed()) {
+          dialog.show();
+          // The window is on screen now, so this call's confirm clock starts here.
+          prompt.presented?.();
+        }
       });
       dialog.on("closed", () => {
         if (dialogWin === dialog) dialogWin = null;

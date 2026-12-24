@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { TokenStore } from "../src/main/tokens";
 import { TwitchAuth } from "../src/main/twitch/oauth";
 import { REQUIRED_SCOPES } from "../src/shared/scopes";

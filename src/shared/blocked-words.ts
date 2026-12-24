@@ -30,8 +30,13 @@ export interface BlockedWordProjection {
   ask: string[];
 }
 
-const WORD_MAX = 40;
-const LIST_MAX = 200;
+/** Longest one stored word keeps. */
+export const BLOCKED_WORD_MAX = 40;
+/** Most words the shared list keeps. */
+export const BLOCKED_WORDS_MAX = 200;
+
+const WORD_MAX = BLOCKED_WORD_MAX;
+const LIST_MAX = BLOCKED_WORDS_MAX;
 
 export function blockedWordKey(word: string): string {
   return word.trim().toLowerCase().replace(/\s+/g, " ").slice(0, WORD_MAX);

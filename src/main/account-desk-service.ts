@@ -19,6 +19,7 @@ import type { BotHandle } from "../../packages/bot/src/index.ts";
 import { loadKickClient, loadKickRelay, saveKickClient, saveKickRelay } from "./kick/files";
 import type { RumbleDeskState } from "../shared/rumble/desk-state";
 import { clearRumbleApi, loadRumbleApi, saveRumbleApi } from "./rumble/files";
+import type { SettingsChangeSource } from "./settings-history";
 import type { YoutubeDeskState } from "./youtube/desk";
 import type { ConfigGuard } from "../shared/config-guard";
 import type { Appearance } from "../shared/appearance";
@@ -27,7 +28,7 @@ export interface AccountDeskDeps {
   dir: () => string;
   files: ConfigGuard;
   load: () => Settings;
-  update: (patch: SettingsPatch, options?: { commit?: boolean }) => Promise<Settings>;
+  update: (patch: SettingsPatch, options?: { commit?: boolean; source?: SettingsChangeSource }) => Promise<Settings>;
   authState: () => AuthState;
   login: (options?: { subscriptions?: boolean }) => Promise<void>;
   cancelLogin: () => void;
@@ -84,6 +85,7 @@ export interface AccountDeskDeps {
   kickDetail: () => string;
   kickBeginLogin: () => Promise<void>;
   kickCancelLogin: () => void;
+  kickLoginWaiting: () => boolean;
   kickLogout: () => void;
   pushLive: (fact: LiveFact) => void;
 }
@@ -91,9 +93,10 @@ export interface AccountDeskDeps {
 export class AccountDeskService {
   constructor(private readonly deps: AccountDeskDeps) {}
 
-  async updateSettings(patch: SettingsPatch): Promise<Settings> {
+  /** `source` is where the change came from, and the settings history keeps it (#482). The follow-on save below carries the same one. */
+  async updateSettings(patch: SettingsPatch, source?: SettingsChangeSource): Promise<Settings> {
     const prev = this.deps.load();
-    const next = await this.deps.update(patch, { commit: true });
+    const next = await this.deps.update(patch, { commit: true, source });
     if (next.twitchClientId !== prev.twitchClientId) {
       this.deps.logout();
       this.deps.forgetStream();
@@ -148,7 +151,7 @@ export class AccountDeskService {
         sendTargets.youtube !== next.sendTargets.youtube ||
         sendTargets.kick !== next.sendTargets.kick
       ) {
-        await this.deps.update({ sendTargets });
+        await this.deps.update({ sendTargets }, { source });
       }
       this.deps.syncEnabledPlatforms(prev.platforms);
       await this.syncPlatforms();
@@ -497,6 +500,7 @@ export class AccountDeskService {
       relaySecretSet: relay.secret.length >= 16,
       scopes: this.deps.kickScopes(),
       status: this.deps.kickOn() ? this.deps.kickDetail() || snap.detail : "Kick is off.",
+      loginWaiting: this.deps.kickLoginWaiting(),
     };
   }
 

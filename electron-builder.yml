@@ -36,6 +36,10 @@ extraResources:
       - "!tests/**"
       - "!**/.pytest_cache/**"
       - "!requirements-dev.txt"
+  # The stdio shim is a dependency-free Node script the assistant runs, not a
+  # second server. Settings copies its real path from the app's resources.
+  - from: scripts/mcp-stdio.mjs
+    to: mcp-stdio.mjs
 extraMetadata:
   main: dist/main/index.cjs
 linux:

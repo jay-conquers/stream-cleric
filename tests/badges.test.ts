@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BadgeCatalog } from "../src/main/twitch/badges";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { indexHelixBadges } from "../src/shared/twitch-badges";
 
 const globalPayload = {

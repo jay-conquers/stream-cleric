@@ -9,14 +9,20 @@ import fs from "node:fs";
 import path from "node:path";
 import { enqueueDurableWrite } from "../../shared/durable-write";
 import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type HighlightsRunView, type HighlightStepId, type JobManifest, type RunReport, type StepRecord } from "../../shared/highlights";
+import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
 
 /** How often the runner touches the manifest heartbeat during a long step. */
 export const HEARTBEAT_MS = 5_000;
 /** A heartbeat older than this marks a run as interrupted by the watchdog. */
 export const HEARTBEAT_STALE_MS = HIGHLIGHT_HEARTBEAT_STALE_MS;
 
+/** The Highlights folder. The run index lives here, beside the `runs` folder it describes. */
+export function highlightsRoot(configDir: string): string {
+  return path.join(configDir, "highlights");
+}
+
 export function runsRoot(configDir: string): string {
-  return path.join(configDir, "highlights", "runs");
+  return path.join(highlightsRoot(configDir), "runs");
 }
 
 export function runDir(root: string, runId: string): string {
@@ -131,17 +137,21 @@ export interface HighlightsJobStoreOptions {
   root: string;
   now?: () => number;
   log?: (message: string) => void;
+  /** The run index (#485). A run this store marks `interrupted` is put in it. */
+  index?: HighlightsRunIndex;
 }
 
 export class HighlightsJobStore {
   private readonly root: string;
   private readonly now: () => number;
   private readonly log: (message: string) => void;
+  private readonly index: HighlightsRunIndex | null;
 
   constructor(options: HighlightsJobStoreOptions) {
     this.root = options.root;
     this.now = options.now ?? (() => Date.now());
     this.log = options.log ?? (() => undefined);
+    this.index = options.index ?? null;
   }
 
   createRun(sourcePath: string, sourceStartMs: number): Promise<JobManifest> {
@@ -249,7 +259,13 @@ export class HighlightsJobStore {
         reason: `The app stopped while the ${manifest.step} step was running.`,
         lastHeartbeat: manifest.heartbeat,
       };
-      await this.write({ ...manifest, report });
+      const finished: FinishedManifest = { ...manifest, report };
+      // The index row goes out first, the way the runner sends it, so that a
+      // stop between the two writes leaves a run still marked running, which
+      // the next load marks interrupted again, and never a run that ended
+      // with no row (#485).
+      if (this.index) await this.index.record(runIndexRow(finished));
+      await this.write(finished);
       reconciled += 1;
     }
     return reconciled;

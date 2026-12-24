@@ -7,6 +7,7 @@ import { redact, redactError } from "../../../src/shared/redact.ts";
 import { DomainError } from "./errors.ts";
 import { classifyIp } from "./hook-guard.ts";
 import { PORTAL_SCOPES } from "./model.ts";
+import type { BotChangeVia } from "./change-log.ts";
 import { portalPage } from "./portal-page.ts";
 import { actionSayPlatforms } from "./action-say.ts";
 import { PORTAL_SESSION_MS, PortalSessions, type PortalRole, type PortalSession } from "./portal-sessions.ts";
@@ -214,6 +215,8 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sendJson(res, 401, { error: "Missing bot API key." });
       return;
     }
+    // The layer a write came through, for the change record. A /portal/api route is a browser session and an /api route is the bot key. Each edit below passes it to the service, which records the change.
+    const via: BotChangeVia = url.pathname.startsWith("/portal/api/") ? "portal" : "api";
     if (method === "GET" && apiPath(url, "state")) {
       sendJson(res, 200, service.snapshot(port));
       return;
@@ -247,47 +250,47 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
     }
     if (method === "POST" && apiPath(url, "commands")) {
       if (authorOnly()) return;
-      await service.saveCommand(body);
+      await service.saveCommand(body, via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "commands/delete")) {
       if (authorOnly()) return;
-      await service.deleteCommand(text(body.id));
+      await service.deleteCommand(text(body.id), via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "timers")) {
       if (authorOnly()) return;
-      await service.saveTimer(body);
+      await service.saveTimer(body, Date.now(), via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "timers/delete")) {
       if (authorOnly()) return;
-      await service.deleteTimer(text(body.id));
+      await service.deleteTimer(text(body.id), via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "filters")) {
       if (authorOnly()) return;
-      await service.saveFilters(body);
+      await service.saveFilters(body, via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/streamelements") {
       // The JWT is used for this read only. It is not written to bot-secrets.json.
-      await service.importSe(text(body.jwt).trim());
+      await service.importSe(text(body.jwt).trim(), via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/json") {
-      await service.importJson(body);
+      await service.importJson(body, via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/add") {
-      sendJson(res, 200, await service.addImported(body));
+      sendJson(res, 200, await service.addImported(body, via));
       return;
     }
     if (method === "GET" && apiPath(url, "export")) {
@@ -296,17 +299,17 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/config") {
-      await service.importConfig(body);
+      await service.importConfig(body, via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/tokens") {
-      await service.importTokens(body);
+      await service.importTokens(body, via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/youtube-tokens") {
-      await service.importYoutubeTokens(body);
+      await service.importYoutubeTokens(body, via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
@@ -327,7 +330,7 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
     }
     if (method === "POST" && apiPath(url, "extras")) {
       if (authorOnly()) return;
-      await service.saveExtras(body);
+      await service.saveExtras(body, via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
@@ -344,13 +347,13 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
     }
     if (method === "POST" && apiPath(url, "hooks")) {
       if (ownerOnly()) return;
-      await service.saveHook(body);
+      await service.saveHook(body, via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "hooks/delete")) {
       if (ownerOnly()) return;
-      await service.deleteHook(typeof body.id === "string" ? body.id : "");
+      await service.deleteHook(typeof body.id === "string" ? body.id : "", via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
@@ -360,18 +363,18 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       return;
     }
     if (method === "POST" && url.pathname === "/api/accounts") {
-      await service.setAccounts(body);
+      await service.setAccounts(body, via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && url.pathname === "/api/google-client") {
-      await service.saveGoogleClient(body);
+      await service.saveGoogleClient(body, via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && url.pathname === "/api/platforms") {
       const enabled = Array.isArray(body.enabled) ? body.enabled.filter((id): id is string => typeof id === "string") : [];
-      await service.setEnabledPlatforms(enabled);
+      await service.setEnabledPlatforms(enabled, via);
       sendJson(res, 200, service.snapshot(port));
       return;
     }

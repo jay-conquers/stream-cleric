@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.38.0
+
+Dec 23, 2026. The assistant (MCP) surface grows: this release completes Phase 1 of the assistant expansion. An assistant can now drop a marker into a recording in progress — and gets an honest “not recording” answer when there isn’t one — toggle Twitch Shield Mode with your approval, speak a line through text-to-speech in one of your saved voices and pause or resume speech, and run polls end to end: start, end, cancel, rerun, announce, and show the results graph, plus set the poll graph style with your approval. It can also read your current stream title, category, and tags on each platform and search the category catalog. Connecting an assistant is easier too: Settings → Assistants has a Copy client config button covering both connection styles, and the stdio bridge now ships inside the app instead of as a separate download.
+
+## 0.37.5
+
+Dec 23, 2026. A record-keeping release: when something goes wrong, the app now keeps the receipts. The assistant (MCP) audit log holds 1,000 entries instead of 200, with the full call, the real error message, and before-and-after values on changes, and it can be exported from Settings. The overlay’s recent-chat route now requires an assistant token, like the rest of that surface. Settings saves, bot moderation actions and config edits, Ask questions, Highlights runs, and the relay each keep their own persistent history now, and Settings → App has an Export diagnostics button that bundles all of it — secrets redacted — into one file you can attach to a bug report. The app log keeps five rotated archives instead of three.
+
+## 0.37.4
+
+Dec 23, 2026. Three fixes from a full pre-launch QA pass over every screen and setting. The Character voices Precision (fp16) choice now actually saves — before, it silently reverted to fp32. A blocked word cleared in Chat → Safety no longer comes back after an unrelated Speech save. And Highlights transcription works again: the bundled transcription environment shipped with mismatched pieces, so every transcription failed while the error blamed your connection. The environment is repaired, existing installs re-provision themselves on next use, and transcription errors now say what actually went wrong.
+
+## 0.37.3
+
+Dec 22, 2026. Two fixes for things that dead-ended or failed silently live. Reconnecting YouTube after closing the Google sign-in page now cancels the waiting attempt and starts fresh, instead of refusing until the app restarts; Kick's login recovers the same way. And the Highlights page now says plainly when the app is not connected to OBS, since automatic preparation and stream signals cannot run without that connection.
+
 ## 0.37.2
 
 Dec 22, 2026. A same-day fix for Highlights model help: the choices you make there now actually save. Connections are labelled by their provider instead of your Ask command, and the model field offers the models your connection provides, so there is no guessing the exact model name.
