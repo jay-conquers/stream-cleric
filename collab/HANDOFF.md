@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — Fix wave FW-5: audit completeness, gating, and integrity, #617–#622 fixed (PR #645 merged)
+
+- **PR #645 merged (60e909e).** Issues #617, #618, #619, #620, #621, #622 CLOSED by the PR. Fix wave batch FW-5 (register #602).
+- **What shipped:** (#617) the `/api/chat/recent` route read is recorded in the guard in the same shape as the MCP `chat_recent` read, and the route + handler now share one rate-limit instance (they were separate — double-rate reads); the audited-read list grew from three to five (`unban_requests_list`, `ask_pending`); Ask question pushes record one entry per push. (#618, Jay's ruling) `audit_recent` sits behind the existing **safety** category — hidden from ungranted tokens, refused on the read path's re-check — and a granted call is itself recorded as an ordinary entry (not audited-read class, so it cannot self-efface). (#619) ungranted guarded / unknown tool calls spend the guarded bucket and record a row; failed sensitive reads record with their error; `runWrite` preflight throws record as error rows; pre-auth refusals (no-token, batch, oversize) record as **counted summaries** — one coalesced entry per refusal kind, updated in place, so a flood cannot write the log it probes. (#620) truncation is explicit: caps raised to the largest accepted call (strings 20,000 / arrays 200) with marked excerpts + true lengths beyond; `actions_panic`/`actions_set_enabled` record before/after for the global enabled flag; `before: null` now means only "did not exist" — a failed snapshot records `{ unavailable: true }`. (#621) entries carry a monotonic `seq`; the audit file persists an `evicted` count and `exportJson` carries `evicted` + the sequence range (ring size and trim policy unchanged). (#622) recorded args get `redactText` at record time like errors already did; the diagnostics exemption for the audit section stays with the reason documented in the module (args redacted at source by construction, shown by test; the generic `redactDeep` pass would blank the audit's non-secret session correlation ids).
+- **Evidence:** `tests/fw5-audit-integrity.test.ts` — 18 tests, 18/18 fail on base a4e8a19, 18/18 on the branch. Sixteen pinned expectations updated, each traced to its finding in `RUN-REPORT-FW-5.md`.
+- **Model/cost:** DeepSeek V4 Pro via OpenCode, one run, no send-backs, **$2.09** at Ollama's binding meter ($158.86133 → $156.7676). Session `ses_d55fedc36ffeHKaEBwX36EbeRH`. Run report: `RUN-REPORT-FW-5.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 134 warnings; targeted suites 82/82; full suite **3,091/3,091 fully green**. CI: macOS job failed once on the character-voices timing flake only (verified in the job log; nothing else failed), passed on re-run; all other jobs green (CodeRabbit still pending at merge — triage-only).
+- **Next:** FW-6 (overlay socket desktop halves: #627 data half, #629 items 1+3 desktop halves, #630; #627–#630 stay OPEN, annotated for the commissioned SA wave — Option C capability tickets, hard break).
+
+---
 ## 2026-12-24 — Muse — Fix wave FW-4: live-class reach, #612/#626/#610 fixed (PR #643 merged)
 
 - **PR #643 merged (150189f).** Issues #612, #626, #610 CLOSED by the PR. Fix wave batch FW-4 (register #602).
