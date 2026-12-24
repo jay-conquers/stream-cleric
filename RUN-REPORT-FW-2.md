@@ -92,10 +92,10 @@ All changes are traceable to a finding; none teach a sentence to announce bad be
 
 ## Fail-on-base evidence
 
-The 21 regression tests in `tests/mcp-confirmation-fidelity.test.ts` were committed first, then run against a pristine export of `9534076` (the source fixes stashed, only the test file present): **19 of 21 fail** at the findings' own assertions. The two that pass on base are boundary guards that are correct under both behaviors:
+The 21 regression tests in `tests/mcp-confirmation-fidelity.test.ts` were committed first, then run against a pristine export of `9534076` (the source fixes checked out to base, only the test file present): **19 of 21 fail** at the findings' own assertions. The two that pass on base are guards that are correct under both behaviors:
 
-- the `sendTargets` all-off case (base already says "none" for an all-false patch);
-- one assertion that is an invariant rather than a bug probe.
+- the `sendTargets` all-off case (base already says "none" for an all-false patch — the bug is the *merged* case, not the all-off case);
+- the #615 control ("ends the poll when it is still the one the dialog named") — base executes unconditionally, which happens to be correct when the poll did not change.
 
 The 19 failures cover #613.1 (merged destinations), #613.2 (switch clauses), #613.3 (tag keep + category name), #614 (all payload-naming probes), #609 (dialog after opt-out withdrawal), #615 (poll B refused), and #625 (`blockedWords` refusal). On the fixed tree the whole file is 21/21.
 
