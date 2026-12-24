@@ -37,7 +37,7 @@ class Scripted implements WhisperSession {
   private lines: string[] = [];
   private waiters: Array<(line: string | null) => void> = [];
 
-  constructor(private readonly mode: "ok" | "die" | "badreply" = "ok") {
+  constructor(private readonly mode: "ok" | "die" | "badreply" | "model" = "ok") {
     if (mode === "die") {
       this.exited = true;
       return;
@@ -50,6 +50,12 @@ class Scripted implements WhisperSession {
     if (this.mode === "die") {
       this.exited = true;
       this.push(null);
+      return;
+    }
+    if (this.mode === "model") {
+      // A real helper reports the typed failure and stays alive for the next
+      // line, which is exactly how a failed attempt's process state survives.
+      this.push(JSON.stringify({ id: msg.id, ok: false, code: "model", message: "The transcription model could not be downloaded. Check the connection and try again." }));
       return;
     }
     if (this.mode === "badreply") {
@@ -170,6 +176,30 @@ describe("whisper helper", () => {
     const result = await helper.transcribe({ audio: "/tmp/audio.wav", model: "small" });
     expect(result).toMatchObject({ ok: true });
     expect(result.ok && result.segments).toEqual(SEGMENTS);
+    helper.close();
+  });
+
+  it("drops a worker that reported a failed transcribe, so Retry starts fresh", async () => {
+    // The interrupted first run can wedge the Python process (its imported
+    // faster-whisper / Hugging Face state), while a new process recovers. A
+    // retry used to reuse the live-but-wedged worker and fail again until the
+    // whole app restarted (#465).
+    let opened = 0;
+    const wedged = new Scripted("model");
+    const helper = new WhisperHelper({
+      command: "/fake/python",
+      open: () => {
+        opened += 1;
+        return opened === 1 ? wedged : new Scripted("ok");
+      },
+    });
+    const first = await helper.transcribe({ audio: "/tmp/a.wav", model: "small" });
+    expect(first).toMatchObject({ ok: false, code: "model" });
+    // The failed process is closed, not kept for the next attempt.
+    expect(wedged.closed).toBe(true);
+    const second = await helper.transcribe({ audio: "/tmp/a.wav", model: "small" });
+    expect(second).toMatchObject({ ok: true });
+    expect(opened).toBe(2);
     helper.close();
   });
 
