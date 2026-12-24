@@ -923,6 +923,22 @@ export class ChatOverlayEngine {
     return this.layouts.copyLayout();
   }
 
+  duplicateOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.layouts.duplicateLayout(layoutId);
+  }
+
+  createOverlayLayout(sourceLayoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    return this.layouts.createLayout(sourceLayoutId, name);
+  }
+
+  renameOverlayLayout(layoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    return this.layouts.renameLayout(layoutId, name);
+  }
+
+  deleteOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.layouts.deleteLayout(layoutId);
+  }
+
   saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen> {
     return this.layouts.saveScenes(patch);
   }

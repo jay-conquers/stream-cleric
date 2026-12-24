@@ -56,6 +56,10 @@ type OverlayDesk = Pick<
   | "exportOverlayLayoutPackage"
   | "showOverlayLayout"
   | "copyOverlayLayout"
+  | "duplicateOverlayLayout"
+  | "createOverlayLayout"
+  | "renameOverlayLayout"
+  | "deleteOverlayLayout"
   | "saveOverlayScenes"
   | "setOverlayPrimary"
   | "useOverlayPositionEverywhere"
@@ -246,6 +250,22 @@ export class OverlaySpeechService {
 
   copyOverlayLayout(): Promise<OverlayLayoutScreen> {
     return this.overlay().copyOverlayLayout();
+  }
+
+  duplicateOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.overlay().duplicateOverlayLayout(layoutId);
+  }
+
+  createOverlayLayout(sourceLayoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    return this.overlay().createOverlayLayout(sourceLayoutId, name);
+  }
+
+  renameOverlayLayout(layoutId: string, name: string): Promise<OverlayLayoutScreen> {
+    return this.overlay().renameOverlayLayout(layoutId, name);
+  }
+
+  deleteOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.overlay().deleteOverlayLayout(layoutId);
   }
 
   saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen> {
