@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — Fix wave FW-3: Highlights integrity, #611 fixed (PR #641 merged)
+
+- **PR #641 merged (754a29f).** Issue #611 CLOSED by the PR. Fix wave batch FW-3 (register #602).
+- **What shipped:** `highlights_thumbnail_generate` is refused unless the review is in `draft` or `in-review`, in both places the sibling rules live, following the `highlights_export` dual-check precedent: the MCP preflight refuses before any dialog, and `HighlightsService.generateThumbnails` refuses at entry before rendering or writing — "The thumbnails can only be generated before the review is approved." No state added, no transition changed; the D4 machine is untouched and `draft`/`in-review` generation is unchanged. (FW-2's sentence fix already names the lines being set.)
+- **Evidence:** `tests/highlights-thumbnail-state-gate.test.ts` (4 tests) — both refusal tests fail on a pristine base d443181 export (the base resolves with the hostile lines written); controls pass both ways; the preflight refusal is pinned in `tests/mcp-highlights-suite.test.ts`.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, **$0.05** at Ollama's binding meter ($166.63934 → $166.59326). Session `ses_d5636a691ffeLiP4boFBaYmZXs`. Run report: `RUN-REPORT-FW-3.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 134 warnings; targeted Highlights suites 98/98; full suite **3,049/3,049, zero failures**. CI: every job green except macos-latest, whose only failure was the waived widget-registry test, verified from the job log.
+- **Next:** FW-4 (live-class reach: #612/#626/#610, GLM).
+
+---
 ## 2026-12-24 — Muse — Fix wave FW-2: confirmation fidelity, #613/#614/#609/#615/#625 fixed (PR #638 merged)
 
 - **PR #638 merged (8152fb0).** Issues #613, #614, #609, #615, #625 CLOSED by the PR. Fix wave batch FW-2 (register #602).
