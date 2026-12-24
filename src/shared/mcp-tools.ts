@@ -10,6 +10,10 @@ import type { ShieldModeView } from "./chat-settings";
 import type { UserLevel } from "./bot-model";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
 import { ALERT_KINDS, type AlertKind, type AlertPlatforms } from "./alerts";
+import type { CharacterVoiceStatus } from "./character-voice";
+import { normalizeCharacterVoiceId } from "./character-voice";
+import { DEFAULT_BUILTIN_TTS, DEFAULT_TEMPLATES, TTS_TRIGGERS, type BuiltinTtsSettings, type TtsTemplateKey } from "./tts-builtin";
+import { ASK_PROMPT_MAX } from "./ask-ai";
 import { clampInt } from "./values";
 import { resolveLayout, normalizeOverlayLayout } from "./overlay-layout";
 import { MCP_RECENT_CAP, type McpStatus, type McpStatusPlatform } from "./mcp";
@@ -39,6 +43,10 @@ export const READ_TOOL_NAMES = [
   "sound_timers_list",
   "event_alerts_read",
   "tts_status",
+  "speech_settings_read",
+  "character_voices_read",
+  "ask_profiles_read",
+  "ask_memory_read",
   "bot_state_read",
   "hooks_list",
   "bot_link_read",
@@ -99,6 +107,10 @@ export const GUARDED_TOOL_NAMES = [
   "hook_delete",
   "sound_timers_delete",
   "layouts_delete",
+  "ask_profiles_delete",
+  "speech_settings_set",
+  "ask_profiles_save",
+  "ask_memory_clear",
   "event_alerts_save",
   "layouts_scene_map_set",
   "layouts_create",
@@ -131,7 +143,7 @@ const MCP_CATEGORY_ROWS_MAX = 8;
  * is here, and the audit's ring lets an entry for one of these go before any
  * write record.
  */
-export const AUDITED_READ_TOOL_NAMES = ["chat_recent", "events_recent"] as const satisfies readonly ReadToolName[];
+export const AUDITED_READ_TOOL_NAMES = ["chat_recent", "events_recent", "ask_memory_read"] as const satisfies readonly ReadToolName[];
 
 export type AuditedReadToolName = (typeof AUDITED_READ_TOOL_NAMES)[number];
 
@@ -180,11 +192,15 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   sound_timers_list: "Sound timers: id, name, enabled, interval, and each file as a media id with its name and whether it is on disk. No file path.",
   event_alerts_read: "Saved event alerts: id, kind, enabled, visual and sound as media ids, templates, timing, volume, fade, minimum amount, speech and chat flags, platforms, and gift or raid windows. No file path and no URL.",
   tts_status: "Speech mode, whether it is paused, and the queue length. No audio and no spoken text.",
+  speech_settings_read: "The built-in speech settings, field by field: the engine, the voices, the card's look and place, the queues and cooldowns, and the character-voice engine. The saved voice is its installed id. No file path, in any field.",
+  character_voices_read: "Whether the character-voice engine is on, which installed voice is selected, and every voice in the folder with its id, name, and status. No model file path.",
+  ask_profiles_read: "Ask profiles, field by field: id, name, preset, model, whether a base URL and a webhook URL are set, each character, and the memory settings. No web address value and no key.",
+  ask_memory_read: "The stored memory for one Ask profile: how many exchanges it holds and the facts saved for it, scrubbed. The exchange text is not part of this read. Needs the speech grant.",
   bot_state_read: "Command and timer names, enabled flags, and cooldowns. No keys, hooks, or token files.",
   hooks_list: "Saved chat hooks: id, name, enabled, trigger, keywords, reply mode, level, platforms, cooldowns, and whether a secret is set. No address and no secret.",
   bot_link_read: "Whether the bot runs in-process or on a server, whether a server address is set, and whether an admin token is stored. Neither the address nor the token.",
   polls_state: "The current poll, its options and vote counts, the recent polls, and the announce, graph, and graph-style settings. Poll text is scrubbed.",
-  audit_recent: "Recent MCP audit entries, already redacted. Writes are listed, and so is each chat_recent and events_recent read. Other reads are not listed, including this one.",
+  audit_recent: "Recent MCP audit entries, already redacted. Writes are listed, and so is each chat_recent, events_recent, and ask_memory_read read. Other reads are not listed, including this one.",
 };
 
 export function readToolDescription(name: ReadToolName): string {
@@ -519,8 +535,9 @@ export interface McpAuditModerationTarget {
  * What a state-changing call was about to change, read the way the read tool
  * for it shows it: the redeem, bot command, or bot timer row a delete names,
  * one stream row per platform a stream_update touches, a moderation target,
- * the layout that was showing, the scene map, or the layout row a layout write
- * names. A fire-and-forget tool records neither before nor after.
+ * the layout that was showing, the scene map, the layout row a layout write
+ * names, the speech settings row, or the Ask profile row an Ask write names. A
+ * fire-and-forget tool records neither before nor after.
  */
 export type McpAuditBefore =
   | McpRedeemRow
@@ -530,6 +547,8 @@ export type McpAuditBefore =
   | McpActionRow
   | McpSoundTimerRow
   | McpAlertRow
+  | McpSpeechSettings
+  | McpAskProfileRow
   | McpAuditStreamRow[]
   | McpAuditModerationTarget
   | McpUnbanRequestRow
@@ -544,8 +563,9 @@ export type McpAuditBefore =
  * What a state-changing call left behind once it ran: the per-platform results
  * of a stream_update, a timeout's seconds, whether the author is banned, the
  * Shield Mode state Twitch reported after a change, the redeem row a create or
- * edit left behind, the layout now showing, or the poll graph style after a
- * style change. A delete leaves nothing behind, so its after is null.
+ * edit left behind, the layout now showing, the poll graph style after a style
+ * change, the speech settings row after a speech edit, or the Ask profile row
+ * an Ask write left behind. A delete leaves nothing behind, so its after is null.
  */
 export type McpAuditAfter =
   | { results: { platform: string; ok: boolean; message: string }[] }
@@ -558,6 +578,8 @@ export type McpAuditAfter =
   | McpBotTimerRow
   | McpSoundTimerRow
   | McpAlertRow
+  | McpSpeechSettings
+  | McpAskProfileRow
   | McpSceneMapView
   | McpLayoutNameRow
   | { showingId: string }
@@ -1137,6 +1159,427 @@ export function redactShield(input: unknown): ShieldModeView | null {
   };
 }
 
+/**
+ * The built-in speech settings as speech_settings_read shows them. The four
+ * path fields are absent by type and by construction: nothing here reads a
+ * stored path. The selected voice is its installed library id, the same id
+ * `speech_settings_set` takes.
+ */
+export type McpSpeechSettings = Omit<BuiltinTtsSettings, SpeechPathField>;
+
+/**
+ * Builtin speech settings fields that are filesystem locations, so they never
+ * cross a tool call in either direction: the read leaves them out entirely,
+ * and the set tool refuses them by name.
+ */
+export const SPEECH_PATH_FIELDS = ["piperBin", "modelPath", "cardImagePath", "characterVoicesDir"] as const;
+
+export type SpeechPathField = (typeof SPEECH_PATH_FIELDS)[number];
+
+/** One installed character voice as character_voices_read shows it. No model file path, in any field. */
+export interface McpCharacterVoiceRow {
+  id: string;
+  name: string;
+  status: CharacterVoiceStatus;
+}
+
+/** The character-voice surface: whether the engine is on, the selected voice, and every installed voice. */
+export interface McpCharacterVoices {
+  enabled: boolean;
+  /** The saved voice's installed id, or "" for the plain voice. Never a path. */
+  selected: string;
+  voices: McpCharacterVoiceRow[];
+}
+
+/** One character on an Ask profile, as ask_profiles_read shows it. Persona text is scrubbed. No voice model path. */
+export interface McpAskPersonaRow {
+  id: string;
+  name: string;
+  aliases: string[];
+  prompt: string;
+  voice: string;
+  characterVoice: string;
+  characterPitch: number;
+  characterLengthScale: number | null;
+  model: string;
+  temperature: number | null;
+  answerWords: number | null;
+  varietyCount: number | null;
+  jokeChance: number;
+  jokeHint: string;
+  cranky: boolean;
+  walkbackStyles: string[];
+  variables: { key: string; weight: number; hint: string }[];
+  avoidPhrases: string[] | null;
+  cannedLines: string[] | null;
+  blockedAnswer: string | null;
+}
+
+/** One Ask profile as ask_profiles_read shows it. Both web addresses are set/not set only. */
+export interface McpAskProfileRow {
+  id: string;
+  /** The profile's name: the command viewers type, without the `!`. A profile has no other name. */
+  name: string;
+  preset: "xai" | "custom";
+  model: string;
+  /** Whether a base URL is set. The address itself never crosses. */
+  baseUrlSet: boolean;
+  /** Whether a webhook URL is set. The address itself never crosses. */
+  webhookUrlSet: boolean;
+  personas: McpAskPersonaRow[];
+  memory: { enabled: boolean; exchanges: number; facts: number; chars: number };
+}
+
+/** One profile's stored memory as ask_memory_read shows it: the facts, and how many exchanges are held. */
+export interface McpAskMemoryRow {
+  id: string;
+  name: string;
+  /** How many stored exchanges this profile's memory holds. Their text is not part of the app's read surface. */
+  exchanges: number;
+  facts: string[];
+}
+
+/** The speech settings row behind a panel read, or the row itself. */
+function speechSettingsRow(input: unknown): Record<string, unknown> {
+  const row = jsonObject(input);
+  return jsonObject(row?.builtin) ?? row ?? {};
+}
+
+/**
+ * The built-in speech settings, rebuilt field by field. A string is scrubbed
+ * the way every public text is, so a stored path, URL, or email can never
+ * leave in one; the four path fields are not read at all. A number that is not
+ * finite takes the app's own default, and an enum or colour outside the app's
+ * set takes its default, so no value here is one the app could not have saved.
+ */
+export function redactSpeechSettings(input: unknown): McpSpeechSettings {
+  const row = speechSettingsRow(input);
+  return {
+    mode: row.mode === "external" ? "external" : "builtin",
+    speakerName: publicText(row.speakerName, 80),
+    lengthScale: numberOr(row.lengthScale, DEFAULT_BUILTIN_TTS.lengthScale),
+    noiseScale: numberOr(row.noiseScale, DEFAULT_BUILTIN_TTS.noiseScale),
+    noiseW: numberOr(row.noiseW, DEFAULT_BUILTIN_TTS.noiseW),
+    sentenceSilence: numberOr(row.sentenceSilence, DEFAULT_BUILTIN_TTS.sentenceSilence),
+    cardFontId: fontId(row.cardFontId),
+    cardSmoothing: row.cardSmoothing !== false,
+    cardX: wholeNumberOr(row.cardX, DEFAULT_BUILTIN_TTS.cardX),
+    cardY: wholeNumberOr(row.cardY, DEFAULT_BUILTIN_TTS.cardY),
+    cardWidth: wholeNumberOr(row.cardWidth, DEFAULT_BUILTIN_TTS.cardWidth),
+    cardFontSize: wholeNumberOr(row.cardFontSize, DEFAULT_BUILTIN_TTS.cardFontSize),
+    cardColor: hexColor(row.cardColor, DEFAULT_BUILTIN_TTS.cardColor),
+    cardAlign: oneOf(row.cardAlign, ["left", "center", "right"], "center"),
+    cardTextX: wholeNumberOr(row.cardTextX, DEFAULT_BUILTIN_TTS.cardTextX),
+    cardTextY: wholeNumberOr(row.cardTextY, DEFAULT_BUILTIN_TTS.cardTextY),
+    cardTextWidth: wholeNumberOr(row.cardTextWidth, DEFAULT_BUILTIN_TTS.cardTextWidth),
+    cardShow: row.cardShow !== false,
+    cardNameLayout: oneOf(row.cardNameLayout, ["name-above", "name-message", "message"], "name-message"),
+    cardNameColor: hexColor(row.cardNameColor, DEFAULT_BUILTIN_TTS.cardNameColor),
+    cardNameSize: wholeNumberOr(row.cardNameSize, DEFAULT_BUILTIN_TTS.cardNameSize),
+    cardPlate: row.cardPlate !== false,
+    cardPlateFill: hexColor(row.cardPlateFill, DEFAULT_BUILTIN_TTS.cardPlateFill),
+    cardPlateBorder: hexColor(row.cardPlateBorder, DEFAULT_BUILTIN_TTS.cardPlateBorder),
+    cardPlateBorderWidth: wholeNumberOr(row.cardPlateBorderWidth, DEFAULT_BUILTIN_TTS.cardPlateBorderWidth),
+    cardPlatePadding: wholeNumberOr(row.cardPlatePadding, DEFAULT_BUILTIN_TTS.cardPlatePadding),
+    cardPlateMaxWidth: wholeNumberOr(row.cardPlateMaxWidth, DEFAULT_BUILTIN_TTS.cardPlateMaxWidth),
+    cardPlateOpacity: numberOr(row.cardPlateOpacity, DEFAULT_BUILTIN_TTS.cardPlateOpacity),
+    cardPlateRadius: wholeNumberOr(row.cardPlateRadius, DEFAULT_BUILTIN_TTS.cardPlateRadius),
+    cardWidthMode: oneOf(row.cardWidthMode, ["fixed", "fit"], "fixed"),
+    cardOutline: row.cardOutline === true,
+    cardOutlineColor: hexColor(row.cardOutlineColor, DEFAULT_BUILTIN_TTS.cardOutlineColor),
+    cardOutlineWidth: wholeNumberOr(row.cardOutlineWidth, DEFAULT_BUILTIN_TTS.cardOutlineWidth),
+    cardInset: row.cardInset === true,
+    cardInsetColor: hexColor(row.cardInsetColor, DEFAULT_BUILTIN_TTS.cardInsetColor),
+    cardInsetWidth: wholeNumberOr(row.cardInsetWidth, DEFAULT_BUILTIN_TTS.cardInsetWidth),
+    cardShadow: oneOf(row.cardShadow, ["soft", "hard", "none"], "soft"),
+    cardShadowColor: hexColor(row.cardShadowColor, DEFAULT_BUILTIN_TTS.cardShadowColor),
+    cardShadowOffset: wholeNumberOr(row.cardShadowOffset, DEFAULT_BUILTIN_TTS.cardShadowOffset),
+    cardBadge: row.cardBadge !== false,
+    cardBadgeTwitch: hexColor(row.cardBadgeTwitch, DEFAULT_BUILTIN_TTS.cardBadgeTwitch),
+    cardBadgeYoutube: hexColor(row.cardBadgeYoutube, DEFAULT_BUILTIN_TTS.cardBadgeYoutube),
+    cardBadgeKick: hexColor(row.cardBadgeKick, DEFAULT_BUILTIN_TTS.cardBadgeKick),
+    cardBadgeTest: hexColor(row.cardBadgeTest, DEFAULT_BUILTIN_TTS.cardBadgeTest),
+    cardBadgeSize: wholeNumberOr(row.cardBadgeSize, DEFAULT_BUILTIN_TTS.cardBadgeSize),
+    cardBadgeColor: hexColor(row.cardBadgeColor, DEFAULT_BUILTIN_TTS.cardBadgeColor),
+    cardProgress: row.cardProgress !== false,
+    cardProgressFill: hexColor(row.cardProgressFill, DEFAULT_BUILTIN_TTS.cardProgressFill),
+    cardProgressTrack: hexColor(row.cardProgressTrack, DEFAULT_BUILTIN_TTS.cardProgressTrack),
+    cardProgressHeight: wholeNumberOr(row.cardProgressHeight, DEFAULT_BUILTIN_TTS.cardProgressHeight),
+    cardLineHeight: numberOr(row.cardLineHeight, DEFAULT_BUILTIN_TTS.cardLineHeight),
+    cardMotion: row.cardMotion !== false,
+    cardMotionStyle: oneOf(row.cardMotionStyle, ["smooth", "stepped"], "smooth"),
+    outputDeviceId: publicText(row.outputDeviceId, 200),
+    pronunciations: speechPronunciations(row.pronunciations),
+    maxChars: wholeNumberOr(row.maxChars, DEFAULT_BUILTIN_TTS.maxChars),
+    /** The app's Speech page cannot save these five, so no tool sets them either. They are still stored settings a person can read. */
+    alertMaxChars: wholeNumberOr(row.alertMaxChars, DEFAULT_BUILTIN_TTS.alertMaxChars),
+    maxQueue: wholeNumberOr(row.maxQueue, DEFAULT_BUILTIN_TTS.maxQueue),
+    cooldownMs: wholeNumberOr(row.cooldownMs, DEFAULT_BUILTIN_TTS.cooldownMs),
+    userCooldownMs: wholeNumberOr(row.userCooldownMs, DEFAULT_BUILTIN_TTS.userCooldownMs),
+    maxAgeSec: wholeNumberOr(row.maxAgeSec, DEFAULT_BUILTIN_TTS.maxAgeSec),
+    maxPlaySec: wholeNumberOr(row.maxPlaySec, DEFAULT_BUILTIN_TTS.maxPlaySec),
+    broadcasterExempt: row.broadcasterExempt !== false,
+    volume: wholeNumberOr(row.volume, DEFAULT_BUILTIN_TTS.volume),
+    gainDb: numberOr(row.gainDb, DEFAULT_BUILTIN_TTS.gainDb),
+    commandAudience: oneOf(row.commandAudience, ["everyone", "subs", "vips", "mods"], "everyone"),
+    bitsMin: wholeNumberOr(row.bitsMin, DEFAULT_BUILTIN_TTS.bitsMin),
+    superChatMin: numberOr(row.superChatMin, DEFAULT_BUILTIN_TTS.superChatMin),
+    giftWindowSec: wholeNumberOr(row.giftWindowSec, DEFAULT_BUILTIN_TTS.giftWindowSec),
+    raidDelaySec: wholeNumberOr(row.raidDelaySec, DEFAULT_BUILTIN_TTS.raidDelaySec),
+    alertPerMinute: wholeNumberOr(row.alertPerMinute, DEFAULT_BUILTIN_TTS.alertPerMinute),
+    blockedWords: speechWords(row.blockedWords, 40),
+    blockedUsers: speechWords(row.blockedUsers, 40),
+    eventKinds: speechWords(row.eventKinds, 40),
+    events: row.events === true,
+    readSubMessage: row.readSubMessage !== false,
+    dismissedBuiltinBanner: row.dismissedBuiltinBanner === true,
+    engine: oneOf(row.engine, ["piper", "system", "espeak"], "piper"),
+    scalesCustom: row.scalesCustom === true,
+    templates: speechTemplates(row.templates),
+    triggerPlatforms: speechTriggerPlatforms(row.triggerPlatforms),
+    characterVoice: speechVoiceId(row.characterVoice),
+    characterPitch: wholeNumberOr(row.characterPitch, DEFAULT_BUILTIN_TTS.characterPitch),
+    characterLengthScale: row.characterLengthScale == null ? null : numberOr(row.characterLengthScale, DEFAULT_BUILTIN_TTS.lengthScale),
+    characterIndexRate: numberOr(row.characterIndexRate, DEFAULT_BUILTIN_TTS.characterIndexRate),
+    characterDevice: oneOf(row.characterDevice, ["auto", "cpu", "cuda", "rocm", "mps"], "auto"),
+    characterVoiceEngineEnabled: row.characterVoiceEngineEnabled !== false,
+    characterVoicePrecision: oneOf(row.characterVoicePrecision, ["fp16", "fp32"], "fp32"),
+  };
+}
+
+const CHARACTER_VOICE_STATUSES: readonly CharacterVoiceStatus[] = [
+  "ready",
+  "needs-setup",
+  "unsafe",
+  "unsupported",
+  "index-ignored",
+  "missing",
+];
+
+/**
+ * The character-voice surface, rebuilt field by field: whether the engine is
+ * on, the selected voice's installed id, and one row per voice in the folder.
+ * A voice's label is the user's own name for it, scrubbed. The folder, the
+ * runtime report, and every file path are not read, so none can cross.
+ */
+export function redactCharacterVoices(input: unknown): McpCharacterVoices {
+  const panel = jsonObject(input);
+  const characters = jsonObject(panel?.characters);
+  const builtin = jsonObject(panel?.builtin);
+  const voices = arrayOf(characters?.voices).flatMap((item) => {
+    const voice = jsonObject(item);
+    const id = speechVoiceId(voice?.id);
+    if (!id) return [];
+    const status = (CHARACTER_VOICE_STATUSES as readonly string[]).includes(String(voice?.status))
+      ? voice?.status as CharacterVoiceStatus
+      : "needs-setup";
+    return [{ id, name: publicText(voice?.label, 80) || id, status }];
+  });
+  return {
+    enabled: builtin?.characterVoiceEngineEnabled !== false,
+    selected: speechVoiceId(builtin?.characterVoice),
+    voices,
+  };
+}
+
+/** The Ask profile rows behind a screen read, or the rows themselves. */
+function askProfileRows(input: unknown): Record<string, unknown>[] {
+  return arrayOf(jsonObject(input)?.profiles).flatMap((item) => {
+    const view = jsonObject(item);
+    const profile = jsonObject(view?.profile) ?? view;
+    return profile ? [profile] : [];
+  });
+}
+
+/**
+ * The Ask profiles, rebuilt field by field: id, name, preset, model, whether a
+ * base URL and a webhook URL are set, each character, and the memory settings.
+ * The two web addresses are never read into the row, and no key material
+ * exists in a profile to begin with.
+ */
+export function redactAskProfiles(input: unknown): McpAskProfileRow[] {
+  return askProfileRows(input).flatMap((row) => rowOrNull(redactAskProfile(row)));
+}
+
+/** One Ask profile row. null when the row has no usable id. */
+export function redactAskProfile(input: unknown): McpAskProfileRow | null {
+  const row = jsonObject(input);
+  const id = typeof row?.id === "string" ? row.id.trim() : "";
+  if (!row || !id) return null;
+  const personas = arrayOf(row.personas).flatMap((item) => rowOrNull(redactAskPersona(item)));
+  return {
+    id,
+    name: publicText(row.command, 40) || id,
+    preset: row.preset === "custom" ? "custom" : "xai",
+    model: publicText(row.model, 80),
+    baseUrlSet: setText(row.baseUrl),
+    webhookUrlSet: setText(row.webhookUrl),
+    personas,
+    memory: {
+      enabled: row.memoryEnabled === true,
+      exchanges: wholeNumberOr(row.memoryExchanges, 0),
+      facts: wholeNumberOr(row.memoryFacts, 0),
+      chars: wholeNumberOr(row.memoryChars, 0),
+    },
+  };
+}
+
+/** One character on an Ask profile. Persona text is scrubbed; the voice model path is not read. */
+export function redactAskPersona(input: unknown): McpAskPersonaRow | null {
+  const row = jsonObject(input);
+  const id = typeof row?.id === "string" ? row.id.trim() : "";
+  if (!row || !id) return null;
+  return {
+    id,
+    name: publicText(row.name, 40) || id,
+    aliases: speechWords(row.aliases, 40),
+    prompt: publicText(row.prompt, ASK_PROMPT_MAX),
+    voice: publicText(row.voice, 80),
+    characterVoice: speechVoiceId(row.characterVoice),
+    characterPitch: wholeNumberOr(row.characterPitch, 0),
+    characterLengthScale: row.characterLengthScale == null ? null : numberOr(row.characterLengthScale, 1),
+    model: publicText(row.model, 80),
+    temperature: row.temperature == null ? null : numberOr(row.temperature, 0),
+    answerWords: row.answerWords == null ? null : wholeNumberOr(row.answerWords, 0),
+    varietyCount: row.varietyCount == null ? null : wholeNumberOr(row.varietyCount, 0),
+    jokeChance: numberOr(row.jokeChance, 0),
+    jokeHint: publicText(row.jokeHint, 200),
+    cranky: row.cranky === true,
+    walkbackStyles: speechWords(row.walkbackStyles, 200),
+    variables: arrayOf(row.variables).flatMap((item) => {
+      const variable = jsonObject(item);
+      const key = publicText(variable?.key, 40);
+      if (!key) return [];
+      return [{ key, weight: numberOr(variable?.weight, 0), hint: publicText(variable?.hint, 200) }];
+    }),
+    avoidPhrases: row.avoidPhrases == null ? null : speechWords(row.avoidPhrases, 80),
+    cannedLines: row.cannedLines == null ? null : speechWords(row.cannedLines, 200),
+    blockedAnswer: row.blockedAnswer == null ? null : publicText(row.blockedAnswer, 200),
+  };
+}
+
+/**
+ * The stored memory for one profile, as the app's own read shows it: the facts
+ * saved for it, scrubbed, and how many exchanges it holds. The exchange text
+ * is not on the app's read surface, so it cannot cross here either.
+ */
+export function redactAskMemory(input: unknown, id: string): McpAskMemoryRow | null {
+  const view = arrayOf(jsonObject(input)?.profiles)
+    .map((item) => jsonObject(item))
+    .find((item) => (jsonObject(item?.profile) ?? item)?.id === id);
+  const profile = jsonObject(view?.profile) ?? view;
+  if (!profile) return null;
+  const recall = jsonObject(view?.recall);
+  return {
+    id,
+    name: publicText(profile.command, 40) || id,
+    exchanges: wholeNumberOr(recall?.exchanges, 0),
+    facts: speechWords(recall?.facts, 200),
+  };
+}
+
+/** A public text field: control characters out, URLs, emails, and paths out, capped. */
+function publicText(input: unknown, max: number): string {
+  return scrubPublicText(text(input, max), max);
+}
+
+/** Whether a stored value is set. The value itself is never returned. */
+function setText(input: unknown): boolean {
+  return typeof input === "string" && input.trim() !== "";
+}
+
+/** A finite number, or the fallback. */
+function numberOr(input: unknown, fallback: number): number {
+  const value = typeof input === "number" ? input : Number(input);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+/** A whole, non-negative number, or the fallback. */
+function wholeNumberOr(input: unknown, fallback: number): number {
+  const value = numberOr(input, fallback);
+  return Math.max(0, Math.round(value));
+}
+
+/** One member of a closed set, or the fallback. */
+function oneOf<T extends string>(input: unknown, values: readonly T[], fallback: T): T {
+  return typeof input === "string" && (values as readonly string[]).includes(input) ? input as T : fallback;
+}
+
+/** A six-digit hex colour, lowercase, or the fallback. A three-digit one is expanded the way the app expands it. */
+function hexColor(input: unknown, fallback: string): string {
+  if (typeof input !== "string") return fallback;
+  const value = input.trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(value)) return value;
+  if (/^#[0-9a-f]{3}$/.test(value)) return `#${value[1]}${value[1]}${value[2]}${value[2]}${value[3]}${value[3]}`;
+  return fallback;
+}
+
+/** An installed font id (32 lowercase hex characters), or "". A path or a CSS family is neither. */
+function fontId(input: unknown): string {
+  return typeof input === "string" && /^[a-f0-9]{32}$/.test(input.trim()) ? input.trim() : "";
+}
+
+/** An installed character voice id, or "" when the value is not one the app could have saved. */
+function speechVoiceId(input: unknown): string {
+  if (typeof input !== "string") return "";
+  const value = input.trim();
+  if (!value || value !== normalizeCharacterVoiceId(value)) return "";
+  if (isUrlShape(value) || isPathShape(value)) return "";
+  return value;
+}
+
+/** An http(s) address at the start of the string. An id the app saved never has one. */
+function isUrlShape(value: string): boolean {
+  return /^https?:\/\//i.test(value) || value.includes("://");
+}
+
+/** A filesystem path at the start of the string, or a backslash anywhere. An id the app saved never has one. */
+function isPathShape(value: string): boolean {
+  return /^(?:\/|~\/|\.\.\/|[A-Za-z]:[\\/])/.test(value) || value.includes("\\");
+}
+
+/** The saved pronunciations: a from and a to, both scrubbed and capped, at most 200 rules. */
+function speechPronunciations(input: unknown): { from: string; to: string }[] {
+  return arrayOf(input).flatMap((item) => {
+    const row = jsonObject(item);
+    const from = publicText(row?.from, 40);
+    if (!from) return [];
+    return [{ from, to: publicText(row?.to, 80) }];
+  }).slice(0, 200);
+}
+
+/** The saved spoken templates, one per event kind, each scrubbed and capped. Unknown keys are dropped. */
+function speechTemplates(input: unknown): BuiltinTtsSettings["templates"] {
+  const row = jsonObject(input);
+  return Object.fromEntries(
+    Object.keys(DEFAULT_TEMPLATES).map((key) => [key, publicText(row?.[key], 240) || DEFAULT_TEMPLATES[key as TtsTemplateKey]]),
+  ) as BuiltinTtsSettings["templates"];
+}
+
+/** Each trigger's three platform switches, rebuilt from the app's own default for that trigger. */
+function speechTriggerPlatforms(input: unknown): BuiltinTtsSettings["triggerPlatforms"] {
+  const row = jsonObject(input);
+  return Object.fromEntries(TTS_TRIGGERS.map((trigger) => {
+    const flags = jsonObject(row?.[trigger]);
+    return [trigger, {
+      twitch: flags?.twitch !== false,
+      youtube: flags?.youtube !== false,
+      kick: flags?.kick !== false,
+    }];
+  })) as BuiltinTtsSettings["triggerPlatforms"];
+}
+
+/** A scrubbed string list, capped in length and count, without blanks or repeats. */
+function speechWords(input: unknown, max: number): string[] {
+  const words: string[] = [];
+  for (const item of arrayOf(input)) {
+    const word = publicText(item, max);
+    if (word && !words.includes(word)) words.push(word);
+    if (words.length === 100) break;
+  }
+  return words;
+}
+
 export function redactTts(input: unknown): McpTtsStatus {
   const row = jsonObject(input);
   const state = jsonObject(row?.state);
@@ -1155,8 +1598,7 @@ export function redactTts(input: unknown): McpTtsStatus {
  * The poll screen polls_state shows, with every free-text field scrubbed and
  * capped the way the poll form caps it. Poll text is the user's own, so it is
  * kept; a URL, an email address, a path, or a control character is not.
- */
-export function redactPolls(input: unknown): McpPollsState {
+ */export function redactPolls(input: unknown): McpPollsState {
   const row = jsonObject(input);
   return {
     announce: row?.announce === true,

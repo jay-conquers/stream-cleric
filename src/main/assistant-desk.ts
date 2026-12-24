@@ -69,6 +69,16 @@ export interface AssistantDeskDeps {
   /** The same entry `app:shoutout-clips-test` reaches. */
   testShoutoutClip: (login: string) => unknown;
   ttsPanel: () => Promise<unknown>;
+  /** The same save entry `app:tts-settings` reaches, answering with the panel. */
+  saveTtsSettings: (patch: unknown) => Promise<unknown>;
+  /** The Ask screen the Ask page reads, through the same service entry. */
+  askScreen: () => unknown;
+  /** The same entry `app:ask-save` reaches. The row it receives is the full merged profile. */
+  saveAskProfile: (profile: unknown) => Promise<unknown>;
+  /** The same entry `app:ask-delete` reaches. */
+  deleteAskProfile: (id: string) => Promise<unknown>;
+  /** The same entry `app:ask-memory` reaches with `clear`. */
+  clearAskMemory: (id: string) => Promise<unknown>;
   botState: () => Promise<unknown>;
   /** The bot link placement the Accounts page reads. The address and token stay in the main process. */
   botLink: () => unknown;
@@ -184,6 +194,11 @@ export class AssistantDesk {
       saveShoutoutVolume: (volume) => this.deps.saveShoutoutVolume(volume),
       testShoutoutClip: (login) => this.deps.testShoutoutClip(login),
       tts: () => this.deps.chat() ? this.deps.ttsPanel() : { mode: "builtin", paused: false, queueLength: 0 },
+      saveSpeechSettings: (patch) => this.deps.saveTtsSettings(patch),
+      askProfiles: () => this.deps.askScreen(),
+      saveAskProfile: (profile) => this.deps.saveAskProfile(profile),
+      deleteAskProfile: (id) => this.deps.deleteAskProfile(id),
+      clearAskMemory: (id) => this.deps.clearAskMemory(id),
       bot: () => this.deps.botState(),
       botLink: () => this.deps.botLink(),
       polls: () => this.deps.polls(),

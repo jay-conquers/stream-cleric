@@ -20,7 +20,7 @@ import {
 } from "./actions-form";
 import type { McpCategoryKey, McpGrants, McpOptOut, McpTokenRecord } from "./mcp";
 import type { PlatformTarget, TimerMode, UserLevel } from "./bot-model";
-import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, MCP_CATEGORY_QUERY_MAX, READ_TOOL_NAMES } from "./mcp-tools";
+import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, MCP_CATEGORY_QUERY_MAX, READ_TOOL_NAMES, SPEECH_PATH_FIELDS, type SpeechPathField } from "./mcp-tools";
 import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
 import { readPinDuration } from "./twitch-pins";
 import { RESOLUTION_TEXT_MAX, validResolutionText, type UnbanDecision } from "./unban-requests";
@@ -38,6 +38,15 @@ import type { PlatformStreamDraft, StreamEditRequest } from "./stream-edit";
 import { STREAM_EVENT_KINDS, type StreamEventKind } from "./stream-event";
 import { commandName } from "./values";
 import { ALERT_KINDS, ALERT_KIND_LABELS, type AlertKind, type AlertPlatforms } from "./alerts";
+import {
+  ASK_MEMORY_CHARS,
+  ASK_MEMORY_EXCHANGES,
+  ASK_MEMORY_FACTS,
+  ASK_PROMPT_MAX,
+  type AskPreset,
+} from "./ask-ai";
+import { normalizeCharacterVoiceId } from "./character-voice";
+import { LENGTH_SCALE_MAX, LENGTH_SCALE_MIN, DEFAULT_TEMPLATES, TTS_TRIGGERS, type BuiltinTtsSettings } from "./tts-builtin";
 
 export const MCP_CONFIRM_MS = 60_000;
 /** Entries the audit ring keeps. The file loads every entry it has, up to this many. */
@@ -126,15 +135,21 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   layouts_duplicate: "overlays",
   layouts_rename: "overlays",
   layouts_delete: "deletes",
+  speech_settings_set: "speech",
+  ask_profiles_save: "speech",
+  ask_profiles_delete: "deletes",
+  ask_memory_clear: "speech",
 };
 
 /**
  * The reads that need a category grant. A read shows what people typed or
  * wrote, so the moderation queue is not handed to a token with no moderation
- * grant. Every other read is available to any token, as the class rule says.
+ * grant, and one profile's stored Ask memory needs the speech grant. Every
+ * other read is available to any token, as the class rule says.
  */
 const READ_CATEGORY: Partial<Record<(typeof READ_TOOL_NAMES)[number], McpCategory>> = {
   unban_requests_list: "moderation",
+  ask_memory_read: "speech",
 };
 
 const PLATFORMS = ["twitch", "youtube", "kick"] as const;
@@ -250,7 +265,11 @@ export type McpCall =
   | { tool: "layouts_delete"; layoutId: string }
   | { tool: "widget_button"; widgetId: string; fieldId: string }
   | { tool: "overlay_goal_reset"; widgetId: string }
-  | { tool: "overlay_timer_set"; widgetId: string; command: "start" | "pause" | "reset" };
+  | { tool: "overlay_timer_set"; widgetId: string; command: "start" | "pause" | "reset" }
+  | McpSpeechSettingsSetCall
+  | McpAskProfilesSaveCall
+  | { tool: "ask_profiles_delete"; id: string }
+  | { tool: "ask_memory_clear"; id: string };
 
 /**
  * One command_save call. Only the fields the caller provided are present, so
@@ -341,6 +360,66 @@ export interface McpVolumesSetCall {
 }
 
 /**
+ * One speech settings edit. `settings` holds only the fields the caller
+ * provided, each already validated against the app's own bounds and sets; a
+ * key here is a `BuiltinTtsSettings` key. The four path fields are never part
+ * of it: they are refused by name, not blanked.
+ */
+export interface McpSpeechSettingsSetCall {
+  tool: "speech_settings_set";
+  settings: Record<string, unknown>;
+}
+
+/** One character patch on an Ask profile. Only the fields provided are applied. */
+export interface McpAskPersonaPatch {
+  id?: string;
+  name?: string;
+  prompt?: string;
+  aliases?: string[];
+  voice?: string;
+  characterVoice?: string;
+  characterPitch?: number | null;
+  characterLengthScale?: number | null;
+  model?: string;
+  temperature?: number | null;
+  answerWords?: number | null;
+  varietyCount?: number | null;
+  jokeChance?: number;
+  jokeHint?: string;
+  cranky?: boolean;
+  walkbackStyles?: string[];
+  variables?: { key: string; weight: number; hint: string }[];
+  avoidPhrases?: string[] | null;
+  cannedLines?: string[] | null;
+  blockedAnswer?: string | null;
+}
+
+/** One profile's memory settings, as whole numbers inside the app's own caps. */
+export interface McpAskMemorySettings {
+  enabled?: boolean;
+  exchanges?: number;
+  facts?: number;
+  chars?: number;
+}
+
+/**
+ * One Ask profile to create or edit. `id` present means edit and absent means
+ * create, the distinction the server validates against the saved profiles
+ * before the dialog. There is no key field: a key is never an argument.
+ */
+export interface McpAskProfilesSaveCall {
+  tool: "ask_profiles_save";
+  id?: string;
+  command?: string;
+  preset?: AskPreset;
+  model?: string;
+  baseUrl?: string;
+  webhookUrl?: string;
+  memory?: McpAskMemorySettings;
+  personas?: McpAskPersonaPatch[];
+}
+
+/**
  * A category search as category_search accepts it. It is a read, so it is not
  * part of McpCall (the calls that change state) and is never confirmed.
  */
@@ -348,6 +427,31 @@ export interface McpCategorySearchCall {
   tool: "category_search";
   query: string;
   platform: "twitch" | "kick";
+}
+
+/**
+ * One profile's stored memory, as ask_memory_read takes it. A read, so it is
+ * not part of McpCall and is never confirmed.
+ */
+export interface McpAskMemoryReadCall {
+  tool: "ask_memory_read";
+  id: string;
+}
+
+/**
+ * The memory read takes exactly one profile id. A missing or malformed id is a
+ * real refusal or a plain "choose a profile", never a read of every profile.
+ */
+export function planAskMemoryRead(args: unknown): { ok: true; call: McpAskMemoryReadCall } | { ok: false; refused: boolean; message: string } {
+  const row = asArgs(args);
+  if (row === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!row) return { ok: false, refused: false, message: "Choose an Ask profile first." };
+  const extra = Object.keys(row).filter((key) => key !== "id");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  const id = safeId(row.id);
+  if (id === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!id) return { ok: false, refused: false, message: "Choose an Ask profile first." };
+  return { ok: true, call: { tool: "ask_memory_read", id } };
 }
 
 /**
@@ -473,6 +577,11 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   if (name === "event_alerts_save") return planEventAlertsSave(row);
   if (name === "volumes_set") return planVolumesSet(row);
   if (name === "shoutout_clips_test") return planShoutoutClipsTest(row);
+  // A speech edit and an Ask profile edit both carry free text and, for a
+  // profile, the two web addresses the reuse gate judges. Each has its own
+  // strict planner, so it plans before the flat refused-key screen.
+  if (name === "speech_settings_set") return planSpeechSettingsSet(row);
+  if (name === "ask_profiles_save") return planAskProfilesSave(row);
   if (hasRefusedKey(row, name)) return { ok: false, refused: true, message: "That call is refused." };
   return planKnown(name, row);
 }
@@ -744,6 +853,25 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
         ? `${who} wants to reset the timer ${name} to zero.`
         : `${who} wants to ${call.command} the timer ${name}.`;
     }
+    case "speech_settings_set": {
+      // The fields' plain names, never their values: a person approving a
+      // settings change needs to know what changes, and the new values stay
+      // on the Speech page and in the audit's before and after rows.
+      const labels = Object.keys(call.settings).map(speechFieldLabel);
+      const shown = labels.length > 4 ? `${labels.slice(0, 4).join(", ")}, and ${labels.length - 4} more` : labels.join(", ");
+      return `${who} wants to change the speech settings: ${shown}.`;
+    }
+    case "ask_profiles_save": {
+      const name = displayOrId(detail?.name, call.id ?? call.command ?? "");
+      const phrase = askProfileChangePhrase(call);
+      return detail?.created === false
+        ? `${who} wants to save changes to Ask profile "${name}": ${phrase}.`
+        : `${who} wants to create Ask profile "${name}": ${phrase}.`;
+    }
+    case "ask_profiles_delete":
+      return `${who} wants to delete Ask profile "${displayOrId(detail?.name, call.id)}". This cannot be undone.`;
+    case "ask_memory_clear":
+      return `${who} wants to clear the stored memory for Ask profile "${displayOrId(detail?.name, call.id)}". The stored memory is erased.`;
     default:
       return `${who} wants to run a tool.`;
   }
@@ -878,11 +1006,13 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "widget_button") return planWidgetButton(row);
   if (name === "overlay_goal_reset") return planGoalReset(row);
   if (name === "overlay_timer_set") return planOverlayTimerSet(row);
+  if (name === "ask_profiles_delete") return idCall("ask_profiles_delete", row, "id", "That Ask profile is not saved.");
+  if (name === "ask_memory_clear") return idCall("ask_memory_clear", row, "id", "That Ask profile is not saved.");
   return { ok: false, refused: false, message: "That tool is not available." };
 }
 
 function idCall(
-  tool: "sound_timer_test" | "sound_timers_delete" | "event_alerts_test" | "layout_show" | "redeem_test" | "action_trigger" | "redeem_delete" | "command_delete" | "timer_delete" | "actions_delete" | "hook_test" | "hook_delete" | "polls_rerun",
+  tool: "sound_timer_test" | "sound_timers_delete" | "event_alerts_test" | "layout_show" | "redeem_test" | "action_trigger" | "redeem_delete" | "command_delete" | "timer_delete" | "actions_delete" | "hook_test" | "hook_delete" | "polls_rerun" | "ask_profiles_delete" | "ask_memory_clear",
   row: Record<string, unknown>,
   key: string,
   missing: string,
@@ -1935,9 +2065,7 @@ function planVolumesSet(row: Record<string, unknown>): ActionPlan {
 }
 
 /** A Twitch channel login: one to 25 letters, numbers, or underscores. */
-const SHOUTOUT_LOGIN = /^[A-Za-z0-9_]{1,25}$/;
-
-/** One shoutout clip test. The login is shape-checked; the desk's own answer is what runs. */
+const SHOUTOUT_LOGIN = /^[A-Za-z0-9_]{1,25}$/;/** One shoutout clip test. The login is shape-checked; the desk's own answer is what runs. */
 function planShoutoutClipsTest(row: Record<string, unknown>): ActionPlan {
   const extra = Object.keys(row).filter((key) => key !== "login");
   if (extra.length > 0) return refusedAction();
@@ -1945,6 +2073,726 @@ function planShoutoutClipsTest(row: Record<string, unknown>): ActionPlan {
   const login = row.login.trim().replace(/^@+/, "");
   if (!SHOUTOUT_LOGIN.test(login)) return incompleteAction("Enter a Twitch channel name.");
   return { ok: true, call: { tool: "shoutout_clips_test", login: login.toLowerCase() } };
+}
+
+/* ---- speech settings ---- */
+
+/**
+ * One settable speech field's rule. `label` is the plain words the confirm
+ * sentence uses, and the noun the range message names, so a refusal reads like
+ * the Speech page and not like a settings key.
+ */
+type SpeechFieldRule =
+  | { kind: "boolean"; label: string }
+  | { kind: "number"; min: number; max: number; whole: boolean; label: string }
+  | { kind: "nullableNumber"; min: number; max: number; label: string }
+  | { kind: "text"; max: number; label: string }
+  | { kind: "color"; label: string }
+  | { kind: "font"; label: string }
+  | { kind: "voice"; label: string }
+  | { kind: "enum"; values: readonly string[]; label: string }
+  | { kind: "words"; max: number; cap: number; label: string }
+  | { kind: "templates"; label: string }
+  | { kind: "triggers"; label: string }
+  | { kind: "pronunciations"; label: string };
+
+/**
+ * The speech keys the app's own Speech page cannot save: `app:tts-settings`
+ * drops them, so a value sent for one never lands (the #455/#462 lesson). A
+ * tool that offered them would be lying about what it did, so they are
+ * named as not settable rather than wired.
+ */
+export const SPEECH_UNSAVED_FIELDS = ["alertMaxChars", "maxAgeSec", "maxPlaySec", "broadcasterExempt", "alertPerMinute"] as const;
+
+type SpeechUnsavedField = (typeof SPEECH_UNSAVED_FIELDS)[number];
+
+/** Every speech setting this tool can change: every stored field but the path fields and the five the page cannot save. */
+export type SpeechSettableField = Exclude<keyof BuiltinTtsSettings, SpeechPathField | SpeechUnsavedField>;
+
+/**
+ * The settable speech fields, one rule each. Every number's bound mirrors
+ * `normalizeBuiltinTts`, which is the authority; a bound here that disagrees
+ * with it is a bug. The four path fields are absent on purpose, and so are the
+ * five the page cannot save.
+ */
+export const SPEECH_SETTABLE_FIELDS: Record<SpeechSettableField, SpeechFieldRule> = {
+  mode: { kind: "enum", values: ["builtin", "external"], label: "the speech mode" },
+  speakerName: { kind: "text", max: 80, label: "the speaker name" },
+  lengthScale: { kind: "number", min: LENGTH_SCALE_MIN, max: LENGTH_SCALE_MAX, whole: false, label: "the voice pace" },
+  noiseScale: { kind: "number", min: 0, max: 1, whole: false, label: "the voice noise" },
+  noiseW: { kind: "number", min: 0, max: 1, whole: false, label: "the voice noise width" },
+  sentenceSilence: { kind: "number", min: 0, max: 2, whole: false, label: "the pause between sentences" },
+  cardFontId: { kind: "font", label: "the card font" },
+  cardSmoothing: { kind: "boolean", label: "card smoothing" },
+  cardX: { kind: "number", min: 0, max: 100, whole: true, label: "the card's left position" },
+  cardY: { kind: "number", min: 0, max: 90, whole: true, label: "the card's top position" },
+  cardWidth: { kind: "number", min: 10, max: 100, whole: true, label: "the card width" },
+  cardFontSize: { kind: "number", min: 12, max: 160, whole: true, label: "the card text size" },
+  cardColor: { kind: "color", label: "the card text color" },
+  cardAlign: { kind: "enum", values: ["left", "center", "right"], label: "the card text alignment" },
+  cardTextX: { kind: "number", min: 0, max: 100, whole: true, label: "the text's left position" },
+  cardTextY: { kind: "number", min: 0, max: 100, whole: true, label: "the text's top position" },
+  cardTextWidth: { kind: "number", min: 10, max: 100, whole: true, label: "the text width" },
+  cardShow: { kind: "boolean", label: "drawing the card" },
+  cardNameLayout: { kind: "enum", values: ["name-above", "name-message", "message"], label: "the name layout" },
+  cardNameColor: { kind: "color", label: "the name color" },
+  cardNameSize: { kind: "number", min: 12, max: 160, whole: true, label: "the name size" },
+  cardPlate: { kind: "boolean", label: "the plate behind the words" },
+  cardPlateFill: { kind: "color", label: "the plate fill" },
+  cardPlateBorder: { kind: "color", label: "the plate border" },
+  cardPlateBorderWidth: { kind: "number", min: 0, max: 24, whole: true, label: "the plate border width" },
+  cardPlatePadding: { kind: "number", min: 0, max: 80, whole: true, label: "the plate padding" },
+  cardPlateMaxWidth: { kind: "number", min: 160, max: 1600, whole: true, label: "the plate's widest size" },
+  cardPlateOpacity: { kind: "number", min: 0, max: 1, whole: false, label: "the plate opacity" },
+  cardPlateRadius: { kind: "number", min: 0, max: 64, whole: true, label: "the plate corner radius" },
+  cardWidthMode: { kind: "enum", values: ["fixed", "fit"], label: "the card width mode" },
+  cardOutline: { kind: "boolean", label: "the outline" },
+  cardOutlineColor: { kind: "color", label: "the outline color" },
+  cardOutlineWidth: { kind: "number", min: 0, max: 24, whole: true, label: "the outline width" },
+  cardInset: { kind: "boolean", label: "the inner line" },
+  cardInsetColor: { kind: "color", label: "the inner line color" },
+  cardInsetWidth: { kind: "number", min: 0, max: 24, whole: true, label: "the inner line width" },
+  cardShadow: { kind: "enum", values: ["soft", "hard", "none"], label: "the text shadow" },
+  cardShadowColor: { kind: "color", label: "the shadow color" },
+  cardShadowOffset: { kind: "number", min: 0, max: 48, whole: true, label: "the shadow offset" },
+  cardBadge: { kind: "boolean", label: "the badge" },
+  cardBadgeTwitch: { kind: "color", label: "the Twitch badge color" },
+  cardBadgeYoutube: { kind: "color", label: "the YouTube badge color" },
+  cardBadgeKick: { kind: "color", label: "the Kick badge color" },
+  cardBadgeTest: { kind: "color", label: "the test badge color" },
+  cardBadgeSize: { kind: "number", min: 10, max: 28, whole: true, label: "the badge size" },
+  cardBadgeColor: { kind: "color", label: "the badge text color" },
+  cardProgress: { kind: "boolean", label: "the progress bar" },
+  cardProgressFill: { kind: "color", label: "the progress fill" },
+  cardProgressTrack: { kind: "color", label: "the progress track" },
+  cardProgressHeight: { kind: "number", min: 2, max: 24, whole: true, label: "the progress bar height" },
+  cardLineHeight: { kind: "number", min: 1, max: 2, whole: false, label: "the line height" },
+  cardMotion: { kind: "boolean", label: "the card motion" },
+  cardMotionStyle: { kind: "enum", values: ["smooth", "stepped"], label: "the motion style" },
+  outputDeviceId: { kind: "text", max: 200, label: "the playback device" },
+  pronunciations: { kind: "pronunciations", label: "the pronunciations" },
+  maxChars: { kind: "number", min: 20, max: 1000, whole: true, label: "the longest chat line" },
+  maxQueue: { kind: "number", min: 1, max: 100, whole: true, label: "the queue length" },
+  cooldownMs: { kind: "number", min: 0, max: 120_000, whole: true, label: "the chat cooldown" },
+  userCooldownMs: { kind: "number", min: 0, max: 120_000, whole: true, label: "each person's cooldown" },
+  volume: { kind: "number", min: 0, max: 100, whole: true, label: "the volume" },
+  gainDb: { kind: "number", min: -20, max: 20, whole: false, label: "the volume boost" },
+  commandAudience: { kind: "enum", values: ["everyone", "subs", "vips", "mods"], label: "who may use the speech command" },
+  bitsMin: { kind: "number", min: 0, max: 100_000, whole: true, label: "the bits minimum" },
+  superChatMin: { kind: "number", min: 0, max: 1000, whole: false, label: "the Super Chat minimum" },
+  giftWindowSec: { kind: "number", min: 1, max: 60, whole: true, label: "the gift window" },
+  raidDelaySec: { kind: "number", min: 0, max: 120, whole: true, label: "the raid delay" },
+  blockedWords: { kind: "words", max: 40, cap: 100, label: "the blocked words" },
+  blockedUsers: { kind: "words", max: 40, cap: 100, label: "the blocked users" },
+  eventKinds: { kind: "words", max: 40, cap: 100, label: "the thank-you lines" },
+  events: { kind: "boolean", label: "reading events aloud" },
+  readSubMessage: { kind: "boolean", label: "reading the subscriber's own message" },
+  dismissedBuiltinBanner: { kind: "boolean", label: "the speech setup note" },
+  engine: { kind: "enum", values: ["piper", "system", "espeak"], label: "the voice engine" },
+  scalesCustom: { kind: "boolean", label: "the saved voice scales" },
+  templates: { kind: "templates", label: "the spoken templates" },
+  triggerPlatforms: { kind: "triggers", label: "which platforms read aloud" },
+  characterVoice: { kind: "voice", label: "the character voice" },
+  characterPitch: { kind: "number", min: -12, max: 12, whole: true, label: "the character pitch" },
+  characterLengthScale: { kind: "nullableNumber", min: LENGTH_SCALE_MIN, max: LENGTH_SCALE_MAX, label: "the character pace" },
+  characterIndexRate: { kind: "number", min: 0, max: 1, whole: false, label: "the character index rate" },
+  characterDevice: { kind: "enum", values: ["auto", "cpu", "cuda", "rocm", "mps"], label: "the character voice device" },
+  characterVoiceEngineEnabled: { kind: "boolean", label: "the character-voice engine" },
+  characterVoicePrecision: { kind: "enum", values: ["fp16", "fp32"], label: "the character precision" },
+};
+
+/** The plain words a speech field is called in copy. An unknown key answers as itself. */
+export function speechFieldLabel(key: string): string {
+  return speechRule(key)?.label ?? key;
+}
+
+/** One field's rule, or undefined. Only an own key counts: a prototype name is not a setting. */
+function speechRule(key: string): SpeechFieldRule | undefined {
+  return Object.hasOwn(SPEECH_SETTABLE_FIELDS, key) ? (SPEECH_SETTABLE_FIELDS as Record<string, SpeechFieldRule>)[key] : undefined;
+}
+
+/**
+ * Why one speech key cannot be set, or null when it can. The path fields are a
+ * real refusal: this assistant never carries a file path. The five the page
+ * cannot save are a plain "cannot change it", because they are not a security
+ * boundary, only a surface that does not exist.
+ */
+export function speechFieldExcluded(key: string): { refused: boolean; message: string } | null {
+  if ((SPEECH_PATH_FIELDS as readonly string[]).includes(key)) {
+    return {
+      refused: true,
+      message: `${key} is a file path, and this assistant never sets one. Set it on the Speech page.`,
+    };
+  }
+  if ((SPEECH_UNSAVED_FIELDS as readonly string[]).includes(key)) {
+    return { refused: false, message: `${key} is not a setting the Speech page can save, so this tool cannot change it.` };
+  }
+  return null;
+}
+
+/**
+ * One speech settings edit. Only the fields provided are applied, and every one
+ * is checked here against the app's own bounds, sets, and shapes. The path
+ * fields are refused by name, and so are the five the page cannot save. An
+ * unknown key is refused rather than dropped.
+ */
+function planSpeechSettingsSet(row: Record<string, unknown>): ActionPlan {
+  const keys = Object.keys(row);
+  if (keys.length === 0) return incompleteAction("Choose at least one speech setting to change.");
+  const settings: Record<string, unknown> = {};
+  for (const key of keys) {
+    const excluded = speechFieldExcluded(key);
+    if (excluded) return { ok: false, refused: excluded.refused, message: excluded.message };
+    const rule = speechRule(key);
+    if (!rule) return refusedAction();
+    const parsed = speechFieldValue(rule, row[key]);
+    if (!parsed.ok) return parsed;
+    settings[key] = parsed.value;
+  }
+  return { ok: true, call: { tool: "speech_settings_set", settings } };
+}
+
+/** One speech field's validated value, by its rule. */
+function speechFieldValue(
+  rule: SpeechFieldRule,
+  value: unknown,
+): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  switch (rule.kind) {
+    case "boolean":
+      return typeof value === "boolean" ? { ok: true, value } : refusedAction();
+    case "number": {
+      if (typeof value !== "number" || !Number.isFinite(value)) return refusedAction();
+      if (rule.whole && !Number.isInteger(value)) {
+        return incompleteAction(`Enter ${rule.label} as a whole number from ${rule.min} to ${rule.max}.`);
+      }
+      if (value < rule.min || value > rule.max) {
+        return incompleteAction(`Enter ${rule.label} from ${rule.min} to ${rule.max}.`);
+      }
+      return { ok: true, value };
+    }
+    case "nullableNumber": {
+      if (value === null) return { ok: true, value: null };
+      if (typeof value !== "number" || !Number.isFinite(value) || value < rule.min || value > rule.max) {
+        return incompleteAction(`Enter ${rule.label} from ${rule.min} to ${rule.max}, or null to follow the voice.`);
+      }
+      return { ok: true, value };
+    }
+    case "text": {
+      if (typeof value !== "string") return refusedAction();
+      const raw = stripControl(value).trim();
+      if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return refusedAction();
+      if (Array.from(raw).length > rule.max) return incompleteAction(`Keep ${rule.label} to ${rule.max} characters.`);
+      return { ok: true, value: scrubPublicText(raw, rule.max) };
+    }
+    case "color": {
+      if (typeof value !== "string") return refusedAction();
+      const color = value.trim().toLowerCase();
+      if (/^#[0-9a-f]{6}$/.test(color)) return { ok: true, value: color };
+      if (/^#[0-9a-f]{3}$/.test(color)) {
+        return { ok: true, value: `#${color[1]}${color[1]}${color[2]}${color[2]}${color[3]}${color[3]}` };
+      }
+      return incompleteAction(`Enter ${rule.label} as a colour like #ffffff.`);
+    }
+    case "font": {
+      if (value === "") return { ok: true, value: "" };
+      if (typeof value !== "string") return refusedAction();
+      const id = value.trim();
+      if (!/^[a-f0-9]{32}$/.test(id)) return incompleteAction("That font is not installed. Choose a font from the Speech page.");
+      return { ok: true, value: id };
+    }
+    case "voice": {
+      const id = plannedVoiceId(value);
+      if (id === "refused") return refusedAction();
+      return { ok: true, value: id };
+    }
+    case "enum": {
+      if (typeof value !== "string" || !(rule.values as readonly string[]).includes(value)) {
+        return incompleteAction(`Choose one of: ${rule.values.join(", ")}.`);
+      }
+      return { ok: true, value };
+    }
+    case "words": {
+      if (!Array.isArray(value)) return refusedAction();
+      if (value.length > rule.cap) return incompleteAction(`Keep ${rule.label} to ${rule.cap} entries.`);
+      const words: string[] = [];
+      for (const item of value) {
+        if (typeof item !== "string") return refusedAction();
+        const raw = stripControl(item).trim();
+        if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return refusedAction();
+        if (Array.from(raw).length > rule.max) return incompleteAction(`Keep each entry in ${rule.label} to ${rule.max} characters.`);
+        const word = scrubPublicText(raw, rule.max);
+        if (word && !words.includes(word)) words.push(word);
+      }
+      return { ok: true, value: words };
+    }
+    case "templates": {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return refusedAction();
+      const entries = Object.entries(value as Record<string, unknown>);
+      if (entries.length === 0) return incompleteAction("Choose at least one spoken template to change.");
+      const templates: Record<string, string> = {};
+      for (const [key, item] of entries) {
+        if (!Object.hasOwn(DEFAULT_TEMPLATES, key)) return refusedAction();
+        if (typeof item !== "string") return refusedAction();
+        const raw = stripControl(item).trim();
+        if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return refusedAction();
+        if (Array.from(raw).length > 240) return incompleteAction("Keep each spoken template to 240 characters.");
+        templates[key] = scrubPublicText(raw, 240);
+      }
+      return { ok: true, value: templates };
+    }
+    case "triggers": {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return refusedAction();
+      const entries = Object.entries(value as Record<string, unknown>);
+      if (entries.length === 0) return incompleteAction("Choose at least one event to change.");
+      const triggers: Record<string, Record<string, boolean>> = {};
+      for (const [key, item] of entries) {
+        if (!(TTS_TRIGGERS as readonly string[]).includes(key)) return refusedAction();
+        const flags = item && typeof item === "object" && !Array.isArray(item) ? item as Record<string, unknown> : null;
+        if (!flags) return refusedAction();
+        const keys = Object.keys(flags);
+        if (keys.length === 0) return incompleteAction("Choose at least one platform for that event.");
+        const row: Record<string, boolean> = {};
+        for (const platform of ["twitch", "youtube", "kick"]) {
+          if (flags[platform] === undefined) continue;
+          if (typeof flags[platform] !== "boolean") return refusedAction();
+          row[platform] = flags[platform];
+        }
+        if (Object.keys(row).length !== keys.length) return refusedAction();
+        triggers[key] = row;
+      }
+      return { ok: true, value: triggers };
+    }
+    case "pronunciations": {
+      if (!Array.isArray(value)) return refusedAction();
+      if (value.length > 200) return incompleteAction("Keep the pronunciation list to 200 rules.");
+      const rules: { from: string; to: string }[] = [];
+      for (const item of value) {
+        const row = item && typeof item === "object" && !Array.isArray(item) ? item as Record<string, unknown> : null;
+        if (!row) return refusedAction();
+        for (const key of Object.keys(row)) if (key !== "from" && key !== "to") return refusedAction();
+        if (typeof row.from !== "string" || typeof row.to !== "string") return refusedAction();
+        const from = stripControl(row.from).trim();
+        const to = stripControl(row.to).trim();
+        if (!from) return incompleteAction("Every pronunciation rule needs the word to replace.");
+        if (Array.from(from).length > 40 || Array.from(to).length > 80) {
+          return incompleteAction("Keep a pronunciation's word to 40 characters and its replacement to 80.");
+        }
+        rules.push({ from: scrubPublicText(from, 40), to: scrubPublicText(to, 80) });
+      }
+      return { ok: true, value: rules };
+    }
+  }
+}
+
+/**
+ * A character voice id, "" for the plain voice, or "refused". The value must
+ * already be the shape the app stores; a path or a URL that normalization would
+ * quietly rewrite is refused instead. Whether the id names an installed voice
+ * is the desk's read, checked on the server both before the dialog and at
+ * dispatch.
+ */
+function plannedVoiceId(value: unknown): string {
+  if (typeof value !== "string") return "refused";
+  const raw = stripControl(value).trim();
+  if (!raw) return "";
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return "refused";
+  const id = normalizeCharacterVoiceId(raw);
+  if (!id || id !== raw) return "refused";
+  return id;
+}
+
+/* ---- Ask profiles ---- */
+
+/** The plain words one Ask profile field is called in copy. */
+const ASK_SAVE_LABELS = {
+  command: "the command",
+  preset: "the preset",
+  model: "the model",
+  baseUrl: "the base URL",
+  webhookUrl: "the webhook URL",
+  memory: "the memory settings",
+  personas: "the characters",
+} as const;
+
+/** The keys ask_profiles_save accepts. Anything else is refused. */
+const ASK_PROFILE_SAVE_KEYS = ["id", "command", "preset", "model", "baseUrl", "webhookUrl", "memory", "personas"] as const;
+
+/** The keys one character patch accepts. `voiceModel` is a path, so it is not one of them. */
+const ASK_PERSONA_KEYS = [
+  "id",
+  "name",
+  "prompt",
+  "aliases",
+  "voice",
+  "characterVoice",
+  "characterPitch",
+  "characterLengthScale",
+  "model",
+  "temperature",
+  "answerWords",
+  "varietyCount",
+  "jokeChance",
+  "jokeHint",
+  "cranky",
+  "walkbackStyles",
+  "variables",
+  "avoidPhrases",
+  "cannedLines",
+  "blockedAnswer",
+] as const;
+
+/** The most characters one profile or persona name may hold. */
+const ASK_NAME_MAX = 40;
+/** The app's own text cap for a name-like Ask field. */
+const ASK_TEXT_MAX = 80;
+/** The app's cap for a web address on a profile. */
+const ASK_URL_MAX = 300;
+/** The most characters one persona may hold. `personasOf` keeps twelve. */
+const ASK_PERSONAS_MAX = 12;
+
+/**
+ * One Ask profile to create or edit. Shape only: the planner never reads the
+ * saved profiles, so it cannot judge a web address's reuse. `id` present means
+ * edit and absent means create, which the server validates against the saved
+ * profiles before the dialog. There is no key field, ever.
+ */
+function planAskProfilesSave(row: Record<string, unknown>): ActionPlan {
+  for (const key of Object.keys(row)) {
+    if (!(ASK_PROFILE_SAVE_KEYS as readonly string[]).includes(key)) return refusedAction();
+  }
+  let id: string | undefined;
+  if (row.id !== undefined) {
+    const parsed = safeId(row.id);
+    if (parsed === "refused" || !parsed) return refusedAction();
+    id = parsed;
+  }
+  const fields: Partial<McpAskProfilesSaveCall> = {};
+  if (row.command !== undefined) {
+    const command = plannedAskCommand(row.command);
+    if (command === "refused") return refusedAction();
+    if (!command) return incompleteAction("Every Ask profile needs a command.");
+    fields.command = command;
+  } else if (id === undefined) {
+    return incompleteAction("Every Ask profile needs a command.");
+  }
+  if (row.preset !== undefined) {
+    if (row.preset !== "xai" && row.preset !== "custom") return incompleteAction("Choose the xAI preset or a custom one.");
+    fields.preset = row.preset;
+  }
+  if (row.model !== undefined) {
+    const model = plannedAskText(row.model, ASK_TEXT_MAX, "the model");
+    if (!model.ok) return model;
+    fields.model = model.text;
+  }
+  for (const key of ["baseUrl", "webhookUrl"] as const) {
+    if (row[key] === undefined) continue;
+    const url = plannedAskUrl(row[key], key);
+    if (!url.ok) return url;
+    fields[key] = url.value;
+  }
+  if (row.memory !== undefined) {
+    const memory = plannedAskMemory(row.memory);
+    if (!memory.ok) return memory;
+    fields.memory = memory.memory;
+  }
+  if (row.personas !== undefined) {
+    const personas = plannedAskPersonas(row.personas);
+    if (!personas.ok) return personas;
+    fields.personas = personas.personas;
+  }
+  if (id !== undefined && Object.keys(fields).length === 0) return incompleteAction("Choose something to change.");
+  const call: McpAskProfilesSaveCall = { tool: "ask_profiles_save", ...fields };
+  if (id !== undefined) call.id = id;
+  return { ok: true, call };
+}
+
+/**
+ * A command viewers type: a leading `!` is dropped, and the rest must already
+ * be the lower-case letters, numbers, and underscores the app keeps, so a value
+ * the loader would rewrite is refused instead.
+ */
+function plannedAskCommand(value: unknown): string {
+  if (typeof value !== "string") return "refused";
+  const raw = stripControl(value).trim();
+  if (!raw) return "";
+  if (/\s/.test(raw) || isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return "refused";
+  const wanted = raw.replace(/^!+/, "").toLowerCase();
+  const name = commandName(raw);
+  if (!name || name !== wanted) return "refused";
+  return name;
+}
+
+/** One scrubbed Ask text field: no URL or path, and inside the app's own cap. */
+function plannedAskText(
+  value: unknown,
+  max: number,
+  label: string,
+): { ok: true; text: string } | { ok: false; refused: boolean; message: string } {
+  if (typeof value !== "string") return refusedAction();
+  const raw = stripControl(value).trim();
+  if (isUrl(raw) || isPath(raw)) return refusedAction();
+  if (Array.from(raw).length > max) return incompleteAction(`Keep ${label} to ${max} characters.`);
+  return { ok: true, text: scrubPublicText(raw, max) };
+}
+
+/**
+ * One outbound web address. Empty is a real value: it turns that address off,
+ * which is a removal and not an introduction. A non-empty value must be a full
+ * http(s) address; whether it is already saved is the server's reuse gate,
+ * checked before the dialog and again at dispatch. The value itself never
+ * appears in a refusal.
+ */
+function plannedAskUrl(value: unknown, key: "baseUrl" | "webhookUrl"): { ok: true; value: string } | { ok: false; refused: boolean; message: string } {
+  if (typeof value !== "string") return refusedAction();
+  const raw = stripControl(value).trim();
+  if (!raw) return { ok: true, value: "" };
+  if (Array.from(raw).length > ASK_URL_MAX) return incompleteAction(`Keep the web address to ${ASK_URL_MAX} characters.`);
+  if (!/^https?:\/\/\S+$/i.test(raw)) {
+    return incompleteAction(`Enter ${key === "baseUrl" ? "the base address" : "the webhook address"} as a full web address starting with http:// or https://, or leave it empty to turn it off.`);
+  }
+  return { ok: true, value: raw };
+}
+
+/** The memory settings: whole numbers inside the app's own caps. */
+function plannedAskMemory(value: unknown): { ok: true; memory: McpAskMemorySettings } | { ok: false; refused: boolean; message: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return refusedAction();
+  const row = value as Record<string, unknown>;
+  for (const key of Object.keys(row)) {
+    if (key !== "enabled" && key !== "exchanges" && key !== "facts" && key !== "chars") return refusedAction();
+  }
+  const memory: McpAskMemorySettings = {};
+  if (row.enabled !== undefined) {
+    if (typeof row.enabled !== "boolean") return refusedAction();
+    memory.enabled = row.enabled;
+  }
+  for (const [key, max, label] of [
+    ["exchanges", ASK_MEMORY_EXCHANGES, "the recent questions remembered"],
+    ["facts", ASK_MEMORY_FACTS, "the remembered facts"],
+    ["chars", ASK_MEMORY_CHARS, "the memory size"],
+  ] as const) {
+    if (row[key] === undefined) continue;
+    const number = row[key];
+    if (typeof number !== "number" || !Number.isInteger(number) || number < 0 || number > max) {
+      return incompleteAction(`Enter ${label} from 0 to ${max}.`);
+    }
+    memory[key] = number;
+  }
+  if (Object.keys(memory).length === 0) return incompleteAction("Choose a memory setting to change.");
+  return { ok: true, memory };
+}
+
+/** The character patches: a new character needs a name, and an edit needs the id it patches. */
+function plannedAskPersonas(value: unknown): { ok: true; personas: McpAskPersonaPatch[] } | { ok: false; refused: boolean; message: string } {
+  if (!Array.isArray(value)) return refusedAction();
+  if (value.length === 0) return incompleteAction("Name at least one character, or leave the characters as they are.");
+  if (value.length > ASK_PERSONAS_MAX) return incompleteAction(`An Ask profile can hold up to ${ASK_PERSONAS_MAX} characters.`);
+  const personas: McpAskPersonaPatch[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    const parsed = plannedAskPersona(item);
+    if (!parsed.ok) return parsed;
+    const key = parsed.persona.id ?? `new:${parsed.persona.name ?? ""}`;
+    if (seen.has(key)) return incompleteAction("Two character patches name the same character.");
+    seen.add(key);
+    personas.push(parsed.persona);
+  }
+  return { ok: true, personas };
+}
+
+/** One character patch. */
+function plannedAskPersona(value: unknown): { ok: true; persona: McpAskPersonaPatch } | { ok: false; refused: boolean; message: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return refusedAction();
+  const row = value as Record<string, unknown>;
+  for (const key of Object.keys(row)) {
+    if (!(ASK_PERSONA_KEYS as readonly string[]).includes(key)) return refusedAction();
+  }
+  const patch: McpAskPersonaPatch = {};
+  if (row.id !== undefined) {
+    const id = safeId(row.id);
+    if (id === "refused" || !id) return refusedAction();
+    patch.id = id;
+  }
+  if (row.name !== undefined) {
+    const name = plannedAskText(row.name, ASK_NAME_MAX, "the character name");
+    if (!name.ok) return name;
+    if (!name.text) return incompleteAction("Every character needs a name.");
+    patch.name = name.text;
+  } else if (patch.id === undefined) {
+    return incompleteAction("Every character needs a name.");
+  }
+  if (row.prompt !== undefined) {
+    if (typeof row.prompt !== "string") return refusedAction();
+    const raw = stripControl(row.prompt);
+    if (Array.from(raw).length > ASK_PROMPT_MAX) {
+      return incompleteAction(`Keep the character's instructions to ${ASK_PROMPT_MAX} characters.`);
+    }
+    patch.prompt = scrubPublicText(raw, ASK_PROMPT_MAX);
+  }
+  if (row.aliases !== undefined) {
+    const aliases = plannedAskWords(row.aliases, ASK_NAME_MAX, 8, "the other names");
+    if (!aliases.ok) return aliases;
+    patch.aliases = aliases.words;
+  }
+  if (row.voice !== undefined) {
+    const voice = plannedAskText(row.voice, ASK_TEXT_MAX, "the voice");
+    if (!voice.ok) return voice;
+    if (voice.text.includes("/") || voice.text.includes("\\")) return refusedAction();
+    patch.voice = voice.text;
+  }
+  if (row.characterVoice !== undefined) {
+    const voice = plannedVoiceId(row.characterVoice);
+    if (voice === "refused") return refusedAction();
+    patch.characterVoice = voice;
+  }
+  if (row.characterPitch !== undefined) {
+    const pitch = plannedWhole(row.characterPitch, -12, 12, "the character pitch", true);
+    if (!pitch.ok) return pitch;
+    patch.characterPitch = pitch.value;
+  }
+  if (row.characterLengthScale !== undefined) {
+    const scale = plannedWhole(row.characterLengthScale, LENGTH_SCALE_MIN, LENGTH_SCALE_MAX, "the character pace", false);
+    if (!scale.ok) return scale;
+    patch.characterLengthScale = scale.value;
+  }
+  if (row.model !== undefined) {
+    const model = plannedAskText(row.model, ASK_TEXT_MAX, "the character's model");
+    if (!model.ok) return model;
+    patch.model = model.text;
+  }
+  if (row.temperature !== undefined) {
+    const temperature = plannedWhole(row.temperature, 0, 2, "the temperature", false);
+    if (!temperature.ok) return temperature;
+    patch.temperature = temperature.value;
+  }
+  if (row.answerWords !== undefined) {
+    const words = plannedWhole(row.answerWords, 1, 400, "the short-answer length", true);
+    if (!words.ok) return words;
+    patch.answerWords = words.value;
+  }
+  if (row.varietyCount !== undefined) {
+    const variety = plannedWhole(row.varietyCount, 0, 20, "the variety", true);
+    if (!variety.ok) return variety;
+    patch.varietyCount = variety.value;
+  }
+  if (row.jokeChance !== undefined) {
+    const chance = plannedWhole(row.jokeChance, 0, 1, "the joke chance", false);
+    if (!chance.ok) return chance;
+    patch.jokeChance = chance.value ?? 0;
+  }
+  if (row.jokeHint !== undefined) {
+    const hint = plannedAskText(row.jokeHint, 200, "the joke hint");
+    if (!hint.ok) return hint;
+    patch.jokeHint = hint.text;
+  }
+  if (row.cranky !== undefined) {
+    if (typeof row.cranky !== "boolean") return refusedAction();
+    patch.cranky = row.cranky;
+  }
+  if (row.walkbackStyles !== undefined) {
+    const styles = plannedAskWords(row.walkbackStyles, 200, 8, "the walk-back lines");
+    if (!styles.ok) return styles;
+    patch.walkbackStyles = styles.words;
+  }
+  if (row.variables !== undefined) {
+    const variables = plannedAskVariables(row.variables);
+    if (!variables.ok) return variables;
+    patch.variables = variables.variables;
+  }
+  for (const key of ["avoidPhrases", "cannedLines"] as const) {
+    if (row[key] === undefined) continue;
+    if (row[key] === null) {
+      patch[key] = null;
+      continue;
+    }
+    const max = key === "avoidPhrases" ? 80 : 200;
+    const lines = plannedAskWords(row[key], max, 20, key === "avoidPhrases" ? "the phrases to avoid" : "the canned lines");
+    if (!lines.ok) return lines;
+    patch[key] = lines.words;
+  }
+  if (row.blockedAnswer !== undefined) {
+    if (row.blockedAnswer === null) {
+      patch.blockedAnswer = null;
+    } else {
+      const answer = plannedAskText(row.blockedAnswer, 200, "the blocked answer");
+      if (!answer.ok) return answer;
+      patch.blockedAnswer = answer.text;
+    }
+  }
+  if (Object.keys(patch).length === 0) return incompleteAction("Choose something to change on that character.");
+  if (patch.id === undefined && patch.name === undefined) return incompleteAction("Every character needs a name.");
+  return { ok: true, persona: patch };
+}
+
+/** A scrubbed string list inside a cap and a count. */
+function plannedAskWords(
+  value: unknown,
+  max: number,
+  cap: number,
+  label: string,
+): { ok: true; words: string[] } | { ok: false; refused: boolean; message: string } {
+  if (!Array.isArray(value)) return refusedAction();
+  if (value.length > cap) return incompleteAction(`Keep ${label} to ${cap} entries.`);
+  const words: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return refusedAction();
+    const raw = stripControl(item).trim();
+    if (isUrl(raw) || isPath(raw)) return refusedAction();
+    if (Array.from(raw).length > max) return incompleteAction(`Keep each entry in ${label} to ${max} characters.`);
+    const word = scrubPublicText(raw, max);
+    if (word && !words.includes(word)) words.push(word);
+  }
+  return { ok: true, words };
+}
+
+/** One character's variables: a key, a weight from 0 to 1, and a hint. */
+function plannedAskVariables(value: unknown): { ok: true; variables: { key: string; weight: number; hint: string }[] } | { ok: false; refused: boolean; message: string } {
+  if (!Array.isArray(value)) return refusedAction();
+  if (value.length > 20) return incompleteAction("Keep the character's variables to 20.");
+  const variables: { key: string; weight: number; hint: string }[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return refusedAction();
+    const row = item as Record<string, unknown>;
+    for (const key of Object.keys(row)) {
+      if (key !== "key" && key !== "weight" && key !== "hint") return refusedAction();
+    }
+    if (typeof row.key !== "string") return refusedAction();
+    const key = commandName(row.key);
+    if (!key || key !== row.key.trim()) return incompleteAction("Every variable needs a key of letters, numbers, and underscores.");
+    if (seen.has(key)) return incompleteAction("Two variables cannot share the same key.");
+    seen.add(key);
+    const weight = plannedWhole(row.weight === undefined ? 0 : row.weight, 0, 1, "the variable weight", false);
+    if (!weight.ok) return weight;
+    const hint = plannedAskText(row.hint === undefined ? "" : row.hint, 200, "the variable hint");
+    if (!hint.ok) return hint;
+    variables.push({ key, weight: weight.value ?? 0, hint: hint.text });
+  }
+  return { ok: true, variables };
+}
+
+/** One optional number: null passes through, and anything else must sit inside its bounds. */
+function plannedWhole(
+  value: unknown,
+  min: number,
+  max: number,
+  label: string,
+  whole: boolean,
+): { ok: true; value: number | null } | { ok: false; refused: boolean; message: string } {
+  if (value === null) return { ok: true, value: null };
+  if (typeof value !== "number" || !Number.isFinite(value)) return refusedAction();
+  if (whole && !Number.isInteger(value)) return incompleteAction(`Enter ${label} as a whole number from ${min} to ${max}.`);
+  if (value < min || value > max) return incompleteAction(`Enter ${label} from ${min} to ${max}.`);
+  return { ok: true, value };
+}
+
+/** The plain list of what one ask_profiles_save call changes, for the confirm sentence. */
+export function askProfileChangePhrase(call: McpAskProfilesSaveCall): string {
+  const parts: string[] = [];
+  for (const key of ASK_PROFILE_SAVE_KEYS) {
+    if (key === "id" || call[key] === undefined) continue;
+    parts.push(ASK_SAVE_LABELS[key]);
+  }
+  return parts.join(", ");
 }
 
 /**

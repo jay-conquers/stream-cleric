@@ -318,19 +318,22 @@ describe("mcp category flags", () => {
       "run saved actions",
       "webhook steps",
       "new addresses only with the Settings allowance",
+      "turn actions on/off",
       "create, edit, delete",
-      "turn actions on or off",
-      "create, edit commands",
-      "sound timers",
+      "delete actions",
+      "commands",
+      "sounds",
+      "hooks",
+      "redeems",
       "edit/test alerts",
       "set alert/shoutout volumes",
-      "delete hooks",
-      "create/edit redeems",
-      "test redeems, hooks, alerts, clips",
+      "test redeems, hooks, clips",
       "edit title",
       "category",
       "tags",
       "start/end polls",
+      "change speech/Ask settings",
+      "clear memory",
       "answer Ask aloud",
       "no confirmation",
     ];
@@ -342,11 +345,11 @@ describe("mcp category flags", () => {
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant with the channel.")).toBe(true);
   });
 
-  it("keeps the P2-7 catalog counts: 20 reads, 8 local, 21 live, and 30 guarded", () => {
-    expect(READ_TOOL_NAMES).toHaveLength(20);
+  it("keeps the P2-8 catalog counts: 24 reads, 8 local, 21 live, and 34 guarded", () => {
+    expect(READ_TOOL_NAMES).toHaveLength(24);
     expect(LOCAL_TOOL_NAMES).toHaveLength(8);
     expect(LIVE_TOOL_NAMES).toHaveLength(21);
-    expect(GUARDED_TOOL_NAMES).toHaveLength(30);
+    expect(GUARDED_TOOL_NAMES).toHaveLength(34);
   });
 
   it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {

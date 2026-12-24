@@ -12,11 +12,15 @@ import {
   READ_TOOL_NAMES,
   isAuditedReadTool,
   redactActions,
+  redactAskMemory,
+  redactAskProfile,
+  redactAskProfiles,
   redactBot,
   redactBotCommand,
   redactBotHook,
   redactBotLink,
   redactBotTimer,
+  redactCharacterVoices,
   redactChat,
   redactChatLine,
   redactCategorySearch,
@@ -32,6 +36,7 @@ import {
   redactSceneMap,
   redactShield,
   redactSoundTimers,
+  redactSpeechSettings,
   redactStatus,
   redactStreamInfo,
   redactTts,
@@ -44,6 +49,7 @@ import {
   type McpAuditAfter,
   type McpAuditBefore,
   type McpAuditStreamRow,
+  type McpAskProfileRow,
   type McpBotCommandRow,
   type McpBotTimerRow,
   type AuditedReadToolName,
@@ -68,12 +74,15 @@ import {
   namedAssistant,
   planMcpCall,
   planCategorySearch,
+  planAskMemoryRead,
   rateBucket,
   toolClass,
   toolGranted,
   visibleToolNames,
   type McpActionSaveCall,
   type McpActionStep,
+  type McpAskPersonaPatch,
+  type McpAskProfilesSaveCall,
   type McpAskReplyCall,
   type McpCall,
   type McpCommandSaveCall,
@@ -84,12 +93,14 @@ import {
 } from "../shared/mcp-policy";
 import { redactError } from "../shared/redact";
 import { brand } from "../shared/brand";
+import { commandName } from "../shared/values";
 import { scrubPublicText } from "../shared/event-frame";
 import { ALERT_KIND_LABELS, normalizeAlerts, type AlertDefinition, type AlertsFile } from "../shared/alerts";
 import { MAX_SOUND_TIMERS, newSoundTimerId, soundTimerFromInput, type SoundTimerInput } from "../shared/sound-timers";
 import { DEFAULT_ALERT_VOLUME } from "../shared/overlay-audio";
 import type { PollGraphStyle } from "../shared/poll-graph";
 import type { PollDraft } from "../shared/polls";
+import { newAskPersona, newAskProfile } from "../shared/ask-ai";
 import type { SceneBinding } from "../shared/overlay-layout";
 import { planStreamEdits, type PlatformStreamDraft, type StreamEditRequest } from "../shared/stream-edit";
 import { AskBoard } from "./ask-board";
@@ -165,6 +176,20 @@ export interface McpReadDesk {
   /** The poll screen the Polls page shows: current poll, recent polls, and the saved settings. */
   polls(): unknown;
   audit(): unknown | Promise<unknown>;
+  /**
+   * The Ask screen the Ask page reads: every profile in full, with its
+   * characters and the stored memory counts. Base addresses and webhook
+   * addresses are on it; the server merges on this and never passes them on.
+   */
+  askProfiles?(): unknown;
+  /** Save one whole Ask profile through the same entry `app:ask-save` reaches. The row it receives is the full merged profile. */
+  saveAskProfile?(profile: unknown): Promise<unknown>;
+  /** Delete one Ask profile through the same entry `app:ask-delete` reaches. */
+  deleteAskProfile?(id: string): Promise<unknown>;
+  /** Clear one profile's stored memory through the same entry `app:ask-memory` reaches. */
+  clearAskMemory?(id: string): Promise<unknown>;
+  /** Save a speech settings patch through the same entry `app:tts-settings` reaches, and answer with the panel. */
+  saveSpeechSettings?(patch: unknown): Promise<unknown>;
   soundTimerTest?(id: string): Promise<unknown>;
   ttsSkip?(): Promise<unknown>;
   ttsPause?(): Promise<unknown>;
@@ -277,7 +302,7 @@ interface McpRequestContext {
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
-type DeskReadToolName = Exclude<ReadToolName, "audit_recent" | "category_search">;
+type DeskReadToolName = Exclude<ReadToolName, "audit_recent" | "category_search" | "ask_memory_read">;
 
 const READERS: Record<DeskReadToolName, (desk: McpReadDesk) => Promise<unknown>> = {
   status_read: async (desk) => redactStatus(await desk.status()),
@@ -298,6 +323,9 @@ const READERS: Record<DeskReadToolName, (desk: McpReadDesk) => Promise<unknown>>
   hooks_list: async (desk) => redactHooks(await desk.bot()),
   bot_link_read: async (desk) => redactBotLink(await botLinkRead(desk)),
   polls_state: async (desk) => redactPolls(await desk.polls()),
+  speech_settings_read: async (desk) => redactSpeechSettings(await desk.tts()),
+  character_voices_read: async (desk) => redactCharacterVoices(await desk.tts()),
+  ask_profiles_read: async (desk) => redactAskProfiles(await askProfilesRead(desk)),
 };
 
 const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
@@ -360,6 +388,10 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   widget_button: "Press one button a widget declares. The widget must be on a layout and the field must be one of its buttons.",
   overlay_goal_reset: "Reset a goal widget's progress to zero.",
   overlay_timer_set: "Set a timer widget's state: start, pause, or reset to zero. It does not set a duration.",
+  speech_settings_set: "Change the built-in speech settings. Only the fields provided change. The saved voice is chosen by its installed id; a file path is never accepted.",
+  ask_profiles_save: "Create or edit one Ask profile: its command, preset, model, characters, memory settings, and its two outbound web addresses. A web address can only reuse one already saved on a profile. There is no key field.",
+  ask_profiles_delete: "Delete an Ask profile. Its saved key and webhook secret go with it. This cannot be undone.",
+  ask_memory_clear: "Clear one Ask profile's stored memory. The questions and facts it remembers are erased.",
 };
 
 const noArgs = fromJsonSchema<Record<string, never>>({ type: "object", properties: {} });
@@ -593,6 +625,24 @@ function buildServer(desk: McpReadDesk, version: string, board: AskBoard, grants
       );
       continue;
     }
+    if (name === "ask_memory_read") {
+      server.registerTool(
+        name,
+        { description: readToolDescription(name), inputSchema: anyArgs },
+        async (args) => {
+          // The speech grant gates this read, and it is re-checked here because
+          // a session server keeps the tools it opened with: a downgrade stops
+          // the next read exactly as it stops the next write.
+          const ctx = requestContext.getStore();
+          const fresh = ctx?.refreshToken() ?? null;
+          if (!fresh || !toolGranted(fresh.grants, name)) return fail(`Tool ${name} not found`);
+          const planned = planAskMemoryRead(args ?? {});
+          if (!planned.ok) return fail(planned.message);
+          return toolResult(readAskMemory(desk, planned.call.id));
+        },
+      );
+      continue;
+    }
     if ((READ_TOOL_NAMES as readonly string[]).includes(name)) {
       server.registerTool(
         name,
@@ -710,6 +760,7 @@ async function recordIncompleteReply(ctx: McpRequestContext | undefined): Promis
 async function readTool(desk: McpReadDesk, name: ReadToolName): Promise<unknown> {
   if (name === "audit_recent") return requestContext.getStore()?.audit?.recent() ?? [];
   if (name === "category_search") throw new Error("That tool takes arguments.");
+  if (name === "ask_memory_read") throw new Error("That tool takes arguments.");
   const value = await READERS[name](desk);
   await recordSensitiveRead(name, value);
   return value;
@@ -719,6 +770,11 @@ async function readTool(desk: McpReadDesk, name: ReadToolName): Promise<unknown>
 async function streamInfoRead(desk: McpReadDesk): Promise<unknown> {
   if (!desk.streamInfo) throw new Error("Stream info is not available.");
   return desk.streamInfo();
+}
+
+/** The Ask screen, or a clean failure when the desk cannot offer it. */
+function askProfilesRead(desk: McpReadDesk): Promise<unknown> {
+  return Promise.resolve(must(desk.askProfiles, "Ask is still starting.")());
 }
 
 /** The bot link, or a clean failure when this desk does not offer it. */
@@ -731,6 +787,18 @@ async function botLinkRead(desk: McpReadDesk): Promise<unknown> {
 async function readCategorySearch(desk: McpReadDesk, call: { query: string; platform: "twitch" | "kick" }): Promise<McpCategoryRow[]> {
   if (!desk.searchCategories) throw new Error("Category search is not available.");
   return redactCategorySearch(await desk.searchCategories(call.query, call.platform));
+}
+
+/**
+ * One profile's stored memory. An unknown profile is a real error, not an empty
+ * answer, and the read is recorded like the other sensitive reads.
+ */
+async function readAskMemory(desk: McpReadDesk, id: string): Promise<unknown> {
+  const screen = await must(desk.askProfiles, "Ask is still starting.")();
+  const value = redactAskMemory(screen, id);
+  if (!value) throw new Error(MCP_ASK_PROFILE_MISSING);
+  await recordSensitiveRead("ask_memory_read", value);
+  return value;
 }
 
 /* ---- overlay: the scene map, the layout tools, and the widget tools ---- */
@@ -1102,9 +1170,238 @@ async function volumePercents(desk: McpReadDesk): Promise<{ alertVolume: number;
  * The keys are exactly AUDITED_READ_TOOL_NAMES, the shared list the audit's
  * ring also goes by when it decides which entry goes first.
  */
+/* ---- speech settings and Ask profiles ---- */
+
+/** One speech settings edit, ready for the desk: the exact patch the app's save entry takes. */
+type SpeechPrepared = { ok: true; patch: Record<string, unknown> } | { ok: false; message: string };
+
+/**
+ * The desk-side plan for one speech_settings_set call. The planner already
+ * checked every value's shape and bounds; this adds the one fact that lives in
+ * the desk: which voice ids are installed. A voice id that is not resolves to
+ * the same clean answer tts_speak gives, and nothing is saved. Runs before the
+ * dialog and again at dispatch.
+ */
+async function prepareSpeechSettings(desk: McpReadDesk, call: McpCall): Promise<SpeechPrepared | null> {
+  if (call.tool !== "speech_settings_set") return null;
+  const voice = typeof call.settings.characterVoice === "string" ? call.settings.characterVoice : "";
+  if (voice) {
+    const voices = savedVoices(await desk.tts());
+    if (!findSavedVoice(voices, voice)) return { ok: false, message: unknownVoiceMessage(voice, voices) };
+  }
+  return { ok: true, patch: { ...call.settings } };
+}
+
+/** The state-dependent refusal for a speech or Ask call, before its dialog and again at dispatch. */
+async function speechPreflight(desk: McpReadDesk, call: McpCall): Promise<string | null> {
+  const prepared = await prepareSpeechSettings(desk, call);
+  return prepared && !prepared.ok ? prepared.message : null;
+}
+
+/** The saved Ask profiles, in full, as the Ask screen carries them. A failed read is a clean refusal, never a throw. */
+async function readAskProfileRows(desk: McpReadDesk): Promise<{ ok: true; rows: Record<string, unknown>[] } | { ok: false; message: string }> {
+  let screen: unknown;
+  try {
+    screen = await must(desk.askProfiles, "Ask is still starting.")();
+  } catch {
+    return { ok: false, message: "The saved Ask profiles could not be read." };
+  }
+  return { ok: true, rows: rawAskProfiles(screen) };
+}
+
+/** The profile rows behind an Ask screen read, unwrapped from the page's own view rows. */
+function rawAskProfiles(input: unknown): Record<string, unknown>[] {
+  return arrayOfLocal(jsonObject(input)?.profiles).flatMap((item) => {
+    const view = jsonObject(item);
+    const profile = jsonObject(view?.profile) ?? view;
+    return profile ? [profile] : [];
+  });
+}
+
+/** What an id that names no saved Ask profile is answered. It never echoes the id. */
+export const MCP_ASK_PROFILE_MISSING = "That Ask profile is not saved.";
+
+/**
+ * What a web address that is not already saved on a profile is answered. It
+ * names the Settings remedy and never names a saved value or the refused one.
+ */
+export const MCP_ASK_NEW_URL =
+  "An Ask profile can only reuse a web address that is already saved on a profile. Add it on the Ask page in Settings first, or leave the field empty to turn it off. This assistant cannot introduce a new web address.";
+
+/**
+ * The D3 reuse universe for ask_profiles_save: every web address a saved
+ * profile already carries, base URL and webhook URL alike. A profile's own
+ * current value is in the set, so an edit that leaves it alone passes.
+ */
+function savedProfileUrls(rows: readonly Record<string, unknown>[]): Set<string> {
+  const urls = new Set<string>();
+  for (const row of rows) {
+    for (const key of ["baseUrl", "webhookUrl"] as const) {
+      const value = typeof row[key] === "string" ? row[key].trim() : "";
+      if (value) urls.add(value);
+    }
+  }
+  return urls;
+}
+
+type AskProfilePrepared =
+  | { ok: true; profile: Record<string, unknown>; created: boolean; name: string }
+  | { ok: false; message: string };
+
+/**
+ * The desk-side plan for one ask_profiles_save call, or null when the call is
+ * another tool. Only the fields the call provided are applied to the saved row,
+ * so everything else survives, and a web address is only accepted when a saved
+ * profile already carries it. Runs before the dialog and again at dispatch,
+ * against the state the dialog left behind.
+ */
+async function prepareAskProfileSave(desk: McpReadDesk, call: McpCall): Promise<AskProfilePrepared | null> {
+  if (call.tool !== "ask_profiles_save") return null;
+  const read = await readAskProfileRows(desk);
+  if (!read.ok) return { ok: false, message: read.message };
+  const rows = read.rows;
+  const urls = savedProfileUrls(rows);
+  const current = call.id === undefined ? undefined : rows.find((row) => row.id === call.id);
+  if (call.id !== undefined && !current) return { ok: false, message: MCP_ASK_PROFILE_MISSING };
+  let merged: Record<string, unknown>;
+  let created = false;
+  if (current) {
+    merged = { ...current };
+  } else {
+    const id = commandName(call.command ?? "");
+    if (!id) return { ok: false, message: "Every Ask profile needs a command." };
+    if (rows.some((row) => row.id === id)) {
+      return { ok: false, message: "An Ask profile already uses that command. Pass its id to edit that profile instead." };
+    }
+    merged = { ...newAskProfile(id) };
+    created = true;
+  }
+  const preset = call.preset ?? (merged.preset === "custom" ? "custom" : "xai");
+  if (call.command !== undefined) merged.command = call.command;
+  if (call.preset !== undefined) merged.preset = call.preset;
+  if (call.model !== undefined) merged.model = call.model;
+  if (call.baseUrl !== undefined) {
+    if (call.baseUrl && preset !== "custom") {
+      return { ok: false, message: "The xAI preset uses the app's own address. Choose the custom preset to set a base URL." };
+    }
+    if (call.baseUrl && !urls.has(call.baseUrl)) return { ok: false, message: MCP_ASK_NEW_URL };
+    merged.baseUrl = call.baseUrl;
+  }
+  if (call.webhookUrl !== undefined) {
+    if (call.webhookUrl && !urls.has(call.webhookUrl)) return { ok: false, message: MCP_ASK_NEW_URL };
+    merged.webhookUrl = call.webhookUrl;
+  }
+  if (call.memory) {
+    if (call.memory.enabled !== undefined) merged.memoryEnabled = call.memory.enabled;
+    if (call.memory.exchanges !== undefined) merged.memoryExchanges = call.memory.exchanges;
+    if (call.memory.facts !== undefined) merged.memoryFacts = call.memory.facts;
+    if (call.memory.chars !== undefined) merged.memoryChars = call.memory.chars;
+  }
+  if (call.personas) {
+    // A create replaces the seeded character with the ones the call names; an
+    // edit patches the saved ones in place, so an unprovided field survives.
+    const base = current ? rawAskPersonas(current.personas) : [];
+    const personas = mergeAskPersonas(base, call.personas);
+    if (typeof personas === "string") return { ok: false, message: personas };
+    merged.personas = personas.length > 0 ? personas : [newAskPersona("Jeeves")];
+  }
+  return { ok: true, profile: merged, created, name: typeof merged.command === "string" ? merged.command : String(call.id ?? "") };
+}
+
+/** The saved character rows a profile carries, as editable objects. */
+function rawAskPersonas(input: unknown): Record<string, unknown>[] {
+  return arrayOfLocal(input).flatMap((item) => {
+    const row = jsonObject(item);
+    return row ? [{ ...row }] : [];
+  });
+}
+
+/**
+ * Apply one call's character patches to the saved rows: a patch with an id
+ * edits that character (it must exist), and a patch without one adds a new
+ * character. A string answer is the refusal.
+ */
+function mergeAskPersonas(rows: Record<string, unknown>[], patches: readonly McpAskPersonaPatch[]): Record<string, unknown>[] | string {
+  const next = rows.map((row) => ({ ...row }));
+  for (const patch of patches) {
+    if (patch.id === undefined) {
+      const persona = newAskPersona(patch.name ?? "Jeeves", patch.prompt ?? "");
+      next.push(applyAskPersona({ ...persona } as unknown as Record<string, unknown>, patch));
+      continue;
+    }
+    const index = next.findIndex((row) => row.id === patch.id);
+    if (index < 0) return "That character is not saved on this profile.";
+    next[index] = applyAskPersona(next[index] ?? {}, patch);
+  }
+  return next;
+}
+
+/** Write only the fields the patch provided onto one saved character row. */
+function applyAskPersona(current: Record<string, unknown>, patch: McpAskPersonaPatch): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...current };
+  const fields: (keyof McpAskPersonaPatch)[] = [
+    "name",
+    "prompt",
+    "aliases",
+    "voice",
+    "characterVoice",
+    "characterPitch",
+    "characterLengthScale",
+    "model",
+    "temperature",
+    "answerWords",
+    "varietyCount",
+    "jokeChance",
+    "jokeHint",
+    "cranky",
+    "walkbackStyles",
+    "variables",
+    "avoidPhrases",
+    "cannedLines",
+    "blockedAnswer",
+  ];
+  for (const key of fields) {
+    if (patch[key] !== undefined) next[key] = patch[key];
+  }
+  return next;
+}
+
+/** The state-dependent refusal for an Ask delete or memory clear, before its dialog and again at dispatch. */
+async function askCallPreflight(desk: McpReadDesk, call: McpCall): Promise<string | null> {
+  if (call.tool !== "ask_profiles_delete" && call.tool !== "ask_memory_clear") return null;
+  const exists = await askProfileExists(desk, call.id);
+  if (!exists.ok) return exists.message;
+  return exists.exists ? null : MCP_ASK_PROFILE_MISSING;
+}
+
+/** Whether one Ask profile is saved. A failed read is its own answer, never "missing". */
+async function askProfileExists(desk: McpReadDesk, id: string): Promise<{ ok: true; exists: boolean } | { ok: false; message: string }> {
+  const read = await readAskProfileRows(desk);
+  if (!read.ok) return read;
+  return { ok: true, exists: read.rows.some((row) => row.id === id) };
+}
+
+/** The saved Ask profile row the read shows, for a before or after field. */
+async function askProfileRow(desk: McpReadDesk, id: string): Promise<McpAskProfileRow | null> {
+  const rows = rawAskProfiles(await must(desk.askProfiles, "Ask is still starting.")());
+  return redactAskProfile(rows.find((row) => row.id === id) ?? null);
+}
+
+/** A small array helper for the desk-shaped reads above. */
+function arrayOfLocal(input: unknown): unknown[] {
+  return Array.isArray(input) ? input : [];
+}
+
 const SENSITIVE_READS: Record<AuditedReadToolName, (value: unknown) => string> = {
   chat_recent: (value) => `Read recent chat (${rowsIn(value)} lines).`,
   events_recent: (value) => `Read recent events (${rowsIn(value)} frames).`,
+  ask_memory_read: (value) => {
+    const row = jsonObject(value);
+    const facts = typeof row?.facts === "object" && Array.isArray(row.facts) ? row.facts.length : 0;
+    const exchanges = typeof row?.exchanges === "number" ? Math.max(0, Math.round(row.exchanges)) : 0;
+    const who = typeof row?.name === "string" && row.name ? ` for Ask profile "${scrubPublicText(row.name, 40)}"` : "";
+    return `Read the stored Ask memory${who} (${exchanges} exchanges, ${facts} facts).`;
+  },
 };
 
 /** A read record after a successful read: label, tool, the one-line summary, and the session id. No args, no before, no after. */
@@ -1196,6 +1493,27 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     await ctx.audit?.record(writeRecord(ctx, call, widgetPrepared.message, { result: "error", confirm: "none" }));
     return fail(widgetPrepared.message);
   }
+  // A speech edit is checked against the installed voices: a character voice id
+  // that is not installed refuses before the dialog. The same check runs again
+  // at dispatch.
+  const speechRefusal = await speechPreflight(desk, call);
+  if (speechRefusal) {
+    await ctx.audit?.record(writeRecord(ctx, call, speechRefusal, { result: "error", confirm: "none" }));
+    return fail(speechRefusal);
+  }
+  // An Ask call is checked against the saved profiles: the profile exists when
+  // it must, a create's id is free, and a web address the call would save must
+  // already be on a saved profile. The same check runs again at dispatch.
+  const askPrepared = await prepareAskProfileSave(desk, call);
+  if (askPrepared && !askPrepared.ok) {
+    await ctx.audit?.record(writeRecord(ctx, call, askPrepared.message, { result: "error", confirm: "none" }));
+    return fail(askPrepared.message);
+  }
+  const askRefusal = await askCallPreflight(desk, call);
+  if (askRefusal) {
+    await ctx.audit?.record(writeRecord(ctx, call, askRefusal, { result: "error", confirm: "none" }));
+    return fail(askRefusal);
+  }
   const kind = toolClass(call.tool);
   let held = false;
   if (kind === "guarded") {
@@ -1233,7 +1551,7 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     const refusedAtDispatch = await grantRefusal(ctx, call, confirmField);
     if (refusedAtDispatch) return refusedAtDispatch;
     try {
-      const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks(), soundAlertPrepared ?? undefined);
+      const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks(), soundAlertPrepared ?? undefined, askPrepared ?? undefined);
       await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, resultingState(call, value))));
       return ok(publicResult(call, value));
     } catch (err) {
@@ -1278,12 +1596,21 @@ function writeRecord(
   return { label: ctx.token.label, tool: call.tool, summary, result: outcome.result, confirm: outcome.confirm, session: ctx.session, args: auditCall(call), ...detail };
 }
 
-/** The call as the audit keeps it: a bot save's reply text or timer lines are blanked, an actions_save step's URL or path is blanked, and nothing else changes. */
+/** The call as the audit keeps it: a bot save's reply text or timer lines are blanked, an actions_save step's URL or path is blanked, an Ask profile's web addresses are blanked, and nothing else changes. */
 function auditCall(call: McpCall): McpCall {
   // A bot config record has never carried a body, so the reply and the timer
   // lines are blank in the kept call even though the planner accepted them.
   if (call.tool === "command_save" && call.response !== undefined) return { ...call, response: "" };
   if (call.tool === "timer_save" && call.messages !== undefined) return { ...call, messages: [] };
+  // An Ask profile's two web addresses are blank in the kept call for the same
+  // reason a step's address is: the value is the caller's, and the record's
+  // before and after rows already say set or not set without it.
+  if (call.tool === "ask_profiles_save") {
+    const kept: McpAskProfilesSaveCall = { ...call };
+    if (call.baseUrl !== undefined) kept.baseUrl = "";
+    if (call.webhookUrl !== undefined) kept.webhookUrl = "";
+    return kept;
+  }
   if (call.tool !== "actions_save" || !call.steps) return call;
   return {
     ...call,
@@ -1466,6 +1793,16 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
         if (!prepared || !prepared.ok) return {};
         return prepared.label === undefined ? { name: prepared.name } : { name: prepared.name, label: prepared.label };
       }
+      case "ask_profiles_save": {
+        const prepared = await prepareAskProfileSave(desk, call);
+        if (!prepared || !prepared.ok) return { name: call.command ?? call.id ?? "" };
+        return { name: prepared.name, created: prepared.created };
+      }
+      case "ask_profiles_delete":
+      case "ask_memory_clear": {
+        const row = await askProfileRow(desk, call.id);
+        return row ? { name: row.name } : {};
+      }
       default:
         return {};
     }
@@ -1564,6 +1901,14 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
         const row = redactLayoutNames(await desk.layouts()).find((item) => item.id === call.layoutId);
         return row ?? null;
       }
+      case "speech_settings_set":
+        return redactSpeechSettings(await desk.tts());
+      case "ask_profiles_save": {
+        if (call.id === undefined) return null;
+        return await askProfileRow(desk, call.id);
+      }
+      case "ask_profiles_delete":
+        return await askProfileRow(desk, call.id);
       default:
         return undefined;
     }
@@ -2369,6 +2714,20 @@ function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | u
     }
     case "layouts_delete":
       return null;
+    case "speech_settings_set":
+      // The desk answers with the panel, so the audit's after row is the same
+      // one speech_settings_read shows.
+      return redactSpeechSettings(value);
+    case "ask_profiles_save": {
+      const id = call.id ?? commandName(call.command ?? "");
+      return redactAskProfiles(value).find((row) => row.id === id) ?? null;
+    }
+    case "ask_profiles_delete":
+      return null;
+    case "ask_memory_clear":
+      // The memory's content is never an audit value, so the call records no
+      // before and no after: only that it ran, and for which profile.
+      return undefined;
     default:
       return undefined;
   }
@@ -2406,6 +2765,7 @@ async function dispatch(
   prepared?: BotPrepared,
   allowNewWebhooks = false,
   statePrepared?: SoundTimerPrepared | AlertPrepared,
+  askPrepared?: AskProfilePrepared | null,
 ): Promise<unknown> {
   switch (call.tool) {
     case "sound_timer_test":
@@ -2670,6 +3030,36 @@ async function dispatch(
       must(desk.commandOverlayTimer, "That timer is not on this layout.")(call.widgetId, call.command);
       return { ok: true, id: call.widgetId, command: call.command };
     }
+    case "speech_settings_set": {
+      // Re-resolve the voice at dispatch: a voice may have left the folder
+      // while the dialog was open.
+      const fresh = await prepareSpeechSettings(desk, call);
+      if (!fresh || !fresh.ok) throw new Error(fresh ? fresh.message : "The speech settings are not available.");
+      return must(desk.saveSpeechSettings, "The speech settings are not available.")(fresh.patch);
+    }
+    case "ask_profiles_save": {
+      // Re-read the saved state at dispatch: a profile may have been saved,
+      // deleted, or given a web address while the dialog was open, and a call
+      // approved as an edit must not turn into a create or the other way.
+      const fresh = await prepareAskProfileSave(desk, call);
+      if (!fresh || !fresh.ok) throw new Error(fresh ? fresh.message : MCP_ASK_PROFILE_MISSING);
+      if (askPrepared?.ok === true && askPrepared.created !== fresh.created) {
+        throw new Error(fresh.created ? MCP_ASK_PROFILE_MISSING : "That Ask profile is already saved.");
+      }
+      return must(desk.saveAskProfile, "Ask is still starting.")(fresh.profile);
+    }
+    case "ask_profiles_delete": {
+      const exists = await askProfileExists(desk, call.id);
+      if (!exists.ok) throw new Error(exists.message);
+      if (!exists.exists) throw new Error(MCP_ASK_PROFILE_MISSING);
+      return must(desk.deleteAskProfile, "Ask is still starting.")(call.id);
+    }
+    case "ask_memory_clear": {
+      const exists = await askProfileExists(desk, call.id);
+      if (!exists.ok) throw new Error(exists.message);
+      if (!exists.exists) throw new Error(MCP_ASK_PROFILE_MISSING);
+      return must(desk.clearAskMemory, "Ask is still starting.")(call.id);
+    }
     default:
       throw new Error("That tool is not available.");
   }
@@ -2781,6 +3171,16 @@ function publicResult(call: McpCall, value: unknown): unknown {
   if (call.tool === "widget_button") return { ok: true, id: call.widgetId };
   if (call.tool === "overlay_goal_reset") return { ok: true, id: call.widgetId };
   if (call.tool === "overlay_timer_set") return { ok: true, id: call.widgetId, command: call.command };
+  if (call.tool === "speech_settings_set") return { ok: true, settings: redactSpeechSettings(value) };
+  if (call.tool === "ask_profiles_save") {
+    const id = call.id ?? commandName(call.command ?? "");
+    const row = redactAskProfiles(value).find((item) => item.id === id);
+    return row
+      ? { ok: true, id: row.id, created: call.id === undefined, profile: row }
+      : { ok: true, id, created: call.id === undefined };
+  }
+  if (call.tool === "ask_profiles_delete") return { ok: true, id: call.id };
+  if (call.tool === "ask_memory_clear") return { ok: true, id: call.id };
   return { ok: true };
 }
 

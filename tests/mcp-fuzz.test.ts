@@ -98,6 +98,10 @@ const VALID_RAW: Record<string, string> = {
   widget_button: `{"widgetId":"widget-1","fieldId":"resetGoal"}`,
   overlay_goal_reset: `{"widgetId":"widget-1"}`,
   overlay_timer_set: `{"widgetId":"widget-1","command":"start"}`,
+  speech_settings_set: `{"maxChars":300}`,
+  ask_profiles_save: `{"command":"ask2","personas":[{"name":"Jeeves","prompt":"Be kind."}]}`,
+  ask_profiles_delete: `{"id":"ask"}`,
+  ask_memory_clear: `{"id":"ask"}`,
 };
 
 /** The single id-like field per tool that takes one. moderate_timeout shares messageId and is looped with its seconds. */
@@ -132,6 +136,8 @@ const ID_FIELD: Record<string, string> = {
   widget_button: "widgetId",
   overlay_goal_reset: "widgetId",
   overlay_timer_set: "widgetId",
+  ask_profiles_delete: "id",
+  ask_memory_clear: "id",
 };
 
 function plan(tool: string, raw: string): ReturnType<typeof planMcpCall> {
@@ -172,6 +178,9 @@ describe("mcp fuzz enumeration sanity", () => {
       "actions_set_enabled",
       "alert_clear",
       "alert_skip",
+      "ask_memory_clear",
+      "ask_profiles_delete",
+      "ask_profiles_save",
       "chat_pin",
       "chat_send",
       "chat_send_self",
@@ -213,6 +222,7 @@ describe("mcp fuzz enumeration sanity", () => {
       "sound_timer_test",
       "sound_timers_delete",
       "sound_timers_save",
+      "speech_settings_set",
       "stream_update",
       "timer_delete",
       "timer_save",

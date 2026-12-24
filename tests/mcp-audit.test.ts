@@ -514,6 +514,23 @@ describe("mcp audit ring when refusals flood it", () => {
   });
 });
 
+/** One saved Ask profile as the Ask screen carries it, with its stored memory counts. */
+function askScreen(): unknown {
+  return {
+    profiles: [{
+      profile: { id: "ask", command: "ask", preset: "custom", model: "grok-4", baseUrl: "", webhookUrl: "", personas: [], memoryEnabled: true, memoryExchanges: 5, memoryFacts: 3, memoryChars: 800 },
+      keySaved: false,
+      hookSaved: false,
+      voiceNote: "",
+      recall: { exchanges: 2, facts: ["They like tea."] },
+      spend: { spent: 0, remaining: null, warn: false },
+      status: "",
+    }],
+    voices: [],
+    message: "",
+  };
+}
+
 function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
   return {
     status: async () => ({}),
@@ -1372,11 +1389,18 @@ describe("mcp audit sensitive reads", () => {
   });
 
   it("records exactly the reads the shared list names, one entry each, and no other read", async () => {
-    const started = await start();
-    for (const name of READ_TOOL_NAMES) await callTool(started, name);
+    const started = await start({ read: desk({ askProfiles: () => askScreen() }) });
+    // The memory read needs the speech grant, so this token has it: the point
+    // here is which reads are recorded, not which are granted.
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { speech: true });
+    for (const name of READ_TOOL_NAMES) {
+      // The memory read takes a profile id; every other read takes none.
+      await callTool(started, name, name === "ask_memory_read" ? { id: "ask" } : {});
+    }
     const recent = started.audit.recent();
     const audited = [...new Set(recent.map((entry) => entry.tool))].sort();
-    expect(audited).toEqual(["chat_recent", "events_recent"]);
+    expect(audited).toEqual(["ask_memory_read", "chat_recent", "events_recent"]);
     // The list is the one place that decides it. The audit's own ring goes by the same names when it decides what goes first.
     expect(audited).toEqual([...AUDITED_READ_TOOL_NAMES].sort());
     expect(recent).toHaveLength(AUDITED_READ_TOOL_NAMES.length);
