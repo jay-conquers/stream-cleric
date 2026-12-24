@@ -8,7 +8,7 @@ import type { McpAskPushCall, McpAskReplyCall, McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. It is held to 600 characters, so a new power means tightening another phrase, never dropping one. */
 export const MCP_ACT_WARNING =
-  "Post/pin or speak as bot/you, run bot commands any args, overlays/widgets/goals/timers, layouts/scenes, ban/timeout/delete, unban, toggle Shield, polls, webhooks opt-in, run/toggle/save/delete actions/commands/timers/sounds/hooks/redeems, edit/test alerts, test sounds/redeems/hooks/clips/Ask, edit stream/settings/Ask/blocklist/volumes, delete Ask profiles, clear memory, answer Ask, pause/resume/skip speech/alerts, marker, panic, highlights start/cancel/retry/review/render/thumbnails/discard/approve/reject/export, picks/titles, no confirmation. Leave this off unless you trust this assistant.";
+  "Post/pin/speak as bot/you, run bot commands any args, overlays/widgets/goals/timers, layouts/scenes, ban/timeout/delete, unban, toggle Shield, polls, webhooks opt-in, run/toggle/save/delete actions/commands/timers/sounds/hooks/redeems, edit/test alerts, test sounds/redeems/hooks/clips/Ask, edit stream/settings/Ask/blocklist/volumes, delete Ask profiles, clear memory, answer Ask, pause/resume/skip/clear speech/alerts, marker, panic, highlights start/cancel/retry/review/render/thumbnails/discard/approve/reject/export, picks/titles, no confirmation. Leave this off unless you trust this assistant.";
 
 /**
  * The guarded categories, in the order Settings shows them.
@@ -29,12 +29,12 @@ export const MCP_CATEGORIES = [
   {
     key: "moderation",
     label: "Moderate chat",
-    detail: "Delete, time out, ban, or unban a chat message, or turn Shield Mode on or off.",
+    detail: "Delete, time out, ban, or unban a chat message, read and decide pending unban requests, or turn Shield Mode on or off.",
   },
   {
     key: "channel",
     label: "Edit the stream",
-    detail: "Edit the stream title, category, and tags, and create or edit channel point rewards. Testing a redeem or turning one on or off is always on for any token.",
+    detail: "Edit the stream title, category, and tags, post in chat as you, and create or edit channel point rewards. Testing a redeem or turning one on or off is always on for any token.",
   },
   {
     key: "deletes",
@@ -44,17 +44,17 @@ export const MCP_CATEGORIES = [
   {
     key: "speech",
     label: "Control speech",
-    detail: "Change the speech settings, edit the Ask characters and their profiles, test one profile with a question, or clear one profile's stored memory.",
+    detail: "Change the speech settings, edit the Ask characters and their profiles, read or clear one profile's stored memory, or test one profile with a question.",
   },
   {
     key: "highlights",
     label: "Edit highlights",
-    detail: "Save its picks, draft picks or titles with a model, submit or revise picks or titles as the streamer's agent, approve or reject the review, choose a thumbnail, or export its bundle. Starting, cancelling, or retrying a run, starting or rendering its review, and generating thumbnails are always on for any token.",
+    detail: "Save its picks, draft picks or titles with a model, submit or revise picks or titles as the streamer's agent, approve or reject the review, choose a thumbnail, or export its bundle. Starting, cancelling, or retrying a run, starting or rendering its review, and generating thumbnails before approval are always on for any token.",
   },
   {
     key: "overlays",
     label: "Change the overlay",
-    detail: "Change the saved event alerts, change the scene map, or create, duplicate, or rename saved layouts. Testing an alert, pressing a widget's button, resetting a goal, or starting, pausing, or resetting a timer is always on for any token.",
+    detail: "Change the saved event alerts, change the scene map, or create, duplicate, or rename saved layouts. Testing an alert, pressing a widget's button, showing a saved layout, resetting a goal, or starting, pausing, or resetting a timer is always on for any token.",
   },
   {
     key: "botconfig",
@@ -64,12 +64,12 @@ export const MCP_CATEGORIES = [
   {
     key: "settings",
     label: "Change app settings",
-    detail: "Change app settings such as the channel ids, overlay port, chat feed, platforms, appearance, alert and shoutout volumes, and the poll graph style. Starting, ending, or announcing a poll, and showing or hiding the poll graph, are always on for any token.",
+    detail: "Change app settings such as the channel ids, overlay port, chat feed, platforms, appearance, alert and shoutout volumes, and the poll graph style. Starting, ending, cancelling, rerunning, or announcing a poll, and showing or hiding the poll graph, are always on for any token.",
   },
   {
     key: "safety",
     label: "Change safety rules",
-    detail: "Replace the shared blocked-word list that bot chat filters, Speech, and Ask enforce.",
+    detail: "Replace the shared blocked-word list that bot chat filters, Speech, and Ask enforce, or read the assistant audit log.",
   },
 ] as const;
 
