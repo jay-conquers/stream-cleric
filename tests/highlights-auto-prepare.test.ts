@@ -88,6 +88,7 @@ describe("auto-prepare settings", () => {
   it("defaults every new flag off", () => {
     expect(defaultHighlights()).toEqual({
       sourceFolder: "",
+      exportFolder: "",
       whisperModel: "small",
       autoPrepare: false,
       autoPrepareOfferSeen: false,

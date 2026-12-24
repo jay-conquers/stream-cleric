@@ -288,6 +288,22 @@ describe("Highlights settings reach settings.json (#455)", () => {
     expect(page.querySelector('[data-testid="highlights-auto-prepare-offer"]')).toBeNull();
   });
 
+  it("saves the export folder, and the next launch shows it", async () => {
+    const desked = await desk();
+    const first = await launch(desked);
+    await act(async () => {
+      type(first, "highlights-export-folder", "/exports");
+    });
+    await act(async () => {
+      leave(first, "highlights-export-folder");
+    });
+    await settle();
+    expect(desked.reload().exportFolder).toBe("/exports");
+
+    const page = await launch(desked);
+    expect(control<HTMLInputElement>(page, "highlights-export-folder").value).toBe("/exports");
+  });
+
   it("saves the Selection connection and model, and the next launch shows them", async () => {
     const desked = await desk();
     const first = await launch(desked);

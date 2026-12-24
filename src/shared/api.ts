@@ -36,7 +36,7 @@ import type { McpAllow, McpAuditView, McpGrants, McpOptOut, McpPublicState } fro
 import type { AskProfile } from "./ask-ai";
 import type { AskImportView, AskScreen } from "./ask-desk";
 import type { PollDraft, PollScreen } from "./polls";
-import type { HighlightsConnectionSummary, HighlightsPatch, HighlightsRunView, HighlightsSourceListing } from "./highlights";
+import type { HighlightsConnectionSummary, HighlightsExportResult, HighlightsPatch, HighlightsRunView, HighlightsSourceListing } from "./highlights";
 import type { HighlightsCandidatesView } from "./highlights-candidates";
 import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
 import type { DraftTitlesOutcome, HighlightsProposal, ProposeSelectionOutcome } from "./highlights-proposal";
@@ -418,7 +418,7 @@ export interface StreamClericApi {
   /** Video files in the remembered recordings folder, plus a note when it cannot be read. */
   highlightsSources(): Promise<HighlightsSourceListing>;
   /** Native folder dialog. The chosen path is not saved here; the caller saves it. */
-  highlightsPickFolder(): Promise<string | null>;
+  highlightsPickFolder(purpose?: "source" | "export"): Promise<string | null>;
   /** A finished run's shortlist, with transcript excerpts and cached frames. */
   highlightsCandidates(runId: string): Promise<HighlightsCandidatesView>;
   /** The picks saved on disk. An empty selection when the run has none yet. */
@@ -459,4 +459,8 @@ export interface StreamClericApi {
   highlightsThumbnailGenerate(runId: string, input: { reelTitleLine: string; vodTitleLine: string; logoPath?: string }): Promise<HighlightsReviewView>;
   /** Persist the chosen thumbnail option. */
   highlightsThumbnailChoose(runId: string, option: "option-a" | "option-b"): Promise<HighlightsReviewView>;
+  /** Copy a rendered run's bundle into the saved export folder. The run directory is only read. */
+  highlightsExport(runId: string): Promise<HighlightsExportResult>;
+  /** Show one exported bundle (by its folder name) in the OS file manager. */
+  highlightsReveal(runId: string, bundleName: string): Promise<void>;
 }

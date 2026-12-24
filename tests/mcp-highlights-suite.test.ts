@@ -182,6 +182,7 @@ function fake(over: { run?: RawRun | null; review?: RawReview | null } = {}): Fa
     highlightsSettings: () => ({
       ...defaultHighlights(),
       sourceFolder: "/Users/alice/Recordings",
+      exportFolder: "/Users/alice/Exports",
       autoPrepare: true,
       selectionModel: { connectionId: "ask", model: "grok-4.7" },
       titlingModel: { connectionId: "ask", model: "" },
@@ -414,6 +415,7 @@ describe("highlights reads", () => {
     const settings = JSON.parse(await call(started.port, started.token, "highlights_settings_read")) as Record<string, unknown>;
     expect(settings.sourceFolderSet).toBe(true);
     expect(settings).not.toHaveProperty("sourceFolder");
+    expect(settings).not.toHaveProperty("exportFolder");
     expect(settings).not.toHaveProperty("autoPrepareOfferSeen");
     expect(settings).not.toHaveProperty("reelBuildOfferSeen");
     const reviewView = JSON.parse(await call(started.port, started.token, "highlights_review_read", { runId: RUN })) as { previews: string[]; outputs: { reel: string } | null; thumbnails: Record<string, string | null> };

@@ -282,6 +282,108 @@ describe("Highlights view", () => {
     expect(page.querySelector('[data-testid="highlights-reel-offer"]')).toBeNull();
   });
 
+  it("disables export with a clear reason when no export folder is saved", async () => {
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({
+        status: "success",
+        report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: Date.now() },
+      })],
+      highlightsCandidates: async () => candidates([candidate()]),
+      highlightsSelection: async () => ({ version: 1, picks: [{ startSec: 30, endSec: 60 }], updatedAt: 1 }),
+      highlightsReview: async () => ({
+        runId: "run-1",
+        state: "rendered",
+        reelTitleLine: "",
+        vodTitleLine: "",
+        previews: [],
+        outputs: { reel: "/runs/run-1/reel.mp4" },
+        chosenThumbnail: null,
+        thumbnails: { "option-a": null, "option-b": null },
+      }),
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...defaultHighlights(), sourceFolder: "/recordings", autoPrepareOfferSeen: true, reelBuildOfferSeen: true },
+      onSaveHighlights: async () => undefined,
+    }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(page.querySelector<HTMLButtonElement>('[data-testid="highlights-export"]')?.disabled).toBe(true);
+    expect(page.querySelector('[data-testid="highlights-export-needs-folder"]')?.textContent).toContain("Choose an export folder");
+  });
+
+  it("exports a rendered run and reveals the bundle in its folder", async () => {
+    const exported: string[] = [];
+    const revealed: string[] = [];
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({
+        status: "success",
+        report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: Date.now() },
+      })],
+      highlightsCandidates: async () => candidates([candidate()]),
+      highlightsSelection: async () => ({ version: 1, picks: [{ startSec: 30, endSec: 60 }], updatedAt: 1 }),
+      highlightsReview: async () => ({
+        runId: "run-1",
+        state: "rendered",
+        reelTitleLine: "",
+        vodTitleLine: "",
+        previews: [],
+        outputs: { reel: "/runs/run-1/reel.mp4" },
+        chosenThumbnail: null,
+        thumbnails: { "option-a": null, "option-b": null },
+      }),
+      highlightsExport: async (runId: string) => {
+        exported.push(runId);
+        return { bundleName: "2026-12-22-stream", folder: "/exports/2026-12-22-stream" };
+      },
+      highlightsReveal: async (_runId: string, bundleName: string) => {
+        revealed.push(bundleName);
+      },
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...defaultHighlights(), sourceFolder: "/recordings", exportFolder: "/exports", autoPrepareOfferSeen: true, reelBuildOfferSeen: true },
+      onSaveHighlights: async () => undefined,
+    }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    const button = page.querySelector<HTMLButtonElement>('[data-testid="highlights-export"]');
+    expect(button?.disabled).toBe(false);
+    expect(button?.textContent).toContain("Export bundle");
+    await act(async () => {
+      button?.click();
+    });
+    expect(exported).toEqual(["run-1"]);
+    expect(page.querySelector('[data-testid="highlights-export-result"]')?.textContent).toContain("/exports/2026-12-22-stream");
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-reveal"]')?.click();
+    });
+    expect(revealed).toEqual(["2026-12-22-stream"]);
+  });
+
+  it("browses for the export folder through the existing folder picker", async () => {
+    const purposes: Array<"source" | "export" | undefined> = [];
+    const saved: HighlightsPatch[] = [];
+    window.streamCleric = bridge({
+      highlightsPickFolder: async (purpose?: "source" | "export") => {
+        purposes.push(purpose);
+        return "/exports";
+      },
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...HIGHLIGHTS, autoPrepareOfferSeen: true },
+      onSaveHighlights: async (patch) => {
+        saved.push(patch);
+      },
+    }));
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-export-browse"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(purposes).toEqual(["export"]);
+    expect(saved).toContainEqual({ exportFolder: "/exports" });
+  });
+
   it("lists recordings with a session-signals badge and shows a running run", async () => {
     window.streamCleric = bridge({
       highlightsSources: async () => ({

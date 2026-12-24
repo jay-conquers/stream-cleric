@@ -71,6 +71,7 @@
   },
   "highlights": {
     "sourceFolder": "",
+    "exportFolder": "",
     "whisperModel": "small",
     "autoPrepare": false,
     "autoPrepareOfferSeen": false,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HighlightsAgentStep, HighlightsBrain, HighlightsConnectionSummary, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing } from "../../shared/highlights";
+import type { HighlightsAgentStep, HighlightsBrain, HighlightsConnectionSummary, HighlightsExportResult, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing } from "../../shared/highlights";
 import { HIGHLIGHTS_BRAIN_LABELS, HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsBrainFor, highlightsObsNotice } from "../../shared/highlights";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
 import {
@@ -505,6 +505,7 @@ function HighlightReviewSection({
   onProposal,
   canDraftTitles,
   canDraftTitlesWithAgent,
+  exportFolder,
   onRendered,
 }: {
   runId: string;
@@ -513,6 +514,8 @@ function HighlightReviewSection({
   canDraftTitles: boolean;
   /** Whether the titling step's brain is the agent, so the step can be handed to it from here. */
   canDraftTitlesWithAgent: boolean;
+  /** The saved export folder. Empty means export is unavailable, with the reason shown. */
+  exportFolder: string;
   onRendered?: () => void;
 }) {
   const [review, setReview] = useState<HighlightsReviewView | null>(null);
@@ -522,6 +525,8 @@ function HighlightReviewSection({
   const [reelLine, setReelLine] = useState("");
   const [vodLine, setVodLine] = useState("");
   const [logoPath, setLogoPath] = useState("");
+  const [exported, setExported] = useState<HighlightsExportResult | null>(null);
+  const [exportError, setExportError] = useState("");
 
   const apply = useCallback((view: HighlightsReviewView) => {
     setReview(view);
@@ -605,6 +610,27 @@ function HighlightReviewSection({
     }).catch(() => undefined);
   }
 
+  function exportBundle(): void {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy("export");
+    setExportError("");
+    void bridge.highlightsExport(runId).then((result) => {
+      setExported(result);
+    }).catch((err: unknown) => {
+      setExportError(plainIpcError(err, "The bundle could not be exported."));
+    }).finally(() => setBusy(""));
+  }
+
+  function revealBundle(): void {
+    const bridge = api();
+    if (!bridge || !exported) return;
+    setExportError("");
+    void bridge.highlightsReveal(runId, exported.bundleName).catch((err: unknown) => {
+      setExportError(plainIpcError(err, "The export could not be shown."));
+    });
+  }
+
   if (!review) {
     return <p className="count" data-testid="highlight-review-loading">Loading the review…</p>;
   }
@@ -666,6 +692,31 @@ function HighlightReviewSection({
           {review.outputs.reel ? (
             <p data-testid="highlight-review-output-reel">Reel: {review.outputs.reel}</p>
           ) : null}
+          <div className="tts-item-actions">
+            <button
+              type="button"
+              className="primary"
+              data-testid="highlights-export"
+              disabled={busy !== "" || !exportFolder.trim()}
+              onClick={exportBundle}
+            >
+              {busy === "export" ? "Exporting…" : exported ? "Export again" : "Export bundle"}
+            </button>
+            {exported ? (
+              <button type="button" className="ghost" data-testid="highlights-reveal" onClick={revealBundle}>
+                Show in folder
+              </button>
+            ) : null}
+          </div>
+          {!exportFolder.trim() ? (
+            <p className="form-note" data-testid="highlights-export-needs-folder">
+              Choose an export folder above to export this reel.
+            </p>
+          ) : null}
+          {exported ? (
+            <p className="form-note" data-testid="highlights-export-result">Exported to {exported.folder}</p>
+          ) : null}
+          {exportError ? <p className="form-error" data-testid="highlights-export-error">{exportError}</p> : null}
         </div>
       ) : null}
 
@@ -1005,6 +1056,34 @@ export function HighlightsView({
     }
   }
 
+  async function saveExportFolder(nextFolder: string): Promise<void> {
+    const trimmed = nextFolder.trim();
+    if (trimmed === highlights.exportFolder) return;
+    setSaveNote("Saving…");
+    try {
+      await onSaveHighlights({ exportFolder: trimmed });
+      setSaveNote("Saved");
+    } catch (err) {
+      setSaveNote("");
+      setError(plainIpcError(err, "The export folder could not be saved."));
+    }
+  }
+
+  async function browseExport(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy("browse-export");
+    setError("");
+    try {
+      const folder = await bridge.highlightsPickFolder("export");
+      if (folder) await saveExportFolder(folder);
+    } catch (err) {
+      setError(plainIpcError(err, "That folder could not be chosen."));
+    } finally {
+      setBusy("");
+    }
+  }
+
   function enableFromOffer(which: "auto" | "reel"): void {
     if (which === "auto") setAutoOfferOpen(false);
     else setReelOfferOpen(false);
@@ -1210,6 +1289,28 @@ export function HighlightsView({
         <button type="button" className="ghost" data-testid="highlights-browse" disabled={busy === "browse"} onClick={() => void browse()}>
           Browse…
         </button>
+        <label className="stacked-field">
+          Export folder
+          <input
+            key={highlights.exportFolder}
+            data-testid="highlights-export-folder"
+            defaultValue={highlights.exportFolder}
+            placeholder="Choose where exported reels are copied"
+            onBlur={(event) => void saveExportFolder(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void saveExportFolder(event.currentTarget.value);
+              }
+            }}
+          />
+        </label>
+        <button type="button" className="ghost" data-testid="highlights-export-browse" disabled={busy === "browse-export"} onClick={() => void browseExport()}>
+          Browse…
+        </button>
+        <p className="form-note" data-testid="highlights-export-folder-note">
+          A rendered reel is exported here as a bundle with its thumbnails and title options. The run's own files are copied, never moved.
+        </p>
         <details className="more-disclosure">
           <summary>Advanced — Transcription</summary>
           <label>
@@ -1460,11 +1561,13 @@ export function HighlightsView({
 
       {selectedRunId && picks.length > 0 ? (
         <HighlightReviewSection
+          key={selectedRunId}
           runId={selectedRunId}
           proposal={proposal}
           onProposal={setProposal}
           canDraftTitles={Boolean(titlingTarget.connection?.hasKey) && brains.titling === "model"}
           canDraftTitlesWithAgent={brains.titling === "agent"}
+          exportFolder={highlights.exportFolder}
           onRendered={noteReelRendered}
         />
       ) : null}
