@@ -8,7 +8,7 @@ const WINDOWS_PATH = /\b[A-Za-z]:\\[^\s"]+/g;
  * quote, an equals sign, a bracket, or other punctuation. The prefix is kept
  * so the sentence around the path does not run together.
  */
-const UNIX_PATH = /(^|[\s"'=([{,:;])((?:\/(?:[\w.@+-]+\/)+[\w.@+-]+)|(?:\.{0,2}\/?(?:[\w.@+-]+\/)+[\w.@+-]*\.[A-Za-z0-9]+))/g;
+const UNIX_PATH = /(^|[\s"'=([{,:;])((?:\/(?:[\w.@+-]+\/)+[\w.@+-]+)|(?:\.{0,2}\/?(?:[\w.@+-]+\/)+[\w.@+-]*\.[A-Za-z][A-Za-z0-9]{0,7}))/g;
 /** An absolute path made only of numbers (`/12/24/2026`) is a date, not a path. */
 const NUMERIC_PATH = /^\/(?:\d+\/)*\d+$/;
 

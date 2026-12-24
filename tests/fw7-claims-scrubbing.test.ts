@@ -147,7 +147,7 @@ describe("#624 punctuation-attached and relative paths", () => {
       "the date 12/24/2026 and the fraction 3/4",
       "read and/or write",
       "version v1.2.3 and 1.2.3",
-      "the ratio 24/7",
+      "the ratio 24/7 and 1/2.5",
     ]) {
       expect(scrubPublicText(value, 200), value).toBe(value);
     }

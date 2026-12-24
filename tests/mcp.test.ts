@@ -300,58 +300,61 @@ describe("mcp category flags", () => {
   });
 
   it("names everything that can run without a dialog in the Act-without-asking warning, in one plain paragraph", () => {
-    // The tools it always named, the ones the Phase 2 batches added, and the
-    // ones the P2-12 re-read found were only implied before (pins, unban
-    // decisions, poll controls, Ask profiles, selection saves, review reject
-    // and render, thumbnails, and command/timer toggles), each by the words
-    // the warning uses.
+    // The tools it always named, the ones the Phase 2 batches added, the
+    // P2-12 and P3 re-reads, and FW-7's completeness pass: panic, pause,
+    // speech skip, alert skip/clear, the highlights marker, layout and scene
+    // changes, Ask-profile deletion, and posting as the streamer rather than
+    // only as the bot. Each is asserted by the words the warning uses.
     const named = [
+      // Posting and speaking name the streamer as well as the bot.
       "Post/pin",
-      "speak as you",
-      // P3-7's re-read also dropped the connective "change" before the
-      // overlay list to make room for the restored "sounds"; it named no
-      // power, so the powers below (overlays, widgets, goals, timers) are
-      // still named.
+      "speak as bot/you",
+      "run bot commands any args",
       "overlays",
       "widgets",
       "goals",
       "timers",
+      "layouts",
+      "scenes",
       "ban",
       "timeout",
       "delete",
-      "unban decisions",
+      "unban",
       "toggle Shield",
-      // #539 folded the two action verbs into one slash pair; both powers are still named.
-      // P3-3 folded run/toggle into the save list the same way. P3-7's
-      // power-by-power re-read found the P3-3 compression had dropped the
-      // sound-timer create/edit power: the list said "timers" twice (overlay
-      // timers and bot timers) but no longer named "sounds". It is restored
-      // here; the room came from dropping "change" before the overlay list,
-      // which named no power of its own.
+      "polls",
       "webhooks",
       "opt-in",
-      "run/toggle/create/edit/delete actions",
+      "run/toggle/save/delete actions",
       "commands",
       "timers",
       "sounds",
       "hooks",
       "redeems",
       "edit/test alerts",
-      "test redeems/hooks/clips",
-      // The stream edit and the settings, profile, blocklist, and volume edits share one verb.
+      "test sounds/redeems/hooks/clips/Ask",
       "edit stream",
-      "settings/Ask profiles/blocklist/volumes",
-      "poll controls",
-      "Ask profiles",
-      "blocklist",
-      "volumes",
+      "settings/Ask/blocklist/volumes",
+      "delete Ask profiles",
       "clear memory",
       "answer Ask",
-      "start/stop/retry/discard/review/approve/reject/render/export",
-      "save/draft/submit/revise picks/titles",
-      "make/choose thumbnails",
-      // P3-3 (#580): a bot command can be run with any argument that passes the planner's screens.
-      "run bot commands with any argument",
+      // The local controls that never ask, restored by FW-7.
+      "pause",
+      "resume",
+      "skip",
+      "speech/alerts",
+      "marker",
+      "panic",
+      // The highlights line keeps every run and review power.
+      "highlights",
+      "start/cancel/retry",
+      "review",
+      "render",
+      "thumbnails",
+      "discard",
+      "approve",
+      "reject",
+      "export",
+      "picks/titles",
       "no confirmation",
     ];
     for (const phrase of named) expect(MCP_ACT_WARNING, phrase).toContain(phrase);
@@ -359,7 +362,7 @@ describe("mcp category flags", () => {
     expect(MCP_ACT_WARNING).not.toContain("\n");
     expect(MCP_ACT_WARNING.length).toBeLessThanOrEqual(600);
     expect(MCP_ACT_WARNING).not.toMatch(/\b(?:shall|hereby|liable|liability|warrant(?:y|s)?)\b/i);
-    expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant with the channel.")).toBe(true);
+    expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant.")).toBe(true);
   });
 
   it("keeps the P3-3 catalog counts: 36 reads, 8 local, 29 live, and 46 guarded", () => {
