@@ -1,5 +1,5 @@
 import { obsBackoffMs, obsHostAllowed, obsWebSocketUrl, type ObsConnectionFile, type ObsSceneInfo, type ObsStreamSample } from "../../shared/obs-connection";
-import { obsIdentify } from "./protocol";
+import { OBS_OPCODE, obsIdentify } from "./protocol";
 
 /** How often the stream status is re-read while connected, for the health counters. */
 const STREAM_STATUS_POLL_MS = 5000;
@@ -26,12 +26,25 @@ export interface ObsProgramScene {
 export interface ObsWire {
   send(data: string): void;
   close(): void;
-  addEventListener(type: "message" | "close" | "error", listener: (event: { data?: unknown }) => void): void;
+  addEventListener(type: "message" | "close" | "error", listener: (event: ObsWireEvent) => void): void;
+}
+
+/**
+ * The one wire event shape the client reads. Only a message carries data; a
+ * real WebSocket's close event also carries the code and reason OBS closed
+ * with (4006 is its unknown-opcode refusal), which the fakes may leave off.
+ */
+export interface ObsWireEvent {
+  data?: unknown;
+  code?: number;
+  reason?: string;
 }
 
 export interface ObsClientDeps {
   load: () => ObsConnectionFile;
   open: (url: string) => ObsWire;
+  /** Connection lifecycle only: attempts, identification, and failures. Never payloads or the password. */
+  log: { info: (message: string, extra?: Record<string, unknown>) => void };
   onProgram: (scene: ObsProgramScene) => void;
   onScenes: (scenes: ObsSceneInfo[]) => void;
   onStudio: (enabled: boolean) => void;
@@ -113,12 +126,16 @@ export class ObsClient {
     this.password = file.password;
     this.notice = "";
     this.deps.onNotice("");
+    this.deps.log.info("obs connection attempt", { host: file.host, port: file.port });
     const generation = ++this.generation;
     let socket: ObsWire;
     try {
       socket = this.deps.open(obsWebSocketUrl(file.host, file.port));
-    } catch {
-      this.fail(generation);
+    } catch (error) {
+      this.fail(generation, "obs socket could not be opened", {
+        error: errorName(error),
+        message: errorMessage(error),
+      });
       return;
     }
     this.socket = socket;
@@ -128,13 +145,19 @@ export class ObsClient {
       if (generation !== this.generation) return;
       this.onMessage(typeof event.data === "string" ? event.data : "");
     });
-    socket.addEventListener("close", () => this.fail(generation));
+    socket.addEventListener("close", (event) => {
+      this.fail(
+        generation,
+        this.identified ? "obs connection closed after identifying" : "obs connection closed before identifying",
+        closeFields(event),
+      );
+    });
     socket.addEventListener("error", () => {
       // close follows. The password is not logged.
     });
   }
 
-  private fail(generation: number): void {
+  private fail(generation: number, message: string, extra: Record<string, unknown> = {}): void {
     if (generation !== this.generation) return;
     this.dropSocket();
     this.clearOutput();
@@ -147,6 +170,7 @@ export class ObsClient {
     if (!this.running) return;
     const delay = obsBackoffMs(this.attempt);
     this.attempt += 1;
+    this.deps.log.info(message, { ...extra, attempt: this.attempt, retryMs: delay });
     this.timer?.cancel();
     const schedule = this.deps.schedule ?? defaultSchedule;
     this.timer = schedule(() => {
@@ -176,10 +200,10 @@ export class ObsClient {
       return;
     }
     const data = message.d && typeof message.d === "object" ? message.d as Record<string, unknown> : {};
-    if (message.op === 0) this.onHello(data);
-    else if (message.op === 2) this.onIdentified();
-    else if (message.op === 6) this.onResponse(data);
-    else if (message.op === 4) this.onEvent(data);
+    if (message.op === OBS_OPCODE.hello) this.onHello(data);
+    else if (message.op === OBS_OPCODE.identified) this.onIdentified();
+    else if (message.op === OBS_OPCODE.requestResponse) this.onResponse(data);
+    else if (message.op === OBS_OPCODE.event) this.onEvent(data);
   }
 
   private onHello(data: Record<string, unknown>): void {
@@ -196,6 +220,7 @@ export class ObsClient {
     this.identified = true;
     this.attempt = 0;
     this.connected = true;
+    this.deps.log.info("obs connection identified");
     this.deps.onConnection(true);
     this.request("GetStudioModeEnabled");
     this.request("GetSceneList");
@@ -227,7 +252,7 @@ export class ObsClient {
     this.requestSerial += 1;
     const requestId = String(this.requestSerial);
     this.pending.set(requestId, { type: requestType, at: now });
-    this.send({ op: 5, d: { requestType, requestId } });
+    this.send({ op: OBS_OPCODE.request, d: { requestType, requestId } });
   }
 
   private onResponse(data: Record<string, unknown>): void {
@@ -444,4 +469,22 @@ function readScenes(value: unknown): ObsSceneInfo[] {
 function defaultSchedule(fn: () => void, ms: number): { cancel: () => void } {
   const timer = setTimeout(fn, ms);
   return { cancel: () => clearTimeout(timer) };
+}
+
+/** The error's name is safe to log; nothing else off the error object is read. */
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error;
+}
+
+/** The error's message, safe to log; the password never travels in one. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "not an error";
+}
+
+/** The close code and reason OBS named, when the wire carries them (4006 is its unknown-opcode refusal). */
+function closeFields(event: ObsWireEvent): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  if (typeof event.code === "number") fields.code = event.code;
+  if (typeof event.reason === "string" && event.reason) fields.reason = event.reason;
+  return fields;
 }

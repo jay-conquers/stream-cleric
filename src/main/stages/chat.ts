@@ -407,6 +407,7 @@ export class ChatOverlayEngine {
     this.obs = new ObsClient({
       load: () => loadObsConnection(dir, this.ctx.host.files),
       open: (url) => new WebSocket(url) as ObsWire,
+      log: this.ctx.log,
       onProgram: (scene) => {
         this.ctx.noteLive?.({ type: "obs-scene", scene: scene.sceneName });
         void this.layouts.applyProgramScene(scene).then(() => this.publishLive());
