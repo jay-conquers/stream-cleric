@@ -8,7 +8,7 @@ import type { McpAskReplyCall, McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. */
 export const MCP_ACT_WARNING =
-  "It can post/pin, speak as you, change overlays/widgets/goals/timers, ban/timeout/delete, unban decisions, toggle Shield, poll controls, run/toggle actions, webhooks (opt-in), create/edit/delete/toggle actions/commands/timers/sounds/hooks/redeems, edit/test alerts, test redeems/hooks/clips/Ask, edit stream, change settings/Ask profiles/blocklist/volumes, clear memory, answer Ask aloud, highlights: start/stop/retry/discard/review/approve/reject/render, save/draft/submit/revise picks/titles, make/choose thumbnails, no confirmation. Leave this off unless you trust this assistant with the channel.";
+  "Post/pin, speak as you, change overlays/widgets/goals/timers, ban/timeout/delete, unban decisions, toggle Shield, poll controls, run/toggle actions, webhooks (opt-in), create/edit/delete/toggle actions/commands/timers/sounds/hooks/redeems, edit/test alerts, test redeems/hooks/clips/Ask, edit stream, change settings/Ask profiles/blocklist/volumes, clear memory, answer Ask aloud, highlights: start/stop/retry/discard/review/approve/reject/render/export, save/draft/submit/revise picks/titles, make/choose thumbnails, no confirmation. Leave this off unless you trust this assistant with the channel.";
 
 /**
  * The guarded categories, in the order Settings shows them.
@@ -49,7 +49,7 @@ export const MCP_CATEGORIES = [
   {
     key: "highlights",
     label: "Edit highlights",
-    detail: "Start, cancel, retry, review, approve, render, or discard a highlights run, save its picks, draft picks or titles with a model, submit or revise picks or titles as the streamer's agent, and choose a thumbnail.",
+    detail: "Start, cancel, retry, review, approve, render, or discard a highlights run, save its picks, draft picks or titles with a model, submit or revise picks or titles as the streamer's agent, choose a thumbnail, or export its bundle.",
   },
   {
     key: "overlays",

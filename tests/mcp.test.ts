@@ -306,7 +306,7 @@ describe("mcp category flags", () => {
     // and render, thumbnails, and command/timer toggles), each by the words
     // the warning uses.
     const named = [
-      "post/pin",
+      "Post/pin",
       "speak as you",
       "change overlays",
       "widgets",
@@ -338,7 +338,7 @@ describe("mcp category flags", () => {
       "volumes",
       "clear memory",
       "answer Ask aloud",
-      "start/stop/retry/discard/review/approve/reject/render",
+      "start/stop/retry/discard/review/approve/reject/render/export",
       "save/draft/submit/revise picks/titles",
       "make/choose thumbnails",
       "no confirmation",
@@ -351,13 +351,13 @@ describe("mcp category flags", () => {
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant with the channel.")).toBe(true);
   });
 
-  it("keeps the P2-11 catalog counts: 36 reads, 8 local, 28 live, and 45 guarded", () => {
+  it("keeps the P3-2 catalog counts: 36 reads, 8 local, 28 live, and 46 guarded", () => {
     expect(READ_TOOL_NAMES).toHaveLength(36);
     expect(LOCAL_TOOL_NAMES).toHaveLength(8);
     expect(LIVE_TOOL_NAMES).toHaveLength(28);
-    expect(GUARDED_TOOL_NAMES).toHaveLength(45);
-    // 117 across the four classes, plus the two Ask-session tools.
-    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(117);
+    expect(GUARDED_TOOL_NAMES).toHaveLength(46);
+    // 118 across the four classes, plus the two Ask-session tools.
+    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(118);
   });
 
   it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {

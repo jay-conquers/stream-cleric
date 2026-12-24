@@ -250,6 +250,7 @@ export class AssistantDesk {
       renderHighlightsReview: (runId) => this.highlightsService().renderFinal(runId),
       generateHighlightsThumbnails: (runId, input) => this.highlightsService().generateThumbnails(runId, input),
       chooseHighlightsThumbnail: (runId, option) => this.highlightsService().chooseThumbnail(runId, option),
+      exportHighlightRun: (runId) => this.highlightsService().exportRun(runId),
       blockedWords: () => this.deps.blockedWords(),
       saveBlockedWords: (input) => this.deps.saveBlockedWords(input),
       askProfiles: () => this.deps.askScreen(),

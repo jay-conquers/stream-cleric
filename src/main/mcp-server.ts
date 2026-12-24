@@ -41,6 +41,8 @@ import {
   redactHighlightsSelection,
   redactHighlightsSettings,
   redactHighlightsSources,
+  highlightsBundleName,
+  highlightsExportAudit,
   highlightsReviewAudit,
   highlightsRunAudit,
   redactLayoutNames,
@@ -282,6 +284,8 @@ export interface McpReadDesk {
   renderHighlightsReview?(runId: string): Promise<unknown>;
   generateHighlightsThumbnails?(runId: string, input: { reelTitleLine: string; vodTitleLine: string }): Promise<unknown>;
   chooseHighlightsThumbnail?(runId: string, option: "option-a" | "option-b"): Promise<unknown>;
+  /** Copy one rendered run's bundle into the export folder saved in the app (#451). */
+  exportHighlightRun?(runId: string): Promise<unknown>;
   /** The shared blocked-word list, the same store the Safety page reads. */
   blockedWords?(): unknown;
   /** Replace the shared blocked-word list through the same entry `app:blocked-words-save` reaches. */
@@ -508,6 +512,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   highlights_titles_draft: "Run the titling step of a highlights run. With a model as that step's brain, the model drafts titles and thumbnail lines from the current picks and this spends the person's model money. With the person's agent as the brain, the run parks and waits for the agent to submit instead; with none, the call refuses.",
   highlights_proposal_submit: "Submit picks or titles for a highlights run as the person's agent, for a step the run is parked waiting on. Pick moments by candidate id in play order; give titles and thumbnail lines as text, which is scrubbed and cut to the lengths the reel keeps. The same validation as a model draft applies, the proposal records the agent as its author, and the person still reviews and approves it in the app. Confirmed in the app unless this token opts out.",
   highlights_proposal_revise: "Replace the picks or titles submitted for a highlights run by the person's agent, while the review is still a draft and that step is still set to the agent. The same validation applies. It refuses over a model's draft or a reassigned step. Confirmed in the app unless this token opts out.",
+  highlights_export: "Copy a rendered highlights run's bundle — its reel, the thumbnails that exist, and a title-options file — into the export folder saved in the app. The folder is never an argument and is not reported back. Confirmed in the app unless this token opts out.",
   settings_set: "Change one allowlisted app setting. The value goes through the app's own settings save, so its validation and normalization are the app's. A file path is never accepted.",
   blocked_terms_set: "Replace the shared blocked-word list. Each word goes through the store's own parser and the list is capped at its bounds; Bot, Speech, and Ask project from the one list.",
 };
@@ -1908,6 +1913,7 @@ async function highlightsProposalAudit(desk: McpReadDesk, runId: string, step: H
  *                   run parked for that step (submit) or the step's landed
  *                   proposal the agent's own (revise); see highlightsAgentPreflight
  *   thumbnail_*     any review state, with picks / the named option present
+ *   export          review rendered and an export folder saved
  */
 async function highlightsPreflight(desk: McpReadDesk, call: McpCall): Promise<string | null> {
   switch (call.tool) {
@@ -1991,6 +1997,20 @@ async function highlightsPreflight(desk: McpReadDesk, call: McpCall): Promise<st
       const prepared = await readHighlightReview(desk, call.runId);
       if (!prepared.ok) return prepared.message;
       return prepared.review.thumbnails[call.option] ? null : "Generate the thumbnails first.";
+    }
+    case "highlights_export": {
+      // The app's export action is a rendered-state action: `approved` has no
+      // reel yet. The service makes the same check again at dispatch, so this
+      // only keeps a known-ineligible call from reaching the dialog.
+      const prepared = await readHighlightReview(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      if (prepared.review.state !== "rendered") return "Render the reel before exporting it.";
+      // The destination is a setting, never an argument. Its value stays in the
+      // desk; this check only refuses an export that has nowhere to land.
+      const saved = jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")());
+      const destination = typeof saved?.exportFolder === "string" ? saved.exportFolder.trim() : "";
+      if (!destination) return "Choose an export folder in the Highlights settings before exporting.";
+      return null;
     }
     default:
       return null;
@@ -2413,7 +2433,8 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
       case "highlights_review_reject":
       case "highlights_selection_save":
       case "highlights_thumbnail_generate":
-      case "highlights_thumbnail_choose": {
+      case "highlights_thumbnail_choose":
+      case "highlights_export": {
         const prepared = await readHighlightRun(desk, call.runId);
         return prepared.ok ? { name: prepared.run.sourceName } : {};
       }
@@ -2560,6 +2581,10 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       case "highlights_thumbnail_choose": {
         const prepared = await readHighlightReview(desk, call.runId);
         return prepared.ok ? highlightsReviewAudit(prepared.review) : null;
+      }
+      case "highlights_export": {
+        const prepared = await readHighlightReview(desk, call.runId);
+        return prepared.ok ? highlightsExportAudit(prepared.review, null) : null;
       }
       case "highlights_selection_save":
       case "highlights_propose_selection": {
@@ -3413,6 +3438,13 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
     case "highlights_thumbnail_generate":
     case "highlights_thumbnail_choose":
       return highlightsReviewAudit(redactHighlightsReview(value));
+    case "highlights_export": {
+      // The export leaves the review state alone; the after row adds the
+      // bundle's plain folder name, and nothing else from the service result
+      // (the full destination path stays in the desk).
+      const prepared = await readHighlightReview(desk, call.runId);
+      return prepared.ok ? highlightsExportAudit(prepared.review, jsonObject(value)?.bundleName) : null;
+    }
     case "highlights_selection_save":
       return { runId: call.runId, pickIds: call.candidateIds };
     case "highlights_propose_selection": {
@@ -3832,6 +3864,8 @@ async function dispatch(
       });
     case "highlights_thumbnail_choose":
       return must(desk.chooseHighlightsThumbnail, "Highlights is still starting.")(call.runId, call.option);
+    case "highlights_export":
+      return must(desk.exportHighlightRun, "Highlights is still starting.")(call.runId);
     case "highlights_selection_save": {
       // Resolve the ids again: the shortlist cannot change after it is written,
       // but the check is the same one the preflight ran.
@@ -4051,6 +4085,12 @@ function publicResult(call: McpCall, value: unknown): unknown {
       selection: redactHighlightsSelection({ ...jsonObject(row.selection), runId: call.runId }),
       proposal: redactHighlightsProposal(row.proposal),
     };
+  }
+  if (call.tool === "highlights_export") {
+    // The service answers with the bundle name and its full folder path. Only
+    // the plain folder name crosses; the destination never does.
+    const bundleName = highlightsBundleName(jsonObject(value)?.bundleName);
+    return bundleName ? { ok: true, bundleName } : { ok: true };
   }
   return { ok: true };
 }

@@ -178,6 +178,7 @@ export const GUARDED_TOOL_NAMES = [
   "highlights_thumbnail_choose",
   "highlights_proposal_submit",
   "highlights_proposal_revise",
+  "highlights_export",
   "event_alerts_save",
   "layouts_scene_map_set",
   "layouts_create",
@@ -718,6 +719,7 @@ export type McpAuditBefore =
   | McpHighlightsRunAudit
   | McpHighlightsSelectionAudit
   | McpHighlightsReviewAudit
+  | McpHighlightsExportAudit
   | McpHighlightsProposalAudit;
 
 /**
@@ -751,6 +753,7 @@ export type McpAuditAfter =
   | McpHighlightsRunAudit
   | McpHighlightsSelectionAudit
   | McpHighlightsReviewAudit
+  | McpHighlightsExportAudit
   | McpHighlightsProposalAudit;
 
 export function redactStatus(input: unknown): McpStatus {
@@ -2461,6 +2464,19 @@ export interface McpHighlightsReviewAudit {
   chosenThumbnail: "option-a" | "option-b" | null;
 }
 
+/**
+ * The audit's export row: the run's review state and the bundle folder's name.
+ * The bundle name is a plain directory name, and the destination never crosses,
+ * so a path cannot be read out of either the before or the after row.
+ */
+export interface McpHighlightsExportAudit {
+  runId: string;
+  state: ReviewState;
+  chosenThumbnail: "option-a" | "option-b" | null;
+  /** The bundle folder name the export created; null in the before row. */
+  bundleName: string | null;
+}
+
 /** The last segment of a path, scrubbed. The only part of a path any highlights read may carry. */
 function fileName(input: unknown): string {
   if (typeof input !== "string") return "";
@@ -2757,6 +2773,31 @@ export function highlightsReviewAudit(input: unknown): McpHighlightsReviewAudit 
     runId,
     state: reviewStateOf(row.state),
     chosenThumbnail: row.chosenThumbnail === "option-a" || row.chosenThumbnail === "option-b" ? row.chosenThumbnail : null,
+  };
+}
+
+/**
+ * The plain folder name a bundle result may report, or null. The export
+ * engine names a bundle with a lower-case `a-z0-9-` slug directly under the
+ * saved destination; anything else (a path, a URL, a dot name, whitespace)
+ * is not a bundle name and never crosses the MCP surface.
+ */
+export function highlightsBundleName(input: unknown): string | null {
+  if (typeof input !== "string") return null;
+  const name = input.trim();
+  return /^[a-z0-9][a-z0-9-]*$/.test(name) ? name : null;
+}
+
+/** The audit's export row, or null. `bundleName` is null in the before row. */
+export function highlightsExportAudit(input: unknown, bundleName: unknown): McpHighlightsExportAudit | null {
+  const row = jsonObject(input);
+  const runId = typeof row?.runId === "string" ? row.runId.trim() : "";
+  if (!row || !runId) return null;
+  return {
+    runId,
+    state: reviewStateOf(row.state),
+    chosenThumbnail: row.chosenThumbnail === "option-a" || row.chosenThumbnail === "option-b" ? row.chosenThumbnail : null,
+    bundleName: highlightsBundleName(bundleName),
   };
 }
 

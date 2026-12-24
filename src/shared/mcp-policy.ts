@@ -193,6 +193,7 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   highlights_thumbnail_choose: "highlights",
   highlights_proposal_submit: "highlights",
   highlights_proposal_revise: "highlights",
+  highlights_export: "highlights",
   settings_set: "settings",
   blocked_terms_set: "safety",
 };
@@ -342,6 +343,7 @@ export type McpCall =
   | { tool: "highlights_selection_save"; runId: string; candidateIds: string[] }
   | { tool: "highlights_propose_selection"; runId: string }
   | { tool: "highlights_titles_draft"; runId: string }
+  | { tool: "highlights_export"; runId: string }
   | { tool: "highlights_proposal_submit"; runId: string; step: "selection"; candidateIds: string[] }
   | { tool: "highlights_proposal_submit"; runId: string; step: "titling"; titles: string[]; reelThumbnailLines: string[]; vodThumbnailLines: string[] }
   | { tool: "highlights_proposal_revise"; runId: string; step: "selection"; candidateIds: string[] }
@@ -1365,6 +1367,10 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to generate the two thumbnail options for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" from the title lines.`;
     case "highlights_thumbnail_choose":
       return `${who} wants to choose thumbnail ${call.option === "option-a" ? "option A" : "option B"} for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
+    case "highlights_export":
+      // Names the run and the fact of export only: the destination is a saved
+      // setting this surface never reads back, and nothing is published.
+      return `${who} wants to export the bundle for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
     default:
       return `${who} wants to run a tool.`;
   }
@@ -1508,7 +1514,7 @@ function count(value: number, unit: string): string {
  * the server resolves it against the saved runs before the dialog and again at
  * dispatch. A call with any other key is refused.
  */
-function planHighlightsRunTool(tool: "highlights_run_cancel" | "highlights_run_retry" | "highlights_run_discard" | "highlights_review_render" | "highlights_review_approve" | "highlights_review_reject" | "highlights_propose_selection" | "highlights_titles_draft", row: Record<string, unknown>): ActionPlan {
+function planHighlightsRunTool(tool: "highlights_run_cancel" | "highlights_run_retry" | "highlights_run_discard" | "highlights_review_render" | "highlights_review_approve" | "highlights_review_reject" | "highlights_propose_selection" | "highlights_titles_draft" | "highlights_export", row: Record<string, unknown>): ActionPlan {
   const extra = Object.keys(row).filter((key) => key !== "runId");
   if (extra.length > 0) return refusedAction();
   const runId = safeId(row.runId);
@@ -1744,7 +1750,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "ask_profiles_delete") return idCall("ask_profiles_delete", row, "id", "That Ask profile is not saved.");
   if (name === "ask_memory_clear") return idCall("ask_memory_clear", row, "id", "That Ask profile is not saved.");
   if (name === "highlights_run_start") return planHighlightsRunStart(row);
-  if (name === "highlights_run_cancel" || name === "highlights_run_retry" || name === "highlights_run_discard" || name === "highlights_review_render" || name === "highlights_review_approve" || name === "highlights_review_reject" || name === "highlights_propose_selection" || name === "highlights_titles_draft") {
+  if (name === "highlights_run_cancel" || name === "highlights_run_retry" || name === "highlights_run_discard" || name === "highlights_review_render" || name === "highlights_review_approve" || name === "highlights_review_reject" || name === "highlights_propose_selection" || name === "highlights_titles_draft" || name === "highlights_export") {
     return planHighlightsRunTool(name, row);
   }
   if (name === "highlights_thumbnail_choose") return planHighlightsThumbnailChoose(row);
@@ -3936,7 +3942,7 @@ function hasRefusedKey(row: Record<string, unknown>, name: string): boolean {
   return false;
 }
 
-function safeId(value: unknown): string | "refused" | null {
+function safeId(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const id = value.trim();
   if (!id) return null;
