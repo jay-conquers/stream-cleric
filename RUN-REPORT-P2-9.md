@@ -1,7 +1,7 @@
 # Run report — P2-9 (#537): the allowlisted settings surface
 
 **Branch:** `feat/537-settings-surface`, cut from `main` at `d19176c`.
-**Commits:** `a9da3a7` (claim), `6c1c3b9` (feature), `672cc75` (tests), `286d542` (docs), this report, then `46786b6` (a fix that keeps each blocked word's action and timeout on a whole-list replace; the store's parser was being handed only the word string).
+**Commits:** `a9da3a7` (claim), `6c1c3b9` (feature), `672cc75` (tests), `286d542` (docs), this report, `46786b6` (a fix that keeps each blocked word's action and timeout on a whole-list replace; the store's parser was being handed only the word string), and `9d6dd38` (a fix that requires a complete `platforms` and `dashboardLayout` slice).
 **Not pushed. No PR opened.** The coordinator reviews, pushes, and opens the PR with "Closes #537".
 
 ## 1. What shipped
@@ -69,7 +69,7 @@ The Safety page's shared list does **not** add/remove one row at a time. `Safety
 
 1. **`chatAlert.soundPath` is absent from the read and refused as a write.** The brief lists `chatAlert` as full value, but this field is a local filesystem path, and every prior batch keeps paths off the tool surface. The read carries `soundPathSet` instead; the write refuses with a plain "choose it on the Settings page" sentence. Every other chime field (including the output device id) crosses normally.
 2. **Nested settings writes are strict.** `settings_set` refuses unknown nested keys in `feed`, `sendTargets`, `chatAlert`, `platforms`, `optionalCounts`, and `dashboardLayout` rather than letting the app silently drop them. The values still go through the app's own merge/normalizers, so validation and normalization stay the renderer's own.
-3. **`settings_set` for `platforms` validates known ids and a non-empty list.** The app's own `selectionFromPatch` remains the authority; the planner only reaches it with a shape it can accept.
+3. **`settings_set` requires a complete `platforms` and `dashboardLayout` slice.** The app's own patch semantics are not safe for a partial object here: a `platforms` object without `enabled` resets the list to the default, and a `dashboardLayout` object missing `order` or `hidden` resets that part. The planner asks for `enabled` (and requires `kickAcknowledged: true` when Kick is in the list, the app's own rule) and for both layout fields, so the value confirmed is the value saved. `feed`, `sendTargets`, `chatAlert`, and `optionalCounts` remain partial merges because the app's own merges preserve the unprovided fields.
 4. **`update_status_read` reports `lastCheckedAt: null`.** The updater records no check timestamp. Rather than invent one, the read returns the app's recorded `phase` and `message` (the app's own terms) and says plainly that no time is recorded. It never calls `check()`.
 5. **`connections_read` includes Twitch's `AuthState` and the account facts the status already carries for YouTube/Kick.** There is only one `AuthState` type; YouTube and Kick do not have one, so their rows carry `sendAccount`/`account`, `canSend`, `sendGap`, and `title` where the status has them. No token or password value is read; OBS exposes `hasPassword` as `passwordSet`.
 6. **`blocked_terms_read` uses the page's sync read, not a new pure read.** The store has no pure read function; the Safety page itself uses `syncBlockedWords`, so the tool does too. It is idempotent and applies the same projections the page applies.
