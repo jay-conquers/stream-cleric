@@ -8,11 +8,16 @@ import {
   normalizePlacement,
   placementBox,
   planRewardImport,
+  redeemCooldownProblem,
+  redeemPromptProblem,
   redeemSoundFiles,
   sameTitle,
+  REDEEM_PROMPT_CLEAR_REFUSAL,
   type ImportedMapping,
+  type RedeemCreateFields,
   type RedeemMapping,
   type RedeemSnapshot,
+  type RedeemWriteFields,
   type TwitchRewardRef,
 } from "../../shared/redeems";
 import type { WithoutSeq, AppEvent } from "../../shared/types";
@@ -181,6 +186,7 @@ export class RedeemEngine {
       enabledOnTwitch: reward.enabled,
       manageable: this.manageable.has(reward.id),
       prompt: reward.prompt,
+      cooldownSec: reward.cooldownSec,
       mapping: this.mappingFor(reward),
     }));
     for (const mapping of this.data.mappings) {
@@ -194,6 +200,7 @@ export class RedeemEngine {
         enabledOnTwitch: false,
         manageable: false,
         prompt: "",
+        cooldownSec: 0,
         mapping,
       });
     }
@@ -248,10 +255,25 @@ export class RedeemEngine {
     return this.snapshot();
   }
 
-  async createReward(title: string, cost: number): Promise<RedeemSnapshot> {
+  async createReward(
+    title: string,
+    cost: number,
+    extras: RedeemCreateFields = {},
+  ): Promise<RedeemSnapshot> {
     this.requireManage();
     const user = this.requireUser();
-    const reward = await this.ctx.helix.createCustomReward(user.userId, title, cost);
+    const prompt = extras.prompt?.trim();
+    if (prompt) {
+      const problem = redeemPromptProblem(prompt);
+      if (problem) throw new Error(problem);
+    }
+    const cooldownSec = extras.cooldownSec ?? 0;
+    const cooldownProblem = redeemCooldownProblem(cooldownSec);
+    if (cooldownProblem) throw new Error(cooldownProblem);
+    const reward = await this.ctx.helix.createCustomReward(user.userId, title, cost, {
+      ...(prompt ? { prompt } : {}),
+      ...(extras.cooldownSec !== undefined ? { cooldownSec } : {}),
+    });
     this.data.mappings.push({
       rewardId: reward.id,
       title: reward.title,
@@ -268,10 +290,26 @@ export class RedeemEngine {
     return this.snapshot();
   }
 
-  async updateTwitchReward(rewardId: string, patch: { title?: string; cost?: number; enabled?: boolean }): Promise<RedeemSnapshot> {
+  async updateTwitchReward(
+    rewardId: string,
+    patch: RedeemWriteFields,
+  ): Promise<RedeemSnapshot> {
     if (!this.manageable.has(rewardId)) throw new Error(`Twitch only lets ${brand.displayName} edit rewards ${brand.displayName} created.`);
     const user = this.requireUser();
-    await this.ctx.helix.updateCustomReward(user.userId, rewardId, patch);
+    const next = { ...patch };
+    if (next.prompt !== undefined) {
+      const prompt = next.prompt.trim();
+      // Twitch's update ignores an empty prompt; it never clears the saved one.
+      if (!prompt) throw new Error(REDEEM_PROMPT_CLEAR_REFUSAL);
+      const problem = redeemPromptProblem(prompt);
+      if (problem) throw new Error(problem);
+      next.prompt = prompt;
+    }
+    if (next.cooldownSec !== undefined) {
+      const problem = redeemCooldownProblem(next.cooldownSec);
+      if (problem) throw new Error(problem);
+    }
+    await this.ctx.helix.updateCustomReward(user.userId, rewardId, next);
     const mapping = this.data.mappings.find((item) => item.rewardId === rewardId);
     if (mapping && patch.title) mapping.title = patch.title.trim();
     if (mapping) await saveRedeemFile(this.file, this.data, this.ctx.host.files);

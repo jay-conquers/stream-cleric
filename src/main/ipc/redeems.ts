@@ -9,9 +9,13 @@ export function registerRedeemIpc(deps: WindowIpc): void {
   const on = handled(ipc);
   on("app:redeems-refresh", () => runtime.refreshRedeems());
   on("app:redeems-save", (mapping) => runtime.saveRedeem(asMapping(mapping)));
-  on("app:redeems-create", (title, cost) => {
+  on("app:redeems-create", (title, cost, extras) => {
     if (typeof title !== "string" || typeof cost !== "number") throw new Error("Reward name and cost are required.");
-    return runtime.createReward(title, cost);
+    const row = asRecord(extras) ?? {};
+    return runtime.createReward(title, cost, {
+      prompt: typeof row.prompt === "string" ? row.prompt : undefined,
+      cooldownSec: typeof row.cooldownSec === "number" ? row.cooldownSec : undefined,
+    });
   });
   on("app:redeems-delete", (rewardId, title) => {
     if (typeof rewardId !== "string" || typeof title !== "string") throw new Error("Missing reward.");
@@ -28,6 +32,8 @@ export function registerRedeemIpc(deps: WindowIpc): void {
       title: typeof row.title === "string" ? row.title : undefined,
       cost: typeof row.cost === "number" ? row.cost : undefined,
       enabled: typeof row.enabled === "boolean" ? row.enabled : undefined,
+      prompt: typeof row.prompt === "string" ? row.prompt : undefined,
+      cooldownSec: typeof row.cooldownSec === "number" ? row.cooldownSec : undefined,
     });
   });
   on("app:import-twitch", () => runtime.importTwitchPreview());

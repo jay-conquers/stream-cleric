@@ -1298,7 +1298,7 @@ describe("mcp redeems authoring policy", () => {
     });
 
     const empty = planMcpCall("redeem_update", { id: "reward-1" });
-    expect(empty).toEqual({ ok: false, refused: false, message: "Choose a title, a cost, or enabled." });
+    expect(empty).toEqual({ ok: false, refused: false, message: "Choose a title, a cost, enabled, a prompt, or a cooldown." });
     expect(planMcpCall("redeem_update", { cost: 500 })).toEqual({ ok: false, refused: false, message: "That redeem is not in the app." });
     for (const id of ["", 42, "https://evil.example/a", "see /tmp/a", "a".repeat(81)]) {
       expect(planMcpCall("redeem_update", { id, cost: 500 }).ok, String(id)).toBe(false);
@@ -1312,6 +1312,72 @@ describe("mcp redeems authoring policy", () => {
     expect(planMcpCall("redeem_update", { id: "reward-1", cost: 0 })).toEqual({ ok: false, refused: false, message: costMessage });
     expect(planMcpCall("redeem_update", { id: "reward-1", title: "b".repeat(46) }))
       .toEqual({ ok: false, refused: false, message: "Keep the reward title to 45 characters." });
+  });
+
+  it("plans a prompt and a cooldown on create and update, omitting an empty prompt and a zero cooldown on create", () => {
+    expect(planMcpCall("redeem_create", { title: "Horn", cost: 500, prompt: "  Say hi  ", cooldownSec: 60 })).toEqual({
+      ok: true,
+      call: { tool: "redeem_create", title: "Horn", cost: 500, prompt: "Say hi", cooldownSec: 60 },
+    });
+    // A new reward may start with no prompt and no cooldown; those are the Twitch defaults.
+    expect(planMcpCall("redeem_create", { title: "Horn", cost: 500, prompt: "  ", cooldownSec: 0 })).toEqual({
+      ok: true,
+      call: { tool: "redeem_create", title: "Horn", cost: 500 },
+    });
+    expect(planMcpCall("redeem_update", { id: "reward-1", prompt: "New line", cooldownSec: 0 })).toEqual({
+      ok: true,
+      call: { tool: "redeem_update", id: "reward-1", prompt: "New line", cooldownSec: 0 },
+    });
+  });
+
+  it("refuses an empty prompt on update, a prompt over the cap, and a URL or path in a prompt", () => {
+    // Twitch's update ignores an empty prompt instead of clearing the saved one.
+    const clear = planMcpCall("redeem_update", { id: "reward-1", prompt: "" });
+    expect(clear).toEqual({
+      ok: false,
+      refused: false,
+      message: "Twitch keeps the current prompt when an update leaves it empty. Type a new prompt instead.",
+    });
+    expect(planMcpCall("redeem_update", { id: "reward-1", prompt: "   " })).toEqual(clear);
+    expect(planMcpCall("redeem_create", { title: "Horn", cost: 500, prompt: "a".repeat(201) })).toEqual({
+      ok: false,
+      refused: false,
+      message: "Keep the prompt to 200 characters.",
+    });
+    for (const prompt of ["https://evil.example/a", "see https://evil.example/a", "/tmp/a", "~/a", "../a", "C:\\a", "see a\\b here"]) {
+      for (const tool of ["redeem_create", "redeem_update"]) {
+        const args = tool === "redeem_create" ? { title: "Horn", cost: 500, prompt } : { id: "reward-1", prompt };
+        const planned = planMcpCall(tool, args);
+        expect(planned.ok, `${tool} ${prompt}`).toBe(false);
+        if (!planned.ok) expect(planned.refused, `${tool} ${prompt}`).toBe(true);
+      }
+    }
+  });
+
+  it("refuses a cooldown that is not a whole number in the shared bound", () => {
+    for (const cooldownSec of [-1, 1.5, 604_801, "60", null]) {
+      const planned = planMcpCall("redeem_create", { title: "Horn", cost: 500, cooldownSec });
+      expect(planned.ok, String(cooldownSec)).toBe(false);
+      if (!planned.ok) expect(planned.refused, String(cooldownSec)).toBe(false);
+    }
+    expect(planMcpCall("redeem_create", { title: "Horn", cost: 500, cooldownSec: 604_800 }).ok).toBe(true);
+  });
+
+  it("names the prompt and cooldown in the create and update confirm sentences", () => {
+    const create = planMcpCall("redeem_create", { title: "Horn", cost: 500, prompt: "Say hi", cooldownSec: 60 });
+    expect(create.ok).toBe(true);
+    if (create.ok) {
+      expect(confirmSentence("Cursor", create.call)).toBe(
+        'Cursor wants to create channel redeem "Horn" for 500 points with prompt "Say hi" and a 60-second cooldown.',
+      );
+    }
+    const update = planMcpCall("redeem_update", { id: "reward-1", prompt: "New line", cooldownSec: 0 });
+    expect(update.ok).toBe(true);
+    if (update.ok) {
+      expect(confirmSentence("Cursor", update.call, "", { name: "Horn" })).toBe(
+        'Cursor wants to update channel redeem "Horn": prompt to "New line", cooldown off.',
+      );
+    }
   });
 
   it("plans the redeem toggle with exactly one boolean", () => {

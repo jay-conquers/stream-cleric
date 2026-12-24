@@ -323,15 +323,15 @@ describe("assistant desk", () => {
     });
     // The Redeems page's own flags, and nothing else from its snapshot.
     expect(desk.redeemCapability!()).toEqual({ canManage: true, scopeMissing: false });
-    await expect(desk.redeemCreate!("Horn blast", 500)).resolves.toEqual({ id: "r9", title: "Horn blast", cost: 500 });
-    expect(createReward).toHaveBeenCalledWith("Horn blast", 500);
+    await expect(desk.redeemCreate!("Horn blast", 500, {})).resolves.toEqual({ id: "r9", title: "Horn blast", cost: 500 });
+    expect(createReward).toHaveBeenCalledWith("Horn blast", 500, {});
 
     // A snapshot that adds no row leaves nothing to name, instead of reusing an old one.
     const unchanged = harness({
       rewards: () => [{ id: "r1", title: "Cheer" } as RewardRow],
       createReward: async () => ({ rewards: [{ id: "r1", title: "Cheer" }] }),
     });
-    await expect(unchanged.redeemCreate!("Horn blast", 500)).resolves.toBeNull();
+    await expect(unchanged.redeemCreate!("Horn blast", 500, {})).resolves.toBeNull();
   });
 
   it("updates a reward through the update entry with only the patch it was given", async () => {

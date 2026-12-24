@@ -2,7 +2,7 @@ import type { ImportApplyResult, ImportPreview } from "../shared/import-preview"
 import { brand } from "../shared/brand";
 import { isPlatformEnabled } from "../shared/platform/selection";
 import { redactError } from "../shared/redact";
-import type { RedeemMapping, RedeemSnapshot } from "../shared/redeems";
+import type { RedeemCreateFields, RedeemMapping, RedeemSnapshot, RedeemWriteFields } from "../shared/redeems";
 import type { ChatOverlayFile } from "../shared/chat-overlay";
 import type { ObsConnectionPublic } from "../shared/obs-connection";
 import type { UpdateScreen } from "../shared/app-update";
@@ -136,7 +136,7 @@ export class Runtime extends RuntimeBot {
     setShieldMode: (active) => this.setShieldMode(active),
     updateStreams: (request) => this.updateStreams(request),
     deleteReward: (rewardId, title) => this.deleteReward(rewardId, title),
-    createReward: (title, cost) => this.createReward(title, cost),
+    createReward: (title, cost, extras) => this.createReward(title, cost, extras),
     updateReward: (rewardId, patch) => this.updateReward(rewardId, patch),
     redeemCapability: () => {
       // The two flags only: the snapshot's overlay address and sound folder stay in the desk.
@@ -293,12 +293,12 @@ export class Runtime extends RuntimeBot {
   }
 
 
-  createReward(title: string, cost: number): Promise<RedeemSnapshot> {
-    return this.redeems.create(title, cost);
+  createReward(title: string, cost: number, extras: RedeemCreateFields = {}): Promise<RedeemSnapshot> {
+    return this.redeems.create(title, cost, extras);
   }
 
 
-  updateReward(rewardId: string, patch: { title?: string; cost?: number; enabled?: boolean }): Promise<RedeemSnapshot> {
+  updateReward(rewardId: string, patch: RedeemWriteFields): Promise<RedeemSnapshot> {
     return this.redeems.update(rewardId, patch);
   }
 

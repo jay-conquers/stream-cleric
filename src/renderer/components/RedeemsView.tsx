@@ -11,9 +11,14 @@ import {
   MAX_SOUND_FILES,
   PLACEMENT_PRESETS,
   placementBox,
+  redeemCooldownProblem,
+  redeemPromptProblem,
+  REDEEM_PROMPT_CLEAR_REFUSAL,
+  REDEEM_PROMPT_MAX,
   type PlacementPreset,
   type RedeemMapping,
   type RedeemSnapshot,
+  type RedeemWriteFields,
   type RewardRow,
   type VideoPlacement,
 } from "../../shared/redeems";
@@ -178,6 +183,8 @@ function RewardEditor({
   const [title, setTitle] = useState(reward.title);
   const [cost, setCost] = useState(String(reward.cost || ""));
   const [twitchEnabled, setTwitchEnabled] = useState(reward.enabledOnTwitch);
+  const [prompt, setPrompt] = useState(reward.prompt);
+  const [cooldown, setCooldown] = useState(reward.cooldownSec > 0 ? String(reward.cooldownSec) : "");
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
@@ -186,6 +193,8 @@ function RewardEditor({
     setTitle(reward.title);
     setCost(String(reward.cost || ""));
     setTwitchEnabled(reward.enabledOnTwitch);
+    setPrompt(reward.prompt);
+    setCooldown(reward.cooldownSec > 0 ? String(reward.cooldownSec) : "");
   }, [reward]);
 
   const seconds = mapping.maxDurationMs ? String(Math.round(mapping.maxDurationMs / 1000)) : "";
@@ -301,7 +310,7 @@ function RewardEditor({
       {reward.manageable && (
         <div className="twitch-edit">
           <h3>Twitch reward</h3>
-          <p className="count">{brand.displayName} created this reward, so it can edit the title, cost, and enabled flag.</p>
+          <p className="count">{brand.displayName} created this reward, so it can edit the title, cost, prompt, cooldown, and enabled flag.</p>
           <label>
             Title
             <input value={title} maxLength={45} onChange={(event) => setTitle(event.target.value)} />
@@ -309,6 +318,28 @@ function RewardEditor({
           <label>
             Cost
             <input value={cost} inputMode="numeric" onChange={(event) => setCost(event.target.value.replace(/[^\d]/g, ""))} />
+          </label>
+          <label>
+            Prompt
+            <input
+              value={prompt}
+              maxLength={REDEEM_PROMPT_MAX}
+              placeholder="Shown when the viewer redeems"
+              onChange={(event) => setPrompt(event.target.value)}
+            />
+          </label>
+          <p className="count">
+            Shown when the reward asks the viewer for input. Turn that on for the reward on Twitch.
+            {" "}Twitch keeps the current prompt when an edit leaves it empty.
+          </p>
+          <label>
+            Cooldown seconds
+            <input
+              value={cooldown}
+              inputMode="numeric"
+              placeholder="0 turns it off"
+              onChange={(event) => setCooldown(event.target.value.replace(/[^\d]/g, ""))}
+            />
           </label>
           <CheckRow checked={twitchEnabled} onChange={setTwitchEnabled}>
             Enabled on Twitch
@@ -318,9 +349,19 @@ function RewardEditor({
             className="primary"
             disabled={!canManage}
             onClick={() =>
-              void run(() =>
-                api()!.updateReward(reward.id, { title, cost: Number(cost), enabled: twitchEnabled }),
-              )
+              void run(() => {
+                const patch: RedeemWriteFields = { title, cost: Number(cost), enabled: twitchEnabled };
+                const nextPrompt = prompt.trim();
+                if (nextPrompt !== reward.prompt.trim()) {
+                  if (!nextPrompt) throw new Error(REDEEM_PROMPT_CLEAR_REFUSAL);
+                  const problem = redeemPromptProblem(nextPrompt);
+                  if (problem) throw new Error(problem);
+                  patch.prompt = nextPrompt;
+                }
+                const nextCooldown = cooldownField(cooldown);
+                if (nextCooldown !== reward.cooldownSec) patch.cooldownSec = nextCooldown;
+                return api()!.updateReward(reward.id, patch);
+              })
             }
           >
             Update on Twitch
@@ -557,6 +598,8 @@ export function PlacementControls({
 function CreateReward({ canManage }: { canManage: boolean }) {
   const [title, setTitle] = useState("");
   const [cost, setCost] = useState("100");
+  const [prompt, setPrompt] = useState("");
+  const [cooldown, setCooldown] = useState("");
   if (!canManage) return null;
   return (
     <form
@@ -564,8 +607,17 @@ function CreateReward({ canManage }: { canManage: boolean }) {
       onSubmit={(event) => {
         event.preventDefault();
         void run(async () => {
-          await api()!.createReward(title, Number(cost));
+          const nextPrompt = prompt.trim();
+          const problem = redeemPromptProblem(nextPrompt);
+          if (problem) throw new Error(problem);
+          const cooldownSec = cooldownField(cooldown);
+          await api()!.createReward(title, Number(cost), {
+            ...(nextPrompt ? { prompt: nextPrompt } : {}),
+            ...(cooldownSec > 0 ? { cooldownSec } : {}),
+          });
           setTitle("");
+          setPrompt("");
+          setCooldown("");
         });
       }}
     >
@@ -584,12 +636,40 @@ function CreateReward({ canManage }: { canManage: boolean }) {
             onChange={(event) => setCost(event.target.value.replace(/[^\d]/g, ""))}
           />
         </label>
+        <label>
+          Prompt
+          <input
+            value={prompt}
+            maxLength={REDEEM_PROMPT_MAX}
+            placeholder="Shown when the viewer redeems"
+            onChange={(event) => setPrompt(event.target.value)}
+          />
+        </label>
+        <label>
+          Cooldown seconds
+          <input
+            value={cooldown}
+            inputMode="numeric"
+            placeholder="0 turns it off"
+            onChange={(event) => setCooldown(event.target.value.replace(/[^\d]/g, ""))}
+          />
+        </label>
       </div>
+      <p className="count">0 cooldown and a blank prompt are the Twitch defaults. A blank prompt is allowed on a new reward; an edit cannot clear one.</p>
       <button className="primary" type="submit">
         Create
       </button>
     </form>
   );
+}
+
+/** A cooldown field: blank or 0 is off, otherwise a whole number within the shared bound. */
+function cooldownField(value: string): number {
+  const text = value.trim();
+  const seconds = text ? Number(text) : 0;
+  const problem = redeemCooldownProblem(seconds);
+  if (problem) throw new Error(problem);
+  return seconds;
 }
 
 let reportRedeemError: (message: string) => void = () => undefined;

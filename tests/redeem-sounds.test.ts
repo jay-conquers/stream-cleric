@@ -423,6 +423,7 @@ function reward(title: string, mapping: RedeemMapping): RewardRow {
     enabledOnTwitch: true,
     manageable: false,
     prompt: "",
+    cooldownSec: 0,
     mapping,
   };
 }
