@@ -13,7 +13,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
  */
 
 /** Staging flag (§13). SA-3 flips it on; SA-4 removes it. Not a setting, not persisted. */
-export const SOCKET_AUTH_ENFORCED = false;
+export const SOCKET_AUTH_ENFORCED = true;
 
 /**
  * The builder token value every document route replaces (design §4's pinned
