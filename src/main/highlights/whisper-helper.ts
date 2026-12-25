@@ -23,9 +23,15 @@ export const WHISPER_PROTO = 1;
 export const WHISPER_MAX_LINE_BYTES = 1024 * 1024;
 /** Ready-line wait. A cold start may pull the model, so this is generous. */
 export const WHISPER_START_MS = 120_000;
+/**
+ * The in-request read window. The ready wait (`WHISPER_START_MS`) covers a
+ * cold start; once a transcribe is underway this is how long a silent helper
+ * is given before it is treated as stalled. Options override via `livenessMs`.
+ */
+export const WHISPER_LIVENESS_MS = 120_000;
 export const WHISPER_STDERR_TAIL_BYTES = 8 * 1024;
 
-export type WhisperCode = "model" | "audio" | "internal" | "protocol" | "unsafe" | "busy" | "env";
+export type WhisperCode = "model" | "audio" | "internal" | "protocol" | "unsafe" | "busy" | "env" | "stalled";
 
 export interface WhisperFailure {
   ok: false;
@@ -42,6 +48,10 @@ export interface WhisperTranscribed {
 
 export interface WhisperProgress {
   phase: "model" | "transcribe";
+  /** Seconds of audio transcribed so far, from the helper's progress lines. */
+  doneSec?: number;
+  /** Total recording duration in seconds, when the helper reports it. */
+  totalSec?: number;
 }
 
 export interface WhisperSession {
@@ -68,6 +78,8 @@ export interface WhisperHelperOptions {
   downloadRoot?: string;
   /** App log for a worker that exits or stops answering, plus its stderr. */
   log?: (message: string) => void;
+  /** In-request read window (defaults to WHISPER_LIVENESS_MS). */
+  livenessMs?: number;
 }
 
 export function whisperModelsRoot(): string {
@@ -82,14 +94,16 @@ const FIXED: Record<WhisperCode, string> = {
   unsafe: "Unsafe or unsupported file.",
   busy: "Transcription is busy.",
   env: "The transcription environment is not installed yet.",
+  stalled: "The transcription helper stopped answering.",
 };
 
-const CODES = new Set<WhisperCode>(["model", "audio", "internal", "protocol", "unsafe", "busy", "env"]);
+const CODES = new Set<WhisperCode>(["model", "audio", "internal", "protocol", "unsafe", "busy", "env", "stalled"]);
 
 export class WhisperHelper {
   private readonly open: WhisperSessionOpener;
   private readonly now: () => number;
   private readonly startMs: number;
+  private readonly livenessMs: number;
   private slot: WhisperSession | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private seq = 1;
@@ -99,6 +113,7 @@ export class WhisperHelper {
     this.open = options.open ?? openWhisperProcess;
     this.now = options.now ?? (() => Date.now());
     this.startMs = options.startMs ?? WHISPER_START_MS;
+    this.livenessMs = options.livenessMs ?? WHISPER_LIVENESS_MS;
     this.log = options.log ?? (() => undefined);
     this.options = options;
   }
@@ -130,11 +145,46 @@ export class WhisperHelper {
     if (gen !== this.closeGen || signal?.aborted) return failure("internal");
     const acquired = await this.acquire(gen);
     if (!acquired.ok) return acquired.failure;
-    const slot = acquired.session;
+    let slot = acquired.session;
     if (signal?.aborted) {
       this.drop();
       return failure("internal");
     }
+    // A request that dies without a typed result (a stall or an exit) gets one
+    // fresh session and one re-issue. A typed result — ok or a helper error
+    // code — is never retried internally. Only a second untyped death is a
+    // terminal failure: a stall then reports `stalled`, an exit the existing
+    // internal failure.
+    let respawned = false;
+    for (;;) {
+      if (gen !== this.closeGen || signal?.aborted) {
+        this.drop();
+        return failure("internal");
+      }
+      const outcome = await this.attempt(input, onProgress, slot, signal);
+      if (outcome.kind === "result") {
+        // A failed transcribe drops the session so a later retry starts fresh
+        // (#465), even when the result is typed.
+        if (!outcome.result.ok) this.drop();
+        return outcome.result;
+      }
+      this.drop();
+      // An abort or a close during the read is not a respawn case: the caller
+      // ended the request, so report the ordinary internal failure.
+      if (signal?.aborted || gen !== this.closeGen) return failure("internal");
+      if (respawned) {
+        return outcome.mode === "stall"
+          ? failure("stalled", undefined, outcome.detail)
+          : failure("internal", undefined, outcome.detail);
+      }
+      respawned = true;
+      const reacquired = await this.acquire(gen);
+      if (!reacquired.ok) return reacquired.failure;
+      slot = reacquired.session;
+    }
+  }
+
+  private async attempt(input: { audio: string; model: string }, onProgress: ((progress: WhisperProgress) => void) | undefined, slot: WhisperSession, signal: AbortSignal | undefined): Promise<Attempt> {
     const id = this.seq;
     this.seq += 1;
     slot.write(`${JSON.stringify({ id, op: "transcribe", audio: input.audio, model: input.model })}\n`);
@@ -147,16 +197,15 @@ export class WhisperHelper {
       for (;;) {
         if (signal?.aborted) {
           this.drop();
-          return failure("internal");
+          return { kind: "result", result: failure("internal") };
         }
-        const line = await slot.read(this.startMs);
+        const line = await slot.read(this.livenessMs);
         if (line == null) {
           const fatal = slot.protocolError ?? null;
           const dead = slot.exited;
           const detail = this.recordStderr(slot, dead ? "exited mid-request" : "stopped answering");
-          this.drop();
-          if (fatal) return detail ? { ...fatal, detail } : fatal;
-          return failure("internal", undefined, detail);
+          if (fatal) return { kind: "result", result: detail ? { ...fatal, detail } : fatal };
+          return { kind: "dead", mode: dead ? "exit" : "stall", detail };
         }
         const parsed = parseReply(line, id);
         if (parsed === null) continue; // not ours yet (e.g. a late ready line)
@@ -164,14 +213,7 @@ export class WhisperHelper {
           onProgress?.(parsed.progress);
           continue;
         }
-        // A failed transcribe does not kill the Python worker: it reports the
-        // error and goes back to reading stdin. Reusing that process is the one
-        // piece of state a retry would keep that a restart would not, and a
-        // worker wedged by an interrupted model download keeps failing fast in
-        // its own process. Drop it so Retry gets the same fresh worker a
-        // restart gives, instead of needing one (#465).
-        if (!parsed.result.ok) this.drop();
-        return parsed.result;
+        return { kind: "result", result: parsed.result };
       }
     } finally {
       signal?.removeEventListener("abort", onAbort);
@@ -250,6 +292,8 @@ export class WhisperHelper {
 
 type Reply = { kind: "progress"; progress: WhisperProgress } | { kind: "result"; result: WhisperTranscribed | WhisperFailure };
 
+type Attempt = { kind: "result"; result: WhisperTranscribed | WhisperFailure } | { kind: "dead"; mode: "stall" | "exit"; detail?: string };
+
 function parseReply(line: string, id: number): Reply | null {
   let msg: Record<string, unknown>;
   try {
@@ -262,7 +306,10 @@ function parseReply(line: string, id: number): Reply | null {
   if (msg.id !== id) return null;
   if (msg.event === "progress") {
     const phase = msg.phase === "model" || msg.phase === "transcribe" ? msg.phase : "transcribe";
-    return { kind: "progress", progress: { phase } };
+    const progress: WhisperProgress = { phase };
+    if (typeof msg.doneSec === "number") progress.doneSec = msg.doneSec;
+    if (typeof msg.totalSec === "number") progress.totalSec = msg.totalSec;
+    return { kind: "progress", progress };
   }
   if (msg.ok === false) return { kind: "result", result: failure(codeOf(msg.code), typeof msg.message === "string" ? msg.message : undefined) };
   if (msg.ok !== true) return null;
