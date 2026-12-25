@@ -165,6 +165,20 @@ describe("Highlights view", () => {
     expect(page.querySelector('[data-testid="highlights-start"]')).toBeNull();
   });
 
+  it("puts Runs above Recordings, so a failed run is visible at the top", async () => {
+    window.streamCleric = bridge({});
+    const page = await mount();
+    const settings = page.querySelector('[data-testid="highlights-settings"]');
+    const runs = page.querySelector('[data-testid="highlights-runs"]');
+    const sources = page.querySelector('[data-testid="highlights-sources"]');
+    expect(settings).not.toBeNull();
+    expect(runs).not.toBeNull();
+    expect(sources).not.toBeNull();
+    // The settings card, then Runs, then Recordings.
+    expect(settings!.compareDocumentPosition(runs!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(runs!.compareDocumentPosition(sources!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("explains the automatic half needs OBS while it is disconnected", async () => {
     window.streamCleric = bridge({
       obsConnection: async () => ({ ...OBS_CONNECTED, connected: false }),
@@ -480,7 +494,11 @@ describe("Highlights view", () => {
     });
     const page = await mount();
     expect(page.querySelector('[data-testid="highlight-failure-run-1"]')?.textContent).toContain("The recording could not be transcribed.");
-    expect(page.querySelector('[data-testid="highlights-failed-note"]')?.textContent).toContain("Retry is on the run above.");
+    const note = page.querySelector('[data-testid="highlights-failed-note"]')?.textContent ?? "";
+    expect(note).toContain("Moments are the clips a finished run picks out.");
+    expect(note).toContain("the failure and Retry are on the run above");
+    // The note explains what Moments is; it does not repeat the run's error.
+    expect(note).not.toContain("The recording could not be transcribed.");
     await act(async () => {
       page.querySelector<HTMLButtonElement>('[data-testid="highlight-retry-run-1"]')?.click();
     });
@@ -510,12 +528,11 @@ describe("Highlights view", () => {
     const page = await mount();
     const retry = page.querySelector<HTMLButtonElement>('[data-testid="highlight-retry-run-1"]');
     expect(retry?.textContent).toBe("Retry");
-    const note = page.querySelector('[data-testid="highlights-stopped-note"]');
-    expect(note?.textContent).toContain("This run was interrupted before it finished.");
-    // The sentence names the step the run stopped at, from the report.
-    expect(note?.textContent).toContain("It stopped at the transcribing step.");
-    expect(note?.textContent).toContain("The app stopped while the transcribe step was running.");
-    expect(note?.textContent).toContain("Retry is on the run above.");
+    const note = page.querySelector('[data-testid="highlights-stopped-note"]')?.textContent ?? "";
+    expect(note).toContain("Moments are the clips a finished run picks out.");
+    expect(note).toContain("This run was interrupted before it finished, so there are none yet — Retry is on the run above.");
+    // The note no longer repeats the report's reason verbatim.
+    expect(note).not.toContain("The app stopped while the transcribe step was running.");
     await act(async () => {
       retry?.click();
     });

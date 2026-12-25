@@ -1517,6 +1517,34 @@ export function HighlightsView({
         {saveNote ? <span className="count" data-testid="highlights-save-note">{saveNote}</span> : null}
       </div>
 
+      <section className="dash-panel" data-testid="highlights-runs">
+        <header className="dash-panel-head">
+          <h3>Runs</h3>
+        </header>
+        {listError ? <p className="form-note" data-testid="highlights-list-error">{listError}</p> : null}
+        {runs === null ? (
+          <p className="count">Loading runs…</p>
+        ) : runs.length === 0 ? (
+          <p className="form-note" data-testid="highlights-no-runs">No analyses yet. Pick a recording below and start one.</p>
+        ) : (
+          <ul className="tts-list">
+            {runs.map((run) => (
+              <HighlightRunCard
+                key={run.runId}
+                run={run}
+                selected={run.runId === selectedRunId}
+                now={now}
+                busy={busy === `cancel-${run.runId}` || busy === `retry-${run.runId}` || busy === `discard-${run.runId}`}
+                onSelect={() => setSelectedRunId(run.runId)}
+                onCancel={() => cancelRun(run.runId)}
+                onRetry={() => retryRun(run.runId)}
+                onDiscard={() => setDiscardRunId(run.runId)}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
+
       <section className="dash-panel" data-testid="highlights-sources">
         <header className="dash-panel-head">
           <h3>Recordings</h3>
@@ -1570,34 +1598,6 @@ export function HighlightsView({
         )}
       </section>
 
-      <section className="dash-panel" data-testid="highlights-runs">
-        <header className="dash-panel-head">
-          <h3>Runs</h3>
-        </header>
-        {listError ? <p className="form-note" data-testid="highlights-list-error">{listError}</p> : null}
-        {runs === null ? (
-          <p className="count">Loading runs…</p>
-        ) : runs.length === 0 ? (
-          <p className="form-note" data-testid="highlights-no-runs">No analyses yet. Pick a recording above and start one.</p>
-        ) : (
-          <ul className="tts-list">
-            {runs.map((run) => (
-              <HighlightRunCard
-                key={run.runId}
-                run={run}
-                selected={run.runId === selectedRunId}
-                now={now}
-                busy={busy === `cancel-${run.runId}` || busy === `retry-${run.runId}` || busy === `discard-${run.runId}`}
-                onSelect={() => setSelectedRunId(run.runId)}
-                onCancel={() => cancelRun(run.runId)}
-                onRetry={() => retryRun(run.runId)}
-                onDiscard={() => setDiscardRunId(run.runId)}
-              />
-            ))}
-          </ul>
-        )}
-      </section>
-
       <section className="dash-panel" data-testid="highlights-shortlist">
         <header className="dash-panel-head">
           <h3>Moments</h3>
@@ -1610,15 +1610,13 @@ export function HighlightsView({
           </p>
         ) : selectedRun.status === "failed" ? (
           <p className="form-note" data-testid="highlights-failed-note">
-            This run failed at {HIGHLIGHT_STEP_LABELS[selectedRun.report?.failedStep ?? selectedRun.step].toLowerCase()}: {selectedRun.report?.reason || "the step did not finish."} Retry is on the run above.
+            Moments are the clips a finished run picks out. This run didn&apos;t finish, so there are none yet — the failure and Retry are on the run above.
           </p>
         ) : selectedRun.status === "interrupted" || selectedRun.status === "cancelled" ? (
           <p className="form-note" data-testid="highlights-stopped-note">
             {selectedRun.status === "cancelled"
-              ? "This run was cancelled."
-              : `This run was interrupted before it finished. It stopped at the ${HIGHLIGHT_STEP_LABELS[selectedRun.report?.failedStep ?? selectedRun.step].toLowerCase()} step.`}{" "}
-            {selectedRun.report?.reason || ""}
-            {selectedRun.status === "interrupted" ? " Retry is on the run above." : ""}
+              ? "This run was cancelled. Moments are the clips a finished run picks out, so there are none for it."
+              : "Moments are the clips a finished run picks out. This run was interrupted before it finished, so there are none yet — Retry is on the run above."}
           </p>
         ) : activeCandidatesError ? (
           <div className="banner" role="status" data-testid="highlights-candidates-error">
