@@ -106,7 +106,7 @@ async function expectKeyDroppedAfterSave(file: LegacyFile): Promise<void> {
 
 /** Every panel has its button, whatever the old list said and whichever platform is on. */
 function expectEveryTabInBar(settings: Settings): void {
-  // Alerts & sounds is open, so its row is in the markup and every panel has its button.
+  // Alerts & Rewards is open, so its row is in the markup and every panel has its button.
   const html = renderToStaticMarkup(
     createElement(DeskTabs, { view: "events", platforms: settings.platforms, onOpen: () => undefined }),
   );
@@ -227,7 +227,7 @@ describe("legacy hidden lists at load", () => {
 
     // Tabs that became panels of another page hid nothing when they left, and hide
     // nothing now: Stream info and Polls are dashboard panels, Sound timers is a
-    // group of Alerts & sounds. An unknown id in the hand-written form is dropped too.
+    // group of Alerts & Rewards. An unknown id in the hand-written form is dropped too.
     expect(parseLegacyTabs({ hidden: ["stream", "polls", "sound-timers", "background-sounds"] })).toEqual([]);
     expect(parseLegacyTabs({ stream: false, polls: false, "sound-timers": false, nope: false })).toEqual([]);
     // Sound timers is not one of the three old event panels: it neither hides
@@ -531,7 +531,7 @@ describe("a legacy file in the desk", () => {
 
   it("shows the same buttons for a platform choice as before", () => {
     // No panel is tied to a platform today, so a platform choice hides none of them,
-    // whichever platform is turned off. Channel points inside Alerts & sounds is the
+    // whichever platform is turned off. Channel points inside Alerts & Rewards is the
     // page's own Twitch check and is not a tab.
     const youtube = renderToStaticMarkup(
       createElement(DeskTabs, { view: "desk", platforms: YOUTUBE_ONLY, onOpen: () => undefined }),

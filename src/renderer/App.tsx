@@ -95,8 +95,8 @@ export function App() {
   const [view, setView] = useState<DeskView>("dashboard");
   const [nav, setNav] = useState<DeskNav | undefined>(undefined);
   const navRef = useRef<DeskNav | undefined>(undefined);
-  /** The open group of Alerts & sounds. `all` is the page's default; a jump to one group picks its chip. */
-  const [eventsFilter, setEventsFilter] = useState<EventsFilter>("all");
+  /** The open group of Alerts & Rewards. Alerts is the page's default; a jump to one group picks its chip. */
+  const [eventsFilter, setEventsFilter] = useState<EventsFilter>("alerts");
   /** The section of the Bot page a link names, until the page has put it in view. */
   const [botAnchor, setBotAnchor] = useState<string | null>(null);
   const clearBotAnchor = useCallback(() => setBotAnchor(null), []);
@@ -467,15 +467,15 @@ export function App() {
   }
 
   /**
-   * `preselect` is a jump to one group of Alerts & sounds. Opening the page
-   * any other way shows every group, whatever chip was chosen last; a click on
-   * its own tab while it is already open keeps the chip in use.
+   * `preselect` is a jump to one group of Alerts & Rewards. Opening the page
+   * any other way shows the Alerts group, whatever chip was chosen last; a
+   * click on its own tab while it is already open keeps the chip in use.
    * `tab` is the tab of Voice to show. Without one, Voice opens the tab that
    * was left.
    */
   function showView(next: DeskView, preselect?: EventsFilter, tab?: VoiceTab): void {
     setView(next);
-    if (next === "events" && (preselect !== undefined || view !== "events")) setEventsFilter(preselect ?? "all");
+    if (next === "events" && (preselect !== undefined || view !== "events")) setEventsFilter(preselect ?? "alerts");
     if (!settings) return;
     const base = navRef.current ?? settings.nav;
     const remembered = rememberOnStream(base, next, next === "voice" ? tab : undefined);
@@ -615,7 +615,7 @@ export function App() {
 
   const shownView = resolveDeskView(view, settings.platforms);
 
-  /** Jump to one group of Alerts & sounds: what the dashboard, the overlay, Speech, and the Bot panel link to. */
+  /** Jump to one group of Alerts & Rewards: what the dashboard, the overlay, Speech, and the Bot panel link to. */
   function openEvents(filter: EventsFilter): void {
     openView("events", filter);
   }

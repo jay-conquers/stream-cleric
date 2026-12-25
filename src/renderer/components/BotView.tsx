@@ -62,7 +62,7 @@ const BOT_TABS: readonly { id: BotTab; label: string }[] = [
 const BOT_TAB_PURPOSE: Record<BotTab, string> = {
   commands: "Commands the bot answers in chat — yours, the built-ins, hooks, and quotes.",
   shoutouts: "Shout out another streamer with !so and play a clip from their channel.",
-  timers: "Messages the bot posts on a timer while you stream. These are chat timers — sound timers live in Alerts & sounds.",
+  timers: "Messages the bot posts on a timer while you stream. These are chat timers — sound timers live in Alerts & Rewards.",
   moderation: "Chat filters and moderation tools live in Chat → Safety.",
   "import-export": "Your whole bot configuration in one file — download it any time.",
 };

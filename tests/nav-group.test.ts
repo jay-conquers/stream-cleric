@@ -75,9 +75,9 @@ describe("top bar group memory", () => {
     expect(page.querySelector("[data-opens]")?.getAttribute("data-opens")).toBe("chat");
     expect(current(page, "desk-tab-overlay")).toBe(true);
     expect(current(page, "desk-tab-events")).toBe(false);
-    // Events is the merged Alerts & sounds page. Sound timers is a group on it,
+    // Events is the merged Alerts & Rewards page. Sound timers is a group on it,
     // not a tab of its own any more.
-    expect(page.textContent).toContain("Alerts & sounds");
+    expect(page.textContent).toContain("Alerts & Rewards");
     expect(page.textContent).not.toContain("Sound timers");
     // Stream info had a group of its own; it is a dashboard panel now.
     expect(page.textContent).not.toContain("Stream info");

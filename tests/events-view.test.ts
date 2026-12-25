@@ -67,14 +67,14 @@ const SOUND_TIMERS: SoundTimersSnapshot = {
 };
 
 /** What each group puts on the page. The Alerts group always carries its heading. */
-const GROUPS: Record<Exclude<EventsFilter, "all">, string> = {
+const GROUPS: Record<EventsFilter, string> = {
   alerts: "<h2>Alerts</h2>",
   "channel-points": 'data-testid="redeems"',
   actions: 'data-testid="actions"',
   "sound-timers": 'data-testid="sound-timers"',
 };
 
-const CHIPS: EventsFilter[] = ["all", "alerts", "channel-points", "actions", "sound-timers"];
+const CHIPS: EventsFilter[] = ["alerts", "channel-points", "actions", "sound-timers"];
 
 function pressed(html: string, filter: EventsFilter): boolean {
   return new RegExp(`data-testid="alerts-filter-${filter}"[^>]*aria-pressed="true"`).test(html);
@@ -91,7 +91,7 @@ function page(patch: {
   const alertsFile = defaultAlertsFile();
   if (patch.alertsOn) alertsFile.alerts = alertsFile.alerts.map((alert, index) => (index === 0 ? { ...alert, enabled: true } : alert));
   return renderToStaticMarkup(createElement(EventsView, {
-    filter: patch.filter ?? "all",
+    filter: patch.filter ?? "alerts",
     twitchOn: patch.twitchOn ?? true,
     actionsEnabled: patch.actionsEnabled ?? false,
     actionsPaused: patch.actionsPaused ?? false,
@@ -111,54 +111,47 @@ function page(patch: {
   }));
 }
 
-describe("Alerts & sounds page", () => {
-  it("opens on All, with Run actions above the chips and every group below them", () => {
+describe("Alerts & Rewards page", () => {
+  it("opens on Alerts, with Run actions above the chips and the chosen group below them", () => {
     const html = page();
     expect(html).toContain('data-testid="events"');
-    expect(html).toContain("<h2>Alerts &amp; sounds</h2>");
+    expect(html).toContain("<h2>Alerts &amp; Rewards</h2>");
     expect(html).toContain('id="events-run-actions"');
     expect(html).not.toMatch(/id="events-run-actions"[^>]*checked/);
     expect(html).toContain("Turns custom actions on or off");
-    const title = html.indexOf("<h2>Alerts &amp; sounds</h2>");
+    const title = html.indexOf("<h2>Alerts &amp; Rewards</h2>");
     const run = html.indexOf('id="events-run-actions"');
     const chips = html.indexOf('data-testid="alerts-sounds-filters"');
     expect(title).toBeGreaterThan(-1);
     expect(title).toBeLessThan(run);
     expect(run).toBeLessThan(chips);
 
-    // One chip per group, in the page's order, with All the only one pressed.
+    // One chip per group, in the page's order, with Alerts the only one pressed.
+    // The old "All" chip is gone.
     const row = html.slice(chips, html.indexOf("</div>", chips));
     const at = CHIPS.map((filter) => row.indexOf(`data-testid="alerts-filter-${filter}"`));
     expect(at.every((position) => position > -1)).toBe(true);
     expect(at).toEqual([...at].sort((a, b) => a - b));
     expect(row.match(/aria-pressed="true"/g)).toHaveLength(1);
-    expect(row).toContain(">All<");
     expect(row).toContain(">Alerts<");
     expect(row).toContain(">Channel points<");
     expect(row).toContain(">Custom actions<");
     expect(row).toContain(">Sound timers<");
+    expect(row).not.toContain(">All<");
 
-    // Every group, in the same order, each with its own component and heading.
+    // Alerts is the group on the page. The others wait for their own chip.
     const groups = Object.values(GROUPS).map((marker) => html.indexOf(marker));
-    expect(groups.every((position) => position > chips)).toBe(true);
-    expect(groups).toEqual([...groups].sort((a, b) => a - b));
-    expect(html).toContain("<h2>Channel points</h2>");
-    expect(html).toContain(">Custom actions</h2>");
-    expect(html).toContain('data-testid="actions-purpose"');
-    expect(html).toContain("Reusable multi-step actions you set up once");
-    expect(html).toContain("<h2>Sound timers</h2>");
-    expect(html).toContain('data-testid="sound-timer-list"');
-    expect(html).toContain('data-testid="sound-timer-editor"');
-    expect(html).toContain('data-testid="test-sound-timer"');
-    // The pane switcher is gone.
-    expect(html).not.toContain('data-testid="events-sub"');
-    expect(html).not.toContain("events-pane-");
-    // Every alert starts off, so the page opens on the compact empty state
-    // instead of the full list of collapsed "(off)" rows.
+    expect(groups[0]).toBeGreaterThan(chips);
     expect(html).toContain('data-testid="alerts-empty"');
     expect(html).toContain("Alerts are off. Turn one on to show it on stream.");
     expect(html).toContain('data-testid="alerts-show-all"');
     expect(html).not.toContain("Tip (off)");
+    expect(html).not.toContain("Channel points are still starting.");
+    expect(html).not.toContain("Custom actions are still starting.");
+    expect(html).not.toContain("Loading sound timers…");
+    // The pane switcher is gone.
+    expect(html).not.toContain('data-testid="events-sub"');
+    expect(html).not.toContain("events-pane-");
   });
 
   it("shows the alert rows once any alert is on", () => {
@@ -179,18 +172,27 @@ describe("Alerts & sounds page", () => {
   });
 
   it("shows only its group on each chip, and still reflects Run actions", () => {
-    for (const [filter, marker] of Object.entries(GROUPS) as [Exclude<EventsFilter, "all">, string][]) {
+    for (const [filter, marker] of Object.entries(GROUPS) as [EventsFilter, string][]) {
       const html = page({ filter, alertsOn: true, actionsEnabled: true });
       expect(pressed(html, filter)).toBe(true);
       for (const other of Object.values(GROUPS)) expect(html.includes(other), `${filter} shows ${other}`).toBe(other === marker);
       expect(html).toContain('data-testid="alerts-sounds-filters"');
       expect(html).toContain('id="events-run-actions"');
       // The page title stays, whatever chip is chosen.
-      expect(html).toContain("<h2>Alerts &amp; sounds</h2>");
+      expect(html).toContain("<h2>Alerts &amp; Rewards</h2>");
     }
+    expect(page({ filter: "channel-points", alertsOn: true })).toContain("<h2>Channel points</h2>");
+    const actions = page({ filter: "actions" });
+    expect(actions).toContain(">Custom actions</h2>");
+    expect(actions).toContain('data-testid="actions-purpose"');
+    expect(actions).toContain("Reusable multi-step actions you set up once");
+    const timers = page({ filter: "sound-timers" });
+    expect(timers).toContain("<h2>Sound timers</h2>");
+    expect(timers).toContain('data-testid="sound-timer-list"');
+    expect(timers).toContain('data-testid="sound-timer-editor"');
+    expect(timers).toContain('data-testid="test-sound-timer"');
     expect(page({ filter: "channel-points", actionsEnabled: true })).toMatch(/id="events-run-actions"[^>]*checked/);
-    expect(pressed(page(), "all")).toBe(true);
-    expect(pressed(page(), "alerts")).toBe(false);
+    expect(pressed(page(), "alerts")).toBe(true);
 
     const custom = page({ filter: "actions", actionsPaused: true });
     expect(custom).toContain("Custom actions");
@@ -198,8 +200,8 @@ describe("Alerts & sounds page", () => {
   });
 
   it("notes a group whose data is still starting, in that group's place", () => {
-    const html = renderToStaticMarkup(createElement(EventsView, {
-      filter: "all",
+    const starting = (filter: EventsFilter) => renderToStaticMarkup(createElement(EventsView, {
+      filter,
       twitchOn: true,
       actionsEnabled: false,
       actionsPaused: false,
@@ -217,33 +219,43 @@ describe("Alerts & sounds page", () => {
       soundTimers: null,
       onSoundTimers: () => undefined,
     }));
-    const notes = ["Alerts are still starting.", "Channel points are still starting.", "Custom actions are still starting.", "Loading sound timers…"];
-    const at = notes.map((note) => html.indexOf(note));
-    expect(at.every((position) => position > -1)).toBe(true);
-    expect(at).toEqual([...at].sort((a, b) => a - b));
+    const notes: Record<EventsFilter, string> = {
+      alerts: "Alerts are still starting.",
+      "channel-points": "Channel points are still starting.",
+      actions: "Custom actions are still starting.",
+      "sound-timers": "Loading sound timers…",
+    };
+    for (const [filter, note] of Object.entries(notes) as [EventsFilter, string][]) {
+      const html = starting(filter);
+      expect(html, filter).toContain(note);
+      for (const [other, text] of Object.entries(notes) as [EventsFilter, string][]) {
+        if (other !== filter) expect(html.includes(text), `${filter} shows ${other}'s note`).toBe(false);
+      }
+    }
     // Sound timers brings its own heading and loading state.
-    expect(html).toContain("<h2>Sound timers</h2>");
-    expect(html).toContain('data-testid="sound-timers"');
+    const timers = starting("sound-timers");
+    expect(timers).toContain("<h2>Sound timers</h2>");
+    expect(timers).toContain('data-testid="sound-timers"');
   });
 
-  it("leaves out Channel points while Twitch is off, on All and as a chosen chip", () => {
-    const all = page({ twitchOn: false });
-    expect(all).not.toContain('data-testid="alerts-filter-channel-points"');
-    expect(all).not.toContain('data-testid="redeems"');
-    expect(all).not.toContain("<h2>Channel points</h2>");
-    for (const filter of ["all", "alerts", "actions", "sound-timers"] as const) expect(all).toContain(`data-testid="alerts-filter-${filter}"`);
-    for (const marker of [GROUPS.alerts, GROUPS.actions, GROUPS["sound-timers"]]) expect(all).toContain(marker);
-    expect(pressed(all, "all")).toBe(true);
+  it("leaves out Channel points while Twitch is off, on Alerts and as a chosen chip", () => {
+    const alerts = page({ twitchOn: false });
+    expect(alerts).not.toContain('data-testid="alerts-filter-channel-points"');
+    expect(alerts).not.toContain('data-testid="redeems"');
+    expect(alerts).not.toContain("<h2>Channel points</h2>");
+    for (const filter of ["alerts", "actions", "sound-timers"] as const) expect(alerts).toContain(`data-testid="alerts-filter-${filter}"`);
+    expect(alerts).toContain(GROUPS.alerts);
+    expect(pressed(alerts, "alerts")).toBe(true);
 
-    // A saved Channel points chip corrects to All the way the old pane corrected to Alerts.
+    // A saved Channel points chip corrects to Alerts, the page's default.
     const chosen = page({ filter: "channel-points", twitchOn: false });
-    expect(pressed(chosen, "all")).toBe(true);
+    expect(pressed(chosen, "alerts")).toBe(true);
     expect(pressed(chosen, "channel-points")).toBe(false);
     expect(chosen).not.toContain('data-testid="redeems"');
   });
 });
 
-describe("Alerts & sounds chips", () => {
+describe("Alerts & Rewards chips", () => {
   let root: Root | null = null;
   let host: HTMLDivElement | null = null;
 
@@ -282,7 +294,7 @@ describe("Alerts & sounds chips", () => {
 
   /** The page as the desk wires it: the chip, Run actions, and the sound timers are App state. */
   function Desk({
-    initial = "all",
+    initial = "alerts",
     twitchOn = true,
     calls,
   }: {
@@ -332,25 +344,29 @@ describe("Alerts & sounds chips", () => {
     return page.querySelector(`[data-testid="${testId}"]`)?.getAttribute("aria-pressed") === "true";
   }
 
-  it("shows one group per chip, then every group again on All", async () => {
+  it("shows one group per chip, and Alerts is where the page lands", async () => {
     const log = calls();
     const page = await mount(createElement(Desk, { calls: log }));
-    for (const marker of Object.values(GROUPS)) expect(page.innerHTML).toContain(marker);
+    // Alerts is the default group.
+    expect(on(page, "alerts-filter-alerts")).toBe(true);
+    expect(page.innerHTML).toContain(GROUPS.alerts);
+    for (const other of [GROUPS["channel-points"], GROUPS.actions, GROUPS["sound-timers"]]) expect(page.innerHTML).not.toContain(other);
 
     await click(page, "alerts-filter-sound-timers");
     expect(log.filter).toEqual(["sound-timers"]);
     expect(on(page, "alerts-filter-sound-timers")).toBe(true);
-    expect(on(page, "alerts-filter-all")).toBe(false);
+    expect(on(page, "alerts-filter-alerts")).toBe(false);
     expect(page.querySelector('[data-testid="sound-timers"]')).not.toBeNull();
     expect(page.querySelector("[data-testid='redeems']")).toBeNull();
     expect(page.querySelector("[data-testid='actions']")).toBeNull();
     expect(page.querySelector("[data-testid='alerts-empty']")).toBeNull();
     expect(page.querySelector(".events-page > .panel")).toBeNull();
 
-    await click(page, "alerts-filter-all");
-    expect(log.filter).toEqual(["sound-timers", "all"]);
-    expect(on(page, "alerts-filter-all")).toBe(true);
-    for (const marker of Object.values(GROUPS)) expect(page.innerHTML).toContain(marker);
+    await click(page, "alerts-filter-alerts");
+    expect(log.filter).toEqual(["sound-timers", "alerts"]);
+    expect(on(page, "alerts-filter-alerts")).toBe(true);
+    expect(page.innerHTML).toContain(GROUPS.alerts);
+    expect(page.querySelector('[data-testid="sound-timers"]')).toBeNull();
   });
 
   it("still toggles Run actions", async () => {
@@ -371,12 +387,12 @@ describe("Alerts & sounds chips", () => {
     expect(toggle?.checked).toBe(false);
   });
 
-  it("falls back to All when Channel points is chosen while Twitch is off", async () => {
+  it("falls back to Alerts when Channel points is chosen while Twitch is off", async () => {
     const off = calls();
     const page = await mount(createElement(Desk, { initial: "channel-points", twitchOn: false, calls: off }));
-    expect(on(page, "alerts-filter-all")).toBe(true);
+    expect(on(page, "alerts-filter-alerts")).toBe(true);
     expect(page.querySelector('[data-testid="alerts-filter-channel-points"]')).toBeNull();
-    expect(off.filter).toEqual(["all"]);
+    expect(off.filter).toEqual(["alerts"]);
 
     // Twitch turned off while the chip was chosen: same correction.
     const log = calls();
@@ -386,12 +402,12 @@ describe("Alerts & sounds chips", () => {
     await act(async () => {
       root?.render(createElement(Desk, { initial: "channel-points", twitchOn: false, calls: log }));
     });
-    expect(on(live, "alerts-filter-all")).toBe(true);
+    expect(on(live, "alerts-filter-alerts")).toBe(true);
     expect(live.querySelector("[data-testid='redeems']")).toBeNull();
-    expect(log.filter).toEqual(["all"]);
+    expect(log.filter).toEqual(["alerts"]);
   });
 
-  it("keeps unsaved alert edits between All and Alerts, and asks before the Alerts group closes", async () => {
+  it("keeps unsaved alert edits on the Alerts chip, and asks before the Alerts group closes", async () => {
     const log = calls();
     const page = await mount(createElement(Desk, { calls: log }));
     const follow = defaultAlertsFile().alerts.find((alert) => alert.kind === "follow");
@@ -400,31 +416,24 @@ describe("Alerts & sounds chips", () => {
     await setControl(template, "Hello there");
     expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Unsaved changes");
 
-    // All → Alerts keeps the editor on the page, so nothing is asked and the draft stays.
+    // Re-clicking the Alerts chip does nothing, so the draft stays.
     await click(page, "alerts-filter-alerts");
-    expect(log.filter).toEqual(["alerts"]);
-    expect(page.textContent).not.toContain("Save changes before leaving?");
-    expect([...page.querySelectorAll<HTMLInputElement>(".events-page > .panel input")].some((node) => node.value === "Hello there")).toBe(true);
-
-    // Alerts → All keeps it too.
-    await click(page, "alerts-filter-all");
-    expect(log.filter).toEqual(["alerts", "all"]);
-    expect(page.textContent).not.toContain("Save changes before leaving?");
+    expect(log.filter).toEqual([]);
     expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Unsaved changes");
 
     // A chip that closes the Alerts editor asks first; Cancel stays, Discard leaves.
     await click(page, "alerts-filter-actions");
     expect(page.textContent).toContain("Save changes before leaving?");
-    expect(log.filter).toEqual(["alerts", "all"]);
+    expect(log.filter).toEqual([]);
     await click(page, "leave-cancel");
     expect(page.textContent).not.toContain("Save changes before leaving?");
-    expect(on(page, "alerts-filter-all")).toBe(true);
+    expect(on(page, "alerts-filter-alerts")).toBe(true);
     expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Unsaved changes");
 
     await click(page, "alerts-filter-actions");
     expect(page.textContent).toContain("Save changes before leaving?");
     await click(page, "leave-discard");
-    expect(log.filter).toEqual(["alerts", "all", "actions"]);
+    expect(log.filter).toEqual(["actions"]);
     expect(page.querySelector(".events-page > .panel")).toBeNull();
     expect(page.querySelector("[data-testid='actions']")).not.toBeNull();
   });
@@ -447,6 +456,7 @@ describe("Alerts & sounds chips", () => {
     } as unknown as StreamClericApi;
     const log = calls();
     const page = await mount(createElement(Desk, { calls: log }));
+    await click(page, "alerts-filter-sound-timers");
     expect(page.querySelector("[data-testid='sound-timer-list']")).not.toBeNull();
     expect(page.querySelector("[data-testid='sound-timer-editor']")).not.toBeNull();
 
@@ -481,6 +491,9 @@ describe("jump preselects", () => {
     expect(eventsPaneFromView("background-sounds")).toBe("sound-timers");
     expect(resolveDeskView("sound-timers", BOTH)).toBe("events");
     expect(resolveDeskView("background-sounds", BOTH)).toBe("events");
+    // The retired All view opens the page on Alerts instead.
+    expect(eventsPaneFromView("all")).toBe("alerts");
+    expect(resolveDeskView("all", BOTH)).toBe("events");
     const timers = page({ filter: "sound-timers" });
     expect(pressed(timers, "sound-timers")).toBe(true);
     expect(timers).toContain(GROUPS["sound-timers"]);
@@ -505,8 +518,9 @@ describe("jump preselects", () => {
     expect(app).not.toContain("SoundTimersView");
     expect(app).toMatch(/if \(view !== "events"\) return;\s*void api\(\)\?\.soundTimersState\?\.\(\)\.then\(setSoundTimers\)/);
     expect(app).toMatch(/soundTimers=\{soundTimers\}\s*onSoundTimers=\{setSoundTimers\}\s*onOpenOverlay=\{openOverlay\}/);
-    // Opening the page by its tab shows every group; only a jump names one.
-    expect(app).toMatch(/useState<EventsFilter>\("all"\)/);
-    expect(app).toMatch(/if \(next === "events" && \(preselect !== undefined \|\| view !== "events"\)\) setEventsFilter\(preselect \?\? "all"\)/);
+    // Opening the page by its tab lands on Alerts, the page's default group;
+    // only a jump names another one.
+    expect(app).toMatch(/useState<EventsFilter>\("alerts"\)/);
+    expect(app).toMatch(/if \(next === "events" && \(preselect !== undefined \|\| view !== "events"\)\) setEventsFilter\(preselect \?\? "alerts"\)/);
   });
 });

@@ -12,15 +12,10 @@ import type { OverlayFocus } from "./OverlayJump";
 import { RedeemsView } from "./RedeemsView";
 import { SoundTimersView } from "./SoundTimersView";
 
-/** True when the Alerts group is on the page: on the Alerts chip and on All. */
-function showsAlerts(filter: EventsFilter): boolean {
-  return filter === "all" || filter === "alerts";
-}
-
 /**
- * One page, Alerts & sounds: alerts, channel points, custom actions, and
+ * One page, Alerts & Rewards: alerts, channel points, custom actions, and
  * sound timers, with Run actions at the top. A filter chip shows one group;
- * All shows every group in that order, each with its own editor.
+ * Alerts is the group the page opens on.
  */
 export function EventsView({
   filter,
@@ -62,22 +57,22 @@ export function EventsView({
   onOpenOverlay?: (focus: OverlayFocus) => void;
 }) {
   const chips = EVENTS_FILTERS.filter((item) => item.id !== "channel-points" || twitchOn);
-  const shown = chips.some((item) => item.id === filter) ? filter : "all";
+  const shown = chips.some((item) => item.id === filter) ? filter : "alerts";
   useEffect(() => {
     if (shown !== filter) onFilter(shown);
   }, [shown, filter, onFilter]);
 
-  /** All shows every group there is; a filter shows its own. Channel points needs Twitch on. */
-  const groupShown = (id: EventsFilter) => (shown === "all" || shown === id) && (id !== "channel-points" || twitchOn);
+  /** A chip shows its own group. Channel points needs Twitch on. */
+  const groupShown = (id: EventsFilter) => shown === id && (id !== "channel-points" || twitchOn);
 
   return (
     <section className="panel events-page" data-testid="events">
-      <h2>Alerts &amp; sounds</h2>
+      <h2>Alerts &amp; Rewards</h2>
       <div className="events-bar">
         <CheckRow id="events-run-actions" checked={actionsEnabled} onChange={onActions}>
           Run actions
         </CheckRow>
-        <p className="switch-note">Turns custom actions on or off. Hiding Alerts & sounds does not change this.</p>
+        <p className="switch-note">Turns custom actions on or off. Hiding Alerts &amp; Rewards does not change this.</p>
         {actionsPaused ? <p className="count">Paused after too many in one minute.</p> : null}
       </div>
       <div className="alerts-filters" role="group" aria-label="Filter" data-testid="alerts-sounds-filters">
@@ -90,10 +85,8 @@ export function EventsView({
             aria-pressed={shown === item.id}
             onClick={() => {
               if (item.id === shown) return;
-              // The Alerts editor stays on the page between All and Alerts, so
-              // its unsaved edits are kept. A switch that closes it asks first.
-              if (showsAlerts(shown) && showsAlerts(item.id)) onFilter(item.id);
-              else allowAskLeave(() => onFilter(item.id));
+              // Switching away closes the Alerts editor, so its unsaved edits ask first.
+              allowAskLeave(() => onFilter(item.id));
             }}
           >
             {item.label}

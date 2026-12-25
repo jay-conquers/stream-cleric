@@ -53,16 +53,16 @@ describe("settings tab and Chat", () => {
     expect(opened).toEqual([]);
   });
 
-  it("opens Alerts & sounds from the On stream row, which has no Sound timers tab of its own", async () => {
+  it("opens Alerts & Rewards from the On stream row, which has no Sound timers tab of its own", async () => {
     const opened: string[] = [];
     mount("events", (view) => opened.push(view));
     const tab = button("desk-tab-events");
-    expect(tab.textContent).toBe("Alerts & sounds");
+    expect(tab.textContent).toBe("Alerts & Rewards");
     expect(tab.classList.contains("on")).toBe(true);
     // Sound timers is a group of that page now, so it has no button on the row.
     expect(host?.querySelector('[data-testid="desk-tab-sound-timers"]')).toBeNull();
     expect(host?.textContent).not.toContain("Sound timers");
-    // The row is Alerts & sounds, Overlay, and Voice. Speech and Ask are tabs of Voice, not buttons of their own.
+    // The row is Alerts & Rewards, Overlay, and Voice. Speech and Ask are tabs of Voice, not buttons of their own.
     expect(host?.querySelectorAll('[data-testid="desk-sub"] button')).toHaveLength(3);
     expect(host?.textContent).toContain("Voice");
     expect(host?.textContent).not.toContain("Speech");
@@ -70,7 +70,7 @@ describe("settings tab and Chat", () => {
     await act(async () => {
       tab.click();
     });
-    // The tab opens the page by its unchanged view id; the page itself opens on every group.
+    // The tab opens the page by its unchanged view id; the page itself opens on Alerts.
     expect(opened).toEqual(["events"]);
   });
 
