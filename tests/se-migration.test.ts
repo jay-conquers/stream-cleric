@@ -227,7 +227,10 @@ describe("bot settings screen", () => {
     expect(page).toContain("No commands yet");
     expect(page).toContain("Add command");
     expect(page).not.toContain(">Keywords<");
-    expect(page).toContain("Import quotes");
+    // Quotes is its own Commands sub-view now, so the card only renders once
+    // that view is chosen (the mounted tests in bot-subtabs cover it).
+    expect(page).toContain('data-testid="bot-command-view-quotes"');
+    expect(page).not.toContain("Import quotes");
     expect(page).toContain("Thank viewers in chat");
     expect(page).toContain("Shoutout line");
     expect(page).toContain("own shoutout when the bot is a moderator.");
