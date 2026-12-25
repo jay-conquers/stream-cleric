@@ -3,12 +3,13 @@ import { useEffect, useRef, useState } from "react";
 import { brand } from "../../shared/brand";
 import type { BotSnapshot } from "../../shared/api";
 import { defaultShoutout, defaultThanks, type ShoutoutSettings } from "../../shared/bot-model";
-import type { BotPane, EventsPane } from "../../shared/desk-tabs";
+import type { EventsPane } from "../../shared/desk-tabs";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { checksFromTarget, targetFromChecks } from "../../shared/platform/target";
 import { BotHooks } from "./bot-hooks";
 import { BotLibrary } from "./bot-library";
 import type { OverlayFocus } from "./OverlayJump";
+import { SubNav } from "./SubNav";
 import { PlatformChecks, botConnectionTone, commandAudienceLabel, platformLabel } from "./bot-editors";
 
 /** The snapshot shown until the bot's first answer arrives. The Safety rail's filters editor starts from the same one. */
@@ -48,36 +49,64 @@ export const IDLE_BOT: BotSnapshot = {
   shoutout: defaultShoutout(),
 };
 
+type BotTab = "commands" | "shoutouts" | "timers" | "moderation" | "import-export";
+
+const BOT_TABS: readonly { id: BotTab; label: string }[] = [
+  { id: "commands", label: "Commands" },
+  { id: "shoutouts", label: "Shoutouts" },
+  { id: "timers", label: "Timers" },
+  { id: "moderation", label: "Moderation" },
+  { id: "import-export", label: "Import / Export" },
+];
+
+const BOT_TAB_PURPOSE: Record<BotTab, string> = {
+  commands: "Commands the bot answers in chat — yours, the built-ins, hooks, and quotes.",
+  shoutouts: "Shout out another streamer with !so and play a clip from their channel.",
+  timers: "Messages the bot posts on a timer while you stream. These are chat timers — sound timers live in Alerts & sounds.",
+  moderation: "Chat filters and moderation tools live in Chat → Safety.",
+  "import-export": "Your whole bot configuration in one file — download it any time.",
+};
+
 /**
- * Bot is one page: the command sections, then the automation sections, then a
- * pointer to where moderation moved. A link names a section with `anchor`.
+ * The tab that holds the section a link names. An old link to one of Bot's
+ * panes is turned into an anchor by `botAnchorFrom`, so the anchor names below
+ * are the same ones the sections carry.
+ */
+function tabForAnchor(anchor: string, showTwitch: boolean): BotTab {
+  if (anchor === "shoutouts") return showTwitch ? "shoutouts" : "commands";
+  if (anchor === "automation") return showTwitch ? "shoutouts" : "timers";
+  if (anchor === "moderation" || anchor === "filters") return "moderation";
+  return "commands";
+}
+
+/**
+ * Bot is a tabbed workspace under one header. The tabs, in order, are
+ * Commands (the default), Shoutouts (only while Twitch is on), Timers,
+ * Moderation, and Import / Export. Every panel stays mounted; the inactive ones
+ * are hidden so a tab switch never throws away an unsaved editor draft.
+ *
+ * A link names a section with `anchor`. The page first selects the tab that
+ * holds that section, then scrolls to `[data-bot-anchor]` and hands the anchor
+ * back. The anchor names do not change with the tabs: `shoutouts` is the
+ * Shoutouts tab (or Commands without Twitch), `automation` is Shoutouts when it
+ * is shown and Timers otherwise, and `moderation` or `filters` is Moderation.
+ * Any other non-null anchor is on the Commands tab.
  */
 export function BotView({
   enabledIds,
   anchor = null,
   onAnchorHandled,
-  onPane,
   onOpenOverlay,
   onOpenEvents,
-  onOpenSpeech,
-  onOpenAsk,
   onOpenSafety,
 }: {
   enabledIds?: readonly string[];
-  /** The section a link names, by its `data-bot-anchor`. The page scrolls to it and hands it back. */
+  /** The section a link names, by its `data-bot-anchor`. The page selects its tab, scrolls to it, and hands it back. */
   anchor?: string | null;
   /** The page put `anchor` in view, or found it is not on the page. The host can let the anchor go. */
   onAnchorHandled?: () => void;
-  /**
-   * Asks the host to open one of Bot's old pane names at an anchor. The page
-   * has no panes; the host (App's `openBot`) turns the name into a section of
-   * this page and hands it back as `anchor`.
-   */
-  onPane?: (pane: BotPane, anchor?: string) => void;
   onOpenOverlay?: (focus: OverlayFocus) => void;
   onOpenEvents?: (pane: EventsPane) => void;
-  onOpenSpeech?: () => void;
-  onOpenAsk?: () => void;
   /** Opens the Safety rail on the Chat view. The page's pointer to where moderation moved uses it. */
   onOpenSafety?: () => void;
 }) {
@@ -117,6 +146,20 @@ export function BotView({
   const [hookNote, setHookNote] = useState("");
   const extrasReady = useRef(false);
   const root = useRef<HTMLElement>(null);
+
+  const [tab, setTab] = useState<BotTab>(() => (anchor ? tabForAnchor(anchor, showTwitch) : "commands"));
+  const [tabAnchor, setTabAnchor] = useState<string | null>(anchor);
+  // A new anchor selects the tab that holds its section before the scroll effect
+  // below runs. Adjusting the state during render is React's pattern for a prop
+  // that changes a selection; it keeps the section's panel visible when it is
+  // scrolled to, and it leaves the tab alone when the anchor is null.
+  if (anchor !== tabAnchor) {
+    setTabAnchor(anchor);
+    if (anchor) setTab(tabForAnchor(anchor, showTwitch));
+  }
+  // The Shoutouts tab is only there while Twitch is on. If it is selected and
+  // Twitch is off, the page shows Commands instead.
+  const activeTab: BotTab = tab === "shoutouts" && !showTwitch ? "commands" : tab;
 
   const botToken = useRef(0);
 
@@ -166,11 +209,12 @@ export function BotView({
     };
   }, []);
 
-  // A link that names a section of this page (the Shoutouts jump, an old link
-  // to the Automation pane or to Moderation) puts that section in view, then
-  // hands it back, so the next link to the same section fires again. Every
-  // section is always on the page, so the one a cold switch to Bot names is
-  // there on the first render, before the bot's first answer.
+  // A link that names a section of this page (the shoutouts section, an old
+  // link to the Automation pane or to Moderation) first selected the tab that
+  // holds it above, then puts the section in view and hands the anchor back,
+  // so the next link to the same section fires again. Every panel is mounted,
+  // so the section a cold switch to Bot names is there on the first render,
+  // before the bot's first answer.
   useEffect(() => {
     if (!anchor) return;
     const node = root.current?.querySelector(`[data-bot-anchor="${anchor}"]`);
@@ -219,9 +263,25 @@ export function BotView({
     setAdding(true);
   }
 
-  function openPane(next: BotPane, nextAnchor?: string): void {
-    onPane?.(next, nextAnchor);
-  }
+  const timersLibrary = (
+    <BotLibrary
+      part="timers"
+      state={state}
+      busy={busy}
+      run={run}
+      setError={setError}
+      shoutout={shoutout}
+      setShoutout={setShoutout}
+      quoteImport={quoteImport}
+      setQuoteImport={setQuoteImport}
+      blockedWords={state.filters.blacklist}
+      onOpenEvents={() => onOpenEvents?.("alerts")}
+      filtersReady={state.status !== "Starting the bot…"}
+      enabledIds={enabled}
+      onOpenOverlay={onOpenOverlay}
+    />
+  );
+  const shownTabs = BOT_TABS.filter((entry) => entry.id !== "shoutouts" || showTwitch);
 
   return (
     <section className="bot-page" ref={root}>
@@ -232,31 +292,33 @@ export function BotView({
         <p className={botConnectionTone(state.connected, Boolean(error), state.status)} data-testid="bot-connection">
           {state.connected ? `Connected as ${state.botLogin}` : "Not connected"}. {mode === "server" ? "The bot is on your server." : "The bot is on this computer."}
         </p>
+        {showTwitch ? (
+          <button type="button" className="ghost" data-testid="bot-mod-portal" disabled={!state.portalUrl} onClick={() => void api()?.openExternal(state.portalUrl)}>
+            Open mod portal
+          </button>
+        ) : null}
       </header>
       <p className="form-note" data-testid="bot-status">{state.status}</p>
       {error ? <p className="form-error">{error}</p> : null}
 
-      <section className="bot-card" data-testid="other-chat-commands">
-        <h3>Other chat commands</h3>
-        <p className="form-note">Custom commands, !quote, and chat hooks are edited on this page. Shoutouts is further down this page; the rest open the page that owns them.</p>
-        <div className="tts-actions">
-          {/* Shoutouts is further down this page. Without Twitch it is not on the page at all, and the jump lands where the automation sections start. */}
-          <button type="button" className="text-button" data-testid="jump-shoutout" onClick={() => openPane("automation", showTwitch ? "shoutouts" : undefined)}>
-            !so · Shoutouts
-          </button>
-          <button type="button" className="text-button" data-testid="jump-tts" onClick={() => onOpenSpeech?.()}>
-            !tts · Who can use !tts
-          </button>
-          <button type="button" className="text-button" data-testid="jump-ask" onClick={() => onOpenAsk?.()}>
-            Ask
-          </button>
-          <button type="button" className="text-button" data-testid="jump-actions" onClick={() => onOpenEvents?.("actions")}>
-            Custom action commands
-          </button>
-        </div>
-      </section>
-      <section className="bot-card" data-testid="bot-commands">
-        <h3>Commands</h3>
+      <SubNav
+        label="Bot"
+        className="bot-sub"
+        testId="bot-tabs"
+        items={shownTabs}
+        value={activeTab}
+        itemTestId={(id) => `bot-tab-${id}`}
+        onChange={setTab}
+      />
+      {/* All tab panels stay mounted. The inactive ones are hidden rather than
+          unmounted: TimerEditor and the other editors hold unsaved drafts, and
+          switching tabs must never discard an edit. `.bot-tab-panel[hidden]`
+          turns the panel's display off, because `.bot-card` sets display: grid,
+          which would otherwise outrank the browser's own [hidden] rule. */}
+      <div className="bot-tab-panel" data-testid="bot-tab-panel-commands" hidden={activeTab !== "commands"}>
+        <p className="form-note" data-testid="bot-tab-purpose-commands">{BOT_TAB_PURPOSE.commands}</p>
+        <section className="bot-card" data-testid="bot-commands">
+        <h3 title="Your commands, the built-in commands, chat hooks, and the quote library.">Commands</h3>
         <ul className="tts-list">
           {state.commands.length === 0 ? <li>No commands yet.</li> : null}
           {state.commands.map((command) => (
@@ -401,56 +463,76 @@ export function BotView({
         filtersReady={state.status !== "Starting the bot…"}
         enabledIds={enabled}
       />
-      <div className="tts-actions">
-        <button
-          type="button"
-          className="ghost"
-          data-testid="bot-download-config"
-          disabled={busy}
-          onClick={() => {
-            void api()?.botExport().then((config) => {
-              const blob = new Blob([JSON.stringify(config, null, 2)], { type: "application/json" });
-              const link = document.createElement("a");
-              link.href = URL.createObjectURL(blob);
-              link.download = brand.exportFile;
-              link.click();
-            });
-          }}
-        >
-          Download config
-        </button>
-        {showTwitch ? (
-          <button type="button" className="ghost" data-testid="bot-mod-portal" disabled={!state.portalUrl} onClick={() => void api()?.openExternal(state.portalUrl)}>
-            Open mod portal
+      </div>
+
+      {showTwitch ? (
+        <div className="bot-tab-panel" data-testid="bot-tab-panel-shoutouts" hidden={activeTab !== "shoutouts"}>
+          <p className="form-note" data-testid="bot-tab-purpose-shoutouts">{BOT_TAB_PURPOSE.shoutouts}</p>
+          <div className="bot-group" data-bot-anchor="automation">
+            <BotLibrary
+              part="shoutouts"
+              state={state}
+              busy={busy}
+              run={run}
+              setError={setError}
+              shoutout={shoutout}
+              setShoutout={setShoutout}
+              quoteImport={quoteImport}
+              setQuoteImport={setQuoteImport}
+              blockedWords={state.filters.blacklist}
+              filtersReady={state.status !== "Starting the bot…"}
+              enabledIds={enabled}
+              onOpenOverlay={onOpenOverlay}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      <div className="bot-tab-panel" data-testid="bot-tab-panel-timers" hidden={activeTab !== "timers"}>
+        <p className="form-note" data-testid="bot-tab-purpose-timers">{BOT_TAB_PURPOSE.timers}</p>
+        {showTwitch ? timersLibrary : (
+          <div className="bot-group" data-bot-anchor="automation">
+            {timersLibrary}
+          </div>
+        )}
+      </div>
+
+      <div className="bot-tab-panel" data-testid="bot-tab-panel-moderation" hidden={activeTab !== "moderation"}>
+        <p className="form-note" data-testid="bot-tab-purpose-moderation">{BOT_TAB_PURPOSE.moderation}</p>
+        <h3 title="Moderation lives in Chat → Safety; this tab points there.">Moderation</h3>
+        <section className="bot-card" data-testid="bot-moderation-moved" data-bot-anchor="moderation">
+          <p>Moderation moved. Shield mode, chat settings, blocked terms, unban requests, and the mod log now live in Chat → Safety.</p>
+          <button type="button" className="ghost" data-testid="bot-open-safety" onClick={() => onOpenSafety?.()}>
+            Open Safety
           </button>
-        ) : null}
+        </section>
       </div>
 
-      <div className="bot-group" data-bot-anchor="automation">
-        <BotLibrary
-          part="automation"
-          state={state}
-          busy={busy}
-          run={run}
-          setError={setError}
-          shoutout={shoutout}
-          setShoutout={setShoutout}
-          quoteImport={quoteImport}
-          setQuoteImport={setQuoteImport}
-          blockedWords={state.filters.blacklist}
-          onOpenEvents={() => onOpenEvents?.("alerts")}
-          filtersReady={state.status !== "Starting the bot…"}
-          enabledIds={enabled}
-          onOpenOverlay={onOpenOverlay}
-        />
+      <div className="bot-tab-panel" data-testid="bot-tab-panel-import-export" hidden={activeTab !== "import-export"}>
+        <p className="form-note" data-testid="bot-tab-purpose-import-export">{BOT_TAB_PURPOSE["import-export"]}</p>
+        <section className="bot-card">
+          <h3 title="Download the bot's saved configuration as one JSON file.">Import / Export</h3>
+          <div className="tts-actions">
+            <button
+              type="button"
+              className="ghost"
+              data-testid="bot-download-config"
+              disabled={busy}
+              onClick={() => {
+                void api()?.botExport().then((config) => {
+                  const blob = new Blob([JSON.stringify(config, null, 2)], { type: "application/json" });
+                  const link = document.createElement("a");
+                  link.href = URL.createObjectURL(blob);
+                  link.download = brand.exportFile;
+                  link.click();
+                });
+              }}
+            >
+              Download config
+            </button>
+          </div>
+        </section>
       </div>
-
-      <section className="bot-card" data-testid="bot-moderation-moved" data-bot-anchor="moderation">
-        <p>Moderation moved. Shield mode, chat settings, blocked terms, unban requests, and the mod log now live in Chat → Safety.</p>
-        <button type="button" className="ghost" data-testid="bot-open-safety" onClick={() => onOpenSafety?.()}>
-          Open Safety
-        </button>
-      </section>
     </section>
   );
 }

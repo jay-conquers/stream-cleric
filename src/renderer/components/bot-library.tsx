@@ -364,7 +364,7 @@ export function BotLibrary(props: {
   filtersReady: boolean;
   enabledIds?: readonly string[];
   onOpenOverlay?: (focus: OverlayFocus) => void;
-  part: "quotes" | "automation" | "moderation";
+  part: "quotes" | "shoutouts" | "timers" | "moderation";
   shared?: { words: readonly BlockedWord[]; bot: boolean; speech: boolean; ask: boolean } | null;
   onShared?: (next: { words: BlockedWord[]; bot: boolean; speech: boolean; ask: boolean }) => void;
 }) {
@@ -395,9 +395,9 @@ export function BotLibrary(props: {
   return (
 <>
       {actionError ? <p className="form-error" role="alert" data-testid="bot-library-error">{actionError}</p> : null}
-      {props.part === "automation" && showTwitch ? (
+      {props.part === "shoutouts" && showTwitch ? (
       <section className="bot-card" data-testid="shoutouts" data-bot-anchor="shoutouts">
-        <h3>Shoutouts</h3>
+        <h3 title="The !so line, who can use it, and the clip that plays on the overlay.">Shoutouts</h3>
         <p className="form-note">Type !so name, !so @name, a twitch.tv link, or !so as a reply. A clip from that channel plays on the overlay. Mods can type !stopclip. A custom !so still works for people who are not allowed to use this one.</p>
         <label>
           Shoutout line
@@ -485,22 +485,10 @@ export function BotLibrary(props: {
       </section>
       ) : null}
 
-      {props.part === "automation" ? (
+      {props.part === "timers" ? (
       <>
-      <section className="bot-card" data-testid="thank-viewers-link">
-        <h3>Thank viewers in chat</h3>
-        <p className="form-note">
-          Each event's chat reply is set with its alert, under Events → Alerts. A hidden notice still does not get a thank-you.
-        </p>
-        {props.onOpenEvents ? (
-          <button type="button" className="ghost" onClick={props.onOpenEvents}>
-            Open Events → Alerts
-          </button>
-        ) : null}
-      </section>
-
       <section className="bot-card">
-        <h3>Chat timers</h3>
+        <h3 title="Messages the bot posts on an interval while you stream. Sound timers are on Alerts & sounds.">Chat timers</h3>
         {state.timers.map((timer) => (
           <TimerEditor
             key={timer.id}
@@ -513,6 +501,18 @@ export function BotLibrary(props: {
         ))}
         <h3>New timer</h3>
         <TimerEditor busy={busy} timer={null} enabledIds={enabled} onSave={(input) => runAction(() => api()!.botSaveTimer(input))} />
+      </section>
+
+      <section className="bot-card" data-testid="thank-viewers-link">
+        <h3>Thank viewers in chat</h3>
+        <p className="form-note">
+          Each event's chat reply is set with its alert, under Events → Alerts. A hidden notice still does not get a thank-you.
+        </p>
+        {props.onOpenEvents ? (
+          <button type="button" className="ghost" onClick={props.onOpenEvents}>
+            Open Events → Alerts
+          </button>
+        ) : null}
       </section>
       </>
       ) : null}

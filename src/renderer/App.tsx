@@ -100,7 +100,6 @@ export function App() {
   /** The section of the Bot page a link names, until the page has put it in view. */
   const [botAnchor, setBotAnchor] = useState<string | null>(null);
   const clearBotAnchor = useCallback(() => setBotAnchor(null), []);
-  const [speechAudience, setSpeechAudience] = useState(0);
   const [redeems, setRedeems] = useState<RedeemSnapshot | null>(null);
   const [chatOverlay, setChatOverlay] = useState<ChatOverlayFile>(defaultChatOverlayFile());
   const [toast, setToast] = useState<{ tone: "error" | "ok"; text: string } | null>(null);
@@ -485,16 +484,17 @@ export function App() {
   }
 
   function openView(next: DeskView, preselect?: EventsFilter): void {
+    // The Bot tab opens through openBot, the same path a legacy pane link
+    // takes; openBot keeps its pane-and-anchor signature for those links.
+    if (next === "bot") {
+      openBot("commands");
+      return;
+    }
     if (next === view) {
       showView(next, preselect);
       return;
     }
     allowAskLeave(() => showView(next, preselect));
-  }
-
-  /** Opens Voice on a tab, from a link anywhere in the desk. A dirty Ask sheet is asked about first. */
-  function openVoice(tab?: VoiceTab): void {
-    allowAskLeave(() => showView("voice", undefined, tab));
   }
 
   /**
@@ -665,11 +665,6 @@ export function App() {
     });
   }
 
-  /** A jump to Who can use !tts. It is on the Speech tab of Voice. */
-  function openSpeechAudience(): void {
-    setSpeechAudience((current) => current + 1);
-    openVoice("speech");
-  }
   const twitchOn = isPlatformEnabled(settings.platforms, "twitch");
   const youtubeOn = isPlatformEnabled(settings.platforms, "youtube");
   const kickOn = isPlatformEnabled(settings.platforms, "kick");
@@ -987,18 +982,14 @@ export function App() {
           onOpenOverlay={openOverlay}
           onOpenEvents={() => openEvents("alerts")}
           onOpenSafety={() => openSafety("filters")}
-          audienceToken={speechAudience}
         />
       ) : shownView === "bot" ? (
         <BotView
           enabledIds={enabledIds}
           anchor={botAnchor}
           onAnchorHandled={clearBotAnchor}
-          onPane={openBot}
           onOpenOverlay={openOverlay}
           onOpenEvents={openEvents}
-          onOpenSpeech={openSpeechAudience}
-          onOpenAsk={() => openVoice("ask")}
           onOpenSafety={() => openSafety()}
         />
       ) : shownView === "events" ? (

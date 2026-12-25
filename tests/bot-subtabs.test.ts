@@ -28,10 +28,10 @@ import { emptyTwitchPinState } from "../src/shared/twitch-pins";
 import type { AppSnapshot, Settings } from "../src/shared/types";
 
 /**
- * Bot is one page: the command sections, then the automation sections, with a
- * pointer to Chat → Safety at the end, and no sub-nav between them. A link
- * that still names one of the old panes (commands, automation, moderation)
- * lands on the part of the page that pane held.
+ * Bot is a tabbed workspace: Commands, Shoutouts, Timers, Moderation, and
+ * Import / Export, under the same header. Every panel stays mounted; only the
+ * selected one is visible. A link that still names one of the old panes
+ * (commands, automation, moderation) lands on the tab that holds its section.
  */
 
 const SHARED: SharedBlockedWords = {
@@ -60,10 +60,13 @@ function bot(props: Partial<ComponentProps<typeof BotView>> = {}): string {
   return renderToStaticMarkup(createElement(BotView, {
     enabledIds: ["twitch"],
     onOpenEvents: () => undefined,
-    onOpenSpeech: () => undefined,
-    onOpenAsk: () => undefined,
     ...props,
   }));
+}
+
+/** The markup with the characters React escapes turned back into text. */
+function plain(html: string): string {
+  return html.replace(/&amp;/g, "&").replace(/&#x27;/g, "'").replace(/&quot;/g, '"');
 }
 
 /** Where a marker first appears in the markup. The marker has to be there. */
@@ -73,36 +76,65 @@ function place(html: string, marker: string): number {
   return at;
 }
 
+/** A mounted tab panel, by the tab id it holds. */
+function panel(page: HTMLElement, id: string): HTMLElement {
+  const node = page.querySelector<HTMLElement>(`[data-testid="bot-tab-panel-${id}"]`);
+  expect(node, id).not.toBeNull();
+  return node!;
+}
+
+/** True when `id` is the tab button that is on. */
+function tabOn(page: HTMLElement, id: string): boolean {
+  return page.querySelector(`[data-testid="bot-tab-${id}"]`)?.classList.contains("on") === true;
+}
+
+/** Set a controlled input or textarea the way a person typing would. */
+function setControl(element: HTMLInputElement | HTMLTextAreaElement | null, value: string): void {
+  const proto = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(element, value);
+  element?.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 describe("the Bot page", () => {
-  it("is one page: the command sections, then the automation sections, and no sub-nav", () => {
+  it("is tabbed: Commands first, every panel mounted, and the shortcut strip gone", () => {
     const html = bot();
-    // There are no panes to switch between, so the sub-nav and its buttons are gone.
-    expect(html).not.toContain('data-testid="bot-sub"');
+    // The tab row is there in the Voice page's shape, with its five tabs in order.
+    expect(html).toContain('data-testid="bot-tabs"');
+    expect(html).toContain('class="bot-sub"');
+    expect(html).toContain('data-testid="bot-tab-commands"');
+    expect(html).toContain('data-testid="bot-tab-shoutouts"');
+    expect(html).toContain('data-testid="bot-tab-timers"');
+    expect(html).toContain('data-testid="bot-tab-moderation"');
+    expect(html).toContain('data-testid="bot-tab-import-export"');
     expect(html).not.toContain("bot-pane-");
-    expect(html).not.toContain("bot-sub");
-    // The connection header and the mode line are as they were.
+    // The "Other chat commands" strip and its four jumps are gone.
+    expect(html).not.toContain('data-testid="other-chat-commands"');
+    expect(html).not.toContain('data-testid="jump-shoutout"');
+    expect(html).not.toContain('data-testid="jump-tts"');
+    expect(html).not.toContain('data-testid="jump-ask"');
+    expect(html).not.toContain('data-testid="jump-actions"');
+    expect(html).not.toContain("Other chat commands");
+    // The connection header and the mode line are as they were. The mod portal
+    // is in the header bar now.
     expect(html).toContain('data-testid="bot-connection"');
     expect(html).toContain("Not connected. The bot is on this computer.");
     expect(html).toContain('data-testid="bot-status"');
-    // The command sections: the list of other chat commands and their jumps, the commands, and the export actions.
-    expect(html).toContain('data-testid="other-chat-commands"');
-    expect(html).toContain("edited on this page");
-    expect(html).not.toContain("These are set somewhere else.");
-    expect(html).toContain('data-testid="jump-shoutout"');
-    expect(html).toContain("!so · Shoutouts");
-    expect(html).toContain('data-testid="jump-tts"');
-    expect(html).toContain('data-testid="jump-ask"');
-    expect(html).toContain('data-testid="jump-actions"');
-    expect(html).toContain('data-testid="bot-commands"');
-    expect(html).toContain('data-testid="add-command"');
-    expect(html).toContain('data-testid="bot-quotes"');
-    expect(html).toContain('data-testid="bot-download-config"');
     expect(html).toContain('data-testid="bot-mod-portal"');
     expect(html).toContain("Open mod portal");
     expect(html).not.toContain("<summary>Connection</summary>");
     expect(html).not.toContain('data-testid="bot-open-accounts"');
     expect(html).not.toContain("Post as me");
-    // The automation sections are on the same page now, with everything they had.
+    // Commands holds the command card, the hooks, and the quotes, in that order.
+    expect(html).toContain('data-testid="bot-commands"');
+    expect(html).toContain('data-testid="add-command"');
+    expect(html).toContain("Chat hooks");
+    expect(html).toContain('data-testid="bot-quotes"');
+    // Every panel is mounted; only Commands is visible.
+    expect(html).not.toMatch(/data-testid="bot-tab-panel-commands"[^>]*hidden/);
+    for (const id of ["shoutouts", "timers", "moderation", "import-export"]) {
+      expect(html).toMatch(new RegExp(`data-testid="bot-tab-panel-${id}"[^>]*hidden`));
+    }
+    // The moved sections are all still on the page, with everything they had.
     expect(html).toContain('data-testid="shoutouts"');
     expect(html).toContain('data-bot-anchor="shoutouts"');
     expect(html).toContain('data-testid="shoutout-player"');
@@ -114,23 +146,59 @@ describe("the Bot page", () => {
     expect(html).not.toContain("Lines you already saved were copied there.");
     expect(html).toContain("Chat timers");
     expect(html).toContain("New timer");
-    // Commands come first, the way its pane opened first, and the automation sections follow it.
-    const otherCommands = place(html, 'data-testid="other-chat-commands"');
-    const commands = place(html, 'data-testid="bot-commands"');
-    const quotes = place(html, 'data-testid="bot-quotes"');
-    const download = place(html, 'data-testid="bot-download-config"');
-    const shoutouts = place(html, 'data-testid="shoutouts"');
-    const thankViewers = place(html, 'data-testid="thank-viewers-link"');
-    const timers = place(html, "Chat timers");
-    expect(otherCommands).toBeLessThan(commands);
-    expect(commands).toBeLessThan(quotes);
-    expect(quotes).toBeLessThan(download);
-    expect(download).toBeLessThan(shoutouts);
-    expect(shoutouts).toBeLessThan(thankViewers);
-    expect(thankViewers).toBeLessThan(timers);
+    expect(html).toContain('data-testid="bot-download-config"');
+    // Panels follow the tab order.
+    const commandsPanel = place(html, 'data-testid="bot-tab-panel-commands"');
+    const shoutoutsPanel = place(html, 'data-testid="bot-tab-panel-shoutouts"');
+    const timersPanel = place(html, 'data-testid="bot-tab-panel-timers"');
+    const moderationPanel = place(html, 'data-testid="bot-tab-panel-moderation"');
+    const importPanel = place(html, 'data-testid="bot-tab-panel-import-export"');
+    expect(commandsPanel).toBeLessThan(shoutoutsPanel);
+    expect(shoutoutsPanel).toBeLessThan(timersPanel);
+    expect(timersPanel).toBeLessThan(moderationPanel);
+    expect(moderationPanel).toBeLessThan(importPanel);
+    // Each tab's sections keep their relative order.
+    expect(place(html, 'data-testid="bot-commands"')).toBeLessThan(place(html, "Chat hooks"));
+    expect(place(html, "Chat hooks")).toBeLessThan(place(html, 'data-testid="bot-quotes"'));
+    expect(place(html, "Chat timers")).toBeLessThan(place(html, 'data-testid="thank-viewers-link"'));
+    expect(timersPanel).toBeLessThan(place(html, 'data-testid="thank-viewers-link"'));
+    expect(place(html, 'data-testid="bot-moderation-moved"')).toBeGreaterThan(moderationPanel);
+    expect(place(html, 'data-testid="bot-download-config"')).toBeGreaterThan(importPanel);
   });
 
-  it("shows each half's empty state while the bot's first answer is still on its way", () => {
+  it("puts one purpose line at the top of each tab panel", () => {
+    const html = bot();
+    const shown = plain(html);
+    const purposes: Record<string, string> = {
+      commands: "Commands the bot answers in chat — yours, the built-ins, hooks, and quotes.",
+      shoutouts: "Shout out another streamer with !so and play a clip from their channel.",
+      timers: "Messages the bot posts on a timer while you stream. These are chat timers — sound timers live in Alerts & sounds.",
+      moderation: "Chat filters and moderation tools live in Chat → Safety.",
+      "import-export": "Your whole bot configuration in one file — download it any time.",
+    };
+    for (const [id, text] of Object.entries(purposes)) {
+      expect(html).toMatch(new RegExp(`class="form-note" data-testid="bot-tab-purpose-${id}"`));
+      expect(shown).toContain(text);
+      expect(place(html, `data-testid="bot-tab-purpose-${id}"`)).toBeGreaterThan(place(html, `data-testid="bot-tab-panel-${id}"`));
+    }
+    // The purpose line is the first thing in its panel, before its first card.
+    expect(place(html, 'data-testid="bot-tab-purpose-commands"')).toBeLessThan(place(html, 'data-testid="bot-commands"'));
+    expect(place(html, 'data-testid="bot-tab-purpose-shoutouts"')).toBeLessThan(place(html, 'data-testid="shoutouts"'));
+    expect(place(html, 'data-testid="bot-tab-purpose-timers"')).toBeLessThan(place(html, "Chat timers"));
+    expect(place(html, 'data-testid="bot-tab-purpose-moderation"')).toBeLessThan(place(html, 'data-testid="bot-moderation-moved"'));
+    expect(place(html, 'data-testid="bot-tab-purpose-import-export"')).toBeLessThan(place(html, 'data-testid="bot-download-config"'));
+  });
+
+  it("puts a fuller native tooltip on each panel's first heading", () => {
+    const shown = plain(bot());
+    expect(shown).toContain('title="Your commands, the built-in commands, chat hooks, and the quote library."');
+    expect(shown).toContain('title="The !so line, who can use it, and the clip that plays on the overlay."');
+    expect(shown).toContain('title="Messages the bot posts on an interval while you stream. Sound timers are on Alerts & sounds."');
+    expect(shown).toContain('title="Moderation lives in Chat → Safety; this tab points there."');
+    expect(shown).toContain('title="Download the bot\'s saved configuration as one JSON file."');
+  });
+
+  it("shows each tab's empty state while the bot's first answer is still on its way", () => {
     // The first render is IDLE_BOT: no snapshot has arrived yet.
     const html = bot();
     expect(html).toContain("Starting the bot…");
@@ -147,9 +215,9 @@ describe("the Bot page", () => {
     expect(html).toContain("Moderation moved. Shield mode, chat settings, blocked terms, unban requests, and the mod log now live in Chat → Safety.");
     expect(html).toContain('data-testid="bot-open-safety"');
     expect(html).toContain("Open Safety");
-    // The pointer is the end of the page, after the automation sections.
-    expect(place(html, "New timer")).toBeLessThan(place(html, 'data-testid="bot-moderation-moved"'));
-    for (const panel of MODERATION_PANELS) expect(html).not.toContain(panel);
+    // The pointer is in its own tab, after Timers.
+    expect(place(html, 'data-testid="bot-tab-panel-timers"')).toBeLessThan(place(html, 'data-testid="bot-moderation-moved"'));
+    for (const marker of MODERATION_PANELS) expect(html).not.toContain(marker);
   });
 
   it("opens the Safety rail from the pointer", async () => {
@@ -217,34 +285,41 @@ describe("a link that still names one of the old panes", () => {
     expect(botAnchorFrom("")).toBeNull();
   });
 
-  it("names sections the page has", () => {
+  it("names sections the page has, in the tab that holds them", () => {
     const html = bot();
     expect(html).toMatch(/data-testid="bot-moderation-moved"[^>]*data-bot-anchor="moderation"/);
-    // The automation sections sit in one group, so a link to Automation has a start to land on.
+    // With Twitch on, the automation sections start in the Shoutouts tab, so a
+    // link to Automation has a group to land on there.
     const group = html.match(/<div class="bot-group" data-bot-anchor="automation">/);
     expect(group).not.toBeNull();
+    const shoutoutsPanel = place(html, 'data-testid="bot-tab-panel-shoutouts"');
+    expect(shoutoutsPanel).toBeLessThan(place(html, 'data-bot-anchor="automation"'));
     expect(place(html, 'data-bot-anchor="automation"')).toBeLessThan(place(html, 'data-testid="shoutouts"'));
-    expect(place(html, 'data-testid="shoutouts"')).toBeLessThan(place(html, 'data-testid="thank-viewers-link"'));
+    expect(place(html, 'data-testid="shoutouts"')).toBeLessThan(place(html, 'data-testid="bot-tab-panel-timers"'));
   });
 
-  it("is what App's openBot still takes, with no pane state left", () => {
+  it("is what App's openBot still takes, with no pane state or pane prop left", () => {
     const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
     expect(app).toMatch(
       /function openBot\(pane: BotPane, anchor\?: string\): void \{\s*allowAskLeave\(\(\) => \{\s*setBotAnchor\(botAnchorFrom\(pane, anchor\)\);\s*setView\("bot"\);\s*\}\);\s*\}/,
     );
     expect(app).toContain("anchor={botAnchor}");
     expect(app).toContain("onAnchorHandled={clearBotAnchor}");
-    expect(app).toContain("onPane={openBot}");
+    expect(app).not.toContain("onPane=");
+    expect(app).not.toContain("onOpenSpeech");
+    expect(app).not.toContain("onOpenAsk");
+    expect(app).not.toContain("openSpeechAudience");
     expect(app).not.toContain("botPane");
-    expect(app).not.toMatch(/\bpane=\{/);
     // The pointer's action is still the rail with no section named.
     expect(app).toContain("onOpenSafety={() => openSafety()}");
     expect(app).not.toContain('openBot("moderation"');
-    // The pane list is gone with the sub-nav.
+    // The pane list is gone; the tab row uses the shared sub-navigation.
     const tabs = fs.readFileSync("src/shared/desk-tabs.ts", "utf8");
     expect(tabs).not.toContain("BOT_PANES");
-    expect(fs.readFileSync("src/renderer/components/BotView.tsx", "utf8")).not.toContain("BOT_PANES");
-    expect(fs.readFileSync("src/renderer/components/BotView.tsx", "utf8")).not.toContain("SubNav");
+    const view = fs.readFileSync("src/renderer/components/BotView.tsx", "utf8");
+    expect(view).not.toContain("BOT_PANES");
+    expect(view).not.toContain("openPane");
+    expect(view).toContain("SubNav");
   });
 });
 
@@ -293,32 +368,39 @@ describe("a link to a section of the Bot page", () => {
     return { page: host, link, handled: () => handled };
   }
 
-  it("scrolls to the section a cold link names once the page has rendered, then hands the anchor back", async () => {
+  it("selects the tab a cold link names, scrolls to its section, then hands the anchor back", async () => {
     // Bot was just switched to, so the page mounted with this anchor: every section is there on its first render.
     const { page, link, handled } = await mount("shoutouts");
     const shoutouts = page.querySelector('[data-testid="shoutouts"]');
     expect(shoutouts).not.toBeNull();
+    expect(tabOn(page, "shoutouts")).toBe(true);
+    expect(panel(page, "shoutouts").hidden).toBe(false);
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "start" });
     expect(scrollIntoView!.mock.instances[0]).toBe(shoutouts);
     expect(handled()).toBe(1);
 
-    // An old link to Moderation lands on the pointer, not on a blank page.
+    // An old link to Moderation selects that tab and lands on the pointer.
     const pointer = page.querySelector('[data-testid="bot-moderation-moved"]');
     expect(pointer).not.toBeNull();
     await act(async () => {
       link("moderation");
     });
+    expect(tabOn(page, "moderation")).toBe(true);
+    expect(panel(page, "moderation").hidden).toBe(false);
     expect(scrollIntoView).toHaveBeenCalledTimes(2);
     expect(scrollIntoView!.mock.instances[1]).toBe(pointer);
     expect(handled()).toBe(2);
 
-    // An old link to Automation with no section named lands where its sections start.
+    // An old link to Automation with no section named selects Shoutouts while
+    // that tab is shown, and lands where its sections start.
     const group = page.querySelector('[data-bot-anchor="automation"]');
     expect(group).not.toBeNull();
     await act(async () => {
       link("automation");
     });
+    expect(tabOn(page, "shoutouts")).toBe(true);
+    expect(panel(page, "shoutouts").hidden).toBe(false);
     expect(scrollIntoView).toHaveBeenCalledTimes(3);
     expect(scrollIntoView!.mock.instances[2]).toBe(group);
     expect(handled()).toBe(3);
@@ -327,13 +409,16 @@ describe("a link to a section of the Bot page", () => {
     await act(async () => {
       link("shoutouts");
     });
+    expect(tabOn(page, "shoutouts")).toBe(true);
     expect(scrollIntoView).toHaveBeenCalledTimes(4);
     expect(scrollIntoView!.mock.instances[3]).toBe(shoutouts);
     expect(handled()).toBe(4);
   });
 
-  it("does nothing with no anchor, which is how the page opens from its tab", async () => {
-    const { handled } = await mount(null);
+  it("does nothing with no anchor, which is how the page opens on Commands", async () => {
+    const { page, handled } = await mount(null);
+    expect(tabOn(page, "commands")).toBe(true);
+    expect(panel(page, "commands").hidden).toBe(false);
     expect(scrollIntoView).not.toHaveBeenCalled();
     expect(handled()).toBe(0);
   });
@@ -341,83 +426,26 @@ describe("a link to a section of the Bot page", () => {
   it("counts a link as handled when Twitch being off leaves its section out", async () => {
     const { page, handled } = await mount("shoutouts", ["youtube"]);
     expect(page.querySelector('[data-testid="shoutouts"]')).toBeNull();
+    expect(tabOn(page, "commands")).toBe(true);
     expect(scrollIntoView).not.toHaveBeenCalled();
     expect(handled()).toBe(1);
   });
-});
 
-describe("the Shoutouts jump on the Bot page", () => {
-  let root: Root | null = null;
-  let host: HTMLDivElement | null = null;
-  let scrollIntoView: ReturnType<typeof vi.fn> | null = null;
-
-  beforeEach(() => {
-    scrollIntoView = vi.fn();
-    (HTMLElement.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = scrollIntoView;
-  });
-
-  afterEach(() => {
-    act(() => root?.unmount());
-    host?.remove();
-    root = null;
-    host = null;
-  });
-
-  /** The page under App's wiring for a jump: the old pane name becomes an anchor, which the page scrolls to and hands back. */
-  function Page({ twitch }: { twitch: boolean }) {
-    const [anchor, setAnchor] = useState<string | null>(null);
-    return createElement(BotView, {
-      enabledIds: twitch ? ["twitch"] : ["youtube"],
-      anchor,
-      onAnchorHandled: () => setAnchor(null),
-      onPane: (pane, next) => setAnchor(botAnchorFrom(pane, next)),
-    });
-  }
-
-  async function open(twitch: boolean): Promise<HTMLDivElement> {
-    host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
+  it("lands an Automation link on Timers when Twitch being off leaves Shoutouts out", async () => {
+    const { page, link, handled } = await mount(null, ["youtube"]);
     await act(async () => {
-      root?.render(createElement(Page, { twitch }));
+      link("automation");
     });
-    return host;
-  }
-
-  it("is a scroll on this page, to the Shoutouts section, and it fires again", async () => {
-    const page = await open(true);
-    const shoutouts = page.querySelector('[data-testid="shoutouts"]');
-    expect(shoutouts).not.toBeNull();
-    const jump = (): HTMLButtonElement | null => page.querySelector<HTMLButtonElement>('[data-testid="jump-shoutout"]');
-    expect(scrollIntoView).not.toHaveBeenCalled();
-    await act(async () => {
-      jump()?.click();
-    });
-    // Bot stays open: nothing is switched, the same page is scrolled.
-    expect(page.querySelector('[data-testid="bot-commands"]')).not.toBeNull();
-    expect(scrollIntoView).toHaveBeenCalledTimes(1);
-    expect(scrollIntoView!.mock.instances[0]).toBe(shoutouts);
-    // The anchor was handed back once it landed, so a second click scrolls again.
-    await act(async () => {
-      jump()?.click();
-    });
-    expect(scrollIntoView).toHaveBeenCalledTimes(2);
-    expect(scrollIntoView!.mock.instances[1]).toBe(shoutouts);
-  });
-
-  it("lands where the automation sections start when Twitch being off leaves Shoutouts out", async () => {
-    // Opening the old Automation pane used to land at its top, which is the next section when there is no Shoutouts card.
-    const page = await open(false);
     expect(page.querySelector('[data-testid="shoutouts"]')).toBeNull();
-    const group = page.querySelector('[data-bot-anchor="automation"]');
+    expect(tabOn(page, "timers")).toBe(true);
+    const timers = panel(page, "timers");
+    expect(timers.hidden).toBe(false);
+    const group = timers.querySelector('[data-bot-anchor="automation"]');
     expect(group).not.toBeNull();
-    expect(group!.querySelector('[data-testid="shoutouts"]')).toBeNull();
     expect(group!.querySelector('[data-testid="thank-viewers-link"]')).not.toBeNull();
-    await act(async () => {
-      page.querySelector<HTMLButtonElement>('[data-testid="jump-shoutout"]')?.click();
-    });
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView!.mock.instances[0]).toBe(group);
+    expect(handled()).toBe(1);
   });
 });
 
@@ -512,37 +540,36 @@ describe("the Bot page in the desk", () => {
     return host;
   }
 
-  it("opens from its tab at the top with both halves on it and no sub-nav", async () => {
+  it("opens from its tab on Commands, with every other panel mounted but hidden", async () => {
     const page = await openBotTab();
-    expect(page.querySelector('[data-testid="bot-sub"]')).toBeNull();
+    expect(page.querySelector('[data-testid="bot-tabs"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="bot-pane-commands"]')).toBeNull();
+    expect(tabOn(page, "commands")).toBe(true);
+    expect(panel(page, "commands").hidden).toBe(false);
+    for (const id of ["shoutouts", "timers", "moderation", "import-export"]) {
+      expect(panel(page, id).hidden).toBe(true);
+    }
+    // The sections are all mounted, wherever their tab is.
     expect(page.querySelector('[data-testid="bot-commands"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="bot-quotes"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="shoutouts"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="thank-viewers-link"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="bot-moderation-moved"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-download-config"]')).not.toBeNull();
     // Opening by tab names no section, so the page is not scrolled anywhere.
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
-  it("lands the Shoutouts jump on the Shoutouts section of the open page", async () => {
+  it("switches panels from the tab row without leaving Bot or scrolling", async () => {
     const page = await openBotTab();
-    const shoutouts = page.querySelector('[data-testid="shoutouts"]');
-    expect(shoutouts).not.toBeNull();
-    const jump = (): HTMLButtonElement | null => page.querySelector<HTMLButtonElement>('[data-testid="jump-shoutout"]');
     await act(async () => {
-      jump()?.click();
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-tab-timers"]')?.click();
     });
-    // The jump names pane automation with anchor shoutouts: Bot stays open and the page scrolls to that section.
     expect(page.querySelector('[data-testid="desk-tab-bot"]')!.classList.contains("on")).toBe(true);
-    expect(scrollIntoView).toHaveBeenCalledTimes(1);
-    expect(scrollIntoView!.mock.instances[0]).toBe(shoutouts);
-    // The anchor was handed back, so the jump works again from wherever the page was scrolled to.
-    await act(async () => {
-      jump()?.click();
-    });
-    expect(scrollIntoView).toHaveBeenCalledTimes(2);
-    expect(scrollIntoView!.mock.instances[1]).toBe(shoutouts);
+    expect(tabOn(page, "timers")).toBe(true);
+    expect(panel(page, "timers").hidden).toBe(false);
+    expect(panel(page, "commands").hidden).toBe(true);
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
   it("opens the Chat view's Safety rail from the pointer", async () => {
@@ -556,6 +583,48 @@ describe("the Bot page in the desk", () => {
     expect(page.querySelector('[data-testid="safety-rail"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="desk-tab-chat"]')!.classList.contains("on")).toBe(true);
     expect(page.querySelector('[data-testid="desk-tab-bot"]')!.classList.contains("on")).toBe(false);
+  });
+});
+
+describe("the Bot page's mounted tab panels", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+  });
+
+  it("keeps an unsaved timer draft when switching tabs and coming back", async () => {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(BotView, { enabledIds: ["twitch"] }));
+    });
+    const page = host;
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-tab-timers"]')?.click();
+    });
+    const timers = panel(page, "timers");
+    const draft = (): HTMLTextAreaElement | null => timers.querySelector<HTMLTextAreaElement>("textarea");
+    expect(draft()).not.toBeNull();
+    act(() => setControl(draft(), "an unsaved timer message"));
+    expect(draft()?.value).toBe("an unsaved timer message");
+
+    // Commands, then back. The panel was hidden, not unmounted, so its editor
+    // kept the draft.
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-tab-commands"]')?.click();
+    });
+    expect(timers.hidden).toBe(true);
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-tab-timers"]')?.click();
+    });
+    expect(timers.hidden).toBe(false);
+    expect(draft()?.value).toBe("an unsaved timer message");
   });
 });
 
