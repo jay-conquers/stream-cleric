@@ -153,11 +153,12 @@ convention, no version number (the coordinator sets that).
 - `npm run typecheck:packages` — clean.
 - `npm run lint` — 0 errors, **134 warnings** (baseline unchanged).
 - `npm test` — **3,264 / 3,264 passing, 299 / 299 files**, fully green on the
-  final run. Baseline on `main` was 3,260 tests (SA-3's report); the +4 is
-  `tests/overlay-notice.test.ts`. An earlier full run failed 1 test — the
-  standing waived `tests/rvc-runtime.test.ts` download-progress timeout — which
-  passes in isolation (28/28) on this tree. `tests/widget-registry.test.ts`
-  passed in both of the final runs.
+  final tree. Baseline on `main` was 3,260 tests (SA-3's report); the +4 is
+  `tests/overlay-notice.test.ts`. Across the four full runs on this branch: two
+  fully green, one with only the standing waived `tests/rvc-runtime.test.ts`
+  download-progress timeout (passes in isolation, 28/28), one with only the
+  standing waived `tests/widget-registry.test.ts` browser timeout. Nothing else
+  failed in any run.
 
 ## What surprised me
 
