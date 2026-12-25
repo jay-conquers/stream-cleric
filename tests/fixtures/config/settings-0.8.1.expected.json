@@ -90,5 +90,8 @@
     "y": 0,
     "width": 1180,
     "height": 780
+  },
+  "overlayNotice": {
+    "dismissed": false
   }
 }
