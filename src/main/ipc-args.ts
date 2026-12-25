@@ -32,6 +32,9 @@ export function asSettingsPatch(value: unknown): SettingsPatch {
   if (row.optionalCounts && typeof row.optionalCounts === "object") {
     patch.optionalCounts = row.optionalCounts as SettingsPatch["optionalCounts"];
   }
+  if (row.overlayNotice && typeof row.overlayNotice === "object" && !Array.isArray(row.overlayNotice)) {
+    patch.overlayNotice = row.overlayNotice as SettingsPatch["overlayNotice"];
+  }
   return patch;
 }
 

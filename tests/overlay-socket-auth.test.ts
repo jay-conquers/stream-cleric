@@ -105,7 +105,7 @@ function answerPings(ws: RawWs): () => void {
 describe("SA-1 ticket admission", () => {
   it("returns an identical empty 401 for every failed-ticket shape on every socket path", async () => {
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const port = await server.start(0);
     const now = Math.floor(Date.now() / 1000);
     const tickets = {
@@ -132,7 +132,7 @@ describe("SA-1 ticket admission", () => {
 
   it("takes socket identity from the ticket claims, ignoring contradicting query params", async () => {
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const infos: Array<{ preset: string; editor: boolean; layoutId: string }> = [];
     server.onSocketOpen((_pathname, info) => {
       infos.push({ preset: info.preset, editor: info.editor, layoutId: info.layoutId });
@@ -147,7 +147,7 @@ describe("SA-1 ticket admission", () => {
 
   it("checks the path whitelist before the ticket (bad ticket + unknown path is 404)", async () => {
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const port = await server.start(0);
     const result = await upgrade(port, "/ws/unknown?ticket=garbage");
     expect(result.status).toBe(404);
@@ -155,7 +155,7 @@ describe("SA-1 ticket admission", () => {
 
   it("rejects a bad ticket with 401 even when the global cap is full", async () => {
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const port = await server.start(0);
     // Fill chat to its per-scope cap so a later chat upgrade would be 503 if
     // the cap were checked before the ticket.
@@ -168,7 +168,7 @@ describe("SA-1 ticket admission", () => {
 
   it("enforces the per-scope cap and leaves other scopes open", async () => {
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const port = await server.start(0);
     const alerts: RawWs[] = [];
     for (let i = 0; i < 6; i += 1) alerts.push(await RawWs.connect(port, `/ws/alerts?ticket=${s.mintSocketTicket("alerts")}`));
@@ -185,7 +185,7 @@ describe("SA-1 ticket admission", () => {
 describe("SA-1 cross-scope text gate", () => {
   it("drops tts-done from a chat socket and delivers it from a tts socket", async () => {
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const delivered: string[] = [];
     server.onClientText((text) => delivered.push(text));
     const port = await server.start(0);
@@ -201,7 +201,7 @@ describe("SA-1 cross-scope text gate", () => {
 
   it("drops overlay-hello from a tts socket and delivers it from an alerts socket", async () => {
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const delivered: string[] = [];
     server.onClientText((text) => delivered.push(text));
     const port = await server.start(0);
@@ -220,7 +220,7 @@ describe("SA-1 push-refresh", () => {
   it("sends a ticket-refresh before expiry and admits a reconnect with the refreshed ticket", async () => {
     let nowSec = 1_000_000;
     const s = signer(KEY, () => nowSec);
-    const server = enforcingServer({ signer: () => s, enforce: true }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
+    const server = enforcingServer({ signer: () => s }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
     const port = await server.start(0);
     // A ticket expiring 5 s out: within the 60 s refresh window at once.
     const shortTicket = s.mint({ v: 1, scp: "chat", exp: nowSec + 5 });
@@ -247,7 +247,7 @@ describe("SA-1 push-refresh", () => {
   it("refreshes again within the refreshed ticket's window, not once per connection", async () => {
     let nowSec = 2_000_000;
     const s = signer(KEY, () => nowSec);
-    const server = enforcingServer({ signer: () => s, enforce: true }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
+    const server = enforcingServer({ signer: () => s }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
     const port = await server.start(0);
     // A ticket expiring 5 s out: within the 60 s refresh window at once.
     const shortTicket = s.mint({ v: 1, scp: "chat", exp: nowSec + 5 });
@@ -285,7 +285,7 @@ describe("SA-1 side doors", () => {
     const dir = tmpdir();
     writeRedeemRig(dir);
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const log = new Logger(null);
     const ctx = engineContext(dir, server, log);
     const engine = new RedeemEngine(ctx);
@@ -320,7 +320,7 @@ describe("SA-1 side doors", () => {
     const dir = tmpdir();
     writeRedeemRig(dir);
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const log = new Logger(null);
     const ctx = engineContext(dir, server, log);
     const engine = new RedeemEngine(ctx);
@@ -340,7 +340,7 @@ describe("SA-1 side doors", () => {
 
   it("401s the alerts connection POST without a header and logs nothing", async () => {
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const log = new Logger(null);
     registerAlertOverlayConnection(server, log);
     const port = await server.start(0);
@@ -375,7 +375,7 @@ describe("SA-1 rotation", () => {
   it("drops every client on rotation and fires close listeners", async () => {
     const dir = tmpdir();
     const store = new OverlayAuthStore(dir);
-    const server = enforcingServer({ signer: () => store.signer(), enforce: true });
+    const server = enforcingServer({ signer: () => store.signer() });
     const closed: string[] = [];
     server.onSocketClose((pathname) => closed.push(pathname));
     const port = await server.start(0);
@@ -395,7 +395,7 @@ describe("SA-1 log discipline", () => {
     const distinct = "SA1CANARY_DISTINCTIVE_TICKET_9f8a7b6c";
     const s = signer();
     const log = new Logger(null);
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     server.onClientText(() => undefined);
     const port = await server.start(0);
     // Auth success + failures, each carrying a query param planted with the canary.
@@ -409,8 +409,8 @@ describe("SA-1 log discipline", () => {
   });
 });
 
-describe("SA-1 staging flag off", () => {
-  it("admits a ticketless upgrade when not enforcing", async () => {
+describe("SA-1 no auth wiring", () => {
+  it("admits a ticketless upgrade when the server has no auth wiring", async () => {
     const server = new OverlayServer(() => [], new Logger(null));
     servers.push(server);
     const port = await server.start(0);
@@ -479,7 +479,7 @@ describe("SA-1 rotation write queue", () => {
 describe("SA-1 canonical ticket encoding", () => {
   it("rejects padded, whitespace-bearing, and standard-alphabet signatures", async () => {
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const port = await server.start(0);
     const now = Math.floor(Date.now() / 1000);
     const ticket = s.mint({ v: 1, scp: "chat", exp: now + 600 });
@@ -511,7 +511,7 @@ describe("SA-1 canonical ticket encoding", () => {
 
   it("rejects a token longer than 1024 chars before any HMAC work", async () => {
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const port = await server.start(0);
     // Well-shaped segments (valid base64url payload + 43-char sig) but over the cap.
     const over = `v1.${"A".repeat(1100)}.${"B".repeat(43)}`;
@@ -523,7 +523,7 @@ describe("SA-1 canonical ticket encoding", () => {
 describe("SA-1 claim validation", () => {
   it("rejects every malformed-claim shape at upgrade with 401", async () => {
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const port = await server.start(0);
     const future = Math.floor(Date.now() / 1000) + 600;
     const long = "p".repeat(129);
@@ -552,7 +552,7 @@ describe("SA-1 side doors (scope matrix)", () => {
     const dir = tmpdir();
     writeRedeemRig(dir);
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const log = new Logger(null);
     const engine = new RedeemEngine(engineContext(dir, server, log));
     await engine.start();
@@ -599,7 +599,7 @@ describe("SA-1 side doors (scope matrix)", () => {
     const dir = tmpdir();
     writeRedeemRig(dir);
     const s = signer();
-    const server = enforcingServer({ signer: () => s, enforce: true });
+    const server = enforcingServer({ signer: () => s });
     const log = new Logger(null);
     const engine = new RedeemEngine(engineContext(dir, server, log));
     await engine.start();
@@ -639,7 +639,7 @@ describe("SA-1 side doors (scope matrix)", () => {
     writeRedeemRig(dir);
     let nowSec = 4_000_000;
     const s = signer(KEY, () => nowSec);
-    const server = enforcingServer({ signer: () => s, enforce: true }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
+    const server = enforcingServer({ signer: () => s }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
     const log = new Logger(null);
     const engine = new RedeemEngine(engineContext(dir, server, log));
     await engine.start();
@@ -677,7 +677,7 @@ describe("SA-1 stronger pins", () => {
     const ticket = store.signer().mintSocketTicket("chat");
     const logFile = path.join(dir, "logs", "stream-cleric.log");
     const log = new Logger(logFile);
-    const server = new OverlayServer(() => [], log, { auth: { signer: () => store.signer(), enforce: true } });
+    const server = new OverlayServer(() => [], log, { auth: { signer: () => store.signer() } });
     servers.push(server);
     const port = await server.start(0);
 
@@ -703,7 +703,7 @@ describe("SA-1 stronger pins", () => {
   it("401s an old-root ticket and admits a new-root ticket at upgrade after rotation", async () => {
     const dir = tmpdir();
     const store = new OverlayAuthStore(dir);
-    const server = enforcingServer({ signer: () => store.signer(), enforce: true });
+    const server = enforcingServer({ signer: () => store.signer() });
     const port = await server.start(0);
     const oldTicket = store.signer().mintSocketTicket("chat");
     await store.rotate();
@@ -717,7 +717,7 @@ describe("SA-1 stronger pins", () => {
   it("preserves bindings and the scope field in a push-refreshed ticket", async () => {
     let nowSec = 5_000_000;
     const s = signer(KEY, () => nowSec);
-    const server = enforcingServer({ signer: () => s, enforce: true }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
+    const server = enforcingServer({ signer: () => s }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
     const port = await server.start(0);
     const ticket = s.mint({ v: 1, scp: "chat", exp: nowSec + 5, preset: "p-1", layout: "l-1", ed: 1 });
     const ws = await RawWs.connect(port, `/ws/chat?ticket=${ticket}`);

@@ -9,6 +9,7 @@ import type { DeskNav } from "./desk-tabs";
 import type { SoundTimersSnapshot } from "./sound-timers";
 import type { PlatformSelection } from "./platform/selection";
 import type { HighlightsSettings } from "./highlights";
+import type { OverlayNoticeSettings } from "./overlay-notice";
 
 export type { FeedToggles, NoticeKind } from "./feed-toggles";
 
@@ -164,6 +165,11 @@ export interface Settings {
    * folder and whisper model only.
    */
   highlights: HighlightsSettings;
+  /**
+   * The first-run migration notice for keyed overlay URLs (SA-4). Missing on
+   * every pre-SA install, which is what makes the notice show once for them.
+   */
+  overlayNotice: OverlayNoticeSettings;
   /**
    * Last page opened from a top-bar group. Missing opens Overlay for On stream.
    * Older files omit this. A saved Channel points name is read as Events.

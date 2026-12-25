@@ -26,7 +26,6 @@ import { Logger } from "./logger";
 import { appLogPath } from "../shared/logger";
 import { OverlayServer } from "./server";
 import { OverlayAuthStore } from "./overlay-auth";
-import { SOCKET_AUTH_ENFORCED } from "./overlay-tickets";
 import { SettingsStore } from "./settings";
 import type { RedeemSnapshot } from "../shared/redeems";
 import { keyedOverlayPages, overlayEndpoint, overlayPages, type OverlayKeyedPages } from "../shared/overlay-address";
@@ -239,7 +238,7 @@ export class RuntimeCore {
     this.server = new OverlayServer(
       () => filterEnabled(this.bus.messages, (message) => message.platform, this.settings.load().platforms),
       this.log,
-      { auth: { signer: () => this.overlayAuth.signer(), enforce: SOCKET_AUTH_ENFORCED, verifyRootKey: (presented) => this.overlayAuth.verifyRootKey(presented) } },
+      { auth: { signer: () => this.overlayAuth.signer(), verifyRootKey: (presented) => this.overlayAuth.verifyRootKey(presented) } },
     );
     this.auth = new TwitchAuth({
       clientId: () => this.settings.load().twitchClientId,

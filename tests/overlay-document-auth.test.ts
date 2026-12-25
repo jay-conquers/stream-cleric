@@ -79,11 +79,11 @@ function chatContext(dir: string, bus: ChatBus, server: OverlayServer): AppConte
   return ctx;
 }
 
-async function startChatServer(input: { dir: string; enforce: boolean; store?: OverlayAuthStore }): Promise<{ port: number; store: OverlayAuthStore }> {
+async function startChatServer(input: { dir: string; store?: OverlayAuthStore }): Promise<{ port: number; store: OverlayAuthStore }> {
   const store = input.store ?? new OverlayAuthStore(input.dir);
   const bus = new ChatBus();
   const server = new OverlayServer(() => bus.messages, new Logger(null), {
-    auth: { signer: () => store.signer(), enforce: input.enforce, verifyRootKey: (key) => store.verifyRootKey(key) },
+    auth: { signer: () => store.signer(), verifyRootKey: (key) => store.verifyRootKey(key) },
   });
   servers.push(server);
   const port = await server.start(0);
@@ -156,14 +156,14 @@ describe("SA-3 document authentication", () => {
       return next;
     };
     const refused = authenticateDocument({
-      server: { overlayAuth: { signer: () => store.signer(), enforce: true, verifyRootKey: (key) => store.verifyRootKey(key) } },
+      server: { overlayAuth: { signer: () => store.signer(), verifyRootKey: (key) => store.verifyRootKey(key) } },
       url: url({}),
       page: "chat",
       dir,
     });
     expect(refused.ok).toBe(false);
     const accepted = authenticateDocument({
-      server: { overlayAuth: { signer: () => store.signer(), enforce: true, verifyRootKey: (key) => store.verifyRootKey(key) } },
+      server: { overlayAuth: { signer: () => store.signer(), verifyRootKey: (key) => store.verifyRootKey(key) } },
       url: url({ key: store.rootSecret(), preset: "vertical", editor: "1" }),
       page: "chat",
       dir,
@@ -176,7 +176,7 @@ describe("SA-3 document authentication", () => {
   it("binds a doc fetch to its audience and refuses contradicting identity params", () => {
     const dir = tmpdir();
     const s = signer();
-    const auth = { overlayAuth: { signer: () => s, enforce: true, verifyRootKey: () => false } };
+    const auth = { overlayAuth: { signer: () => s, verifyRootKey: () => false } };
     const doc = (aud: string, bindings?: { preset?: string; ed?: 0 | 1; layout?: string }) =>
       documentUrl(1, "/overlay/chat", { doc: s.mintDocTicket(aud, bindings) });
     const urlOf = (raw: string) => new URL(raw);
@@ -198,7 +198,7 @@ describe("SA-3 document authentication", () => {
 describe("SA-3 document routes", () => {
   it("401s the chat/combined/tts routes with the refusal page and pins the headers", async () => {
     const dir = tmpdir();
-    const { port } = await startChatServer({ dir, enforce: true });
+    const { port } = await startChatServer({ dir });
     for (const pathname of ["/overlay", "/overlay/chat", "/overlay/tts"]) {
       const res = await fetch(documentUrl(port, pathname, {}));
       expect(res.status, pathname).toBe(401);
@@ -214,7 +214,7 @@ describe("SA-3 document routes", () => {
 
   it("serves keyed pages with a ticket set and refuses mismatched doc audiences", async () => {
     const dir = tmpdir();
-    const { port, store } = await startChatServer({ dir, enforce: true });
+    const { port, store } = await startChatServer({ dir });
     const root = store.rootSecret();
 
     const chat = await fetch(documentUrl(port, "/overlay/chat", { key: root }));
@@ -246,7 +246,7 @@ describe("SA-3 document routes", () => {
 
   it("uses the resolved layout's chat preset in the chat iframe doc", async () => {
     const dir = tmpdir();
-    const { port, store } = await startChatServer({ dir, enforce: true });
+    const { port, store } = await startChatServer({ dir });
     const rect = chatBoxRect(defaultPreset().box);
     const file = buildAdoptedLayout({
       presetId: "vertical",
@@ -272,7 +272,7 @@ describe("SA-3 document routes", () => {
     const dir = tmpdir();
     const store = new OverlayAuthStore(dir);
     const server = new OverlayServer(() => [], new Logger(null), {
-      auth: { signer: () => store.signer(), enforce: true, verifyRootKey: (key) => store.verifyRootKey(key) },
+      auth: { signer: () => store.signer(), verifyRootKey: (key) => store.verifyRootKey(key) },
     });
     servers.push(server);
     const engine = new RedeemEngine(redeemContext(dir, server));
@@ -289,7 +289,7 @@ describe("SA-3 document routes", () => {
 describe("SA-3 rotation end to end", () => {
   it("kills the old key and old tickets, drops live clients, and admits the new key", async () => {
     const dir = tmpdir();
-    const { port, store } = await startChatServer({ dir, enforce: true });
+    const { port, store } = await startChatServer({ dir });
     const oldRoot = store.rootSecret();
     const oldTicket = store.signer().mintSocketTicket("chat");
     const ws = await RawWs.connect(port, `/ws/chat?ticket=${oldTicket}`);

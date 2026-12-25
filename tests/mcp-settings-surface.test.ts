@@ -53,6 +53,7 @@ const ALL_SETTINGS_KEYS = {
   optionalCounts: true,
   dashboardLayout: true,
   highlights: true,
+  overlayNotice: true,
   nav: true,
   windowBounds: true,
 } as const satisfies Record<keyof Settings, true>;
@@ -73,7 +74,7 @@ const EXPECTED_FULL = [
 ] as const;
 
 const EXPECTED_PRESENCE = ["twitchClientId", "kickRelayUrl"] as const;
-const EXPECTED_EXCLUDED = ["autoImportFirebot", "highlights", "nav", "windowBounds"] as const;
+const EXPECTED_EXCLUDED = ["autoImportFirebot", "highlights", "overlayNotice", "nav", "windowBounds"] as const;
 
 /** A secret-shaped value planted where the settings read must never carry it. */
 const SECRET = "sk-live-PLANTED000000000000000000000000";
@@ -114,6 +115,7 @@ function fullSettings(over: Partial<Record<string, unknown>> = {}): Settings {
     optionalCounts: { twitchSubs: false, youtubeMembers: false },
     dashboardLayout: { order: ["tonight", "stream-health"], hidden: [] },
     highlights: defaultHighlights(),
+    overlayNotice: { dismissed: true },
     nav: { onStream: "chat" },
     windowBounds: { x: 20, y: 20, width: 1200, height: 800 },
     ...over,

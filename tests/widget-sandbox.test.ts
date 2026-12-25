@@ -407,7 +407,7 @@ describe("sandboxed widget host", () => {
 
 describe("hostile widget frame", () => {
   it.skipIf(skipBrowserTest(found))("blocks network, parent access, and a spoofed message", async () => {
-    const started = await start({}, { enforce: true });
+    const started = await start({}, { keyed: true });
     await started.engine.adoptOverlayLayout("default");
     const source = [
       'parent.postMessage({ v: 1, type: "ready" }, "*");',
@@ -527,15 +527,14 @@ function freshDir(): string {
 
 async function start(
   extra: Partial<AppContext> = {},
-  options: { enforce?: boolean } = {},
+  options: { keyed?: boolean } = {},
 ): Promise<{ dir: string; port: number; engine: ChatOverlayEngine; bus: ChatBus; root: string }> {
   const dir = freshDir();
   const bus = new ChatBus();
-  const store = options.enforce ? new OverlayAuthStore(dir) : null;
+  const store = options.keyed ? new OverlayAuthStore(dir) : null;
   const server = new OverlayServer(() => bus.messages, new Logger(null), store ? {
     auth: {
       signer: () => store.signer(),
-      enforce: true,
       verifyRootKey: (key) => store.verifyRootKey(key),
     },
   } : undefined);

@@ -51,12 +51,14 @@ interface Session {
 }
 
 /**
- * Ticket mint/verify wiring (design §13). Off, the host never parses a ticket
- * and behaves as before. `signer` is rotation-aware, matching the server's auth.
+ * Ticket mint/verify wiring (design §6). A host given it verifies a stamp on
+ * every relayed frame; a host without it (tests that predate widget binding)
+ * dispatches as before. The stage always passes the server's auth wiring, so in
+ * the app the binding always applies. `signer` is rotation-aware, matching the
+ * server's auth.
  */
 export interface WidgetAuth {
   signer: () => TicketSigner;
-  enforce: boolean;
 }
 
 interface Located {
@@ -107,7 +109,7 @@ export class WidgetHost {
     live: (clientId: string) => Partial<Record<LiveValueKey, string>>;
     /** A package wrote a log line the editor can show. */
     onLog?: () => void;
-    /** Ticket mint/verify wiring (SA-2). Absent means not enforcing. */
+    /** Ticket mint/verify wiring (SA-2). Absent means the host was built without the binding. */
     auth?: WidgetAuth;
   }) {
     this.file = path.join(deps.dir, "widget-store.json");
@@ -134,10 +136,6 @@ export class WidgetHost {
         this.deliveredDocs.delete(key);
       }
     }
-  }
-
-  private get enforce(): boolean {
-    return this.deps.auth?.enforce === true;
   }
 
   /**
@@ -178,10 +176,11 @@ export class WidgetHost {
    * always lands inside that ≤120 s window and still gets a fresh ticket.
    */
   mintTicketsFor(clientId: string): void {
-    if (!this.enforce || !this.deps.auth) return;
+    const auth = this.deps.auth;
+    if (!auth) return;
     const instances = this.packageInstances(clientId);
     if (instances.length === 0) return;
-    const signer = this.deps.auth.signer();
+    const signer = auth.signer();
     const nowSeconds = signer.nowSeconds();
     const tickets: { instanceId: string; ticket: string; exp: number; doc: string }[] = [];
     for (const instanceId of instances) {
@@ -217,11 +216,12 @@ export class WidgetHost {
    * instance, `conn` == this connection — and not expired. Any failure → drop.
    */
   private verifyStamp(clientId: string, id: string, ticket: unknown, inst: unknown): boolean {
-    if (!this.enforce || !this.deps.auth) return true;
+    const auth = this.deps.auth;
+    if (!auth) return true;
     if (typeof ticket !== "string") return false;
     const held = this.delivered.get(sessionKey(clientId, id));
     if (!held || held !== ticket) return false;
-    const claims = this.deps.auth.signer().verify(ticket);
+    const claims = auth.signer().verify(ticket);
     if (!claims || claims.scp !== "widget" || claims.inst !== id || claims.conn !== clientId) return false;
     return inst === id;
   }
@@ -234,7 +234,7 @@ export class WidgetHost {
    * a stamped-but-invalid frame is never a bootstrap (SA-2F F3).
    */
   private bootstrapReady(clientId: string, id: string, ticket: unknown, message: unknown): boolean {
-    if (!this.enforce || !this.deps.auth) return false;
+    if (!this.deps.auth) return false;
     if (typeof ticket === "string") return false;
     const command = parseWidgetCommand(message);
     if (!command || command.type !== "ready") return false;
@@ -244,15 +244,16 @@ export class WidgetHost {
   }
 
   /**
-   * No-data verification (SA-2 deliverable 5): while enforcing, a package
-   * document is served only with a valid `widget` ticket for that instance or a
-   * valid `doc` ticket. The doc ticket's audience binding is SA-3; this is the
-   * check seam only. Off, it is bypassed and documents serve as today.
+   * No-data verification (SA-2 deliverable 5): a package document is served only
+   * with a valid `widget` ticket for that instance or a valid `doc` ticket bound
+   * to exactly that widget's document. A host with no auth wiring bypasses the
+   * check and serves as before.
    */
   private documentAuthorized(instanceId: string, credential: string | undefined): boolean {
-    if (!this.enforce || !this.deps.auth) return true;
+    const auth = this.deps.auth;
+    if (!auth) return true;
     if (typeof credential !== "string") return false;
-    const claims = this.deps.auth.signer().verify(credential);
+    const claims = auth.signer().verify(credential);
     if (!claims) return false;
     if (claims.scp === "widget" && claims.inst === instanceId) return true;
     // A `doc` credential is presentation-only: it must be bound to exactly this
@@ -380,9 +381,9 @@ export class WidgetHost {
       // Refresh-ready (design §6 / SA-2 deliverable 3): a synthetic `ready` from
       // the shell re-mints the ticket without the session/payload side effects —
       // unless no session exists for (connection, instance), in which case it is
-      // a real ready. Gated on `enforce` so a flag-off `refresh:true` ready
-      // behaves exactly as pre-SA-2 (F8).
-      if (this.enforce && refresh && this.sessions.has(sessionKey(clientId, located.id))) {
+      // a real ready. Gated on the auth wiring so a host with no binding (tests
+      // that predate it) treats a `refresh:true` ready as a plain ready (F8).
+      if (this.deps.auth && refresh && this.sessions.has(sessionKey(clientId, located.id))) {
         this.mintTicketsFor(clientId);
         return;
       }

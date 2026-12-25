@@ -27,6 +27,7 @@ import type { SoundTimerInput, SoundTimersSnapshot } from "./sound-timers";
 import type { ShoutoutClipSettings, ShoutoutClipState } from "./shoutout-play";
 import type { Appearance } from "./appearance";
 import type { OptionalCountSettings } from "./optional-counts";
+import type { OverlayNoticeSettings } from "./overlay-notice";
 import type { PlatformSelection } from "./platform/selection";
 import type { MentionRoster } from "./mentions";
 import type { ModerationCommand } from "./moderation";
@@ -69,6 +70,7 @@ export interface SettingsPatch {
   nav?: DeskNav;
   appearance?: Appearance;
   optionalCounts?: OptionalCountSettings;
+  overlayNotice?: OverlayNoticeSettings;
 }
 
 export interface ActionsScreen {

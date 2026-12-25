@@ -84,5 +84,8 @@
       "connectionId": "",
       "model": ""
     }
+  },
+  "overlayNotice": {
+    "dismissed": false
   }
 }

@@ -2,7 +2,7 @@ import { ACTION_KIND_LABELS } from "../../shared/actions-form";
 import { DEFAULT_FONT } from "../../shared/chat-overlay";
 import { overlayAsset } from "../../shared/overlay-address";
 import type { LayoutMessage, ResolvedLayout, ResolvedWidget } from "../../shared/overlay-layout";
-import { PAGE_TICKETS_SENTINEL, SOCKET_AUTH_ENFORCED } from "../overlay-tickets";
+import { PAGE_TICKETS_SENTINEL } from "../overlay-tickets";
 import { renderOverlay } from "../overlay-script";
 
 export type OverlayLayer = "both" | "chat" | "alerts" | "tts";
@@ -63,8 +63,6 @@ export function buildLayoutShell(input: {
   editor?: boolean;
   /** The chat sub-document's per-page `doc` credential (design §4). */
   chatDocTicket?: string;
-  /** The server's actual enforcement state; defaults to the staging flag. */
-  enforce?: boolean;
 }): string {
   const prefix = input.prefix ?? "";
   const layout = input.message.layout;
@@ -77,12 +75,12 @@ export function buildLayoutShell(input: {
   html = html.includes("<body>") ? html.replace("<body>", body) : `${body}${html}`;
   const frames = layoutFrames(prefix, layout, input.editor === true, input.chatDocTicket);
   html = html.includes(body) ? html.replace(body, `${body}${frames}`) : `${frames}${html}`;
-  const tail = `${ttsLayerMarkup(prefix)}<script>${layoutShellScript(overlayAsset(prefix, "/ws/layout"), input.message, input.enforce)}</script>`;
+  const tail = `${ttsLayerMarkup(prefix)}<script>${layoutShellScript(overlayAsset(prefix, "/ws/layout"), input.message)}</script>`;
   return html.includes("</body>") ? html.replace("</body>", `${tail}</body>`) : `${html}${tail}`;
 }
 
 /** Client script for `/ws/layout`. It must not start audio or reload the page except after an auth refusal. */
-export function layoutShellScript(socketPath: string, message: LayoutMessage, enforce: boolean = SOCKET_AUTH_ENFORCED): string {
+export function layoutShellScript(socketPath: string, message: LayoutMessage): string {
   const initial = JSON.stringify(message).replace(/</g, "\\u003c");
   const root = socketPath.endsWith("/ws/layout") ? socketPath.slice(0, -"/ws/layout".length) : "";
   return renderOverlay("layout", {
@@ -93,7 +91,6 @@ export function layoutShellScript(socketPath: string, message: LayoutMessage, en
     scTokenSocketPath: JSON.stringify(socketPath),
     scTokenKindLabels: JSON.stringify(ACTION_KIND_LABELS),
     scTokenInitialLayout: initial,
-    scTokenEnforce: JSON.stringify(enforce),
     scTokenTickets: PAGE_TICKETS_SENTINEL,
   });
 }
