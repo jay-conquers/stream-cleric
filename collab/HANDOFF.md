@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — v0.42.0 released (Highlights reliability fix #655 + Mac fixes #654/#665/#657)
+
+- **Bump 53c61bb on main, tag v0.42.0 on the bump commit.** Same six-file bump shape as v0.41.0 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.42.0). Cut from main @ fece375, the Highlights wave's final tip (bookkeeping #671). Minor bump per Jay's ruling: the Highlights reliability fix and the Mac fixes ship next, ahead of the socket-auth wave.
+- **Contents:** the Highlights reliability fix (#655, all four parts): HF-1 offline job time (PR #659 — speech env and pinned Whisper model resolve at setup with progress; a job start asserts both and fails immediately and visibly; the helper loads local-only), HF-2 supervised helper (PR #663, V4 Pro — chunk progress, one respawn on untyped death, 300s chunking with resume-from-chunk), HF-3 job-record audit and reconcile (PR #668 — an interrupted job names the step it stopped at; readActiveJob seam left for #640), HF-4 signals-only degradation (PR #670 — {stalled, model, env} failures degrade to a marked signals-only run through manifest, candidates, and UI). Also #654 (PR #656 — the synthesizeLine() temp-dir sweep is throttled and non-blocking; the character-voices root cause), #665 (PR #666 — writeAtomically retries transient renames), and #657 (PR #661 — test-suite temp reaper; repo hygiene). Wave gates at the cut tip: typecheck ×2 clean, lint 0 errors / 134 baseline warnings, suite 3,178/3,179 with the sole failure the waived widget-registry flake.
+- **Release run 51715978787: all five jobs success on the first attempt** (gate, appimage, windows, macos, publish) — no re-runs, no flakes to disclose. The gate job ran the full suite on the tagged commit green, character-voices included. Release published, not a draft, marked latest: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.42.0
+- **Artifact-verified:** AppImage sha256 three-way match — CI artifact (run 51715978787, release-linux) = downloaded release asset = SHA256SUMS.txt: 17f7941aab09d65effd75147af0436ef85317d88fcfc0589e1714c95973147a4. All assets present (AppImage, win exe, mac dmg, SHA256SUMS.txt, latest.yml, latest-linux.yml).
+- **Release body:** set by edit after publish to the CHANGELOG 0.42.0 prose.
+- **Next:** the SA wave (socket-auth Option C, hard break) owns the #627–#630 remainders and is the remaining precondition for the hosted delta pass; #633 (Highlights AI preferences) and #640 (close-guard, its readActiveJob seam now in place) follow.
+
+---
+
 ## 2026-12-24 — Muse — #655 HF-4: signals-only degradation (PR #670 merged). HIGHLIGHTS RELIABILITY WAVE COMPLETE.
 
 - **PR #670 merged (6961311).** Highlights reliability wave (#655), batch 4 of 4 — the wave is complete; #655 is closed by this entry's companion comment. When transcription cannot run on the machine but the run's own activity signals are usable, the run now degrades to an honestly marked signals-only candidate list instead of dying with nothing.
