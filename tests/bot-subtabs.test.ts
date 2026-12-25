@@ -13,9 +13,10 @@ import { AskView } from "../src/renderer/components/AskView";
 import { BotView, IDLE_BOT } from "../src/renderer/components/BotView";
 import { commandAudienceLabel } from "../src/renderer/components/bot-editors";
 import { Composer } from "../src/renderer/components/Composer";
-import { TtsView } from "../src/renderer/components/TtsView";
+import { TtsView, EMPTY_TTS_PANEL } from "../src/renderer/components/TtsView";
 import type { StreamClericApi } from "../src/shared/api";
-import { newAskProfile } from "../src/shared/ask-ai";
+import { newAskProfile, type AskProfile } from "../src/shared/ask-ai";
+import type { AskProfileView, AskScreen } from "../src/shared/ask-desk";
 import type { SharedBlockedWords } from "../src/shared/blocked-words";
 import { defaultChatOverlayFile } from "../src/shared/chat-overlay";
 import { botAnchorFrom } from "../src/shared/desk-tabs";
@@ -921,9 +922,10 @@ describe("the Commands card's sub-views", () => {
     expect(text).toContain("Who can use it: moderators and the broadcaster");
     expect(text).toContain("Set up in the Shoutouts tab.");
     expect(text).toContain("Moderators can add and remove quotes with !quote add and !quote remove.");
-    // Reference only: no toggles or fake controls beyond the two sub-view buttons.
+    // The groups below the editable Voice commands group are reference only:
+    // no toggles or fake controls, just the two sub-view buttons.
+    expect([...page.querySelectorAll<HTMLElement>('[data-testid="bot-builtin-list"]')].every((list) => list.querySelectorAll("input, button").length === 0)).toBe(true);
     expect(page.querySelectorAll('[data-testid="bot-commands"] button').length).toBe(2);
-    expect(page.querySelectorAll('[data-testid="bot-commands"] input').length).toBe(0);
   });
 
   it("reads the shoutout row's who-can-use line from the live audience", async () => {
@@ -934,6 +936,226 @@ describe("the Commands card's sub-views", () => {
       page.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-default"]')?.click();
     });
     expect(plain(page.textContent ?? "")).toContain("Who can use it: VIPs, subscribers and the broadcaster");
+  });
+});
+
+describe("the Voice commands group in Commands → Default", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  const SETTINGS = {
+    ...DEFAULT_BUILTIN_TTS,
+    commandAudience: "mods" as const,
+    cooldownMs: 3_000,
+    userCooldownMs: 20_000,
+    triggerPlatforms: {
+      ...DEFAULT_BUILTIN_TTS.triggerPlatforms,
+      command: { twitch: true, youtube: false, kick: true },
+      // A trigger this row does not edit: a platform save must carry it through unchanged.
+      follow: { twitch: true, youtube: false, kick: false },
+    },
+  };
+
+  function view(overrides: Partial<ReturnType<typeof newAskProfile>> = {}): AskProfileView {
+    const profile = { ...newAskProfile("ask"), audience: "subs" as const, cooldownMs: 10_000, ...overrides };
+    return {
+      profile,
+      keySaved: true,
+      hookSaved: false,
+      voiceNote: "",
+      spend: { spent: 0, remaining: null, warn: false },
+      status: "",
+      recall: { exchanges: 0, facts: [] },
+    };
+  }
+
+  function screen(profiles: AskProfileView[]): AskScreen {
+    return { profiles, voices: [], message: "" };
+  }
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    delete window.streamCleric;
+  });
+
+  /** Mount over a fake bot plus the two stores the Voice pages read, recording every save. */
+  async function mount(options: {
+    tts?: Partial<typeof SETTINGS>;
+    ask?: AskScreen;
+    ttsFails?: boolean;
+    askFails?: boolean;
+  } = {}): Promise<{ page: HTMLDivElement; ttsSaves: unknown[]; askSaves: unknown[] }> {
+    let panel: TtsPanel = { ...EMPTY_TTS_PANEL, builtin: { ...SETTINGS, ...options.tts } };
+    let ask = options.ask ?? screen([view()]);
+    const ttsSaves: unknown[] = [];
+    const askSaves: unknown[] = [];
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    window.streamCleric = {
+      getSnapshot: async () => ({} as never),
+      onEvent: () => () => undefined,
+      botState: async () => ({ ...IDLE_BOT, commands: [{ id: "cmd-hi", name: "hi", response: "Hello", enabled: true, cooldownSec: 5, userCooldownSec: 0, level: "everyone", aliases: [], keywords: [], count: 1, platforms: "twitch" }] }),
+      botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
+      ttsState: async () => {
+        if (options.ttsFails) throw new Error("Speech is unavailable.");
+        return panel;
+      },
+      saveTtsSettings: async (patch: Partial<typeof SETTINGS>) => {
+        ttsSaves.push(patch);
+        panel = { ...panel, builtin: { ...panel.builtin, ...patch } };
+        return panel;
+      },
+      askScreen: async () => {
+        if (options.askFails) throw new Error("Ask is unavailable.");
+        return ask;
+      },
+      askSave: async (profile: AskProfile) => {
+        askSaves.push(profile);
+        ask = { ...ask, profiles: ask.profiles.map((row) => (row.profile.id === profile.id ? { ...row, profile } : row)) };
+        return ask;
+      },
+    } as unknown as StreamClericApi;
+    await act(async () => {
+      root?.render(createElement(BotView, { enabledIds: ["twitch"] }));
+    });
+    for (let i = 0; i < 8; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-default"]')?.click();
+    });
+    return { page: host, ttsSaves, askSaves };
+  }
+
+  function choose(element: HTMLSelectElement | null, value: string): void {
+    expect(element).not.toBeNull();
+    element!.value = value;
+    element!.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  it("puts the Voice commands group above the reference groups, showing the saved !tts values", async () => {
+    const { page } = await mount();
+    const group = page.querySelector<HTMLElement>('[data-testid="bot-voice-commands"]');
+    expect(group).not.toBeNull();
+    expect(group!.querySelector("h4")?.textContent).toBe("Voice commands");
+    // First: before every reference group and its list.
+    const builtin = page.querySelector('[data-testid="bot-builtin-commands"]')!;
+    expect(builtin.firstElementChild).toBe(group);
+    expect(builtin.children[1]?.querySelector("h4")?.textContent).toBe("Moderation");
+    // The !tts row carries the stored audience and per-platform flags.
+    const row = page.querySelector<HTMLElement>('[data-testid="bot-config-tts"]');
+    expect(row).not.toBeNull();
+    expect(row!.querySelector<HTMLSelectElement>('[data-testid="bot-tts-audience"]')?.value).toBe("mods");
+    expect(row!.querySelector<HTMLInputElement>('[data-testid="bot-tts-platform-twitch"]')?.checked).toBe(true);
+    expect(row!.querySelector<HTMLInputElement>('[data-testid="bot-tts-platform-youtube"]')?.checked).toBe(false);
+    expect(row!.querySelector<HTMLInputElement>('[data-testid="bot-tts-platform-kick"]')?.checked).toBe(true);
+    expect(row!.querySelector<HTMLInputElement>('[data-testid="bot-tts-cooldown"]')?.value).toBe("3");
+    expect(row!.querySelector<HTMLInputElement>('[data-testid="bot-tts-user-cooldown"]')?.value).toBe("20");
+    // No separate master switch: the platform flags are the only on/off control.
+    expect(row!.querySelectorAll('input[type="checkbox"]').length).toBe(3);
+  });
+
+  it("saves the !tts audience through the same call and payload the Speech page sends", async () => {
+    const { page, ttsSaves } = await mount();
+    await act(async () => {
+      choose(page.querySelector<HTMLSelectElement>('[data-testid="bot-tts-audience"]'), "everyone");
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+    expect(ttsSaves).toEqual([{ commandAudience: "everyone" }]);
+    expect(page.querySelector<HTMLSelectElement>('[data-testid="bot-tts-audience"]')?.value).toBe("everyone");
+  });
+
+  it("flips one !tts platform flag and sends triggerPlatforms.command with only that flag changed", async () => {
+    const { page, ttsSaves } = await mount();
+    await act(async () => {
+      page.querySelector<HTMLInputElement>('[data-testid="bot-tts-platform-youtube"]')?.click();
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+    expect(ttsSaves.length).toBe(1);
+    const patch = ttsSaves[0] as { triggerPlatforms: typeof SETTINGS.triggerPlatforms };
+    expect(Object.keys(patch)).toEqual(["triggerPlatforms"]);
+    expect(patch.triggerPlatforms.command).toEqual({ twitch: true, youtube: true, kick: true });
+    // Every other trigger keeps the value it had in the store.
+    expect(patch.triggerPlatforms.follow).toEqual({ twitch: true, youtube: false, kick: false });
+    expect(page.querySelector<HTMLInputElement>('[data-testid="bot-tts-platform-youtube"]')?.checked).toBe(true);
+  });
+
+  it("saves a !tts cooldown in seconds on blur", async () => {
+    const { page, ttsSaves } = await mount();
+    const input = page.querySelector<HTMLInputElement>('[data-testid="bot-tts-cooldown"]');
+    await act(async () => {
+      setControl(input, "12");
+      input?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+    expect(ttsSaves).toEqual([{ cooldownMs: 12_000 }]);
+  });
+
+  it("names the active Ask profile and saves its command fields against that profile", async () => {
+    const { page, askSaves } = await mount();
+    expect(page.querySelector('[data-testid="bot-ask-profile"]')?.textContent).toBe("Ask — profile: Jeeves");
+
+    await act(async () => {
+      page.querySelector<HTMLInputElement>('[data-testid="bot-ask-enabled"]')?.click();
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+    expect(askSaves.length).toBe(1);
+    const disabled = askSaves[0] as AskProfile;
+    expect(disabled.id).toBe("ask");
+    expect(disabled.enabled).toBe(false);
+    // The whole profile goes back, so nothing the row does not show is dropped.
+    expect(disabled.personas.map((item) => item.name)).toEqual(["Jeeves"]);
+    expect(disabled.cooldownMs).toBe(10_000);
+
+    await act(async () => {
+      choose(page.querySelector<HTMLSelectElement>('[data-testid="bot-ask-audience"]'), "mods");
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+    expect((askSaves[1] as AskProfile).audience).toBe("mods");
+    expect((askSaves[1] as AskProfile).id).toBe("ask");
+
+    const cooldown = page.querySelector<HTMLInputElement>('[data-testid="bot-ask-cooldown"]');
+    await act(async () => {
+      setControl(cooldown, "30");
+      cooldown?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+    expect((askSaves[2] as AskProfile).cooldownMs).toBe(30_000);
+    expect((askSaves[2] as AskProfile).enabled).toBe(false);
+    expect((askSaves[2] as AskProfile).audience).toBe("mods");
+  });
+
+  it("says Ask is not set up yet, with no controls, when no profile exists", async () => {
+    const { page } = await mount({ ask: screen([]) });
+    const row = page.querySelector<HTMLElement>('[data-testid="bot-config-ask"]');
+    expect(row).not.toBeNull();
+    expect(row!.textContent).toContain("Ask is not set up yet — set it up on the Voice page.");
+    expect(row!.querySelector("input, select, button")).toBeNull();
+    expect(page.querySelector('[data-testid="bot-ask-profile"]')).toBeNull();
+  });
+
+  it("keeps the rest of the Commands tab working when the TTS and Ask loads fail", async () => {
+    const { page, ttsSaves, askSaves } = await mount({ ttsFails: true, askFails: true });
+    expect(page.querySelector('[data-testid="bot-config-tts-error"]')?.textContent).toContain("Speech is unavailable.");
+    expect(page.querySelector('[data-testid="bot-config-ask-error"]')?.textContent).toContain("Ask is unavailable.");
+    expect(page.querySelector('[data-testid="bot-config-tts"] input, [data-testid="bot-config-tts"] select, [data-testid="bot-config-ask"] input')).toBeNull();
+    expect(ttsSaves).toEqual([]);
+    expect(askSaves).toEqual([]);
+    // The tab itself is intact: the reference groups, hooks, quotes, and the custom list still render.
+    expect(page.querySelector('[data-testid="bot-builtin-commands"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-quotes"]')).not.toBeNull();
+    expect(page.textContent).toContain("Chat hooks");
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-custom"]')?.click();
+    });
+    expect(page.querySelector('[data-testid="bot-command-row-hi"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="add-command"]')).not.toBeNull();
   });
 });
 
