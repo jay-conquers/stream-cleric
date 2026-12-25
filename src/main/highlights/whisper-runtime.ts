@@ -1,14 +1,18 @@
 /**
- * First-use provisioning of the whisper Python environment.
+ * Provisioning of the whisper Python environment, and the model-presence check.
  *
- * On first transcription need the app downloads a pinned CPython standalone
- * archive and the pinned faster-whisper / CTranslate2 wheel set, verifies
- * every sha256, unpacks the interpreter, installs the wheels from the local
- * directory only, and swaps the finished tree into `<userData>/whisper/env/`.
- * The marker (`installed.json`) records the pinned versions; a missing or
- * stale marker is treated as not installed and re-provisioned, never spawned
- * blindly. Every failure is a structured code (unsupported / offline /
- * checksum / install) with a plain-language message.
+ * At setup time the app downloads a pinned CPython standalone archive and the
+ * pinned faster-whisper / CTranslate2 wheel set, verifies every sha256, unpacks
+ * the interpreter, installs the wheels from the local directory only, and
+ * swaps the finished tree into `<userData>/whisper/env/`. The marker
+ * (`installed.json`) records the pinned versions; a missing or stale marker is
+ * treated as not installed and re-provisioned, never spawned blindly. Every
+ * failure is a structured code (unsupported / offline / checksum / install)
+ * with a plain-language message.
+ *
+ * The model weights are resolved at setup time too (`--fetch-model`). Job time
+ * is offline: `whisperModelPresent` answers from the local cache layout and the
+ * runner refuses to start a transcribe step without it.
  *
  * This module imports no Electron, so a later headless seam can reuse it.
  */
@@ -21,10 +25,12 @@ import { jsonObject, parseJsonOrNull } from "../../shared/record";
 import {
   CTRANSLATE2_VERSION,
   FASTER_WHISPER_VERSION,
+  isWhisperModel,
   PYAV_VERSION,
   WHISPER_PINS,
   WHISPER_PYTHON_VERSION,
   type WhisperFilePin,
+  type WhisperModelName,
   type WhisperPlatformKey,
   type WhisperPlatformPins,
   whisperPlatformKey,
@@ -172,6 +178,40 @@ export function provisionedWhisperPython(options: {
   return whisperInstalledAt(root, platform, arch) ? whisperInterpreterPath(root, platform) : null;
 }
 
+/**
+ * The smallest `model.bin` that can be a real faster-whisper model. The actual
+ * files are ~145 MB (base) and ~485 MB (small); a stalled download leaves a
+ * few megabytes behind. 50 MB sits far above any stub and far below either.
+ */
+export const WHISPER_MODEL_MIN_BYTES = 50 * 1024 * 1024;
+
+/**
+ * True when the weights for `model` are already under `root`, in the Hugging
+ * Face cache layout faster-whisper writes:
+ *
+ *   models--Systran--faster-whisper-<model>/refs/main  -> revision
+ *   models--Systran--faster-whisper-<model>/snapshots/<revision>/model.bin
+ *
+ * The snapshot file may be a symlink into the same root's `blobs` folder (the
+ * POSIX layout). It counts only when it resolves inside `root`, is a regular
+ * file, and is at least `WHISPER_MODEL_MIN_BYTES`. Anything unreadable is
+ * false. Local filesystem only: this never touches the network.
+ */
+export function whisperModelPresent(root: string, model: WhisperModelName): boolean {
+  if (!isWhisperModel(model)) return false;
+  try {
+    const repo = path.join(root, `models--Systran--faster-whisper-${model}`);
+    const revision = fs.readFileSync(path.join(repo, "refs", "main"), "utf8").trim();
+    // A ref is one revision name, never a path.
+    if (!revision || revision.length > 200 || /[\\/]/.test(revision) || revision.includes("..")) return false;
+    const snapshot = path.join(repo, "snapshots", revision, "model.bin");
+    if (!fileInside(root, snapshot)) return false;
+    return fs.statSync(snapshot).size >= WHISPER_MODEL_MIN_BYTES;
+  } catch {
+    return false;
+  }
+}
+
 export class WhisperRuntime {
   private readonly root: string;
   private readonly platform: NodeJS.Platform;
@@ -198,6 +238,11 @@ export class WhisperRuntime {
 
   isInstalled(): boolean {
     return whisperInstalledAt(this.root, this.platform, this.arch, this.pinOverride ?? undefined);
+  }
+
+  /** True when this root already holds the weights for `model`. Local only. */
+  modelPresent(model: WhisperModelName): boolean {
+    return whisperModelPresent(this.root, model);
   }
 
   /**

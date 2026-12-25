@@ -30,6 +30,12 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
     if (typeof sourcePath !== "string" || !sourcePath.trim()) throw new Error("Choose a recording to analyze.");
     return service.startRun(sourcePath.trim());
   });
+  // Transcription setup (#655): resolve the environment and the model now, so a
+  // job never reaches the network. The token goes in; only its presence comes back.
+  on("app:highlights-transcription-state", () => service.transcriptionSetupState());
+  on("app:highlights-transcription-progress", () => service.transcriptionSetupProgress());
+  on("app:highlights-transcription-setup", () => service.setupTranscription());
+  on("app:highlights-transcription-token", (token) => service.setHfToken(typeof token === "string" ? token : ""));
   on("app:highlights-list", () => service.listRuns());
   on("app:highlights-get", (id) => service.getRun(runId(id)));
   on("app:highlights-cancel", (id) => service.cancelRun(runId(id)));

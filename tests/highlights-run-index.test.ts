@@ -60,6 +60,7 @@ function fakeWhisper(): WhisperHelper {
 /** A provisioner that is already installed, so no run reaches for the network. */
 const installedRuntime = {
   isInstalled: () => true,
+  modelPresent: () => true,
   ensureInstalled: async () => ({ ok: true as const, python: "/fake/python" }),
 } as unknown as WhisperRuntime;
 

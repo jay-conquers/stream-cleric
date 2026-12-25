@@ -2,8 +2,13 @@
 """Transcription helper. One JSON object per line on stdin and stdout.
 
 stderr is a log, never the protocol. The process exits when stdin closes and
-when the parent pid is gone. It does not listen on a socket and, except for
-the pinned model download, does not use the network.
+when the parent pid is gone. It does not listen on a socket.
+
+The job-time path is fully offline: the transcribe op loads the model from
+`--download-root` with `local_files_only=True`, so a missing model is a typed
+load failure rather than a download that can stall. The only network path is
+the explicit setup-time `--fetch-model <small|base>` mode, which downloads the
+weights and exits.
 
 --protocol-only answers the protocol without faster-whisper. The app never
 passes it; tests do.
@@ -35,8 +40,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--parent-pid", type=int, default=0)
     parser.add_argument("--protocol-only", action="store_true")
     parser.add_argument("--download-root", default="")
+    # Setup-time model download. The only mode that may use the network; the
+    # app spawns it before a run and never from the job path.
+    parser.add_argument("--fetch-model", choices=MODELS, default="")
     args = parser.parse_args(argv)
+    # The watch covers the fetch too: a helper must not outlive the app that
+    # started it, and a download is the longest thing it can be doing.
     _watch_parent(args.parent_pid)
+    if args.fetch_model:
+        return _fetch_model(args)
     _reply({"event": "ready", "proto": 1})
     while True:
         line = sys.stdin.readline(MAX_LINE_CHARS + 2)
@@ -91,7 +103,15 @@ def _transcribe(args, message: dict) -> dict:
     try:
         from faster_whisper import WhisperModel  # noqa: PLC0415
 
-        whisper = WhisperModel(model, device="cpu", compute_type="int8", download_root=args.download_root or None)
+        # Job time is offline: the model must already be in the download root.
+        # Setup (`--fetch-model`) is the only place weights are downloaded.
+        whisper = WhisperModel(
+            model,
+            device="cpu",
+            compute_type="int8",
+            download_root=args.download_root or None,
+            local_files_only=True,
+        )
     except Exception as err:  # noqa: BLE001
         problem = ModelProblem.from_load_error(err)
         stage = "download" if problem.download else "load"
@@ -108,6 +128,28 @@ def _transcribe(args, message: dict) -> dict:
         ]
         result.append({"start": round(segment.start, 3), "end": round(segment.end, 3), "text": segment.text, "words": words})
     return {"ok": True, "segments": result}
+
+
+def _fetch_model(args) -> int:
+    """Setup-time model download. Coarse progress on stdout; failures on stderr."""
+    _reply({"event": "progress", "phase": "model"})
+    try:
+        from faster_whisper import WhisperModel  # noqa: PLC0415
+
+        # No local_files_only: this is the one place weights are fetched.
+        WhisperModel(
+            args.fetch_model,
+            device="cpu",
+            compute_type="int8",
+            download_root=args.download_root or None,
+            local_files_only=False,
+        )
+    except Exception as err:  # noqa: BLE001
+        reason = " ".join(str(err).split())[:400]
+        sys.stderr.write(f"model fetch failed: {type(err).__name__}: {reason}\n")
+        return 1
+    _reply({"event": "done"})
+    return 0
 
 
 def _fake_segments() -> list[dict]:

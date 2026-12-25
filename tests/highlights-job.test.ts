@@ -6,7 +6,6 @@ import { HighlightsJobStore, HEARTBEAT_STALE_MS, parseManifest } from "../src/ma
 import { HighlightsRunner } from "../src/main/highlights/runner";
 import type { MediaRunner } from "../src/main/highlights/media";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
-import type { WhisperInstallProgress } from "../src/main/highlights/whisper-runtime";
 import { defaultHighlights, type HighlightStepId, type JobManifest, type StepRecord } from "../src/shared/highlights";
 import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
 
@@ -532,92 +531,82 @@ describe("highlights runner", () => {
   });
 });
 
-describe("highlights runner whisper provisioning", () => {
-  it("provisions the whisper environment before transcribing", async () => {
+describe("highlights runner transcription assertions", () => {
+  const ENV_MESSAGE = "The transcription environment is not installed. Open the Highlights settings and run transcription setup.";
+  const MODEL_MESSAGE = "The transcription model is not downloaded. Open the Highlights settings and run transcription setup.";
+
+  function rig(runtime: { isInstalled: () => boolean; modelPresent: (model: string) => boolean }, whisperModel: "small" | "base" = "small") {
     const root = tempDir();
     const store = makeStore(root, 1_000);
-    const order: string[] = [];
+    let transcribed = 0;
+    let mediaRuns = 0;
+    const media = fakeMedia();
+    (media as { run: unknown }).run = async () => {
+      mediaRuns += 1;
+      return { ok: true as const, code: 0, stdout: "", stderr: "" };
+    };
     const whisper = {
       transcribe: async () => {
-        order.push("transcribe");
+        transcribed += 1;
         return { ok: true as const, segments: [{ start: 0, end: 1, text: "hi", words: [] }] };
       },
     } as unknown as WhisperHelper;
-    const runtime = {
-      isInstalled: () => false,
-      ensureInstalled: async () => {
-        order.push("ensure");
-        return { ok: true as const, python: "/provisioned/env/python3" };
-      },
-    };
     const runner = new HighlightsRunner({
       store,
-      media: fakeMedia(),
+      media,
       whisper,
-      runtime,
-      settings: () => defaultHighlights(),
+      runtime: runtime as never,
+      settings: () => ({ ...defaultHighlights(), whisperModel }),
       now: () => 1_000,
     });
-    const final = await runner.startRun("/tmp/rec.mp4");
-    expect(order).toEqual(["ensure", "transcribe"]);
-    expect(final.report?.status).toBe("success");
-  });
-
-  it("records install progress in the transcribe step detail", async () => {
-    const root = tempDir();
-    const store = makeStore(root, 1_000);
-    let seen = "";
-    const runtime = {
-      isInstalled: () => false,
-      ensureInstalled: async (onProgress?: (progress: WhisperInstallProgress) => void | Promise<void>) => {
-        await onProgress?.({ phase: "download-python", message: "Downloading Python…" });
-        const run = store.listRuns().runs[0];
-        seen = run ? (store.read(run.runId)?.steps.transcribe.detail ?? "") : "";
-        return { ok: true as const, python: "/provisioned/env/python3" };
-      },
+    return {
+      runner,
+      counts: () => ({ transcribed, mediaRuns }),
     };
-    const runner = new HighlightsRunner({
-      store,
-      media: fakeMedia(),
-      whisper: fakeWhisper(),
-      runtime,
-      settings: () => defaultHighlights(),
-      now: () => 1_000,
-    });
-    const final = await runner.startRun("/tmp/rec.mp4");
-    expect(seen).toBe("Downloading Python…");
-    expect(final.report?.status).toBe("success");
-  });
+  }
 
-  it("reports an install failure as the transcribe step's failure reason", async () => {
-    const root = tempDir();
-    const store = makeStore(root, 1_000);
-    const message = "Could not download the transcription runtime. Check the connection and try again. Nothing was installed.";
-    let transcribed = false;
-    const whisper = {
-      transcribe: async () => {
-        transcribed = true;
-        return { ok: true as const, segments: [] };
-      },
-    } as unknown as WhisperHelper;
-    const runtime = {
-      isInstalled: () => false,
-      ensureInstalled: async () => ({ ok: false as const, code: "offline" as const, message }),
-    };
-    const runner = new HighlightsRunner({
-      store,
-      media: fakeMedia(),
-      whisper,
-      runtime,
-      settings: () => defaultHighlights(),
-      now: () => 1_000,
-    });
+  it("refuses the transcribe step when the environment is not installed, without spawning the helper", async () => {
+    const { runner, counts } = rig({ isInstalled: () => false, modelPresent: () => true });
     const final = await runner.startRun("/tmp/rec.mp4");
     expect(final.report?.status).toBe("failed");
     expect(final.report?.failedStep).toBe("transcribe");
-    expect(final.report?.reason).toBe(message);
+    expect(final.report?.reason).toBe(ENV_MESSAGE);
     expect(final.steps.transcribe.status).toBe("failed");
-    expect(final.steps.transcribe.detail).toBe(message);
-    expect(transcribed).toBe(false);
+    expect(final.steps.transcribe.detail).toBe(ENV_MESSAGE);
+    expect(counts()).toEqual({ transcribed: 0, mediaRuns: 0 });
+  });
+
+  it("refuses the transcribe step when the selected model is not downloaded, without spawning the helper", async () => {
+    const { runner, counts } = rig({ isInstalled: () => true, modelPresent: () => false });
+    const final = await runner.startRun("/tmp/rec.mp4");
+    expect(final.report?.status).toBe("failed");
+    expect(final.report?.failedStep).toBe("transcribe");
+    expect(final.report?.reason).toBe(MODEL_MESSAGE);
+    expect(final.steps.transcribe.detail).toBe(MODEL_MESSAGE);
+    expect(counts()).toEqual({ transcribed: 0, mediaRuns: 0 });
+  });
+
+  it("asks about the model the settings selected, not a fixed one", async () => {
+    const asked: string[] = [];
+    const { runner } = rig(
+      {
+        isInstalled: () => true,
+        modelPresent: (model: string) => {
+          asked.push(model);
+          return false;
+        },
+      },
+      "base",
+    );
+    await runner.startRun("/tmp/rec.mp4");
+    expect(asked).toEqual(["base"]);
+  });
+
+  it("transcribes when the environment and the model are both present", async () => {
+    const { runner, counts } = rig({ isInstalled: () => true, modelPresent: () => true });
+    const final = await runner.startRun("/tmp/rec.mp4");
+    expect(final.report?.status).toBe("success");
+    expect(counts().transcribed).toBe(1);
+    expect(counts().mediaRuns).toBeGreaterThan(0);
   });
 });

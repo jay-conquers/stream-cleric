@@ -17,6 +17,10 @@ import type {
   HighlightsSettings,
   HighlightsSourceListing,
   RunReport,
+  TranscriptionSetupProgress,
+  TranscriptionSetupProgressView,
+  TranscriptionSetupResult,
+  TranscriptionSetupState,
 } from "../../shared/highlights";
 import { highlightsAgentRefusal, highlightsBrainFor } from "../../shared/highlights";
 import { awaitingSteps, type HighlightsAwaiting } from "../../shared/highlights-awaiting";
@@ -66,6 +70,8 @@ import { thumbnailFontPath } from "./thumbnail-font";
 import { listSourceFiles } from "./sources";
 import { WhisperHelper } from "./whisper-helper";
 import { WhisperRuntime } from "./whisper-runtime";
+import { fetchWhisperModel, type WhisperModelFetchRequest, type WhisperModelFetchResult } from "./whisper-fetch";
+import { readHfToken, writeHfToken } from "./whisper-keys";
 
 export interface HighlightsServiceOptions {
   configDir: string;
@@ -79,6 +85,8 @@ export interface HighlightsServiceOptions {
   fetchCompletion?: typeof fetchChatCompletion;
   /** One GET, for a connection's models list (#456). Tests inject a fake. */
   fetchImpl?: typeof fetch;
+  /** The setup-time model fetch. The default spawns the helper's `--fetch-model`; tests inject a fake. */
+  fetchModel?: (request: WhisperModelFetchRequest) => Promise<WhisperModelFetchResult>;
   now?: () => number;
   log?: (message: string) => void;
 }
@@ -114,31 +122,40 @@ export class HighlightsService {
   private readonly runner: HighlightsRunner;
   private readonly index: HighlightsRunIndex;
   private readonly media: MediaRunner;
+  private readonly runtime: WhisperRuntime;
   private readonly settings: () => HighlightsSettings;
   private readonly connections: HighlightsConnections;
   private readonly fetchCompletion: typeof fetchChatCompletion;
   private readonly fetchImpl: typeof fetch;
+  private readonly fetchModel: (request: WhisperModelFetchRequest) => Promise<WhisperModelFetchResult>;
   /** Each connection's model IDs, read once a session (#456). */
   private readonly modelLists = new Map<string, Promise<string[]>>();
   private readonly now: () => number;
   /** The folder of run folders, where every park lives. */
   private readonly runsRootDir: string;
+  /** The app's config dir — beside the Ask files — where the HF token file lives. */
+  private readonly configDir: string;
+  /** The latest setup progress, for the settings row while the invoke is in flight. */
+  private setupRun: TranscriptionSetupProgressView = { running: false, message: "" };
 
   constructor(options: HighlightsServiceOptions) {
     // One index for the runner and the job store: a run ends in the runner, or
     // is found interrupted at load by the store, and each puts it here.
     this.index = new HighlightsRunIndex({ dir: highlightsRoot(options.configDir) });
     this.runsRootDir = runsRoot(options.configDir);
+    this.configDir = options.configDir;
     this.store = new HighlightsJobStore({ root: this.runsRootDir, log: options.log, index: this.index });
     const media = options.media ?? new MediaRunner();
     const whisper = options.whisper ?? new WhisperHelper({ log: options.log });
     const runtime = options.runtime ?? new WhisperRuntime({ log: options.log });
     this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings, index: this.index });
     this.media = media;
+    this.runtime = runtime;
     this.settings = options.settings;
     this.connections = options.connections ?? NO_CONNECTIONS;
     this.fetchCompletion = options.fetchCompletion ?? fetchChatCompletion;
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchModel = options.fetchModel ?? fetchWhisperModel;
     this.now = options.now ?? Date.now;
   }
 
@@ -291,6 +308,77 @@ export class HighlightsService {
   /** Step-level retry for a failed or interrupted run. Completed steps are skipped. */
   retryStep(runId: string): Promise<HighlightsRunView> {
     return this.runner.retryStep(runId).then(viewFromManifest);
+  }
+
+  /**
+   * The transcription setup row's live state (#655). Local reads only: the
+   * installed marker, the selected model's cache layout, and whether a token is
+   * saved. The token itself never leaves main.
+   */
+  transcriptionSetupState(): TranscriptionSetupState {
+    const model = this.settings().whisperModel;
+    return {
+      envInstalled: this.runtime.isInstalled(),
+      model,
+      modelPresent: this.runtime.modelPresent(model),
+      hasToken: readHfToken(this.configDir) !== "",
+    };
+  }
+
+  /** The latest setup line, for the row's "Setting up…" text while the invoke is in flight. */
+  transcriptionSetupProgress(): TranscriptionSetupProgressView {
+    return { ...this.setupRun };
+  }
+
+  /** Save the optional Hugging Face token. An empty value clears it. Returns the state, never the token. */
+  async setHfToken(token: string): Promise<TranscriptionSetupState> {
+    if (typeof token !== "string") throw new Error("That token is not valid.");
+    await writeHfToken(this.configDir, token);
+    return this.transcriptionSetupState();
+  }
+
+  /**
+   * Resolve everything a job needs, now, so job time never touches the network:
+   * install the pinned environment, then fetch the selected model when it is
+   * not already on this computer. Idempotent — with both present it does no
+   * network work. Failures are the runtime's or the fetch's plain sentences.
+   */
+  async setupTranscription(onProgress?: (progress: TranscriptionSetupProgress) => void): Promise<TranscriptionSetupResult> {
+    if (this.setupRun.running) return { ok: false, code: "install", message: "Transcription setup is already running." };
+    this.setupRun = { running: true, message: "Checking the transcription environment…" };
+    const report = (progress: TranscriptionSetupProgress) => {
+      this.setupRun = { running: true, message: progress.message };
+      onProgress?.(progress);
+    };
+    try {
+      const installed = await this.runtime.ensureInstalled((progress) => report({ phase: "env", message: progress.message }));
+      if (!installed.ok) return { ok: false, code: installed.code, message: installed.message };
+      const model = this.settings().whisperModel;
+      // The only network path in the feature, and only when the weights are
+      // genuinely absent. The job path never reaches it.
+      if (!this.runtime.modelPresent(model)) {
+        report({ phase: "model", message: `Downloading the ${model} transcription model…` });
+        const fetched = await this.fetchModel({
+          python: installed.python,
+          model,
+          downloadRoot: this.runtime.rootDir(),
+          token: readHfToken(this.configDir),
+          onProgress: (message) => report({ phase: "model", message }),
+        });
+        if (!fetched.ok) return { ok: false, code: "model", message: fetched.message };
+        if (!this.runtime.modelPresent(model)) {
+          return {
+            ok: false,
+            code: "model",
+            message: "The transcription model did not finish downloading. Check the connection and free space, then try again.",
+          };
+        }
+      }
+      report({ phase: "done", message: "Transcription is ready." });
+      return { ok: true };
+    } finally {
+      this.setupRun = { running: false, message: "" };
+    }
   }
 
   /** The video files in the remembered source folder, newest first. */

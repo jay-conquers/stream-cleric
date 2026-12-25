@@ -7,10 +7,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   WHISPER_INSTALL_MARKER,
   WHISPER_ENV_DIR,
+  WHISPER_MODEL_MIN_BYTES,
   WhisperRuntime,
   provisionedWhisperPython,
   whisperInterpreterPath,
   whisperInstalledAt,
+  whisperModelPresent,
   whisperPythonRelative,
   type WhisperRuntimeOptions,
   type WhisperSpawn,
@@ -111,6 +113,76 @@ function runtimeFor(fixture: Fixture, overrides: Partial<WhisperRuntimeOptions> 
 function markerPath(root: string): string {
   return path.join(root, WHISPER_INSTALL_MARKER);
 }
+
+/** Writes the Hugging Face cache layout faster-whisper creates for one model. */
+function writeModelCache(root: string, model: "small" | "base", sizeBytes: number, revision = "b6c4a9d1f0e2"): void {
+  const repo = path.join(root, `models--Systran--faster-whisper-${model}`);
+  fs.mkdirSync(path.join(repo, "refs"), { recursive: true });
+  fs.mkdirSync(path.join(repo, "snapshots", revision), { recursive: true });
+  fs.writeFileSync(path.join(repo, "refs", "main"), revision);
+  const file = path.join(repo, "snapshots", revision, "model.bin");
+  fs.writeFileSync(file, "");
+  fs.truncateSync(file, sizeBytes);
+}
+
+describe("whisper model presence", () => {
+  it("is true for a complete snapshot layout with a real-size model.bin", () => {
+    const root = tempDir();
+    writeModelCache(root, "small", WHISPER_MODEL_MIN_BYTES);
+    expect(whisperModelPresent(root, "small")).toBe(true);
+  });
+
+  it("is false when refs/main is missing", () => {
+    const root = tempDir();
+    writeModelCache(root, "small", WHISPER_MODEL_MIN_BYTES);
+    fs.rmSync(path.join(root, "models--Systran--faster-whisper-small", "refs"), { recursive: true, force: true });
+    expect(whisperModelPresent(root, "small")).toBe(false);
+  });
+
+  it("is false for a stub-size model.bin left by a stalled download", () => {
+    const root = tempDir();
+    writeModelCache(root, "small", 2_600_000);
+    expect(whisperModelPresent(root, "small")).toBe(false);
+    expect(whisperModelPresent(root, "base")).toBe(false);
+  });
+
+  it("is false when there is no model directory, and for a revision that is not a name", () => {
+    const root = tempDir();
+    expect(whisperModelPresent(root, "small")).toBe(false);
+    writeModelCache(root, "base", WHISPER_MODEL_MIN_BYTES, "../../elsewhere");
+    expect(whisperModelPresent(root, "base")).toBe(false);
+  });
+
+  it("counts the POSIX symlink layout only while it resolves inside the root", () => {
+    const root = tempDir();
+    const repo = path.join(root, "models--Systran--faster-whisper-base");
+    fs.mkdirSync(path.join(repo, "refs"), { recursive: true });
+    fs.mkdirSync(path.join(repo, "snapshots", "rev"), { recursive: true });
+    fs.writeFileSync(path.join(repo, "refs", "main"), "rev");
+    const blob = path.join(root, "blobs", "abc");
+    fs.mkdirSync(path.dirname(blob), { recursive: true });
+    fs.writeFileSync(blob, "");
+    fs.truncateSync(blob, WHISPER_MODEL_MIN_BYTES);
+    const link = path.join(repo, "snapshots", "rev", "model.bin");
+    fs.symlinkSync(blob, link);
+    expect(whisperModelPresent(root, "base")).toBe(true);
+
+    fs.unlinkSync(link);
+    const outside = path.join(tempDir(), "outside.bin");
+    fs.writeFileSync(outside, "");
+    fs.truncateSync(outside, WHISPER_MODEL_MIN_BYTES);
+    fs.symlinkSync(outside, link);
+    expect(whisperModelPresent(root, "base")).toBe(false);
+  });
+
+  it("answers the runtime's modelPresent through the same check", () => {
+    const root = tempDir();
+    const runtime = new WhisperRuntime({ root, platform: "linux", arch: "x64" });
+    expect(runtime.modelPresent("small")).toBe(false);
+    writeModelCache(root, "small", WHISPER_MODEL_MIN_BYTES);
+    expect(runtime.modelPresent("small")).toBe(true);
+  });
+});
 
 describe("whisper runtime provisioning", () => {
   it("stages, verifies, unpacks, installs from local wheels, and writes the marker", async () => {

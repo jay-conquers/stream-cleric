@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  fetchHelperEnv,
+  helperEnv,
   WhisperHelper,
   openWhisperProcess,
   whisperHelperScript,
@@ -55,7 +57,7 @@ class Scripted implements WhisperSession {
     if (this.mode === "model") {
       // A real helper reports the typed failure and stays alive for the next
       // line, which is exactly how a failed attempt's process state survives.
-      this.push(JSON.stringify({ id: msg.id, ok: false, code: "model", message: "The transcription model could not be downloaded. Check the connection and try again." }));
+      this.push(JSON.stringify({ id: msg.id, ok: false, code: "model", message: "The transcription model could not be loaded from this computer." }));
       return;
     }
     if (this.mode === "badreply") {
@@ -276,6 +278,29 @@ describe("whisper helper", () => {
     expect(protocol.status, `${protocol.stdout}\n${protocol.stderr}`).toBe(0);
     const errors = spawnSync("python3", ["helper/whisper/tests/test_errors.py"], { encoding: "utf8" });
     expect(errors.status, `${errors.stdout}\n${errors.stderr}`).toBe(0);
+    // The behavioural offline test: a stub faster_whisper records the kwargs
+    // the script actually passed, so `local_files_only` is covered by what ran.
+    const offline = spawnSync("python3", ["helper/whisper/tests/test_offline.py"], { encoding: "utf8" });
+    expect(offline.status, `${offline.stdout}\n${offline.stderr}`).toBe(0);
+  });
+});
+
+describe("whisper helper environment", () => {
+  it("runs the job-time helper fully offline", () => {
+    const env = helperEnv();
+    expect(env.HF_HUB_OFFLINE).toBe("1");
+    expect(env.HF_HUB_DISABLE_TELEMETRY).toBe("1");
+  });
+
+  it("clears the offline switch for the setup-time fetch and adds only a stored token", () => {
+    const anonymous = fetchHelperEnv();
+    expect(anonymous.HF_HUB_OFFLINE).toBeUndefined();
+    expect(anonymous.HF_HUB_DISABLE_TELEMETRY).toBe("1");
+    const withToken = fetchHelperEnv("  hf_example  ");
+    expect(withToken.HF_HUB_OFFLINE).toBeUndefined();
+    expect(withToken.HF_TOKEN).toBe("hf_example");
+    // The helper environment is not mutated by building a fetch one.
+    expect(helperEnv().HF_HUB_OFFLINE).toBe("1");
   });
 });
 

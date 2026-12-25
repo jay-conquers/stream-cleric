@@ -88,7 +88,10 @@ class AudioProblem(HelperError):
 
 class ModelProblem(HelperError):
     code = "model"
-    message = "The transcription model could not be downloaded. Check the connection and try again."
+    # Job time is offline: the weights are fetched at setup, so a model that
+    # cannot be opened here was never downloaded or cannot be read on this
+    # computer. Never promise a download from the transcribe path.
+    message = "The transcription model could not be loaded from this computer."
 
     def __init__(self, message: str | None = None, *, download: bool = False):
         super().__init__(message)
