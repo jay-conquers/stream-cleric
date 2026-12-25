@@ -15,6 +15,6 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| V4 Pro (ollama-cloud/deepseek-v4-pro) | `bot-phase5/import-export` | `packages/bot/src/import-preview.ts`, `src/shared/import-preview.ts`, `src/main/redeem-import-service.ts`, `packages/bot/src/bot-editing.ts` | #713 Batch B: unified preview + JSON importer + overwrite apply | 2026-12-25 |
+| V4 Pro (ollama-cloud/deepseek-v4-pro) | `bot-phase5/import-export` | `src/main/import-sources.ts`, `src/renderer/components/ImportPanel.tsx` (copy only) | #713 Batch C: Nightbot regulars + spam protection, StreamElements filters | 2026-12-25 |
 | Flash (ollama-cloud/deepseek-v4.1-flash) | `qa/fix-463-blocked-words-resurrect` | `src/main/blocked-words.ts`, `src/main/runtime-bot.ts`, `src/main/tts/builtin.ts`, `src/main/stages/chat.ts`, `tests/blocked-words-resurrect.test.ts` | #463: stop a cleared shared blocked word from coming back through a stale consumer copy or a later speech save; regression test. | 2026-12-23 |
 | Flash (ollama-cloud/deepseek-v4.1-flash) | `qa/fix-464b-execstack-path` | `src/main/highlights/whisper-execstack.ts`, `src/main/highlights/whisper-runtime.ts`, `src/main/highlights/whisper-paths.ts`, `tests/whisper-execstack.test.ts` | #464 follow-up: find the installed ctranslate2 libraries under the real `<env>/python/…` tree; fixture mirrors the provisioned layout. | 2026-12-23 |
