@@ -135,7 +135,7 @@ export class BotEditing extends BotState {
       commands[index] = {
         ...command,
         id: previous?.id ?? command.id,
-        aliases: command.aliases.length > 0 ? command.aliases : previous?.aliases ?? [],
+        aliases: Array.isArray(row?.aliases) ? command.aliases : previous?.aliases ?? command.aliases,
         keywords: Array.isArray(row?.keywords) ? command.keywords ?? [] : previous?.keywords ?? command.keywords ?? [],
         count: previous?.count ?? command.count,
         platforms: row && "platforms" in row ? command.platforms : previous?.platforms ?? command.platforms,

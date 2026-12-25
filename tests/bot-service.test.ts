@@ -716,6 +716,9 @@ describe("bot state and editing", () => {
     await service.saveCommand({ name: "so", response: "third", keywords: [], platforms: "youtube" });
     saved = readJson(dir, "bot.json").commands;
     expect(saved[0]).toMatchObject({ response: "third", keywords: [], platforms: "youtube" });
+    await service.saveCommand({ name: "so", response: "third", aliases: [] });
+    saved = readJson(dir, "bot.json").commands;
+    expect(saved[0]).toMatchObject({ aliases: [] });
     expect(() => service.saveCommand({ response: "nameless" })).toThrow("That command needs a name and a response.");
     await service.deleteCommand("so");
     expect(readJson(dir, "bot.json").commands).toEqual([]);

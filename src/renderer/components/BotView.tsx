@@ -90,6 +90,33 @@ const COMMAND_VIEWS: readonly { id: CommandView; label: string }[] = [
   { id: "default", label: "Default" },
 ];
 
+/**
+ * What a command's response can use, from `packages/bot/src/template.ts`. The
+ * editor shows one row per token and inserts the token where the cursor is.
+ */
+const COMMAND_VARIABLES: readonly { token: string; what: string }[] = [
+  { token: "{user}", what: "who typed it" },
+  { token: "{touser}", what: "the name after the command" },
+  { token: "{count}", what: "how many times this command has run" },
+  { token: "{uptime}", what: "how long the stream has been live" },
+  { token: "{game}", what: "the game or category being streamed" },
+  { token: "{title}", what: "the stream title" },
+  { token: "{followage}", what: "how long the viewer has followed" },
+  { token: "{amount}", what: "the first word after the command" },
+  { token: "{1}", what: "the first word after the command (and {2}, {3} for the next ones)" },
+  { token: "{random.chatter}", what: "a random viewer in chat" },
+  { token: "{random: a|b}", what: "picks one of the choices" },
+  { token: "{random: 1-20}", what: "a random number in the range" },
+];
+
+/** A comma-separated field as a saved list: trim each item, drop the empties. */
+function splitList(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 /** One built-in command, as a reference row. */
 interface BuiltInRow {
   name: string;
@@ -236,6 +263,10 @@ export function BotView({
   const [commandYoutube, setCommandYoutube] = useState(showYoutube && !showTwitch && !showKick);
   const [commandKick, setCommandKick] = useState(showKick && !showTwitch && !showYoutube);
   const [keywords, setKeywords] = useState("");
+  // A new command starts on the engine's default per-user cooldown; 0 turns
+  // the per-user limit off.
+  const [userCooldown, setUserCooldown] = useState("15");
+  const [aliases, setAliases] = useState("");
   const [shoutout, setShoutout] = useState<ShoutoutSettings>(defaultShoutout());
   const [quoteImport, setQuoteImport] = useState("");
   const [hookName, setHookName] = useState("");
@@ -254,6 +285,11 @@ export function BotView({
   const [hookNote, setHookNote] = useState("");
   const extrasReady = useRef(false);
   const root = useRef<HTMLElement>(null);
+  // The Variables helper writes into the response at the cursor. A textarea
+  // nobody has been in has no cursor to honor, so it appends instead.
+  const responseField = useRef<HTMLTextAreaElement | null>(null);
+  const responseTouched = useRef(false);
+  const pendingCaret = useRef<number | null>(null);
 
   const [tab, setTab] = useState<BotTab>(() => (anchor ? tabForAnchor(anchor, showTwitch) : "commands"));
   const [tabAnchor, setTabAnchor] = useState<string | null>(anchor);
@@ -330,6 +366,27 @@ export function BotView({
     onAnchorHandled?.();
   }, [anchor, onAnchorHandled]);
 
+  // A token inserted from the Variables helper leaves the caret just past
+  // itself. The selection is set after the controlled value lands, because
+  // setting it against the old text would clamp it to the old length.
+  useEffect(() => {
+    const caret = pendingCaret.current;
+    const field = responseField.current;
+    if (caret === null || !field) return;
+    pendingCaret.current = null;
+    field.focus();
+    field.setSelectionRange(caret, caret);
+  }, [response]);
+
+  /** Put a variable token into the response at the cursor, or at the end when the field has no cursor yet. */
+  function insertVariable(token: string): void {
+    const field = responseField.current;
+    const at = field && responseTouched.current ? field.selectionStart : response.length;
+    const to = field && responseTouched.current ? field.selectionEnd : response.length;
+    pendingCaret.current = at + token.length;
+    setResponse(`${response.slice(0, at)}${token}${response.slice(to)}`);
+  }
+
   async function run(work: () => Promise<BotSnapshot>): Promise<boolean> {
     setBusy(true);
     setError(null);
@@ -349,8 +406,13 @@ export function BotView({
     setName("");
     setResponse("");
     setKeywords("");
+    setUserCooldown("15");
+    setAliases("");
     setLevel("everyone");
     setCooldown("5");
+    // A fresh draft has no cursor in it yet, so the Variables helper appends
+    // to this one until the response field is focused.
+    responseTouched.current = false;
     setCommandTwitch(showTwitch || (!showYoutube && !showKick));
     setCommandYoutube(showYoutube && !showTwitch && !showKick);
     setCommandKick(showKick && !showTwitch && !showYoutube);
@@ -365,6 +427,10 @@ export function BotView({
     setLevel(command.level);
     setCooldown(String(command.cooldownSec));
     setKeywords((command.keywords ?? []).join(", "));
+    setUserCooldown(String(command.userCooldownSec ?? 15));
+    setAliases((command.aliases ?? []).join(", "));
+    // The command's response is a new draft, not the text the last cursor was in.
+    responseTouched.current = false;
     setCommandTwitch(checks.twitch);
     setCommandYoutube(checks.youtube);
     setCommandKick(checks.kick);
@@ -547,43 +613,76 @@ export function BotView({
         </button>
         {adding ? (
         <>
-        <div className="custom-offset">
-          <label>
-            Name
-            <input value={name} onChange={(event) => setName(event.target.value)} placeholder="name" />
-          </label>
-          <label>
-            Who can use it
-            <select value={level} onChange={(event) => setLevel(event.target.value)}>
-              <option value="everyone">Everyone</option>
-              <option value="sub">Subscriber</option>
-              <option value="vip">VIP</option>
-              <option value="mod">Moderator</option>
-              <option value="broadcaster">Broadcaster</option>
-            </select>
-          </label>
-          <label>
-            Cooldown seconds
-            <input value={cooldown} onChange={(event) => setCooldown(event.target.value)} />
-          </label>
-        </div>
         <label>
-          Keywords
-          <input value={keywords} onChange={(event) => setKeywords(event.target.value)} placeholder="Optional words that also run this" />
+          Name
+          <input data-testid="bot-command-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="name" />
         </label>
         <label>
           Response
           <textarea
+            data-testid="bot-command-response"
+            ref={responseField}
             value={response}
             onChange={(event) => setResponse(event.target.value)}
+            onFocus={() => { responseTouched.current = true; }}
             placeholder="Hello {user}"
           />
         </label>
+        <section className="bot-variables" data-testid="bot-variables">
+          <h4>Variables</h4>
+          <p className="form-note">Click a variable to put it in the response at the cursor.</p>
+          <ul className="bot-variable-list">
+            {COMMAND_VARIABLES.map((variable) => (
+              <li className="bot-variable-row" key={variable.token}>
+                <button
+                  type="button"
+                  className="bot-variable-token"
+                  data-testid={`bot-variable-${variable.token}`}
+                  onClick={() => insertVariable(variable.token)}
+                >
+                  {variable.token}
+                </button>
+                <span className="bot-variable-what">{variable.what}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
         <PlatformChecks enabledIds={enabled} target={targetFromChecks(commandTwitch, commandYoutube, commandKick)} disabled={busy} onChange={(platforms) => { const next = checksFromTarget(platforms); setCommandTwitch(next.twitch); setCommandYoutube(next.youtube); setCommandKick(next.kick); }} />
-        <p className="form-note">A keyword fires when that word or phrase appears in a normal message. The cooldown above stops it repeating.</p>
-        <details className="more-disclosure">
-          <summary>Variables</summary>
-          <p className="form-note">{"{user}"} is who typed it. {"{touser}"} is the name after the command, and {"{1}"} is the first word. {"{count}"} is how many times it has run. {"{uptime}"}, {"{game}"}, {"{title}"}, and {"{followage}"} come from the stream. {"{random.chatter}"} picks someone in chat. {"{random:yes|no}"} picks one of the choices.</p>
+        {/* The form's basic part is the name, the response, and where it runs.
+            Everything a command rarely changes sits in one Advanced expander. */}
+        <details className="more-disclosure" data-testid="bot-command-advanced">
+          <summary>Advanced</summary>
+          <div className="bot-advanced-fields">
+            <label>
+              Who can use it
+              <select data-testid="bot-command-level" value={level} onChange={(event) => setLevel(event.target.value)}>
+                <option value="everyone">Everyone</option>
+                <option value="sub">Subscriber</option>
+                <option value="vip">VIP</option>
+                <option value="mod">Moderator</option>
+                <option value="broadcaster">Broadcaster</option>
+              </select>
+            </label>
+            <label>
+              Cooldown seconds
+              <input data-testid="bot-command-cooldown" value={cooldown} onChange={(event) => setCooldown(event.target.value)} />
+            </label>
+            <label>
+              Per-user cooldown seconds
+              <input data-testid="bot-command-user-cooldown" value={userCooldown} onChange={(event) => setUserCooldown(event.target.value)} />
+            </label>
+            <p className="form-note">0 means no per-user limit.</p>
+            <label>
+              Aliases
+              <input data-testid="bot-command-aliases" value={aliases} onChange={(event) => setAliases(event.target.value)} placeholder="Other names that run this command" />
+            </label>
+            <p className="form-note">Other names that run this command, without the !.</p>
+            <label>
+              Keywords
+              <input data-testid="bot-command-keywords" value={keywords} onChange={(event) => setKeywords(event.target.value)} placeholder="Optional words that also run this" />
+            </label>
+            <p className="form-note">A keyword fires when that word or phrase appears in a normal message. The cooldown stops it repeating.</p>
+          </div>
         </details>
         <div className="form-actions">
           <button
@@ -598,11 +697,11 @@ export function BotView({
                   name,
                   response,
                   level,
-                  keywords: keywords.split(",").map((item) => item.trim()).filter(Boolean),
+                  keywords: splitList(keywords),
+                  aliases: splitList(aliases),
                   cooldownSec: Number(cooldown) || 0,
-                  userCooldownSec: existing?.userCooldownSec ?? 15,
+                  userCooldownSec: Number(userCooldown) || 0,
                   enabled: existing ? existing.enabled : true,
-                  aliases: existing?.aliases,
                   platforms: targetFromChecks(commandTwitch, commandYoutube, commandKick),
                 }),
               ).then((ok) => {
