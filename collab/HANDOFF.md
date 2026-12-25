@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — #657 fixed: leaked cleric-* test temp dirs are now reaped at every suite start (PR #661 merged)
+
+- **PR #661 merged (c6db275). Issue #657 CLOSED.** New `tests/temp-reaper.ts` (`reapStaleClericTempDirs`) plus `tests/global-setup-temp-reaper.ts`, wired by one `globalSetup` line in `vitest.config.ts` (the mutation config inherits it via merge; the standalone live config is untouched). At every suite start the reaper removes `cleric-*` directories in `os.tmpdir()` older than 1 hour: exact-prefix only, real directories only (lstat, symlinks never followed), capped at 50,000 deletions and a 30s soft budget per pass, and it never throws. A CI-only prune step was weighed and rejected — local/coordinator runs on the shared Mac are the heavy leakers, and the global setup covers every suite run on any machine.
+- **Root cause:** ~158 `mkdtemp` call sites across ~140 test files create `cleric-*` dirs; tests that finish cleanly remove them in teardown, but a killed Vitest worker (CI timeout, coordinator kill, interrupted run) never runs teardown, and nothing ever reaped the result — 557,451 dirs by Dec 24 (the backlog behind #654). Production creates no `cleric-*` dirs in the shared temp root (its temp files are `stream-cleric-tts-*.wav`, owned by the product sweepers), so the prefix discipline can never touch a running app; the 1-hour age bound means a concurrent suite's dirs are untouchable (a live test's dir is minutes old at most).
+- **Safety proof:** `tests/temp-reaper.test.ts` plants a stale `cleric-*` dir, a fresh one, a stale foreign dir, and a stale `cleric-*` file in a sandbox root — exactly the stale dir is reaped (summary reaped = 1).
+- **Measured on the Mac runner:** before — 42,661 total temp entries, 33,129 `cleric-*`, 4,865 stale (>1h) dirs, readdir 172ms. After several suite starts — stale (>1h) `cleric-*` dirs **0**, total entries 36,864 (the rest is <1h-old active work that ages out and is reaped by later runs), readdir **30ms**. A standalone verification pass reaped exactly the 1,946 stale dirs an independent probe counted, in 1.4s, uncapped; PR #661's own macOS CI shows the reaper firing at suite start. Accumulation is now bounded by ~1 hour of leak instead of growing for months.
+- **Verification (coordinator re-run):** typecheck x2 clean; lint 0 errors / 134 warnings (baseline unchanged); new test 3/3 targeted runs; local full suite 3,115/3,116 and PR CI the same shape — the sole failure both times was the documented widget-registry browser-timeout flake under load, verified from the job logs, and the PR was merged under the standing flake rule with this disclosure.
+- **Model/cost:** Flash (ollama-cloud/deepseek-v4.1-flash) via OpenCode, one run, no send-backs, **$0.17** at the Ollama binding meter ($156.0977 → $155.92988). Run log: `657-run1.log` in the Mac home directory.
+- **Next:** nothing outstanding on #657. The #654 fix and this fix are both v0.42.0 components per Jay's Dec 24 queue ruling.
+
+---
+
 ## 2026-12-24 — Muse — #655 HF-1: no network at job time (PR #659 merged)
 
 - **PR #659 merged (ec35cec).** Highlights reliability wave (#655), batch 1 of 4. Root cause was confirmed on the issue before building: the transcribe path resolved the Python environment and the whisper model at job time, online and unauthenticated; on Dec 24 the model download stalled under HF throttling, the helper was killed as "stopped answering", and the run failed with a misleading reason.
