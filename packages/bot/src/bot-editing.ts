@@ -1,4 +1,5 @@
 import { canonicalExportFiles } from "./bot-export.ts";
+import type { BotImportAddResult } from "../../../src/shared/import-preview.ts";
 import { commandRecord, hookRecord, listRecord, timerRecord, VIA_DESK, VIA_IMPORT, type BotChange, type BotChangeVia } from "./change-log.ts";
 import { COMMAND_CAP, normalizeCommand, normalizeFilters, normalizeRegulars, normalizeShoutout, normalizeTimer, type BotCommand, type BotFile, type BotTimer } from "./model.ts";
 import { importQuoteList, normalizeQuotes } from "./quotes.ts";
@@ -399,53 +400,182 @@ export class BotEditing extends BotState {
 
 
   /**
-   * Add commands and timers whose names are not already saved.
-   * An existing command or timer is left as it is, including its response.
-   * The import only appends, so each area it added to is recorded as an add.
+   * Add commands and timers whose names are not already saved, plus the
+   * regulars, quotes, and filters the import carried. An existing command or
+   * timer is left as it is, including its response, unless the import asks to
+   * overwrite, in which case a name collision replaces the saved row. Each
+   * area it added to or replaced is recorded with the counts before and
+   * after, never the rows.
    */
-  addImported(payload: unknown, via: BotChangeVia = VIA_IMPORT): Promise<{ commandsAdded: number; timersAdded: number; skipped: string[] }> {
+  addImported(payload: unknown, via: BotChangeVia = VIA_IMPORT): Promise<BotImportAddResult> {
     const row = asRecord(payload) ?? {};
+    const overwrite = row.overwrite === true;
     const commands = Array.isArray(row.commands)
       ? row.commands.map(normalizeCommand).filter((item): item is BotCommand => item !== null && item.response.trim().length > 0).slice(0, 200)
       : [];
     const timers = Array.isArray(row.timers)
       ? row.timers.map(normalizeTimer).filter((item): item is BotTimer => item !== null).slice(0, 100)
       : [];
-    const haveCommands = new Set(this.file.commands.map((command) => command.name));
-    const haveTimers = new Set(this.file.timers.map((timer) => timer.name.toLowerCase()));
-    const skipped: string[] = [];
-    const addCommands: BotCommand[] = [];
-    const addTimers: BotTimer[] = [];
-    for (const command of commands) {
-      if (haveCommands.has(command.name)) {
-        skipped.push(`Command !${command.name} is already saved.`);
-        continue;
-      }
-      haveCommands.add(command.name);
-      addCommands.push(command);
-    }
-    for (const timer of timers) {
-      if (haveTimers.has(timer.name.toLowerCase())) {
-        skipped.push(`Timer ${timer.name} is already saved.`);
-        continue;
-      }
-      haveTimers.add(timer.name.toLowerCase());
-      addTimers.push(timer);
-    }
-    const result = { commandsAdded: addCommands.length, timersAdded: addTimers.length, skipped };
-    if (addCommands.length === 0 && addTimers.length === 0) return Promise.resolve(result);
+
+    const result: BotImportAddResult = {
+      commandsAdded: 0,
+      timersAdded: 0,
+      commandsReplaced: 0,
+      timersReplaced: 0,
+      regularsAdded: 0,
+      quotesAdded: 0,
+      filtersApplied: false,
+      skipped: [],
+    };
+
     const changes: BotChange[] = [];
-    if (addCommands.length > 0) {
-      changes.push({ area: "commands", op: "add", name: "add", before: { count: this.file.commands.length }, after: { count: this.file.commands.length + addCommands.length, added: addCommands.length }, via });
+    const next = { ...this.file };
+
+    // Commands: a name collision is skipped, or replaces the saved row on overwrite.
+    const commandNames = new Set(commands.map((command) => command.name));
+    const keptCommands = this.file.commands.filter((command) => !commandNames.has(command.name));
+    const addedCommands = commands.filter((command) => !this.file.commands.some((existing) => existing.name === command.name));
+    if (overwrite) {
+      result.commandsReplaced = this.file.commands.length - keptCommands.length;
+      result.commandsAdded = addedCommands.length;
+      if (commands.length > 0) {
+        next.commands = [...keptCommands, ...commands];
+        changes.push({
+          area: "commands",
+          op: "replace",
+          name: "add",
+          before: { count: this.file.commands.length },
+          after: { count: next.commands.length, imported: commands.length },
+          via,
+        });
+      }
+    } else {
+      const have = new Set(this.file.commands.map((command) => command.name));
+      const addCommands: BotCommand[] = [];
+      for (const command of commands) {
+        if (have.has(command.name)) {
+          result.skipped.push(`Command !${command.name} is already saved.`);
+          continue;
+        }
+        have.add(command.name);
+        addCommands.push(command);
+      }
+      result.commandsAdded = addCommands.length;
+      if (addCommands.length > 0) {
+        next.commands = [...this.file.commands, ...addCommands];
+        changes.push({
+          area: "commands",
+          op: "add",
+          name: "add",
+          before: { count: this.file.commands.length },
+          after: { count: next.commands.length, added: addCommands.length },
+          via,
+        });
+      }
     }
-    if (addTimers.length > 0) {
-      changes.push({ area: "timers", op: "add", name: "add", before: { count: this.file.timers.length }, after: { count: this.file.timers.length + addTimers.length, added: addTimers.length }, via });
+
+    // Timers: names match case-insensitively, the way the desk's collision check does.
+    const timerNames = new Set(timers.map((timer) => timer.name.toLowerCase()));
+    const keptTimers = this.file.timers.filter((timer) => !timerNames.has(timer.name.toLowerCase()));
+    const addedTimers = timers.filter((timer) => !this.file.timers.some((existing) => existing.name.toLowerCase() === timer.name.toLowerCase()));
+    if (overwrite) {
+      result.timersReplaced = this.file.timers.length - keptTimers.length;
+      result.timersAdded = addedTimers.length;
+      if (timers.length > 0) {
+        next.timers = [...keptTimers, ...timers];
+        changes.push({
+          area: "timers",
+          op: "replace",
+          name: "add",
+          before: { count: this.file.timers.length },
+          after: { count: next.timers.length, imported: timers.length },
+          via,
+        });
+      }
+    } else {
+      const have = new Set(this.file.timers.map((timer) => timer.name.toLowerCase()));
+      const addTimers: BotTimer[] = [];
+      for (const timer of timers) {
+        if (have.has(timer.name.toLowerCase())) {
+          result.skipped.push(`Timer ${timer.name} is already saved.`);
+          continue;
+        }
+        have.add(timer.name.toLowerCase());
+        addTimers.push(timer);
+      }
+      result.timersAdded = addTimers.length;
+      if (addTimers.length > 0) {
+        next.timers = [...this.file.timers, ...addTimers];
+        changes.push({
+          area: "timers",
+          op: "add",
+          name: "add",
+          before: { count: this.file.timers.length },
+          after: { count: next.timers.length, added: addTimers.length },
+          via,
+        });
+      }
     }
-    return this.rememberConfig({
-      ...this.file,
-      commands: [...this.file.commands, ...addCommands],
-      timers: [...this.file.timers, ...addTimers],
-    }, changes).then(() => result);
+
+    // Regulars: add names not already present, capped by the model (500).
+    if (Array.isArray(row.regulars)) {
+      const have = new Set(this.file.regulars);
+      const added: string[] = [];
+      for (const login of normalizeRegulars(row.regulars)) {
+        if (have.has(login)) continue;
+        if (this.file.regulars.length + added.length >= 500) break;
+        have.add(login);
+        added.push(login);
+      }
+      result.regularsAdded = added.length;
+      if (added.length > 0) {
+        next.regulars = [...this.file.regulars, ...added];
+        changes.push({
+          area: "regulars",
+          op: "add",
+          name: "Regulars",
+          before: { count: this.file.regulars.length },
+          after: { count: next.regulars.length, added: added.length },
+          via,
+        });
+      }
+    }
+
+    // Quotes: merge through importQuoteList, counting what actually landed.
+    if (Array.isArray(row.quotes)) {
+      const merged = importQuoteList(row.quotes, this.file.quotes);
+      const added = merged.length - this.file.quotes.length;
+      result.quotesAdded = added;
+      if (added > 0) {
+        next.quotes = merged;
+        changes.push({
+          area: "extras",
+          op: "add",
+          name: "quotes",
+          before: { count: this.file.quotes.length },
+          after: { count: merged.length, added },
+          via,
+        });
+      }
+    }
+
+    // Filters: a non-null set replaces the whole filters object.
+    if (row.filters !== undefined && row.filters !== null) {
+      const filters = normalizeFilters(row.filters);
+      result.filtersApplied = true;
+      next.filters = filters;
+      changes.push({
+        area: "filters",
+        op: "replace",
+        name: "add",
+        before: { blocked: this.file.filters.blacklist.length, allowed: this.file.filters.whitelist.length },
+        after: { blocked: filters.blacklist.length, allowed: filters.whitelist.length },
+        via,
+      });
+    }
+
+    if (changes.length === 0) return Promise.resolve(result);
+    return this.rememberConfig(next, changes).then(() => result);
   }
 
 

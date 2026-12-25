@@ -47,6 +47,14 @@ export class Runtime extends RuntimeBot {
     auth: () => this.auth.state(),
     listRewards: (userId) => this.helix.listCustomRewards(userId, false),
     addImported: (payload) => this.botOps().addImported(payload),
+    botNames: async () => {
+      const snapshot = await this.botState();
+      return {
+        commands: snapshot.commands.map((command) => command.name),
+        timers: snapshot.timers.map((timer) => timer.name),
+        regulars: snapshot.regulars,
+      };
+    },
   });
   private readonly assistant = new AssistantDesk({
     configDir: () => path.dirname(this.settings.file),
@@ -317,7 +325,7 @@ export class Runtime extends RuntimeBot {
   }
 
 
-  previewPasted(payload: unknown): ImportPreview {
+  previewPasted(payload: unknown): Promise<ImportPreview> {
     return this.redeems.previewPasted(payload);
   }
 

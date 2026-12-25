@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { cronEveryMinutes, previewImport, previewTwitchRewards } from "../packages/bot/src/import-preview";
+import { buildCanonicalExport } from "../packages/bot/src/bot-export";
+import { defaultBotFile } from "../packages/bot/src/model";
 import { importStreamElements } from "../packages/bot/src/se";
 import { BotService } from "../packages/bot/src/service";
 import { BotStore } from "../packages/bot/src/store";
@@ -197,5 +199,142 @@ describe("import preview", () => {
     const source = fs.readFileSync(path.join("src", "main", "redeems", "engine.ts"), "utf8");
     expect(source).not.toContain("firebotRewardsFile");
     expect(source).not.toContain("autoImportFirebot");
+  });
+
+  it("reads a canonical export at full fidelity", () => {
+    const preview = previewImport({
+      format: "stream-cleric-bot",
+      version: 1,
+      source: "Stream Cleric",
+      exportedAt: "2026-12-25T18:40:00.000Z",
+      commands: [{ id: "c1", name: "so", response: "Go see {user}", cooldownSec: 12, level: "mod", keywords: ["shout"], count: 7, counter: true }],
+      timers: [{ id: "t1", name: "plug", messages: ["Check the links"], mode: "both", intervalSec: 600, minChatLines: 5, offlineIntervalSec: 900, offlineMinChatLines: 2 }],
+      filters: { blacklist: [{ word: "bad", action: "delete", timeoutSec: 30 }], whitelist: ["ok"] },
+      regulars: ["Alice", "Bob", "alice"],
+      quotes: [{ text: "hello", by: "alice", at: "2026-01-01T00:00:00.000Z" }],
+    });
+    expect(preview.source).toBe("stream-cleric");
+    expect(preview.commands).toHaveLength(1);
+    expect(preview.commands[0]).toMatchObject({ name: "so", response: "Go see {user}", cooldownSec: 12, level: "mod", keywords: ["shout"], count: 7, counter: true });
+    expect(preview.timers).toHaveLength(1);
+    expect(preview.timers[0]).toMatchObject({ name: "plug", mode: "both", intervalSec: 600, minChatLines: 5, offlineIntervalSec: 900, offlineMinChatLines: 2 });
+    expect(preview.filters).not.toBeNull();
+    expect(preview.filters?.blacklist).toHaveLength(1);
+    expect(preview.filters?.whitelist).toEqual(["ok"]);
+    expect(preview.regulars).toEqual(["alice", "bob"]);
+    expect(preview.quotes).toEqual([{ text: "hello", by: "alice", at: Date.parse("2026-01-01T00:00:00.000Z") }]);
+    expect(preview.skipped).toEqual([]);
+  });
+
+  it("refuses a canonical export from a newer format version", () => {
+    const preview = previewImport({ format: "stream-cleric-bot", version: 2, commands: [] });
+    expect(preview.commands).toEqual([]);
+    expect(preview.notes.some((line) => line.includes("version 2"))).toBe(true);
+    expect(preview.notes.some((line) => line.includes("Update"))).toBe(true);
+    expect(previewImport({ format: "stream-cleric-bot", commands: [] }).notes[0]).toMatch(/version/);
+  });
+
+  it("names an unknown top-level section and unrecognized row fields", () => {
+    const preview = previewImport({
+      format: "stream-cleric-bot",
+      version: 1,
+      commands: [{ name: "so", response: "hi", weird: 1 }],
+      timers: [{ name: "plug", messages: ["x"], intervalSec: 600, bogus: 2 }],
+      mystery: [],
+    });
+    expect(preview.skipped.some((line) => line.includes("mystery"))).toBe(true);
+    expect(preview.skipped.some((line) => line.includes("weird") && line.includes("command"))).toBe(true);
+    expect(preview.skipped.some((line) => line.includes("bogus") && line.includes("timer"))).toBe(true);
+  });
+
+  it("rescues a foreign command and a foreign timer through the alias table", () => {
+    const preview = previewImport({
+      commands: [{ trigger: "hello", message: "hi there", permission: "moderator" }],
+      timers: [{ name: "reminder", message: "Drink water", intervalMinutes: 30, lines: 2 }],
+    });
+    expect(preview.source).toBe("generic");
+    expect(preview.commands).toHaveLength(1);
+    expect(preview.commands[0]).toMatchObject({ name: "hello", response: "hi there", level: "mod" });
+    expect(preview.timers).toHaveLength(1);
+    expect(preview.timers[0]).toMatchObject({ name: "reminder", intervalSec: 1800, minChatLines: 2 });
+  });
+
+  it("keeps a canonical export out of Firebot and Helix detection", () => {
+    const preview = previewImport({ format: "stream-cleric-bot", version: 1, commands: [{ name: "so", response: "hello" }] });
+    expect(preview.effects).toEqual([]);
+    expect(preview.twitchRewards).toEqual([]);
+    expect(preview.source).toBe("stream-cleric");
+  });
+
+  it("round-trips a canonical export with zero skipped lines", () => {
+    const file = defaultBotFile();
+    file.commands = [
+      { id: "c1", name: "so", response: "Go see {user}", enabled: true, cooldownSec: 5, userCooldownSec: 15, level: "everyone", aliases: ["shoutout"], keywords: ["so"], count: 3, counter: true, platforms: "twitch" },
+    ];
+    file.timers = [
+      { id: "t1", name: "plug", enabled: true, messages: ["Check links"], messageIndex: 0, message: "Check links", mode: "both", intervalSec: 600, minChatLines: 5, linesSince: 0, lastFiredAt: 0, offlineIntervalSec: 900, offlineMinChatLines: 2, offlineLinesSince: 0, offlineLastFiredAt: 0, platforms: "twitch" },
+    ];
+    file.regulars = ["alice"];
+    file.quotes = [{ id: 1, text: "hi", by: "bob", at: Date.parse("2026-01-01T00:00:00.000Z") }];
+    const document = buildCanonicalExport(file, Date.parse("2026-12-25T18:40:00.000Z"));
+    const preview = previewImport(JSON.parse(JSON.stringify(document)));
+    expect(preview.source).toBe("stream-cleric");
+    expect(preview.skipped).toEqual([]);
+    expect(preview.commands).toHaveLength(1);
+    expect(preview.timers).toHaveLength(1);
+    expect(preview.regulars).toEqual(["alice"]);
+    expect(preview.quotes).toHaveLength(1);
+  });
+
+  it("overwrites a colliding command and timer when asked", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-import-overwrite-"));
+    const service = new BotService(new BotStore(dir), { clientId: () => "client", log: () => undefined });
+    await service.importJson({ commands: [{ name: "so", response: "keep me" }], timers: [{ name: "plug", message: "old", intervalSec: 600 }] });
+    const result = await service.addImported({
+      commands: [{ name: "so", response: "replace me" }, { name: "new", response: "fresh" }],
+      timers: [{ name: "plug", message: "new", intervalSec: 600 }],
+      overwrite: true,
+    });
+    expect(result).toMatchObject({ commandsReplaced: 1, commandsAdded: 1, timersReplaced: 1 });
+    const saved = service.snapshot(0);
+    expect(saved.commands.find((command) => command.name === "so")?.response).toBe("replace me");
+    expect(saved.timers.find((timer) => timer.name === "plug")?.message).toBe("new");
+  });
+
+  it("merges imported regulars and quotes without duplicating", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-import-extras-"));
+    const service = new BotService(new BotStore(dir), { clientId: () => "client", log: () => undefined });
+    const first = await service.addImported({
+      commands: [],
+      timers: [],
+      regulars: ["Alice", "bob"],
+      quotes: [{ text: "first quote", by: "alice", at: 0 }],
+    });
+    expect(first).toMatchObject({ regularsAdded: 2, quotesAdded: 1 });
+    const second = await service.addImported({
+      commands: [],
+      timers: [],
+      regulars: ["alice", "Carol"],
+      quotes: [{ text: "first quote", by: "alice", at: 0 }, { text: "second", by: "bob", at: 0 }],
+    });
+    expect(second).toMatchObject({ regularsAdded: 1, quotesAdded: 1 });
+    const saved = service.snapshot(0);
+    expect(saved.regulars).toEqual(["alice", "bob", "carol"]);
+    expect(saved.quotes).toHaveLength(2);
+  });
+
+  it("replaces filters when present and leaves them alone when absent", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-import-filters-"));
+    const service = new BotService(new BotStore(dir), { clientId: () => "client", log: () => undefined });
+    const withFilters = await service.addImported({
+      commands: [],
+      timers: [],
+      filters: { blacklist: [{ word: "bad", action: "delete", timeoutSec: 30 }], whitelist: ["ok"] },
+    });
+    expect(withFilters.filtersApplied).toBe(true);
+    expect(service.snapshot(0).filters.blacklist).toHaveLength(1);
+    const without = await service.addImported({ commands: [], timers: [] });
+    expect(without.filtersApplied).toBe(false);
+    expect(service.snapshot(0).filters.blacklist).toHaveLength(1);
   });
 });

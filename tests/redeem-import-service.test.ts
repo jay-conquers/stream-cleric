@@ -45,15 +45,26 @@ function desk(patch: Partial<Desk> = {}): Desk {
 }
 
 function harness(engine: RedeemImportDeps["engine"] = () => null) {
-  const addImported = vi.fn<RedeemImportDeps["addImported"]>(async () => ({ commandsAdded: 1, timersAdded: 1, skipped: [] }));
+  const addImported = vi.fn<RedeemImportDeps["addImported"]>(async () => ({
+    commandsAdded: 1,
+    timersAdded: 1,
+    commandsReplaced: 0,
+    timersReplaced: 0,
+    regularsAdded: 0,
+    quotesAdded: 0,
+    filtersApplied: false,
+    skipped: [],
+  }));
   const listRewards = vi.fn<RedeemImportDeps["listRewards"]>(async () => []);
+  const botNames = vi.fn<RedeemImportDeps["botNames"]>(async () => ({ commands: [], timers: [], regulars: [] }));
   const service = new RedeemImportService({
     engine,
     auth: signedOut,
     listRewards,
     addImported,
+    botNames,
   });
-  return { service, addImported, listRewards };
+  return { service, addImported, listRewards, botNames };
 }
 
 describe("redeem import service", () => {
@@ -146,5 +157,67 @@ describe("redeem import service", () => {
     const preview = await service.importTwitch();
     expect(preview.notes[0]).toMatch(/Log in with Twitch/);
     expect(listRewards).not.toHaveBeenCalled();
+  });
+
+  it("annotates collisions from the current bot snapshot", async () => {
+    const { service, botNames } = harness();
+    botNames.mockResolvedValue({ commands: ["so"], timers: ["Plug"], regulars: ["alice"] });
+    const preview = await service.previewPasted({
+      format: "stream-cleric-bot",
+      version: 1,
+      commands: [{ name: "so", response: "hi" }, { name: "new", response: "x" }],
+      timers: [{ name: "plug", messages: ["x"], intervalSec: 600 }],
+      regulars: ["alice", "bob"],
+    });
+    expect(preview.collisions.commands).toEqual(["so"]);
+    expect(preview.collisions.timers).toEqual(["plug"]);
+    expect(preview.collisions.regulars).toEqual(["alice"]);
+  });
+
+  it("notes a filter replace when the preview carries filters", async () => {
+    const { service } = harness();
+    const preview = await service.previewPasted({
+      format: "stream-cleric-bot",
+      version: 1,
+      commands: [],
+      filters: { blacklist: [], whitelist: [] },
+    });
+    expect(preview.notes.some((line) => line.includes("spam protection"))).toBe(true);
+  });
+
+  it("passes the overwrite flag and new sections to the bot apply", async () => {
+    const { service, addImported } = harness();
+    await service.apply({
+      commands: [{ name: "so", response: "hi" }],
+      regulars: ["alice"],
+      quotes: [{ text: "hi", by: "bob", at: 0 }],
+      filters: { blacklist: [], whitelist: [] },
+      overwrite: true,
+    });
+    const payload = addImported.mock.calls[0][0] as { overwrite: boolean; regulars: string[]; quotes: unknown[]; filters: unknown };
+    expect(payload.overwrite).toBe(true);
+    expect(payload.regulars).toEqual(["alice"]);
+    expect(payload.quotes).toEqual([{ text: "hi", by: "bob", at: 0 }]);
+    expect(payload.filters).toEqual({ blacklist: [], whitelist: [] });
+  });
+
+  it("reports the new-section counts from the bot apply", async () => {
+    const { service, addImported } = harness();
+    addImported.mockResolvedValue({
+      commandsAdded: 1,
+      timersAdded: 0,
+      commandsReplaced: 2,
+      timersReplaced: 1,
+      regularsAdded: 3,
+      quotesAdded: 4,
+      filtersApplied: true,
+      skipped: [],
+    });
+    const result = await service.apply({ commands: [{ name: "so", response: "hi" }] });
+    expect(result.commandsReplaced).toBe(2);
+    expect(result.timersReplaced).toBe(1);
+    expect(result.regularsAdded).toBe(3);
+    expect(result.quotesAdded).toBe(4);
+    expect(result.filtersApplied).toBe(true);
   });
 });

@@ -1,12 +1,12 @@
 import { brand } from "../../../src/shared/brand.ts";
-import type { ImportPreview, ImportSource, TwitchRewardDraft } from "../../../src/shared/import-preview.ts";
-import { normalizeCommand, normalizeTimer, type BotCommand, type BotTimer, type UserLevel } from "./model.ts";
+import type { ImportedQuote, ImportPreview, ImportSource, TwitchRewardDraft } from "../../../src/shared/import-preview.ts";
+import { normalizeCommand, normalizeFilters, normalizeRegulars, normalizeTimer, type BotCommand, type BotTimer, type UserLevel } from "./model.ts";
 import { importStreamElements } from "./se.ts";
 import { explainFirebotImport } from "../../../src/shared/redeems.ts";
 import { jsonObject } from "../../../src/shared/record.ts";
 import { numberOr } from "./values.ts";
 
-export type { ImportApplyResult, ImportPreview, ImportSource, TwitchRewardDraft } from "../../../src/shared/import-preview.ts";
+export type { BotImportAddResult, ImportApplyResult, ImportCollisions, ImportedQuote, ImportPreview, ImportSource, TwitchRewardDraft } from "../../../src/shared/import-preview.ts";
 
 const EMPTY: ImportPreview = {
   source: "none",
@@ -14,6 +14,10 @@ const EMPTY: ImportPreview = {
   timers: [],
   effects: [],
   twitchRewards: [],
+  filters: null,
+  regulars: [],
+  quotes: [],
+  collisions: { commands: [], timers: [], regulars: [] },
   skipped: [],
   notes: [],
   needsReconnect: false,
@@ -78,6 +82,9 @@ function previewValue(payload: unknown): ImportPreview {
     notes.push(text);
   };
   const root = jsonObject(payload);
+  if (root && root.format === "stream-cleric-bot") {
+    return previewCanonical(root);
+  }
   if (
     root &&
     (typeof root.jwt === "string" ||
@@ -104,6 +111,8 @@ function previewValue(payload: unknown): ImportPreview {
   let nightbotTimers = 0;
   let streamClericCommands = 0;
   let streamClericTimers = 0;
+  let genericCommands = 0;
+  let genericTimers = 0;
 
   for (const value of commandRows) {
     const row = jsonObject(value);
@@ -147,7 +156,17 @@ function previewValue(payload: unknown): ImportPreview {
       streamClericCommands += 1;
       continue;
     }
-    pushSkip(skipped, `Skipped ${labelName(row)} because it had no message to copy.`);
+    const aliased = aliasCommand(row);
+    if (aliased) {
+      if (commands.length >= 200) {
+        pushSkip(skipped, "Further items were skipped.");
+        continue;
+      }
+      commands.push(aliased);
+      genericCommands += 1;
+      continue;
+    }
+    pushSkip(skipped, `Skipped ${labelName(row)} because it had no recognizable message. Fields: ${Object.keys(row).join(", ") || "(none)"}.`);
   }
 
   for (const value of timerRows) {
@@ -185,6 +204,17 @@ function previewValue(payload: unknown): ImportPreview {
       streamClericTimers += 1;
       continue;
     }
+    const aliased = aliasTimer(row);
+    if (aliased) {
+      if (timers.length >= 100) {
+        pushSkip(skipped, "Further items were skipped.");
+        continue;
+      }
+      timers.push(aliased);
+      genericTimers += 1;
+      continue;
+    }
+    pushSkip(skipped, `Skipped ${labelName(row)} because it had no recognizable message. Fields: ${Object.keys(row).join(", ") || "(none)"}.`);
   }
 
   if (seCommands.length > 0 || seTimers.length > 0) {
@@ -223,9 +253,250 @@ function previewValue(payload: unknown): ImportPreview {
   if (nightbotCommands > 0 || nightbotTimers > 0) kinds.add("nightbot");
   if (seCommands.length > 0 || seTimers.length > 0) kinds.add("streamelements");
   if (streamClericCommands > 0 || streamClericTimers > 0) kinds.add("stream-cleric");
+  if (genericCommands > 0 || genericTimers > 0) kinds.add("generic");
   const source: ImportSource = kinds.size === 0 ? "none" : kinds.size === 1 ? [...kinds][0]! : "mixed";
   if (source === "none") note("That JSON did not contain commands, timers, or rewards.");
-  return { source, commands, timers, effects, twitchRewards, skipped, notes, needsReconnect: false };
+  return {
+    source,
+    commands,
+    timers,
+    effects,
+    twitchRewards,
+    filters: null,
+    regulars: [],
+    quotes: [],
+    collisions: { commands: [], timers: [], regulars: [] },
+    skipped,
+    notes,
+    needsReconnect: false,
+  };
+}
+
+/** The canonical export (#713): a `format: "stream-cleric-bot"` object read at full fidelity. */
+function previewCanonical(root: Record<string, unknown>): ImportPreview {
+  const version = root.version;
+  if (typeof version === "number" && version > 1) {
+    return noteOnly(`This export is bot format version ${version}, which is newer than this build reads. Update ${brand.displayName} to import it.`);
+  }
+  if (version !== 1) {
+    return noteOnly(`This export has no version this build can read. Update ${brand.displayName}, or re-export from a current install.`);
+  }
+
+  const skipped: string[] = [];
+  const knownTop = new Set(["format", "version", "source", "exportedAt", "commands", "timers", "filters", "regulars", "quotes"]);
+  for (const key of Object.keys(root)) {
+    if (!knownTop.has(key)) pushSkip(skipped, `Unknown section ${key} was not imported.`);
+  }
+
+  const commands = canonicalCommands(root.commands, skipped);
+  const timers = canonicalTimers(root.timers, skipped);
+  const filters = root.filters !== undefined ? normalizeFilters(root.filters) : null;
+  const regulars = Array.isArray(root.regulars) ? normalizeRegulars(root.regulars) : [];
+  const quotes = canonicalQuotes(root.quotes, skipped);
+
+  return {
+    source: "stream-cleric",
+    commands,
+    timers,
+    effects: [],
+    twitchRewards: [],
+    filters,
+    regulars,
+    quotes,
+    collisions: { commands: [], timers: [], regulars: [] },
+    skipped,
+    notes: [],
+    needsReconnect: false,
+  };
+}
+
+const CANONICAL_COMMAND_KEYS = new Set([
+  "id",
+  "name",
+  "response",
+  "enabled",
+  "cooldownSec",
+  "userCooldownSec",
+  "level",
+  "aliases",
+  "keywords",
+  "count",
+  "counter",
+  "platforms",
+]);
+
+const CANONICAL_TIMER_KEYS = new Set([
+  "id",
+  "name",
+  "enabled",
+  "messages",
+  "mode",
+  "intervalSec",
+  "minChatLines",
+  "offlineIntervalSec",
+  "offlineMinChatLines",
+  "platforms",
+]);
+
+function canonicalCommands(value: unknown, skipped: string[]): BotCommand[] {
+  if (!Array.isArray(value)) return [];
+  const out: BotCommand[] = [];
+  const unknownFields: string[] = [];
+  for (const item of value) {
+    const row = jsonObject(item);
+    if (!row) {
+      pushSkip(skipped, "A command was not an object.");
+      continue;
+    }
+    for (const key of Object.keys(row)) {
+      if (!CANONICAL_COMMAND_KEYS.has(key)) unknownFields.push(key);
+    }
+    const command = normalizeCommand(row);
+    if (!command) {
+      pushSkip(skipped, `Command ${labelName(row)} has no name.`);
+      continue;
+    }
+    if (out.length >= 200) {
+      pushSkip(skipped, "Further items were skipped.");
+      continue;
+    }
+    out.push(command);
+  }
+  if (unknownFields.length > 0) {
+    pushSkip(skipped, `Unrecognized command fields were not imported: ${[...new Set(unknownFields)].join(", ")}.`);
+  }
+  return out;
+}
+
+function canonicalTimers(value: unknown, skipped: string[]): BotTimer[] {
+  if (!Array.isArray(value)) return [];
+  const out: BotTimer[] = [];
+  const unknownFields: string[] = [];
+  for (const item of value) {
+    const row = jsonObject(item);
+    if (!row) {
+      pushSkip(skipped, "A timer was not an object.");
+      continue;
+    }
+    for (const key of Object.keys(row)) {
+      if (!CANONICAL_TIMER_KEYS.has(key)) unknownFields.push(key);
+    }
+    // Canonical rows omit runtime state, so normalizeTimer derives the next
+    // message from messages[0]. A row with no message is not a timer.
+    const timer = normalizeTimer(row);
+    if (!timer) {
+      pushSkip(skipped, `Timer ${labelName(row)} has no message.`);
+      continue;
+    }
+    if (out.length >= 100) {
+      pushSkip(skipped, "Further items were skipped.");
+      continue;
+    }
+    out.push(timer);
+  }
+  if (unknownFields.length > 0) {
+    pushSkip(skipped, `Unrecognized timer fields were not imported: ${[...new Set(unknownFields)].join(", ")}.`);
+  }
+  return out;
+}
+
+function canonicalQuotes(value: unknown, skipped: string[]): ImportedQuote[] {
+  if (!Array.isArray(value)) return [];
+  const out: ImportedQuote[] = [];
+  for (const item of value) {
+    const row = jsonObject(item);
+    if (!row) continue;
+    const text = typeof row.text === "string" ? row.text.trim() : "";
+    if (!text) {
+      pushSkip(skipped, "A quote had no text and was skipped.");
+      continue;
+    }
+    let at = 0;
+    if (row.at !== undefined) {
+      const parsed = typeof row.at === "string" ? Date.parse(row.at) : Number.NaN;
+      if (!Number.isFinite(parsed)) {
+        pushSkip(skipped, `Quote "${text.slice(0, 40)}" has an unreadable date and was skipped.`);
+        continue;
+      }
+      at = parsed;
+    }
+    out.push({
+      text: text.slice(0, 400),
+      by: typeof row.by === "string" ? row.by.slice(0, 25) : "",
+      at,
+    });
+  }
+  return out;
+}
+
+/** The alias vocabulary from docs/bot-config-format.md, used to rescue foreign rows nothing else recognized. */
+const ALIAS_LEVEL_NAMES: Record<string, UserLevel> = {
+  everyone: "everyone",
+  subscriber: "sub",
+  regular: "regular",
+  vip: "vip",
+  moderator: "mod",
+  owner: "broadcaster",
+};
+
+function aliasLevel(value: unknown): UserLevel | null {
+  if (typeof value === "number" || (typeof value === "string" && value.trim() !== "" && !Number.isNaN(Number(value)))) {
+    const number = Number(value);
+    return Number.isFinite(number) ? seLevel(number) : null;
+  }
+  if (typeof value === "string") {
+    const key = value.trim().toLowerCase();
+    return ALIAS_LEVEL_NAMES[key] ?? null;
+  }
+  return null;
+}
+
+/** The StreamElements numeric access-level tiers. */
+function seLevel(level: number): UserLevel {
+  if (level <= 100) return "everyone";
+  if (level < 300) return "sub";
+  if (level < 400) return "vip";
+  if (level < 1000) return "mod";
+  return "broadcaster";
+}
+
+function aliasCommand(row: Record<string, unknown>): BotCommand | null {
+  const name = text(row.command) || text(row.trigger) || text(row.name);
+  const response = text(row.message) || text(row.reply) || text(row.response);
+  if (!name || !response) return null;
+  const level = "permission" in row ? aliasLevel(row.permission) : "level" in row ? aliasLevel(row.level) : null;
+  return normalizeCommand({
+    name,
+    response,
+    ...(level ? { level } : {}),
+  });
+}
+
+function aliasTimer(row: Record<string, unknown>): BotTimer | null {
+  const message = text(row.message) || text(row.reply) || text(row.response);
+  if (!message) return null;
+  const intervalSec = aliasInterval(row);
+  if (intervalSec == null) return null;
+  const name = (text(row.name) || text(row.command) || text(row.trigger) || "timer").slice(0, 40);
+  const input: Record<string, unknown> = {
+    name,
+    message,
+    intervalSec,
+    offlineIntervalSec: intervalSec,
+    platforms: "twitch",
+  };
+  if (typeof row.chatLines === "number" || typeof row.lines === "number") {
+    const lines = typeof row.chatLines === "number" ? row.chatLines : typeof row.lines === "number" ? row.lines : 0;
+    input.minChatLines = Math.round(lines);
+    input.offlineMinChatLines = Math.round(lines);
+  }
+  return normalizeTimer(input);
+}
+
+function aliasInterval(row: Record<string, unknown>): number | null {
+  if (typeof row.interval === "number" && Number.isFinite(row.interval)) return Math.round(row.interval);
+  if (typeof row.intervalMinutes === "number" && Number.isFinite(row.intervalMinutes)) return Math.round(row.intervalMinutes * 60);
+  return null;
 }
 
 function twitchNotes(): string[] {
@@ -434,4 +705,3 @@ function labelName(row: Record<string, unknown>): string {
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
-

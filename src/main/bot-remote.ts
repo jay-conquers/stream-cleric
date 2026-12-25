@@ -1,5 +1,6 @@
 import type { ActionSayPlatform, ActionSayResult } from "../shared/action-say.ts";
 import { isBotInvokeResult, type BotInvokeInput, type BotInvokeResult } from "../shared/bot-invoke.ts";
+import type { BotImportAddResult } from "../shared/import-preview.ts";
 import type { BotSnapshot } from "../shared/bot-snapshot.ts";
 import { readCappedResponse } from "../shared/capped-response.ts";
 
@@ -78,12 +79,18 @@ export class RemoteBot {
     return this.send("POST", "/api/import/json", body);
   }
 
-  async addImported(body: unknown): Promise<{ commandsAdded: number; timersAdded: number; skipped: string[] }> {
+  async addImported(body: unknown): Promise<BotImportAddResult> {
     const json: unknown = await this.request("POST", "/api/import/add", body);
-    const row = json && typeof json === "object" ? (json as { commandsAdded?: unknown; timersAdded?: unknown; skipped?: unknown }) : {};
+    const row = json && typeof json === "object" ? (json as Record<string, unknown>) : {};
+    const count = (key: string): number => (typeof row[key] === "number" ? (row[key] as number) : 0);
     return {
-      commandsAdded: typeof row.commandsAdded === "number" ? row.commandsAdded : 0,
-      timersAdded: typeof row.timersAdded === "number" ? row.timersAdded : 0,
+      commandsAdded: count("commandsAdded"),
+      timersAdded: count("timersAdded"),
+      commandsReplaced: count("commandsReplaced"),
+      timersReplaced: count("timersReplaced"),
+      regularsAdded: count("regularsAdded"),
+      quotesAdded: count("quotesAdded"),
+      filtersApplied: row.filtersApplied === true,
       skipped: Array.isArray(row.skipped) ? row.skipped.filter((item): item is string => typeof item === "string") : [],
     };
   }
