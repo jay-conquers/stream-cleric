@@ -976,6 +976,20 @@ describe("mcp bot config authoring policy", () => {
     }
   });
 
+  it("plans a counter flag and refuses a non-boolean counter", () => {
+    expect(planMcpCall("command_save", { name: "deaths", response: "{count} deaths", counter: true })).toEqual({
+      ok: true,
+      call: { tool: "command_save", name: "deaths", response: "{count} deaths", counter: true },
+    });
+    expect(planMcpCall("command_save", { name: "deaths", counter: false })).toEqual({
+      ok: true,
+      call: { tool: "command_save", name: "deaths", counter: false },
+    });
+    const bad = planMcpCall("command_save", { name: "deaths", response: "{count} deaths", counter: "yes" });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.refused).toBe(true);
+  });
+
   it("plans a timer create and an edit, keeping the label's case and spaces", () => {
     expect(planMcpCall("timer_save", {
       name: "  Back   Soon  ",

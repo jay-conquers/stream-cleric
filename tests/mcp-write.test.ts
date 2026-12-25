@@ -1401,6 +1401,43 @@ describe("mcp bot config writes", () => {
     expect(row?.after).toMatchObject({ name: "hi", enabled: false });
   });
 
+  it("carries the counter flag on a create, keeps it on an edit that omits it, and turns it off on an edit", async () => {
+    const saved = vi.fn(async (input: unknown) => ({ commands: [input], timers: [], hooks: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    let state: Record<string, unknown> = { commands: [], timers: [], hooks: [] };
+    const started = await start({
+      read: desk({ bot: async () => state, saveCommand: saved }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+
+    // A create with counter: true lands the flag in the row the bot saves.
+    const create = await raw(started.port, started.token, "tools/call", {
+      name: "command_save",
+      arguments: { name: "deaths", response: "{count} deaths", counter: true },
+    });
+    expect(toolText(create.body)).toContain("\"ok\":true");
+    expect(saved.mock.calls[0]?.[0]).toMatchObject({ name: "deaths", counter: true });
+
+    // An edit of a counter command that omits counter keeps the saved flag.
+    state = { commands: [commandRow({ counter: true })], timers: [], hooks: [] };
+    const omit = await raw(started.port, started.token, "tools/call", {
+      name: "command_save",
+      arguments: { name: "hi", response: "new reply" },
+    });
+    expect(toolText(omit.body)).toContain("\"ok\":true");
+    expect(saved.mock.calls[1]?.[0]).toMatchObject({ name: "hi", counter: true });
+
+    // An edit with counter: false turns the kind back off.
+    const off = await raw(started.port, started.token, "tools/call", {
+      name: "command_save",
+      arguments: { name: "hi", counter: false },
+    });
+    expect(toolText(off.body)).toContain("\"ok\":true");
+    expect(saved.mock.calls[2]?.[0]).toMatchObject({ name: "hi", counter: false });
+  });
+
   it("creates a timer with the normalizer's defaults and audits the timer row", async () => {
     const saveTimer = vi.fn(async (input: unknown) => ({ commands: [], timers: [input], hooks: [] }));
     const confirm = vi.fn<McpConfirmer>(async () => "allow");

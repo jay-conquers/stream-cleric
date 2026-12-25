@@ -3283,6 +3283,7 @@ async function prepareCommandSave(desk: McpReadDesk, call: McpCommandSaveCall): 
     if (call.level !== undefined) row.level = call.level;
     if (call.aliases !== undefined) row.aliases = [...call.aliases];
     if (call.keywords !== undefined) row.keywords = [...call.keywords];
+    if (call.counter !== undefined) row.counter = call.counter;
     if (call.platforms !== undefined) row.platforms = call.platforms;
     return { ok: true, row, created: false };
   }
@@ -3307,6 +3308,10 @@ async function prepareCommandSave(desk: McpReadDesk, call: McpCommandSaveCall): 
       aliases: call.aliases ? [...call.aliases] : [],
       keywords: call.keywords ? [...call.keywords] : [],
       count: 0,
+      // `counter` is written only when it is on, the same shape the bot's
+      // normalizer keeps: a text command omits it, so a fresh command stays a
+      // text command unless the call said otherwise.
+      ...(call.counter === true ? { counter: true } : {}),
       platforms: call.platforms ?? "twitch",
     },
   };
