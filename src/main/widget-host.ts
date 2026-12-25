@@ -109,7 +109,7 @@ export class WidgetHost {
     live: (clientId: string) => Partial<Record<LiveValueKey, string>>;
     /** A package wrote a log line the editor can show. */
     onLog?: () => void;
-    /** Ticket mint/verify wiring (SA-2). Absent means not enforcing. */
+    /** Ticket mint/verify wiring (SA-2). Absent means the host was built without the binding. */
     auth?: WidgetAuth;
   }) {
     this.file = path.join(deps.dir, "widget-store.json");

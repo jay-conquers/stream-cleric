@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-25 — Flash — SA-4 built on `sa/4-closeout`: flag removed, migration notice, release notes, #627–#630 closeout (NOT merged)
+
+- **Branch `sa/4-closeout` from `main` @ `17113bf` (the SA-3 merge). Not pushed, no PR** — Jay/coordinator's call. Four commits: `778b1f2` (flag removal), `fda2d45` (migration notice), `4f9a9b3` (release notes + closeout doc), `6861ce4` (golden config fixtures).
+- **The staging flag is gone.** `SOCKET_AUTH_ENFORCED` deleted; `grep -rn SOCKET_AUTH_ENFORCED src/ tests/` returns nothing. The **auth wiring seam is now the only seam**: `OverlayServerAuth`/`WidgetAuth` no longer carry an `enforce` field, and "constructed with auth" *is* enforcement (RuntimeCore always wires it; test servers built without it keep admitting as before). The legacy flag-off upgrade order is gone — §5's pinned order is the only order, with the per-scope cap inside the wired path and the global cap after the whitelist for everyone. The layout shell has no `scTokenEnforce` and no `var enforced`: it stamps widget frames, holds its queue, and uses the per-instance doc credential unconditionally.
+- **First-run notice.** `overlayNotice.dismissed` in `settings.json` (absent on every pre-SA install → shown), a plain desk banner (`OverlayKeyNotice.tsx`) with Open Settings / Dismiss, deep-linking to Settings → Integrations → Overlay key (that element now carries `id="settings-overlay-key"`). Pattern followed: `dismissedBuiltinBanner` in the speech settings. Adding a Settings key is a six-surface change — the `SETTINGS_BUCKETS` type floor in `mcp-tools.ts` and the golden config fixtures both caught it at typecheck/test time. Bucket is `excluded` (local UI state, like `nav`).
+- **Docs.** `docs/socket-auth-release-notes.md` (release-body prose, highlights, what a streamer does, support notes) with the same prose mirrored into `CHANGELOG.md`'s **existing** `Unreleased` heading — no new CHANGELOG convention. `docs/socket-auth-closeout.md`: per-issue annotation scope, what shipped and where (PRs #673, #675, #677, #679, #681, this batch), the suites/test names that pin each, a paste-ready closing comment per issue, plus a claims re-read of design §1 and §12.
+- **Gates:** typecheck ×2 clean, lint 0 errors / 134 warnings (baseline), full suite **3,264/3,264 (299/299 files)**. An earlier run had only the standing rvc-runtime download-progress timeout, which passes in isolation (named waived flake).
+- **Next:** coordinator diff audit + PR + CI + merge, then it posts the four issue closures from `docs/socket-auth-closeout.md`. v0.43.0 is cut separately, from the release-notes draft.
+- **Do not undo:** the auth wiring seam (removing it would break every test server and the hosted-seam story); the notice's `excluded` settings bucket; the golden-fixture update (a new additive key is what they record, not a migration).
+
+---
+
 ## 2026-12-24 — Muse — SA-2F: Ember audit fixes for the SA-2 widget binding (PR #679 merged 595f78f)
 
 - **SA wave, post-SA-2 audit batch.** The Ember audit of SA-2 returned **PASS WITH FIXES, no Blockers** (audit of record: `docs/design/socket-auth-ember-audit-sa2.md`); the same pass confirmed all six SA-1F items CLOSED. SA-2F landed audit items 1–4 and 6–7; item 5 (document presentation) is SA-3's, decided as a per-instance doc credential — never the held widget ticket in the iframe URL.
