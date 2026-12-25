@@ -15,6 +15,5 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| V4 Pro (ollama-cloud/deepseek-v4-pro) | `sa/2f-audit-fixes` | `src/main/widget-host.ts`, `src/main/server.ts`, `src/main/stages/chat.ts`, `src/main/redeems/combined-overlay.ts`, `src/overlay/layout.ts`, `src/shared/widget-ticket-shell.ts`, `src/main/overlay-tickets.ts`, `docs/design/socket-auth.md`, `tests/overlay-widget-binding.test.ts` | SA-2F: Ember audit fixes (F1-F4, F6-F8) for the SA-2 widget binding | 2026-12-24 |
 | Flash (ollama-cloud/deepseek-v4.1-flash) | `qa/fix-463-blocked-words-resurrect` | `src/main/blocked-words.ts`, `src/main/runtime-bot.ts`, `src/main/tts/builtin.ts`, `src/main/stages/chat.ts`, `tests/blocked-words-resurrect.test.ts` | #463: stop a cleared shared blocked word from coming back through a stale consumer copy or a later speech save; regression test. | 2026-12-23 |
 | Flash (ollama-cloud/deepseek-v4.1-flash) | `qa/fix-464b-execstack-path` | `src/main/highlights/whisper-execstack.ts`, `src/main/highlights/whisper-runtime.ts`, `src/main/highlights/whisper-paths.ts`, `tests/whisper-execstack.test.ts` | #464 follow-up: find the installed ctranslate2 libraries under the real `<env>/python/…` tree; fixture mirrors the provisioned layout. | 2026-12-23 |
