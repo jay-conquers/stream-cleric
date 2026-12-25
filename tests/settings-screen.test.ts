@@ -56,6 +56,7 @@ function readSettingsSource(): string {
     "src/renderer/components/settings/ChatSection.tsx",
     "src/renderer/components/settings/AppSection.tsx",
     "src/renderer/components/settings/IntegrationsSection.tsx",
+    "src/renderer/components/settings/SupportSection.tsx",
   ];
   return files.map((file) => fs.readFileSync(file, "utf8")).join("\n");
 }
@@ -138,6 +139,21 @@ describe("settings screen sections", () => {
     }
     expect(html).toContain('aria-current="true"');
     expect(html.toLowerCase()).not.toContain("jeeves");
+  });
+
+  it("gives donations their own Support / Donations section", () => {
+    expect(SETTINGS_SECTIONS.map((item) => item.label)).toContain("Support / Donations");
+    const support = section(html, "support");
+    const integrations = section(html, "integrations");
+    expect(support).toContain('data-testid="settings-block-tips"');
+    expect(support).toContain('data-testid="support-donations-copy"');
+    expect(support).toContain("Stream Cleric is free and open source");
+    expect(support).toContain("donations are never required");
+    expect(support).toContain("cantriplabs.com");
+    expect(support).toContain("KOFI_VERIFICATION_TOKEN");
+    expect(support).toContain("FOURTHWALL_WEBHOOK_SECRET");
+    expect(integrations).not.toContain('data-testid="settings-block-tips"');
+    expect(integrations).not.toContain("Ko-fi and Fourthwall can trigger actions.");
   });
 
   it("shows the Rumble secret field and read-only note only when Rumble is on", async () => {
