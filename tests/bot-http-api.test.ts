@@ -148,6 +148,9 @@ describe("bot http api", () => {
       status: 400,
       json: { error: "invalid JSON" },
     });
+    // The regulars route normalizes the list and returns it on the snapshot.
+    expect((await post("/api/regulars", { regulars: ["Ace", "ACE", "", "bob"] })).json.regulars).toEqual(["ace", "bob"]);
+    expect(readJson(dir, "bot.json").regulars).toEqual(["ace", "bob"]);
   });
 
   it("rejects malformed and wrong-shape JSON with 400 before any handler runs", async () => {
@@ -594,6 +597,7 @@ describe("portal route gates", () => {
     timers: "author",
     "timers/delete": "author",
     filters: "author",
+    regulars: "author",
     extras: "author",
     hooks: "owner",
     "hooks/delete": "owner",

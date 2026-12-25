@@ -106,6 +106,7 @@ export function BotHooks(props: {
             Who can use it
             <select value={hookLevel} onChange={(event) => setHookLevel(event.target.value)}>
               <option value="everyone">Everyone</option>
+              <option value="regular">Regulars</option>
               <option value="sub">Subscriber</option>
               <option value="mod">Moderator</option>
             </select>

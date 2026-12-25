@@ -68,6 +68,7 @@ export class BotService extends BotChat {
       thanks: this.file.thanks,
       shoutout: this.file.shoutout,
       hooks: this.file.hooks.map((hook) => ({ ...hook, secret: "", secretSet: hook.secret.length > 0 })),
+      regulars: this.file.regulars,
       // The desk reads these five fields. What a moderation action read and left stays in the log itself.
       log: this.log.tail(DESK_LOG_ROWS, (entry) => ({ t: entry.t, action: entry.action, user: entry.user, text: entry.text, by: entry.by })),
       seJwtSet: this.secrets.seJwt.length > 0,

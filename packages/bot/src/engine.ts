@@ -188,13 +188,18 @@ export function decideChat(
   // The bot does not answer its own lines. The command-invoke door is the one
   // exception: its line is built to carry the posting account's own id.
   if (!line.userId || (line.userId === botUserId && extra.origin !== "synthetic")) return { ...none, chatLine: false };
+  // A caller on the regulars list reads as the synthetic `regular` role for
+  // everything that runs below (built-ins, the filters, saved commands). The
+  // caller's line object is never mutated, so a decision that echoes the
+  // original line — its login, id, and text — still echoes the original.
+  const effective = withRegularRole(file, line);
   // A denied shoutout is a log entry only. The line still runs the rest of the
   // decision flow as it did before, so the entry is carried here and attached
   // to whatever answer this line gets.
   const denied: { log: BotDecision["log"]; refused: CommandReport | null } = { log: null, refused: null };
   const parsed = splitCommand(line.text);
   const asked = parsed?.name ?? "";
-  const builtIn = builtInCommand(file, memory, line, now, platform, extra.rng, extra.skipShoutout === true, denied, extra);
+  const builtIn = builtInCommand(file, memory, effective, now, platform, extra.rng, extra.skipShoutout === true, denied, extra);
   if (builtIn) {
     // A built-in that stopped the line on permission already said so; one that
     // answered is the command that ran.
@@ -202,7 +207,7 @@ export function decideChat(
     return builtIn;
   }
   const withGate = (decision: BotDecision): BotDecision => (denied.log && !decision.log ? { ...decision, log: denied.log } : decision);
-  const filter = targetsPlatform(file.filters.platforms, platform) ? applyFilters(file, memory, line, now) : null;
+  const filter = targetsPlatform(file.filters.platforms, platform) ? applyFilters(file, memory, effective, now) : null;
   if (filter) {
     if (extra.filters === "check-only-refuse") {
       // A filter would have punished the sender. On this path the line is only
@@ -225,7 +230,7 @@ export function decideChat(
     else reportStop(extra, { outcome: "unknown-command", command: asked });
     return withGate({ ...none, chatLine: true });
   }
-  if (!levelAllows(command.level, line.roles)) {
+  if (!levelAllows(command.level, effective.roles)) {
     reportStop(extra, { outcome: "permission-refused", command: command.name, kind: "custom", needs: command.level });
     return withGate({ ...none, chatLine: true, log: { action: "ignored", user: line.login, text: `!${command.name} needs ${command.level}`, by: "bot" } });
   }
@@ -238,7 +243,7 @@ export function decideChat(
   if (counterValue !== null) {
     // Adjustments need a mod. A non-mod attempt changes nothing and is refused
     // the way the command's own level refusal is. It never falls through to a view.
-    if (!levelAllows("mod", line.roles)) {
+    if (!levelAllows("mod", effective.roles)) {
       reportStop(extra, { outcome: "permission-refused", command: command.name, kind: "custom", needs: "mod" });
       return withGate({ ...none, chatLine: true, log: { action: "ignored", user: line.login, text: `!${command.name} needs mod`, by: "bot" } });
     }
@@ -447,24 +452,39 @@ export function elevationLeak(decision: BotDecision, memory: RuntimeMemory): str
   return null;
 }
 
+/**
+ * The synthetic role a line on the regulars list reads as. The caller's line
+ * is never touched: a copy is returned only when the login is a regular and
+ * the role is not already there, so echoed and logged lines keep their real
+ * roles. Trim/lowercase matches the normalization the loader applies.
+ */
+export function withRegularRole(file: BotFile, line: ChatLine): ChatLine {
+  const login = line.login.trim().toLowerCase();
+  if (!login || line.roles.includes("regular") || !file.regulars.includes(login)) return line;
+  return { ...line, roles: [...line.roles, "regular"] };
+}
+
 function applyFilters(file: BotFile, memory: RuntimeMemory, line: ChatLine, now: number): BotDecision | null {
   if (levelAllows("mod", line.roles)) return null;
   const permitted = (memory.permits.get(line.login.toLowerCase()) ?? 0) > now;
   const none = emptyDecision(line);
-  if (!permitted && file.filters.links.enabled && hasLink(line.text)) {
+  const regular = line.roles.includes("regular");
+  if (!permitted && file.filters.links.enabled && !(regular && file.filters.links.exemptRegulars) && hasLink(line.text)) {
     return punish(none, line, file.filters.links.action, file.filters.links.timeoutSec, "link");
   }
-  if (file.filters.caps.enabled && tooMany(line.text, file.filters.caps.minLength, file.filters.caps.maxPercent, (char) => char >= "A" && char <= "Z", (char) => /[A-Za-z]/.test(char))) {
+  if (file.filters.caps.enabled && !(regular && file.filters.caps.exemptRegulars) && tooMany(line.text, file.filters.caps.minLength, file.filters.caps.maxPercent, (char) => char >= "A" && char <= "Z", (char) => /[A-Za-z]/.test(char))) {
     return punish(none, line, file.filters.caps.action, file.filters.caps.timeoutSec, "caps");
   }
-  if (file.filters.symbols.enabled && tooMany(line.text, file.filters.symbols.minLength, file.filters.symbols.maxPercent, (char) => /[^\p{L}\p{N}\s]/u.test(char), () => true)) {
+  if (file.filters.symbols.enabled && !(regular && file.filters.symbols.exemptRegulars) && tooMany(line.text, file.filters.symbols.minLength, file.filters.symbols.maxPercent, (char) => /[^\p{L}\p{N}\s]/u.test(char), () => true)) {
     return punish(none, line, file.filters.symbols.action, file.filters.symbols.timeoutSec, "symbols");
   }
   const whitelist = new Set(file.filters.whitelist.map((item) => item.toLowerCase()));
-  for (const rule of file.filters.blacklist) {
-    const word = rule.word.toLowerCase();
-    if (!word || whitelist.has(word)) continue;
-    if (line.text.toLowerCase().includes(word)) return punish(none, line, rule.action, rule.timeoutSec, `blacklist:${word}`);
+  if (!(regular && file.filters.blacklistExemptRegulars)) {
+    for (const rule of file.filters.blacklist) {
+      const word = rule.word.toLowerCase();
+      if (!word || whitelist.has(word)) continue;
+      if (line.text.toLowerCase().includes(word)) return punish(none, line, rule.action, rule.timeoutSec, `blacklist:${word}`);
+    }
   }
   return null;
 }

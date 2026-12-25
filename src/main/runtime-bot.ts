@@ -182,6 +182,10 @@ export class RuntimeBot extends RuntimeChat {
     return this.accounts.botSaveFilters(input);
   }
 
+  botSaveRegulars(input: unknown): Promise<BotSnapshot> {
+    return this.accounts.botSaveRegulars(input);
+  }
+
   /** Fold Bot, Speech, and Ask word lists into one, then copy it back to each switch that is on. */
   syncBlockedWords(): Promise<SharedBlockedWords> {
     return this.withBlockedWords((dir, apply) => syncBlockedWords(dir, apply));

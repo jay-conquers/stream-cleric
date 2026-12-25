@@ -28,11 +28,12 @@ export function splitCommand(text: string): { name: string; args: string } | nul
   return { name, args: space === -1 ? "" : trimmed.slice(space + 1).trim() };
 }
 
-/** Broadcaster passes every gate. Mod passes vip and sub. Vip passes sub. */
+/** Broadcaster passes every gate. Mod passes vip, sub, and regular. Vip passes sub and regular. Regular passes regular. */
 export function levelAllows(required: UserLevel, roles: readonly UserLevel[]): boolean {
   if (required === "everyone") return true;
   if (roles.includes("broadcaster")) return true;
   if (required === "mod") return roles.includes("mod");
   if (required === "vip") return roles.includes("vip") || roles.includes("mod");
+  if (required === "regular") return roles.includes("regular") || roles.includes("sub") || roles.includes("vip") || roles.includes("mod");
   return roles.includes("sub") || roles.includes("vip") || roles.includes("mod");
 }

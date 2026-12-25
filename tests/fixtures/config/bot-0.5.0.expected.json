@@ -77,24 +77,28 @@
     "links": {
       "enabled": true,
       "action": "delete",
-      "timeoutSec": 30
+      "timeoutSec": 30,
+      "exemptRegulars": true
     },
     "caps": {
       "enabled": false,
       "minLength": 20,
       "maxPercent": 80,
       "action": "delete",
-      "timeoutSec": 30
+      "timeoutSec": 30,
+      "exemptRegulars": true
     },
     "symbols": {
       "enabled": false,
       "minLength": 20,
       "maxPercent": 70,
       "action": "delete",
-      "timeoutSec": 30
+      "timeoutSec": 30,
+      "exemptRegulars": true
     },
     "permitSec": 60,
     "platforms": "twitch",
+    "blacklistExemptRegulars": true,
     "presetDecided": false
   },
   "quotes": [],
@@ -133,5 +137,6 @@
     "helix": true,
     "audience": { "mods": true, "vips": false, "subscribers": false, "followers": false, "everyone": false }
   },
-  "hooks": []
+  "hooks": [],
+  "regulars": []
 }

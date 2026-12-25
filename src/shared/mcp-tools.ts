@@ -1942,7 +1942,7 @@ export function redactBotHook(input: unknown): McpBotHookRow | null {
 }
 
 /** The five levels a saved command or hook may allow. */
-const HOOK_LEVELS: readonly UserLevel[] = ["everyone", "sub", "vip", "mod", "broadcaster"];
+const HOOK_LEVELS: readonly UserLevel[] = ["everyone", "regular", "sub", "vip", "mod", "broadcaster"];
 /** The most hooks the bot keeps. Its save entry keeps the first 20. */
 const HOOK_ROWS_MAX = 20;
 /** The most keyword phrases a hook row echoes. The loader keeps the first 20. */

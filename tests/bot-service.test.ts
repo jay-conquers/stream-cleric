@@ -641,6 +641,7 @@ describe("bot state and editing", () => {
         "portalUrl",
         "quotes",
         "redirectUri",
+        "regulars",
         "seJwtSet",
         "shoutout",
         "status",
@@ -799,6 +800,50 @@ describe("bot state and editing", () => {
     expect(readJson(dir, "bot.json").filters.presetDecided).toBe(false);
   });
 
+  it("normalizes regulars on load and save, and records only a real change", async () => {
+    const { service, dir } = bot({ twitch: false });
+    // The loader trims, lowercases, drops empties, and dedupes.
+    expect(normalizeBotFile({ ...readJson(dir, "bot.json"), regulars: ["Ace", "ace", "", " Bob ", "bob"] }).regulars).toEqual(["ace", "bob"]);
+    await service.saveRegulars(["  Ace ", "ACE", "", "bob"]);
+    expect(readJson(dir, "bot.json").regulars).toEqual(["ace", "bob"]);
+    // A save that lands on the same normalized list changes nothing and records nothing.
+    const before = service.changeLog().length;
+    await service.saveRegulars(["ace", "bob"]);
+    expect(service.changeLog().length).toBe(before);
+    // A real change appends exactly one entry.
+    await service.saveRegulars(["ace", "bob", "carol"]);
+    expect(service.changeLog().at(-1)).toMatchObject({ area: "regulars", op: "update", name: "Regulars", before: ["ace", "bob"], after: ["ace", "bob", "carol"] });
+  });
+
+  it("exports and re-imports the regulars list through the file normalizer", async () => {
+    const { service, dir } = bot({ twitch: false });
+    await service.saveRegulars(["Ace", " Bob "]);
+    const exported = service.exportConfig() as Record<string, unknown>;
+    expect(exported.regulars).toEqual(["ace", "bob"]);
+    // Wipe the list, then import the exported config back: the list returns.
+    await service.saveRegulars([]);
+    await service.importConfig(exported);
+    expect(readJson(dir, "bot.json").regulars).toEqual(["ace", "bob"]);
+  });
+
+  it("keeps the exemptRegulars and blacklistExemptRegulars flags through a save that never mentions them", async () => {
+    const { service, dir } = bot({ twitch: false });
+    expect(defaultFilters().links.exemptRegulars).toBe(true);
+    expect(defaultFilters().blacklistExemptRegulars).toBe(true);
+    await service.saveFilters({ links: { exemptRegulars: false }, blacklistExemptRegulars: false });
+    expect(readJson(dir, "bot.json").filters.links.exemptRegulars).toBe(false);
+    expect(readJson(dir, "bot.json").filters.blacklistExemptRegulars).toBe(false);
+    // An ordinary rule edit sends no exemption flag; the normalizer must keep the off value.
+    await service.saveFilters({ caps: { maxPercent: 45 } });
+    expect(readJson(dir, "bot.json").filters.links.exemptRegulars).toBe(false);
+    expect(readJson(dir, "bot.json").filters.blacklistExemptRegulars).toBe(false);
+    expect(normalizeFilters(readJson(dir, "bot.json").filters).links.exemptRegulars).toBe(false);
+    // Only an explicit true turns it back on.
+    await service.saveFilters({ links: { exemptRegulars: true }, blacklistExemptRegulars: true });
+    expect(readJson(dir, "bot.json").filters.links.exemptRegulars).toBe(true);
+    expect(readJson(dir, "bot.json").filters.blacklistExemptRegulars).toBe(true);
+  });
+
   it("imports and exports the bot config, including StreamElements JSON", async () => {
     const { service, dir } = bot({ twitch: false });
     await service.importConfig({
@@ -814,7 +859,7 @@ describe("bot state and editing", () => {
     });
     const exported = service.exportConfig() as Record<string, any>;
     expect(Object.keys(exported).sort()).toEqual(
-      ["accounts", "broadcasterId", "channelLogin", "commands", "exportedAt", "filters", "hooks", "quotes", "shoutout", "thanks", "timers", "youtubeChannelId"].sort(),
+      ["accounts", "broadcasterId", "channelLogin", "commands", "exportedAt", "filters", "hooks", "quotes", "regulars", "shoutout", "thanks", "timers", "youtubeChannelId"].sort(),
     );
     expect(exported).toMatchObject({ channelLogin: "imported", broadcasterId: "99", youtubeChannelId: YT_CHANNEL });
     expect(exported.commands.map((item: { name: string }) => item.name)).toEqual(["hi"]);

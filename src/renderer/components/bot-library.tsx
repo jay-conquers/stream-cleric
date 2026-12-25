@@ -240,7 +240,7 @@ function FilterNumberField({
 }
 
 /** One filter rule's shared shape. Links has no thresholds, so they are optional. */
-type FilterRule = { enabled: boolean; action: "delete" | "timeout"; timeoutSec: number; minLength?: number; maxPercent?: number };
+type FilterRule = { enabled: boolean; action: "delete" | "timeout"; timeoutSec: number; minLength?: number; maxPercent?: number; exemptRegulars: boolean };
 
 /**
  * One filter rule (links, caps, or symbols) in the uniform shape every rule
@@ -308,12 +308,84 @@ function FilterRuleEditor({
           />
         </>
       ) : null}
-      <p className="form-note">Moderators and the broadcaster are always exempt.</p>
+      <CheckRow
+        testId={`bot-filter-${testId}-exempt-regulars`}
+        checked={rule.exemptRegulars}
+        disabled={busy}
+        onChange={(exemptRegulars) => onRule({ ...rule, exemptRegulars })}
+      >
+        Regulars are exempt
+      </CheckRow>
+      <p className="form-note">
+        {rule.exemptRegulars
+          ? "Moderators, the broadcaster, and regulars are exempt from this rule."
+          : "Moderators and the broadcaster are exempt from this rule."}
+      </p>
     </>
   );
 }
 
 type Run = (work: () => Promise<BotSnapshot>) => Promise<boolean>;
+
+/** The regulars list editor: the current list with a remove per login, and an add row. */
+function RegularsEditor({
+  regulars,
+  busy,
+  onSave,
+}: {
+  regulars: readonly string[];
+  busy: boolean;
+  onSave: (next: string[]) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  function add(): void {
+    const login = draft.trim().toLowerCase();
+    if (!login || regulars.includes(login)) return;
+    onSave([...regulars, login]);
+    setDraft("");
+  }
+  return (
+    <div data-testid="bot-regulars">
+      <h4>Regulars</h4>
+      <p className="form-note">Regulars are the people you trust in chat. They can use commands set to Regulars and up, and you can exempt them from the filters.</p>
+      <ul className="tts-list">
+        {regulars.length === 0 ? <li>No regulars yet.</li> : null}
+        {regulars.map((login) => (
+          <li key={login}>
+            <p className="tts-line">
+              <strong>{login}</strong>
+              <button
+                type="button"
+                className="ghost"
+                data-testid={`bot-regular-remove-${login}`}
+                aria-label={`Remove ${login}`}
+                disabled={busy}
+                onClick={() => onSave(regulars.filter((item) => item !== login))}
+              >
+                Remove
+              </button>
+            </p>
+          </li>
+        ))}
+      </ul>
+      <div className="custom-offset">
+        <input
+          data-testid="bot-regulars-input"
+          value={draft}
+          placeholder="Login name"
+          disabled={busy}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") add();
+          }}
+        />
+        <button type="button" className="ghost" data-testid="bot-regulars-add" disabled={busy || !draft.trim()} onClick={add}>
+          Add regular
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function QuoteDraft({ busy, onAdd }: { busy: boolean; onAdd: (text: string) => Promise<boolean> }) {
   const [text, setText] = useState("");
@@ -484,6 +556,8 @@ export function BotLibrary(props: {
   part: "quotes" | "shoutouts" | "timers" | "moderation";
   shared?: { words: readonly BlockedWord[]; bot: boolean; speech: boolean; ask: boolean } | null;
   onShared?: (next: { words: BlockedWord[]; bot: boolean; speech: boolean; ask: boolean }) => void;
+  /** The regulars list. Only the Bot tab passes it; the Safety rail leaves it out. */
+  regulars?: readonly string[];
 }) {
   const { state, busy, run, setError, shoutout, setShoutout, quoteImport, setQuoteImport, blockedWords, filtersReady, onOpenOverlay } = props;
   const enabled = props.enabledIds ?? visiblePlatforms().map((entry) => entry.id);
@@ -668,6 +742,21 @@ export function BotLibrary(props: {
           busy={busy}
           onRule={(symbols) => void runAction(() => api()!.botSaveFilters({ symbols }))}
         />
+        {props.regulars ? (
+          <RegularsEditor
+            regulars={props.regulars}
+            busy={busy}
+            onSave={(next) => void runAction(() => api()!.botSaveRegulars(next))}
+          />
+        ) : null}
+        <CheckRow
+          testId="bot-filter-blacklist-exempt-regulars"
+          checked={state.filters.blacklistExemptRegulars}
+          disabled={busy}
+          onChange={(blacklistExemptRegulars) => void runAction(() => api()!.botSaveFilters({ blacklistExemptRegulars }))}
+        >
+          Regulars are exempt
+        </CheckRow>
         <BlockedWords
           blacklist={props.shared ? props.shared.words : blockedWords}
           ready={props.onShared ? props.shared != null : filtersReady}

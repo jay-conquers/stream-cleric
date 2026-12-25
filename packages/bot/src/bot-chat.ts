@@ -2,7 +2,7 @@ import { EMPTY_FACTS, liveFlag, type BotPlatform } from "../../../src/shared/pla
 import { targetsPlatform } from "../../../src/shared/platform/target.ts";
 import type { ChatPlatform, NormalizedChatMessage } from "../../../src/shared/platform/types.ts";
 import { FOLLOW_SCOPE_MESSAGE, FOLLOW_UNKNOWN_MESSAGE, shoutoutFollowDecision } from "../../../src/shared/shoutout-play.ts";
-import { countTimerLine, decideChat, moderates, type BotDecision, type BotFile, type ChatLine, type ModLogEntry, type ModResult, type ModTarget } from "./model.ts";
+import { countTimerLine, decideChat, moderates, withRegularRole, type BotDecision, type BotFile, type ChatLine, type ModLogEntry, type ModResult, type ModTarget } from "./model.ts";
 import type { CommandReporter } from "./engine.ts";
 import { buildHookPayload, consumeOutgoing, decideChatHook, noteOutgoing, redactHookUrl } from "./chat-hook.ts";
 import { callChatHook } from "./chat-hook-send.ts";
@@ -173,7 +173,7 @@ export class BotChat extends BotEditing {
       duplicate: this.rememberHookMessage(message.messageId),
       sentByStreamCleric: this.echoOfOurs(platform, line, now),
     };
-    const hookDecision = decideChatHook(this.file.hooks, line, now, this.memory, gate);
+    const hookDecision = decideChatHook(this.file.hooks, withRegularRole(this.file, line), now, this.memory, gate);
     if (hookDecision.action === "fire") void this.dispatchHook(platform, hookDecision.hook, line, hookDecision.text, now, gate);
     await this.execute(platform, decision, line);
   }

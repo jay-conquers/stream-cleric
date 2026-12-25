@@ -104,11 +104,12 @@ export function defaultFilters(): BotFilters {
   return {
     blacklist: [],
     whitelist: [],
-    links: { enabled: false, action: "delete", timeoutSec: 30 },
-    caps: { enabled: false, minLength: 20, maxPercent: 80, action: "delete", timeoutSec: 30 },
-    symbols: { enabled: false, minLength: 20, maxPercent: 70, action: "delete", timeoutSec: 30 },
+    links: { enabled: false, action: "delete", timeoutSec: 30, exemptRegulars: true },
+    caps: { enabled: false, minLength: 20, maxPercent: 80, action: "delete", timeoutSec: 30, exemptRegulars: true },
+    symbols: { enabled: false, minLength: 20, maxPercent: 70, action: "delete", timeoutSec: 30, exemptRegulars: true },
     permitSec: 60,
     platforms: "twitch",
+    blacklistExemptRegulars: true,
     presetDecided: false,
   };
 }
@@ -143,10 +144,11 @@ export function defaultBotFile(): BotFile {
     thanks: defaultThanks(),
     shoutout: defaultShoutout(),
     hooks: [],
+    regulars: [],
   };
 }
 
-const LEVELS: UserLevel[] = ["everyone", "sub", "vip", "mod", "broadcaster"];
+const LEVELS: UserLevel[] = ["everyone", "regular", "sub", "vip", "mod", "broadcaster"];
 
 export function normalizeBotFile(value: unknown): BotFile {
   const row = asRecord(value);
@@ -169,7 +171,25 @@ export function normalizeBotFile(value: unknown): BotFile {
     thanks: normalizeThanks(row.thanks),
     shoutout: normalizeShoutout(row.shoutout),
     hooks: normalizeHooks(row.hooks),
+    regulars: normalizeRegulars(row.regulars),
   };
+}
+
+/**
+ * Regulars are login names, stored normalized so no path can persist an
+ * unnormalized list: trimmed, lowercased, empties dropped, deduped, and capped.
+ */
+export function normalizeRegulars(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const login = item.trim().toLowerCase();
+    if (!login || out.includes(login)) continue;
+    out.push(login);
+    if (out.length >= 500) break;
+  }
+  return out;
 }
 
 export function normalizeCommand(value: unknown): BotCommand | null {
@@ -257,11 +277,15 @@ export function normalizeFilters(value: unknown): BotFilters {
       enabled: links?.enabled === true,
       action: links?.action === "timeout" ? "timeout" : "delete",
       timeoutSec: clampInt(links?.timeoutSec, 1, 1209600, 30),
+      // Only an explicit false turns the exemption off, so an older file or a
+      // partial save leaves it on.
+      exemptRegulars: links?.exemptRegulars !== false,
     },
     caps: ratioRule(caps, base.caps),
     symbols: ratioRule(symbols, base.symbols),
     permitSec: clampInt(row.permitSec, 5, 3600, 60),
     platforms: normalizePlatformTarget(row.platforms),
+    blacklistExemptRegulars: row.blacklistExemptRegulars !== false,
     // Rebuilt field by field, so this must be here: a save that does not
     // mention the flag would otherwise strip it on the way to disk.
     presetDecided: row.presetDecided === true,
@@ -279,6 +303,7 @@ function ratioRule(
     maxPercent: clampInt(row.maxPercent, 10, 100, fallback.maxPercent),
     action: row.action === "timeout" ? "timeout" : "delete",
     timeoutSec: clampInt(row.timeoutSec, 1, 1209600, fallback.timeoutSec),
+    exemptRegulars: row.exemptRegulars !== false,
   };
 }
 

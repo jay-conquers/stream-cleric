@@ -8,6 +8,7 @@ import {
   validateBotServerUrl,
   type BotCommand,
   type BotFile,
+  type BotFilters,
   type ChatLine,
 } from "../packages/bot/src/model";
 import { channelIdFromJwt, importStreamElements } from "../packages/bot/src/se";
@@ -88,7 +89,7 @@ describe("bot commands, filters, and variables", () => {
     const data = file({
       filters: {
         ...defaultBotFile().filters,
-        links: { enabled: true, action: "timeout", timeoutSec: 15 },
+        links: { enabled: true, action: "timeout", timeoutSec: 15, exemptRegulars: true },
         blacklist: [{ word: "slur", action: "ban", timeoutSec: 60 }],
       },
       commands: [
@@ -236,6 +237,81 @@ describe("streamelements import", () => {
     const payload = Buffer.from(JSON.stringify({ channel: "a".repeat(24) })).toString("base64url");
     expect(channelIdFromJwt(`header.${payload}.sig`)).toBe("a".repeat(24));
     expect(channelIdFromJwt("not a jwt")).toBe("");
+  });
+});
+
+describe("regulars and filter exemptions", () => {
+  const regCommand = (level: "regular" | "sub" = "regular"): BotCommand => ({
+    id: "reg",
+    name: "reg",
+    response: "welcome",
+    enabled: true,
+    cooldownSec: 0,
+    userCooldownSec: 0,
+    level,
+    aliases: [],
+    count: 0,
+    platforms: "twitch",
+  });
+
+  it("lets a regular fire a regular-level command, and a sub too", () => {
+    const data = file({ regulars: ["ace"], commands: [regCommand()] });
+    // login "ace" is on the list, so the engine reads it as a regular.
+    expect(decideChat(data, emptyMemory(), line("!reg"), 1_000, facts, "bot").say).toEqual(["welcome"]);
+    // A sub satisfies a regular requirement by rank.
+    expect(decideChat(data, emptyMemory(), line("!reg", ["everyone", "sub"]), 1_000, facts, "bot").say).toEqual(["welcome"]);
+  });
+
+  it("does not let an everyone-user fire a regular-level command", () => {
+    const data = file({ regulars: ["ace"], commands: [regCommand()] });
+    expect(decideChat(data, emptyMemory(), { ...line("!reg"), login: "stranger" }, 1_000, facts, "bot").say).toEqual([]);
+  });
+
+  it("does not let a regular fire a sub-level command", () => {
+    const data = file({ regulars: ["ace"], commands: [regCommand("sub")] });
+    expect(decideChat(data, emptyMemory(), line("!reg"), 1_000, facts, "bot").say).toEqual([]);
+  });
+
+  function exemptFile(patch: Partial<BotFilters> = {}): BotFile {
+    return file({
+      regulars: ["ace"],
+      filters: {
+        ...defaultBotFile().filters,
+        links: { enabled: true, action: "timeout", timeoutSec: 15, exemptRegulars: true },
+        caps: { enabled: true, minLength: 10, maxPercent: 80, action: "timeout", timeoutSec: 30, exemptRegulars: true },
+        blacklist: [{ word: "slur", action: "ban", timeoutSec: 60 }],
+        ...patch,
+      },
+    });
+  }
+
+  it("does not punish a regular for a link, a blocked word, or an all-caps line by default", () => {
+    const data = exemptFile();
+    expect(decideChat(data, emptyMemory(), line("look https://example.com"), 1_000, facts, "bot").deleteMessage).toBe(false);
+    expect(decideChat(data, emptyMemory(), line("a slur here"), 1_000, facts, "bot").ban).toBe(false);
+    expect(decideChat(data, emptyMemory(), line("ALL CAPS YELLING"), 1_000, facts, "bot").deleteMessage).toBe(false);
+  });
+
+  it("punishes a non-regular the same way with the exemption on", () => {
+    const data = exemptFile();
+    const stranger = { ...line("look https://example.com"), login: "stranger" };
+    expect(decideChat(data, emptyMemory(), stranger, 1_000, facts, "bot").deleteMessage).toBe(true);
+  });
+
+  it("punishes a regular whose exemption is turned off", () => {
+    const data = exemptFile({ links: { enabled: true, action: "timeout", timeoutSec: 15, exemptRegulars: false } });
+    expect(decideChat(data, emptyMemory(), line("look https://example.com"), 1_000, facts, "bot").deleteMessage).toBe(true);
+  });
+
+  it("punishes a regular for a blocked word when the blacklist exemption is off", () => {
+    const data = exemptFile({ blacklistExemptRegulars: false });
+    expect(decideChat(data, emptyMemory(), line("a slur here"), 1_000, facts, "bot").ban).toBe(true);
+  });
+
+  it("keeps a mod exempt from everything", () => {
+    const data = exemptFile({ links: { enabled: true, action: "timeout", timeoutSec: 15, exemptRegulars: false }, blacklistExemptRegulars: false });
+    const mod = line("look https://example.com a slur here", ["everyone", "mod"]);
+    expect(decideChat(data, emptyMemory(), mod, 1_000, facts, "bot").deleteMessage).toBe(false);
   });
 });
 

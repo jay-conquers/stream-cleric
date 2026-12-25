@@ -94,24 +94,28 @@
     "links": {
       "enabled": true,
       "action": "timeout",
-      "timeoutSec": 15
+      "timeoutSec": 15,
+      "exemptRegulars": true
     },
     "caps": {
       "enabled": true,
       "minLength": 12,
       "maxPercent": 75,
       "action": "timeout",
-      "timeoutSec": 10
+      "timeoutSec": 10,
+      "exemptRegulars": true
     },
     "symbols": {
       "enabled": false,
       "minLength": 20,
       "maxPercent": 70,
       "action": "delete",
-      "timeoutSec": 30
+      "timeoutSec": 30,
+      "exemptRegulars": true
     },
     "permitSec": 45,
     "platforms": "all",
+    "blacklistExemptRegulars": true,
     "presetDecided": false
   },
   "quotes": [
@@ -183,5 +187,6 @@
       "allowBroadcaster": true,
       "platforms": "all"
     }
-  ]
+  ],
+  "regulars": []
 }

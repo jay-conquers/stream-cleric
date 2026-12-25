@@ -6,7 +6,7 @@ import type { PlatformTarget } from "./platform/target.ts";
 
 export type { PlatformTarget };
 
-export type UserLevel = "everyone" | "sub" | "vip" | "mod" | "broadcaster";
+export type UserLevel = "everyone" | "regular" | "sub" | "vip" | "mod" | "broadcaster";
 export type FilterAction = "delete" | "timeout" | "ban";
 export type BotAccountMode = "channel" | "bot";
 
@@ -100,11 +100,13 @@ export interface FilterWord {
 export interface BotFilters {
   blacklist: FilterWord[];
   whitelist: string[];
-  links: { enabled: boolean; action: "delete" | "timeout"; timeoutSec: number };
-  caps: { enabled: boolean; minLength: number; maxPercent: number; action: "delete" | "timeout"; timeoutSec: number };
-  symbols: { enabled: boolean; minLength: number; maxPercent: number; action: "delete" | "timeout"; timeoutSec: number };
+  links: { enabled: boolean; action: "delete" | "timeout"; timeoutSec: number; exemptRegulars: boolean };
+  caps: { enabled: boolean; minLength: number; maxPercent: number; action: "delete" | "timeout"; timeoutSec: number; exemptRegulars: boolean };
+  symbols: { enabled: boolean; minLength: number; maxPercent: number; action: "delete" | "timeout"; timeoutSec: number; exemptRegulars: boolean };
   permitSec: number;
   platforms: PlatformTarget;
+  /** The blacklist section has no rule object, so one flag exempts it as a whole. */
+  blacklistExemptRegulars: boolean;
   /**
    * True once the streamer has picked a protection level. Batch D's setup
    * checklist reads it; the filter rules always stay editable either way.
@@ -181,6 +183,8 @@ export interface BotFile {
   shoutout: ShoutoutSettings;
   /** External chat services. Off until a streamer turns one on. */
   hooks: ChatHook[];
+  /** Login names the streamer trusts in chat. Normalized on load and save. */
+  regulars: string[];
 }
 
 export interface ChatLine {

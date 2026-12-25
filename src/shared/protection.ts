@@ -17,10 +17,19 @@ export interface ProtectionLevelDefinition {
   label: string;
   /**
    * The rules this level writes. `off` is null because it writes only the
-   * three `enabled` flags and leaves every other field as it is.
+   * three `enabled` flags and leaves every other field as it is. The preset
+   * owns the enabled/action/timeout fields and the two thresholds, never the
+   * per-filter `exemptRegulars` flag, so that flag is left out of the type.
    */
-  rules: Pick<BotFilters, "links" | "caps" | "symbols"> | null;
+  rules: PresetRules | null;
 }
+
+/** A preset's rule patch: every field except the per-filter exemption. */
+type PresetRules = {
+  links: Omit<BotFilters["links"], "exemptRegulars">;
+  caps: Omit<BotFilters["caps"], "exemptRegulars">;
+  symbols: Omit<BotFilters["symbols"], "exemptRegulars">;
+};
 
 export const PROTECTION_LEVELS: readonly ProtectionLevelDefinition[] = [
   { id: "off", label: "Off", rules: null },
@@ -77,9 +86,11 @@ export function protectionPresetOf(filters: BotFilters): ProtectionPreset {
 export function protectionPatch(
   level: ProtectionLevel,
   filters: BotFilters,
-): Pick<BotFilters, "links" | "caps" | "symbols"> {
+): PresetRules {
   const definition = PROTECTION_LEVELS.find((item) => item.id === level);
   if (!definition?.rules) {
+    // `off` spreads the current rules, so the exemption flags ride along and
+    // only the three switches change.
     return {
       links: { ...filters.links, enabled: false },
       caps: { ...filters.caps, enabled: false },
@@ -96,7 +107,7 @@ export function protectionPatch(
 /** True when every field a level owns is exactly what the filters hold. */
 function sameOwnedFields(
   filters: BotFilters,
-  rules: Pick<BotFilters, "links" | "caps" | "symbols">,
+  rules: PresetRules,
 ): boolean {
   return (
     sameLinkFields(filters.links, rules.links) &&
@@ -105,11 +116,11 @@ function sameOwnedFields(
   );
 }
 
-function sameLinkFields(rule: BotFilters["links"], level: BotFilters["links"]): boolean {
+function sameLinkFields(rule: PresetRules["links"], level: PresetRules["links"]): boolean {
   return rule.enabled === level.enabled && rule.action === level.action && rule.timeoutSec === level.timeoutSec;
 }
 
-function sameRatioFields(rule: BotFilters["caps"], level: BotFilters["caps"]): boolean {
+function sameRatioFields(rule: PresetRules["caps"], level: PresetRules["caps"]): boolean {
   return (
     sameLinkFields(rule, level) &&
     rule.minLength === level.minLength &&

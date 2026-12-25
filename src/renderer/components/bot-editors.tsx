@@ -277,6 +277,7 @@ export function QuotaMeter({ quota }: { quota: { usedUnits: number; dailyLimit: 
 /** Saved command rows store sub, vip, and mod. The page says those in words. */
 export function commandAudienceLabel(level: string): string {
   if (level === "everyone") return "Everyone";
+  if (level === "regular") return "Regulars";
   if (level === "sub") return "Subscriber";
   if (level === "vip") return "VIP";
   if (level === "mod") return "Moderator";

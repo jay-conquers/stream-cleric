@@ -433,6 +433,7 @@ function botSnapshot(patch: Partial<BotSnapshot> = {}): BotSnapshot {
     portalModeratorWrites: false,
     quotes: [],
     hooks: [],
+    regulars: [],
     thanks: defaultThanks(),
     shoutout: defaultShoutout(),
     ...patch,

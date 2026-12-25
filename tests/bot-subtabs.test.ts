@@ -697,6 +697,7 @@ describe("the status header's moderator chip", () => {
 describe("command audience labels", () => {
   it("prints saved permission words instead of the stored codes", () => {
     expect(commandAudienceLabel("everyone")).toBe("Everyone");
+    expect(commandAudienceLabel("regular")).toBe("Regulars");
     expect(commandAudienceLabel("sub")).toBe("Subscriber");
     expect(commandAudienceLabel("vip")).toBe("VIP");
     expect(commandAudienceLabel("mod")).toBe("Moderator");
@@ -1317,6 +1318,14 @@ describe("the command editor", () => {
     expect(text).not.toContain("The cooldown above stops it repeating.");
   });
 
+  it("offers Regulars in the level select, between Everyone and Subscriber", async () => {
+    const { page } = await mount();
+    await openAdd(page);
+    const select = page.querySelector<HTMLSelectElement>('[data-testid="bot-command-level"]');
+    const options = [...(select?.options ?? [])].map((option) => option.value);
+    expect(options).toEqual(["everyone", "regular", "sub", "vip", "mod", "broadcaster"]);
+  });
+
   it("fills the new fields from the command being edited, and resets them for a new one", async () => {
     const { page } = await mount();
     await openEdit(page, "hi");
@@ -1557,10 +1566,11 @@ describe("the Moderation tab's filters editor", () => {
     delete window.streamCleric;
   });
 
-  /** Mount BotView over a fake bot that records every filter save and answers with the next snapshot. */
-  async function mount(patch: Partial<BotSnapshot> = {}): Promise<{ page: HTMLDivElement; saves: unknown[] }> {
+  /** Mount BotView over a fake bot that records every filter and regulars save and answers with the next snapshot. */
+  async function mount(patch: Partial<BotSnapshot> = {}): Promise<{ page: HTMLDivElement; saves: unknown[]; regularSaves: unknown[] }> {
     let current: BotSnapshot = { ...IDLE_BOT, ...patch };
     const saves: unknown[] = [];
+    const regularSaves: unknown[] = [];
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -1572,6 +1582,11 @@ describe("the Moderation tab's filters editor", () => {
       botSaveFilters: async (filters: unknown) => {
         saves.push(filters);
         current = { ...current, filters: { ...current.filters, ...(filters as Partial<BotSnapshot["filters"]>) } };
+        return current;
+      },
+      botSaveRegulars: async (logins: unknown) => {
+        regularSaves.push(logins);
+        current = { ...current, regulars: logins as string[] };
         return current;
       },
       blockedWords: async () => SHARED,
@@ -1587,7 +1602,7 @@ describe("the Moderation tab's filters editor", () => {
     await act(async () => {
       host?.querySelector<HTMLButtonElement>('[data-testid="bot-tab-moderation"]')?.click();
     });
-    return { page: host, saves };
+    return { page: host, saves, regularSaves };
   }
 
   function choose(element: HTMLSelectElement | null, value: string): void {
@@ -1613,8 +1628,8 @@ describe("the Moderation tab's filters editor", () => {
       expect(page.querySelector(`[data-testid="bot-filter-${id}-max-percent"]`)).not.toBeNull();
     }
     expect(page.querySelector('[data-testid="bot-filter-links-min-length"]')).toBeNull();
-    // The exempt footer appears once per rule.
-    expect(page.textContent?.match(/Moderators and the broadcaster are always exempt\./g)).toHaveLength(3);
+    // The exempt footer appears once per rule, in the "regulars exempt" copy by default.
+    expect(page.textContent?.match(/Moderators, the broadcaster, and regulars are exempt from this rule\./g)).toHaveLength(3);
 
     await act(async () => {
       choose(page.querySelector<HTMLSelectElement>('[data-testid="bot-filter-caps-action"]'), "timeout");
@@ -1625,13 +1640,13 @@ describe("the Moderation tab's filters editor", () => {
 
   it("toggles links on with the current action and timeout preserved", async () => {
     const { page, saves } = await mount({
-      filters: { ...IDLE_BOT.filters, links: { enabled: false, action: "timeout", timeoutSec: 99 } },
+      filters: { ...IDLE_BOT.filters, links: { enabled: false, action: "timeout", timeoutSec: 99, exemptRegulars: true } },
     });
     await act(async () => {
       page.querySelector<HTMLInputElement>('[data-testid="bot-filter-links-enabled"]')?.click();
       for (let i = 0; i < 5; i += 1) await Promise.resolve();
     });
-    expect(saves).toEqual([{ links: { enabled: true, action: "timeout", timeoutSec: 99 } }]);
+    expect(saves).toEqual([{ links: { enabled: true, action: "timeout", timeoutSec: 99, exemptRegulars: true } }]);
   });
 
   it("saves a changed Action or Timeout as the whole rule object", async () => {
@@ -1695,6 +1710,59 @@ describe("the Moderation tab's filters editor", () => {
     expect(custom?.classList.contains("on")).toBe(true);
     expect(custom?.disabled).toBe(true);
     expect(page.querySelector('[data-testid="bot-protection-preset-off"]')?.classList.contains("on")).toBe(false);
+  });
+
+  it("renders the Regulars section with the fixture list", async () => {
+    const { page } = await mount({ regulars: ["ace", "bob"] });
+    const section = page.querySelector('[data-testid="bot-regulars"]');
+    expect(section).not.toBeNull();
+    expect(section?.textContent).toContain("Regulars");
+    expect(section?.textContent).toContain("ace");
+    expect(section?.textContent).toContain("bob");
+    expect(page.querySelector('[data-testid="bot-regular-remove-ace"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-regular-remove-bob"]')).not.toBeNull();
+  });
+
+  it("adds a regular through botSaveRegulars with the name trimmed and lowercased", async () => {
+    const { page, regularSaves } = await mount({ regulars: ["ace"] });
+    setControl(page.querySelector<HTMLInputElement>('[data-testid="bot-regulars-input"]'), "  Bob ");
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-regulars-add"]')?.click();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+    expect(regularSaves).toEqual([["ace", "bob"]]);
+  });
+
+  it("removes a regular through botSaveRegulars", async () => {
+    const { page, regularSaves } = await mount({ regulars: ["ace", "bob"] });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-regular-remove-ace"]')?.click();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+    expect(regularSaves).toEqual([["bob"]]);
+  });
+
+  it("saves the whole rule with exemptRegulars off and changes the footer copy", async () => {
+    const { page, saves } = await mount();
+    const toggle = page.querySelector<HTMLInputElement>('[data-testid="bot-filter-links-exempt-regulars"]');
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      toggle?.click();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+    expect(saves).toEqual([{ links: { ...IDLE_BOT.filters.links, exemptRegulars: false } }]);
+    // Only the links rule changed its copy; caps and symbols keep the on copy.
+    expect(page.textContent?.match(/Moderators and the broadcaster are exempt from this rule\./g)).toHaveLength(1);
+    expect(page.textContent?.match(/Moderators, the broadcaster, and regulars are exempt from this rule\./g)).toHaveLength(2);
+  });
+
+  it("saves the blacklist exemption flag alone", async () => {
+    const { page, saves } = await mount();
+    await act(async () => {
+      page.querySelector<HTMLInputElement>('[data-testid="bot-filter-blacklist-exempt-regulars"]')?.click();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+    expect(saves).toEqual([{ blacklistExemptRegulars: false }]);
   });
 });
 
@@ -1815,7 +1883,7 @@ describe("one shared settings store, two views", () => {
     });
 
     expect(filterSaves).toHaveLength(2);
-    expect(filterSaves[0]).toEqual({ links: { enabled: true, action: "delete", timeoutSec: 30 } });
+    expect(filterSaves[0]).toEqual({ links: { enabled: true, action: "delete", timeoutSec: 30, exemptRegulars: true } });
     expect(filterSaves[1]).toEqual(filterSaves[0]);
   });
 });

@@ -48,11 +48,12 @@ export const IDLE_BOT: BotSnapshot = {
   filters: {
     blacklist: [],
     whitelist: [],
-    links: { enabled: false, action: "delete", timeoutSec: 30 },
-    caps: { enabled: false, minLength: 20, maxPercent: 80, action: "delete", timeoutSec: 30 },
-    symbols: { enabled: false, minLength: 20, maxPercent: 70, action: "delete", timeoutSec: 30 },
+    links: { enabled: false, action: "delete", timeoutSec: 30, exemptRegulars: true },
+    caps: { enabled: false, minLength: 20, maxPercent: 80, action: "delete", timeoutSec: 30, exemptRegulars: true },
+    symbols: { enabled: false, minLength: 20, maxPercent: 70, action: "delete", timeoutSec: 30, exemptRegulars: true },
     permitSec: 60,
     platforms: "twitch",
+    blacklistExemptRegulars: true,
     presetDecided: false,
   },
   log: [],
@@ -67,6 +68,7 @@ export const IDLE_BOT: BotSnapshot = {
   portalModeratorWrites: false,
   quotes: [],
   hooks: [],
+  regulars: [],
   thanks: defaultThanks(),
   shoutout: defaultShoutout(),
 };
@@ -1029,6 +1031,7 @@ export function BotView({
               Who can use it
               <select data-testid="bot-command-level" value={level} onChange={(event) => setLevel(event.target.value)}>
                 <option value="everyone">Everyone</option>
+                <option value="regular">Regulars</option>
                 <option value="sub">Subscriber</option>
                 <option value="vip">VIP</option>
                 <option value="mod">Moderator</option>
@@ -1213,6 +1216,7 @@ export function BotView({
           enabledIds={enabled}
           shared={shared}
           onShared={(next) => void saveShared({ ...next, migrated: true })}
+          regulars={state.regulars}
         />
         {showTwitch ? <ShieldModePanel shield={shieldMode} canManage={modCanManageShield} /> : null}
         {showTwitch ? <ChatSettingsPanel settings={chatSettings} canManage={modCanManageSettings} /> : null}

@@ -40,6 +40,7 @@ export interface BotSnapshot {
   thanks: BotFile["thanks"];
   shoutout: BotFile["shoutout"];
   hooks: BotFile["hooks"];
+  regulars: string[];
   log: ModLogEntry[];
   seJwtSet: boolean;
   platforms: PlatformSection[];
