@@ -52,13 +52,14 @@ export function VolumeMixer({
         label="Speech"
         testId="mixer-speech"
         value={speech}
+        title="How loud speech is on the overlay. Gain on the Speech page is added on top. A chosen output device plays at full level and ignores this slider."
         disabled={!speechReady}
         onCommit={(next) => {
           setSpeech(next);
           void api()?.saveTtsSettings({ volume: next });
         }}
       />
-      <p className="form-note">How loud speech is on the overlay. Gain on the Speech page is added on top. A chosen output device plays at full level and ignores this slider.</p>
+      <p className="form-note">How loud speech is on the overlay.</p>
       <MixerSlider
         label="Sound timers"
         testId="mixer-sounds"
@@ -80,6 +81,7 @@ export function VolumeMixer({
       <CheckRow
         id="mixer-shoutout-normalize"
         checked={normalize}
+        title="Each clip is held at one loudness, then this slider sets the level. The official Twitch player can't use this."
         onChange={(on) => {
           setNormalize(on);
           void api()?.saveShoutoutClips({ normalizeLoudness: on });
@@ -87,7 +89,7 @@ export function VolumeMixer({
       >
         Level clip loudness
       </CheckRow>
-      <p className="form-note">Each clip is held at one loudness, then this slider sets the level. The official Twitch player can't use this.</p>
+      <p className="form-note">Each clip is held at one loudness.</p>
     </div>
   );
 }
@@ -96,18 +98,20 @@ function MixerSlider({
   label,
   testId,
   value,
+  title,
   disabled,
   onCommit,
 }: {
   label: string;
   testId: string;
   value: number;
+  title?: string;
   disabled?: boolean;
   onCommit: (value: number) => void;
 }) {
   const [level, setLevel] = useState(value);
   useEffect(() => setLevel(value), [value]);
   return (
-    <SliderField label={`${label} ${level}`} min={0} max={100} testId={testId} value={String(level)} disabled={disabled} showValue={false} onDraft={(next) => setLevel(Number(next))} onCommit={onCommit} commitOnBlur />
+    <SliderField label={`${label} ${level}`} min={0} max={100} testId={testId} title={title} value={String(level)} disabled={disabled} showValue={false} onDraft={(next) => setLevel(Number(next))} onCommit={onCommit} commitOnBlur />
   );
 }

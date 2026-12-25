@@ -25,8 +25,8 @@ export function AlertVolumeControl({ volume }: { volume: number }) {
 
   return (
     <div className="reward-editor" data-testid="alert-volume-control">
-      <SliderField label={`Alerts ${level}`} min={0} max={100} testId="alert-volume" value={String(level)} showValue={false} onDraft={(next) => setLevel(Number(next))} onCommit={commit} commitOnBlur />
-      <p className="form-note">Redeem and action sounds. 100% keeps each item’s own level.</p>
+      <SliderField label={`Alerts ${level}`} min={0} max={100} testId="alert-volume" title="Redeem and action sounds. 100% keeps each item’s own level." value={String(level)} showValue={false} onDraft={(next) => setLevel(Number(next))} onCommit={commit} commitOnBlur />
+      <p className="form-note">Redeem and action sounds.</p>
       {error ? <p className="form-error">{error}</p> : null}
     </div>
   );
