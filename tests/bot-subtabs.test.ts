@@ -1648,6 +1648,54 @@ describe("the Moderation tab's filters editor", () => {
     });
     expect(saves).toEqual([{ caps: { ...IDLE_BOT.filters.caps, action: "timeout", timeoutSec: 120 } }]);
   });
+
+  it("shows the protection preset above the filters, with Off selected from the default filters", async () => {
+    const { page } = await mount();
+    const control = page.querySelector<HTMLElement>('[data-testid="bot-protection-preset"]');
+    expect(control).not.toBeNull();
+    expect(control?.querySelectorAll("button")).toHaveLength(5);
+    // The default fixture has all three rules off, so Off is the derived level.
+    expect(page.querySelector('[data-testid="bot-protection-preset-off"]')?.classList.contains("on")).toBe(true);
+    expect(page.querySelector('[data-testid="bot-protection-preset-standard"]')?.classList.contains("on")).toBe(false);
+    // Custom is shown but is never a choice.
+    expect(page.querySelector<HTMLButtonElement>('[data-testid="bot-protection-preset-custom"]')?.disabled).toBe(true);
+    expect(page.textContent).toContain("Protection level");
+    expect(page.textContent).toContain("Standard is recommended for most streams.");
+    // It sits in the Moderation panel above the filters editor.
+    const panel = page.querySelector<HTMLElement>('[data-testid="bot-tab-panel-moderation"]');
+    const presetAt = panel?.innerHTML.indexOf('data-testid="bot-protection-preset"') ?? -1;
+    const filtersAt = panel?.innerHTML.indexOf('data-testid="bot-filters"') ?? -1;
+    expect(presetAt).toBeGreaterThan(-1);
+    expect(filtersAt).toBeGreaterThan(presetAt);
+  });
+
+  it("saves a clicked level as one standard patch and selects Standard", async () => {
+    const { page, saves } = await mount();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-protection-preset-standard"]')?.click();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+    expect(saves).toEqual([
+      {
+        links: { enabled: true, action: "timeout", timeoutSec: 120 },
+        caps: { enabled: true, action: "timeout", timeoutSec: 60, minLength: 16, maxPercent: 80 },
+        symbols: { enabled: true, action: "timeout", timeoutSec: 60, minLength: 16, maxPercent: 70 },
+        presetDecided: true,
+      },
+    ]);
+    expect(page.querySelector('[data-testid="bot-protection-preset-standard"]')?.classList.contains("on")).toBe(true);
+    expect(page.querySelector('[data-testid="bot-protection-preset-off"]')?.classList.contains("on")).toBe(false);
+  });
+
+  it("shows Custom selected and disabled when the rules match no level", async () => {
+    const { page } = await mount({
+      filters: { ...IDLE_BOT.filters, caps: { ...IDLE_BOT.filters.caps, enabled: true } },
+    });
+    const custom = page.querySelector<HTMLButtonElement>('[data-testid="bot-protection-preset-custom"]');
+    expect(custom?.classList.contains("on")).toBe(true);
+    expect(custom?.disabled).toBe(true);
+    expect(page.querySelector('[data-testid="bot-protection-preset-off"]')?.classList.contains("on")).toBe(false);
+  });
 });
 
 describe("the Moderation tab's panels", () => {

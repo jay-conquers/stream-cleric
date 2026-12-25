@@ -111,7 +111,8 @@
       "timeoutSec": 30
     },
     "permitSec": 45,
-    "platforms": "all"
+    "platforms": "all",
+    "presetDecided": false
   },
   "quotes": [
     {

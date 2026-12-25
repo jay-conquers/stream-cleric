@@ -461,6 +461,7 @@ function filterRecord(filters: BotFile["filters"], lists: { blocked: unknown[]; 
     symbols: filters.symbols,
     permitSec: filters.permitSec,
     platforms: filters.platforms,
+    presetDecided: filters.presetDecided,
     blacklist: lists.blocked,
     whitelist: lists.allowed,
   };

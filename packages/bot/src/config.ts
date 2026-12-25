@@ -109,6 +109,7 @@ export function defaultFilters(): BotFilters {
     symbols: { enabled: false, minLength: 20, maxPercent: 70, action: "delete", timeoutSec: 30 },
     permitSec: 60,
     platforms: "twitch",
+    presetDecided: false,
   };
 }
 
@@ -261,6 +262,9 @@ export function normalizeFilters(value: unknown): BotFilters {
     symbols: ratioRule(symbols, base.symbols),
     permitSec: clampInt(row.permitSec, 5, 3600, 60),
     platforms: normalizePlatformTarget(row.platforms),
+    // Rebuilt field by field, so this must be here: a save that does not
+    // mention the flag would otherwise strip it on the way to disk.
+    presetDecided: row.presetDecided === true,
   };
 }
 

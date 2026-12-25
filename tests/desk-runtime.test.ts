@@ -548,6 +548,7 @@ describe("desk settings and bot link", () => {
             symbols: { enabled: false, minLength: 20, maxPercent: 70, action: "delete", timeoutSec: 30 },
             permitSec: 60,
             platforms: "twitch",
+            presetDecided: false,
           },
           quotes: [],
           thanks: {},

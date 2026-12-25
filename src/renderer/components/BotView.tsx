@@ -26,6 +26,7 @@ import type { UnbanRequest } from "../../shared/unban-requests";
 import { canManageUnbanRequests } from "../../shared/unban-requests";
 import { twitchLoginMissesReadScopes } from "../../shared/scopes";
 import { youtubeModLogConnected } from "../../shared/moderation";
+import { PROTECTION_LEVELS, protectionPatch, protectionPresetOf } from "../../shared/protection";
 import { BlockedTermsPanel } from "./BlockedTermsPanel";
 import { ChatSettingsPanel } from "./ChatSettingsPanel";
 import { ModLogPanel } from "./ModLogPanel";
@@ -52,6 +53,7 @@ export const IDLE_BOT: BotSnapshot = {
     symbols: { enabled: false, minLength: 20, maxPercent: 70, action: "delete", timeoutSec: 30 },
     permitSec: 60,
     platforms: "twitch",
+    presetDecided: false,
   },
   log: [],
   seJwtSet: false,
@@ -698,6 +700,10 @@ export function BotView({
   const modCanManageBlockedTerms = showTwitch && canManageBlockedTerms(auth.scopes);
   const modTwitchMissingReadScopes = showTwitch && twitchLoginMissesReadScopes(auth);
   const modYoutubeConnected = showYoutube && (deskStatus ? youtubeModLogConnected(deskStatus.youtube.state) : false);
+  // The level the three rules currently match. It is recomputed from the
+  // snapshot, so a preset click and a manual filter edit both move the
+  // highlight without a second piece of state to keep in step.
+  const protectionPreset = protectionPresetOf(state.filters);
 
   return (
     <section className="bot-page" ref={root}>
@@ -1158,6 +1164,40 @@ export function BotView({
       <div className="bot-tab-panel" data-testid="bot-tab-panel-moderation" hidden={activeTab !== "moderation"}>
         <p className="form-note" data-testid="bot-tab-purpose-moderation">{BOT_TAB_PURPOSE.moderation}</p>
         <p className="form-note" data-testid="bot-moderation-shared-note">These are the same settings as Chat → Safety.</p>
+        <section className="bot-card" data-testid="bot-protection">
+          <h3 title="Sets the link, caps, and symbol rules together; every filter stays editable below.">Protection level</h3>
+          <nav className="bot-sub" aria-label="Protection level" data-testid="bot-protection-preset">
+            {PROTECTION_LEVELS.map((level) => (
+              <button
+                key={level.id}
+                type="button"
+                data-testid={`bot-protection-preset-${level.id}`}
+                className={protectionPreset === level.id ? "text-button on" : "text-button"}
+                aria-current={protectionPreset === level.id ? "page" : undefined}
+                disabled={busy}
+                onClick={() =>
+                  void run(() =>
+                    api()!.botSaveFilters({ ...protectionPatch(level.id, state.filters), presetDecided: true }),
+                  )
+                }
+              >
+                {level.label}
+              </button>
+            ))}
+            {/* Custom is a derived state, never a choice: it shows where the
+                rules landed and stays disabled so the row keeps its shape. */}
+            <button
+              type="button"
+              data-testid="bot-protection-preset-custom"
+              className={protectionPreset === "custom" ? "text-button on" : "text-button"}
+              aria-current={protectionPreset === "custom" ? "page" : undefined}
+              disabled
+            >
+              Custom
+            </button>
+          </nav>
+          <p className="form-note" data-testid="bot-protection-recommended">Standard is recommended for most streams.</p>
+        </section>
         <BotLibrary
           part="moderation"
           state={state}
