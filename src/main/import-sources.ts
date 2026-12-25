@@ -1,5 +1,5 @@
 import { channelIdFromJwt, previewImport, previewTwitchRewards } from "../../packages/bot/src/index.ts";
-import type { ImportPreview, TwitchRewardDraft } from "../shared/import-preview.ts";
+import type { ImportPreview, ImportSource, TwitchRewardDraft } from "../shared/import-preview.ts";
 
 export { previewImport };
 import { redact } from "../shared/redact.ts";
@@ -40,28 +40,13 @@ export async function previewTwitchLogin(
   list: (userId: string) => Promise<readonly TwitchRewardDraft[]>,
 ): Promise<ImportPreview> {
   if (!auth.loggedIn || !auth.userId) {
-    return {
-      source: "none",
-      commands: [],
-      timers: [],
-      effects: [],
-      twitchRewards: [],
-      skipped: [],
-      notes: ["Log in with Twitch to read channel point rewards."],
-      needsReconnect: false,
-    };
+    return emptyPreview("none", ["Log in with Twitch to read channel point rewards."]);
   }
   const missingRead = auth.missingScopes.includes("channel:read:redemptions");
   const missingManage = auth.missingScopes.includes("channel:manage:redemptions");
   if (missingRead && missingManage) {
     return {
-      source: "none",
-      commands: [],
-      timers: [],
-      effects: [],
-      twitchRewards: [],
-      skipped: [],
-      notes: ["Reconnect Twitch to read channel point rewards. Chat and moderation keep working until you do."],
+      ...emptyPreview("none", ["Reconnect Twitch to read channel point rewards. Chat and moderation keep working until you do."]),
       needsReconnect: true,
     };
   }
@@ -75,27 +60,9 @@ export async function previewTwitchLogin(
   } catch (err) {
     const message = redact(err instanceof Error ? err.message : "Twitch did not return channel point rewards.");
     if (/403|partner|affiliate/i.test(message)) {
-      return {
-        source: "none",
-        commands: [],
-        timers: [],
-        effects: [],
-        twitchRewards: [],
-        skipped: [],
-        notes: ["Twitch only lists channel point rewards for affiliate and partner channels. The login was left as it is."],
-        needsReconnect: false,
-      };
+      return emptyPreview("none", ["Twitch only lists channel point rewards for affiliate and partner channels. The login was left as it is."]);
     }
-    return {
-      source: "none",
-      commands: [],
-      timers: [],
-      effects: [],
-      twitchRewards: [],
-      skipped: [],
-      notes: [message.slice(0, 240) || "Twitch did not return channel point rewards. The login was left as it is."],
-      needsReconnect: false,
-    };
+    return emptyPreview("none", [message.slice(0, 240) || "Twitch did not return channel point rewards. The login was left as it is."]);
   }
 }
 
@@ -176,6 +143,23 @@ function listBody(body: unknown, key: "commands" | "timers"): unknown[] {
   const row = jsonObject(body);
   if (row && Array.isArray(row[key])) return row[key];
   return [];
+}
+
+function emptyPreview(source: ImportSource, notes: string[]): ImportPreview {
+  return {
+    source,
+    commands: [],
+    timers: [],
+    effects: [],
+    twitchRewards: [],
+    filters: null,
+    regulars: [],
+    quotes: [],
+    collisions: { commands: [], timers: [], regulars: [] },
+    skipped: [],
+    notes,
+    needsReconnect: false,
+  };
 }
 
 function stripSecret(preview: ImportPreview, secret: string): ImportPreview {
