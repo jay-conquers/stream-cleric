@@ -315,4 +315,12 @@ describe("window ipc", () => {
     expect(text).toContain("if (!isDeskSender(event)) throw new Error(NOT_DESK_MESSAGE);");
     expect(text).toContain("throw new Error(redactError(err));");
   });
+
+  it("kicks off the highlights startup reconcile before any highlights handler can start a run", () => {
+    const text = readFileSync("src/main/ipc/highlights.ts", "utf8");
+    const reconcile = text.indexOf("void service.reconcileInterruptedRuns();");
+    const firstHandler = text.indexOf('on("app:highlights-sources"');
+    expect(reconcile).toBeGreaterThan(-1);
+    expect(firstHandler).toBeGreaterThan(reconcile);
+  });
 });
