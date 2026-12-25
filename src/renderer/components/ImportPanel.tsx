@@ -69,7 +69,9 @@ export function ImportPanel({ twitchOn, onLogin }: { twitchOn: boolean; onLogin:
           onChange={(event) => setToken(event.target.value)}
         />
       </label>
-      <p className="form-note">Used once to read commands and timers. It is not saved and is not shown again.</p>
+      <p className="form-note">
+        Used once to read commands, timers, regulars, and spam protection. It is not saved and is not shown again. Stream Cleric only reads — it never posts, edits, or deletes anything in Nightbot or StreamElements. Nightbot does not offer a read-only permission, so its token can do more than Stream Cleric uses.
+      </p>
       <div className="form-actions">
         <button
           type="button"
