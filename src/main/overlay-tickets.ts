@@ -1,0 +1,199 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+/**
+ * Stateless HMAC capability tickets for the overlay socket (design §3).
+ *
+ * A ticket is `v1.<base64url(JSON claims)>.<base64url(HMAC-SHA256(signingKey, "v1."+payload))>`.
+ * Verification recomputes the signature, compares in constant time, then
+ * validates claim shape and expiry. Nothing is stored; a ticket that fails any
+ * check is simply not a ticket.
+ *
+ * Everything here is wired behind `SOCKET_AUTH_ENFORCED` (design §13): with it
+ * off, the runtime never parses a ticket and behaves as before.
+ */
+
+/** Staging flag (§13). SA-3 flips it on; SA-4 removes it. Not a setting, not persisted. */
+export const SOCKET_AUTH_ENFORCED = false;
+
+/** Socket tickets live 600 s; doc and widget tickets 3600 s (design §3). */
+export const SOCKET_TICKET_TTL_S = 600;
+export const DOC_TICKET_TTL_S = 3600;
+export const WIDGET_TICKET_TTL_S = 3600;
+
+/** The scope enum, in one place (design §3). Unknown scopes are rejected before path dispatch. */
+export const SCOPES = ["chat", "alerts", "tts", "events", "polls", "layout", "doc", "widget"] as const;
+export type Scope = (typeof SCOPES)[number];
+
+/** One scope per socket family. `doc` and `widget` are never presented at upgrade. */
+export const PATH_SCOPE: ReadonlyMap<string, Scope> = new Map([
+  ["/ws", "chat"],
+  ["/ws/chat", "chat"],
+  ["/ws/overlay-chat", "chat"],
+  ["/ws/alerts", "alerts"],
+  ["/ws/tts", "tts"],
+  ["/ws/events", "events"],
+  ["/ws/polls", "polls"],
+  ["/ws/layout", "layout"],
+]);
+
+/** The scope a socket path maps to, or null for a path with no socket scope. */
+export function scopeForPath(pathname: string): Scope | null {
+  return PATH_SCOPE.get(pathname) ?? null;
+}
+
+/** Claims a ticket carries (design §3). Bindings are optional; `ed` is 0 or 1. */
+export interface TicketClaims {
+  v: 1;
+  scp: Scope;
+  /** Unix seconds. */
+  exp: number;
+  preset?: string;
+  layout?: string;
+  ed?: 0 | 1;
+  /** Doc tickets carry the audience (logical page). */
+  aud?: string;
+  /** Widget instance tickets (SA-2). */
+  inst?: string;
+  conn?: string;
+}
+
+/** The optional identity bindings a socket or doc ticket can carry. */
+export interface TicketBindings {
+  preset?: string;
+  layout?: string;
+  ed?: 0 | 1;
+}
+
+export interface TicketSigner {
+  /** Serialize and sign claims into a ticket token. */
+  mint(claims: TicketClaims): string;
+  /** Verify a token and return its claims, or null for any failure. Never throws. */
+  verify(token: string): TicketClaims | null;
+  /** A socket ticket for `scope` with the given bindings, expiring SOCKET_TICKET_TTL_S from now. */
+  mintSocketTicket(scope: Scope, bindings?: TicketBindings): string;
+  /** A doc ticket for `aud` with the given bindings, expiring DOC_TICKET_TTL_S from now. */
+  mintDocTicket(aud: string, bindings?: TicketBindings): string;
+}
+
+const VERSION = "v1";
+
+/** The 128-char cap on string claims (design §3's pinned validation). */
+const STRING_CLAIM_MAX = 128;
+
+/**
+ * Build a ticket signer for one signing key. `nowSeconds` is injectable so
+ * tests control time; it defaults to the real clock.
+ */
+export function createTicketSigner(signingKey: Buffer, options: { nowSeconds?: () => number } = {}): TicketSigner {
+  const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
+
+  const signer: TicketSigner = {
+    mint(claims: TicketClaims): string {
+      const payload = Buffer.from(JSON.stringify(claims), "utf8").toString("base64url");
+      const sig = createHmac("sha256", signingKey).update(`${VERSION}.${payload}`).digest("base64url");
+      return `${VERSION}.${payload}.${sig}`;
+    },
+
+    verify(token: string): TicketClaims | null {
+      return verifyToken(token, signingKey, nowSeconds());
+    },
+
+    mintSocketTicket(scope: Scope, bindings: TicketBindings = {}): string {
+      return signer.mint({
+        v: 1,
+        scp: scope,
+        exp: nowSeconds() + SOCKET_TICKET_TTL_S,
+        ...pickBindings(bindings),
+      });
+    },
+
+    mintDocTicket(aud: string, bindings: TicketBindings = {}): string {
+      return signer.mint({
+        v: 1,
+        scp: "doc",
+        exp: nowSeconds() + DOC_TICKET_TTL_S,
+        aud,
+        ...pickBindings(bindings),
+      });
+    },
+  };
+
+  return signer;
+}
+
+/** Only present binding fields reach the claims, so an absent binding stays absent. */
+function pickBindings(bindings: TicketBindings): Partial<TicketBindings> {
+  const out: Partial<TicketBindings> = {};
+  if (bindings.preset !== undefined) out.preset = bindings.preset;
+  if (bindings.layout !== undefined) out.layout = bindings.layout;
+  if (bindings.ed !== undefined) out.ed = bindings.ed;
+  return out;
+}
+
+/** Verify a token. Constant-time signature compare, then shape + expiry. Never throws. */
+function verifyToken(token: string, signingKey: Buffer, nowSeconds: number): TicketClaims | null {
+  try {
+    if (typeof token !== "string") return null;
+    const parts = token.split(".");
+    if (parts.length !== 3 || parts[0] !== VERSION) return null;
+    const payload = parts[1] ?? "";
+    const presentedSig = parts[2] ?? "";
+
+    let expectedSig: Buffer;
+    let presented: Buffer;
+    try {
+      expectedSig = createHmac("sha256", signingKey).update(`${VERSION}.${payload}`).digest();
+      presented = Buffer.from(presentedSig, "base64url");
+    } catch {
+      return null;
+    }
+    if (presented.length !== expectedSig.length || !timingSafeEqual(presented, expectedSig)) return null;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as unknown;
+    } catch {
+      return null;
+    }
+    return validateClaims(parsed, nowSeconds);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The pinned claim validation (design §3): `v` 1; `exp` a finite number and in
+ * the future; `scp` in the scope enum; string claims capped at 128 chars; `ed`
+ * in {0,1} when present. Anything else is a malformed ticket.
+ */
+function validateClaims(input: unknown, nowSeconds: number): TicketClaims | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const row = input as Record<string, unknown>;
+  if (row.v !== 1) return null;
+
+  const scp = row.scp;
+  if (typeof scp !== "string" || !SCOPES.includes(scp as Scope)) return null;
+
+  const exp = row.exp;
+  if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= nowSeconds) return null;
+
+  const claims: TicketClaims = { v: 1, scp: scp as Scope, exp };
+
+  for (const key of ["preset", "layout", "aud", "inst", "conn"] as const) {
+    if (!(key in row)) continue;
+    if (!validString(row[key])) return null;
+    (claims as unknown as Record<string, unknown>)[key] = row[key];
+  }
+
+  if ("ed" in row) {
+    const ed = row.ed;
+    if (ed !== 0 && ed !== 1) return null;
+    claims.ed = ed;
+  }
+
+  return claims;
+}
+
+function validString(value: unknown): value is string {
+  return typeof value === "string" && value.length <= STRING_CLAIM_MAX;
+}

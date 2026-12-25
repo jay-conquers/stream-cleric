@@ -5,13 +5,26 @@ import type { Duplex } from "node:stream";
 import { isAlertPing, isTtsPing } from "../shared/alert-overlay";
 import { brand } from "../shared/brand";
 import { redactChat, redactChatLine } from "../shared/mcp-tools";
+import { redactUrl } from "../shared/redact";
 import type { ChatMessage } from "../shared/types";
 import type { Logger } from "./logger";
 import { isAllowedOverlayOrigin, isLoopbackHost } from "./loopback-guard";
 import { widgetNavigationAllowed } from "../shared/widget-sandbox";
+import { PATH_SCOPE, type Scope, type TicketClaims, type TicketSigner } from "./overlay-tickets";
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_CLIENTS = 40;
+/** Per-scope live-client caps (design §7). The three chat paths share the `chat` cap. */
+const SCOPE_CAP: Record<Scope, number> = {
+  chat: 8,
+  alerts: 6,
+  tts: 6,
+  events: 4,
+  polls: 4,
+  layout: 8,
+  doc: 0,
+  widget: 0,
+};
 /** One WebSocket message, whole or reassembled from fragments, may not pass this. */
 const MAX_MESSAGE_BYTES = 1_000_000;
 /** A client that lets more than this pile up unsent in its socket buffer is closed. */
@@ -37,6 +50,14 @@ export interface SocketOpenInfo {
   openedAt: number;
 }
 
+/** Ticket enforcement wiring passed by the runtime (design §5/§13). */
+export interface OverlayServerAuth {
+  /** The current ticket signer, rotation-aware. */
+  signer: () => TicketSigner;
+  /** The staging flag. Off means no ticket parsing at all. */
+  enforce: boolean;
+}
+
 /**
  * Loopback HTTP + WebSocket server.
  * Stage 2 registers overlay pages with registerRoute().
@@ -59,13 +80,21 @@ export class OverlayServer {
   private healthProof: ((challenge: string) => string[]) | null = null;
   private livenessTimer: ReturnType<typeof setInterval> | null = null;
   private readonly livenessMs: number;
+  private readonly nowMs: () => number;
+  private readonly auth: OverlayServerAuth | undefined;
 
   constructor(
     private readonly recent: () => ChatMessage[],
     private readonly log: Logger,
-    options: { livenessMs?: number } = {},
+    options: { livenessMs?: number; nowMs?: () => number; auth?: OverlayServerAuth } = {},
   ) {
     this.livenessMs = options.livenessMs ?? LIVENESS_PING_MS;
+    this.nowMs = options.nowMs ?? (() => Date.now());
+    this.auth = options.auth;
+  }
+
+  private get enforce(): boolean {
+    return this.auth?.enforce === true;
   }
 
   registerRoute(method: string, pathname: string, handler: RouteHandler): void {
@@ -116,6 +145,12 @@ export class OverlayServer {
   clientCount(pathname: string): number {
     let count = 0;
     for (const client of this.clients) if (client.path === pathname) count += 1;
+    return count;
+  }
+
+  private scopeCount(scope: Scope): number {
+    let count = 0;
+    for (const client of this.clients) if (client.scope === scope) count += 1;
     return count;
   }
 
@@ -176,6 +211,31 @@ export class OverlayServer {
     await closed;
   }
 
+  /**
+   * Close every connected client through the normal per-client close path, so
+   * close listeners fire and cleanup runs. Rotation wiring uses this; `stop()`
+   * is teardown, not rotation.
+   */
+  dropAllClients(): void {
+    // close() destroys each socket, whose "close" event removes the client on
+    // a later tick, so iterating the live set is safe here.
+    for (const client of this.clients) client.close();
+  }
+
+  /**
+   * Side-door admission (design §8): when not enforcing, every request passes.
+   * When enforcing, the `x-overlay-ticket` header must carry a valid ticket
+   * whose scope is exactly `scope`. The header value is never logged.
+   */
+  checkSideDoor(req: IncomingMessage, scope: Scope): boolean {
+    if (!this.enforce) return true;
+    const header = req.headers["x-overlay-ticket"];
+    const token = typeof header === "string" ? header : Array.isArray(header) ? header[0] : undefined;
+    if (!token) return false;
+    const claims = this.auth?.signer().verify(token) ?? null;
+    return !!claims && claims.scp === scope;
+  }
+
   broadcast(event: unknown, onlyPath?: string | readonly string[]): void {
     const payload = JSON.stringify(event);
     const paths = typeof onlyPath === "string" ? new Set([onlyPath]) : onlyPath ? new Set(onlyPath) : null;
@@ -197,6 +257,42 @@ export class OverlayServer {
     for (const client of this.clients) {
       if (client.awaitingPong) client.close();
       else client.ping();
+    }
+    if (this.enforce) this.pushRefresh();
+  }
+
+  /**
+   * Push-refresh (design §4): for each authenticated client whose ticket is
+   * within 60 s of expiring, and for which a refresh has not already been sent
+   * for the current expiry, mint a fresh ticket with the same scope + binding
+   * claims and send it. Instance (`widget`) and `doc` tickets are never
+   * refreshed here (SA-2 / §4).
+   */
+  private pushRefresh(): void {
+    const auth = this.auth;
+    if (!auth) return;
+    const nowSec = Math.floor(this.nowMs() / 1000);
+    for (const client of this.clients) {
+      if (!client.claims || !client.scope) continue;
+      if (client.scope === "doc" || client.scope === "widget") continue;
+      if (client.ticketExp - nowSec > 60) continue;
+      if (client.refreshSentForExp === client.ticketExp) continue;
+      // Record the expiry the refresh is sent *for* (the ticketExp current at
+      // send time), not the new ticket's expiry. Otherwise `refreshSentForExp`
+      // would equal `client.ticketExp` forever after the first refresh and the
+      // guard above would block every subsequent refresh, leaving a live page
+      // on a stale ticket — exactly what §4 exists to prevent.
+      const forExp = client.ticketExp;
+      const fresh = auth.signer().mintSocketTicket(client.scope, {
+        preset: client.claims.preset,
+        layout: client.claims.layout,
+        ed: client.claims.ed,
+      });
+      const verified = auth.signer().verify(fresh);
+      if (!verified) continue;
+      client.send(JSON.stringify({ type: "ticket-refresh", scope: client.scope, ticket: fresh, exp: verified.exp }));
+      client.ticketExp = verified.exp;
+      client.refreshSentForExp = forExp;
     }
   }
 
@@ -265,7 +361,7 @@ export class OverlayServer {
       }
       sendJson(res, 404, { error: "Not found" });
     } catch (err) {
-      this.log.error("overlay request failed", { message: err instanceof Error ? err.message : String(err) });
+      this.log.error("overlay request failed", { message: redactUrl(err instanceof Error ? err.message : String(err)) });
       if (!res.writableEnded) sendJson(res, 500, { error: "Overlay request failed." });
     }
   }
@@ -300,9 +396,18 @@ export class OverlayServer {
     } catch (err) {
       // A malformed upgrade request must never escape the listener: the
       // socket is destroyed and the HTTP server keeps serving.
-      this.log.error("overlay upgrade failed", { message: err instanceof Error ? err.message : String(err) });
+      this.log.error("overlay upgrade failed", { message: redactUrl(err instanceof Error ? err.message : String(err)) });
       socket.destroy();
     }
+  }
+
+  /** Verify the `ticket` query param against the path's scope. Null on any failure. */
+  private readTicket(url: URL, scope: Scope | null): TicketClaims | null {
+    const token = url.searchParams.get("ticket");
+    if (!token) return null;
+    const claims = this.auth?.signer().verify(token) ?? null;
+    if (!claims || claims.scp !== scope) return null;
+    return claims;
   }
 
   private acceptUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
@@ -318,7 +423,9 @@ export class OverlayServer {
       socket.destroy();
       return;
     }
-    if (this.clients.size >= MAX_CLIENTS) {
+    // Not enforcing keeps today's order exactly: the global cap is checked
+    // before the path whitelist. Enforcing uses §5's pinned order (below).
+    if (!this.enforce && this.clients.size >= MAX_CLIENTS) {
       socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       socket.destroy();
       return;
@@ -344,6 +451,29 @@ export class OverlayServer {
       socket.destroy();
       return;
     }
+    const scope = PATH_SCOPE.get(url.pathname) ?? null;
+    let claims: TicketClaims | null = null;
+    if (this.enforce) {
+      claims = this.readTicket(url, scope);
+      if (!claims) {
+        // Identical empty 401 for missing/malformed/bad-signature/expired/
+        // wrong-scope. No WWW-Authenticate (a challenge would make CEF prompt
+        // instead of rendering), and no per-attempt log line.
+        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      if (scope && this.scopeCount(scope) >= SCOPE_CAP[scope]) {
+        socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      if (this.clients.size >= MAX_CLIENTS) {
+        socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+    }
     const accept = crypto.createHash("sha1").update(key + GUID).digest("base64");
     socket.write(
       "HTTP/1.1 101 Switching Protocols\r\n" +
@@ -366,14 +496,31 @@ export class OverlayServer {
         client.send(JSON.stringify({ type: "tts-pong" }));
         return;
       }
+      // Path gate (design §5/F5): a leaked ticket admits only its own scope.
+      if (this.enforce) {
+        const type = frameType(text);
+        if (type === "tts-done" && url.pathname !== "/ws/tts") return;
+        if (type === "overlay-hello" && url.pathname !== "/ws/alerts") return;
+      }
       for (const listener of this.textListeners) listener(text);
     });
     client.id = crypto.randomUUID();
     client.path = url.pathname;
-    client.preset = url.searchParams.get("preset") ?? "";
-    client.editor = url.searchParams.get("editor") === "1";
-    client.layoutId = (url.searchParams.get("layout") ?? "").trim();
-    client.openedAt = Date.now();
+    client.scope = scope;
+    client.claims = claims;
+    client.ticketExp = claims?.exp ?? 0;
+    client.refreshSentForExp = 0;
+    if (claims) {
+      // Identity comes from the verified claims; the query params are not read.
+      client.preset = claims.preset ?? "";
+      client.editor = claims.ed === 1;
+      client.layoutId = claims.layout ?? "";
+    } else {
+      client.preset = url.searchParams.get("preset") ?? "";
+      client.editor = url.searchParams.get("editor") === "1";
+      client.layoutId = (url.searchParams.get("layout") ?? "").trim();
+    }
+    client.openedAt = this.nowMs();
     this.clients.add(client);
     if (url.pathname === "/ws/alerts") {
       this.log.info("alert overlay connected", { clients: this.clientCount("/ws/alerts") });
@@ -436,6 +583,16 @@ function frameLayoutId(event: unknown): string {
   return layout && typeof layout.id === "string" ? layout.id : "";
 }
 
+/** The `type` of a JSON text frame, parsed once and guarded. "" when unparseable. */
+function frameType(text: string): string {
+  try {
+    const parsed = JSON.parse(text) as { type?: unknown };
+    return typeof parsed.type === "string" ? parsed.type : "";
+  } catch {
+    return "";
+  }
+}
+
 class WsClient {
   id = "";
   path = "";
@@ -443,6 +600,10 @@ class WsClient {
   editor = false;
   layoutId = "";
   openedAt = 0;
+  scope: Scope | null = null;
+  claims: TicketClaims | null = null;
+  ticketExp = 0;
+  refreshSentForExp = 0;
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   private fragments: Buffer[] = [];
   private fragmentBytes = 0;

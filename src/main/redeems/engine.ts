@@ -107,6 +107,11 @@ export class RedeemEngine {
     });
     registerAlertOverlayConnection(server, this.ctx.log);
     server.registerRoute("POST", "/overlay/alerts/log", async (req, res) => {
+      if (!server.checkSideDoor(req, "alerts")) {
+        res.writeHead(401, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
       const body = await readJsonBody(req);
       const overlayHash = typeof body.overlayHash === "string" ? body.overlayHash : "";
       const jobId = typeof body.jobId === "string" ? body.jobId : "";
@@ -117,6 +122,11 @@ export class RedeemEngine {
       res.end();
     });
     server.registerRoute("POST", "/overlay/alerts/done", async (req, res) => {
+      if (!server.checkSideDoor(req, "alerts")) {
+        res.writeHead(401, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
       const body = await readBodyBuffer(req, 20_000);
       if (!body) throw new Error("body too large");
       let id = "";

@@ -117,6 +117,11 @@ export class ShoutoutClips {
       void this.serve(req, res, url.pathname.slice(PREFIX.length));
     });
     server.registerRoute("POST", DONE, async (req, res) => {
+      if (!server.checkSideDoor(req, "alerts")) {
+        res.writeHead(401, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
       const body = await readBody(req);
       const id = body && typeof body === "object" ? (body as { id?: unknown }).id : "";
       if (typeof id === "string") this.noteDone(id);
