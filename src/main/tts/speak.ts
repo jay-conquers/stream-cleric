@@ -24,6 +24,21 @@ export function setSpeechProcessRunner(runner: ProcessRunner | null): void {
 
 const SPEECH_WAV_NAME = /^stream-cleric-tts-(?:system-)?\d+-\d+\.wav$/;
 
+const SPEECH_SWEEP_INTERVAL_MS = 5 * 60_000;
+let lastSpeechSweepAt = 0;
+
+/** Forget the last background sweep so the next line starts one. Tests only. */
+export function resetSpeechSweepClockForTests(): void {
+  lastSpeechSweepAt = 0;
+}
+
+/** Start a sweep without making synthesis wait for the temp-directory walk. */
+function sweepSpeechWavsInBackground(now = Date.now()): void {
+  if (now - lastSpeechSweepAt < SPEECH_SWEEP_INTERVAL_MS) return;
+  lastSpeechSweepAt = now;
+  void sweepLeftoverSpeechWavs().catch(() => undefined);
+}
+
 /**
  * Delete speech wavs left in the temp directory.
  * A successful Piper run used to return before the file was removed.
@@ -53,7 +68,7 @@ export async function synthesizeLine(
   settings: BuiltinTtsSettings,
   pool?: PiperPool | null,
 ): Promise<{ wav: Buffer; engine: SpeechProducer } | { error: string }> {
-  await sweepLeftoverSpeechWavs();
+  sweepSpeechWavsInBackground();
   if (settings.engine === "espeak") {
     const spoken = await speakEspeak(text);
     return "wav" in spoken ? { wav: spoken.wav, engine: "espeak" } : spoken;
