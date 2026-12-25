@@ -142,7 +142,7 @@ function builtInGroups(audience: ShoutoutAudience): readonly BuiltInGroup[] {
       title: "Moderation",
       who: "moderators and the broadcaster",
       commands: [
-        { name: "!permit", what: "Lets one viewer post a link once." },
+        { name: "!permit", what: "Lets one viewer post links for a short time." },
         { name: "!timeout", what: "Times a viewer out." },
         { name: "!ban", what: "Bans a viewer." },
         { name: "!unban", what: "Lifts a ban." },
