@@ -54,6 +54,10 @@ describe("bot library action errors", () => {
         await Promise.resolve();
       });
     }
+    // Quotes is its own Commands sub-view, not a card under the command lists.
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-quotes"]')?.click();
+    });
 
     act(() => setControl(host?.querySelector<HTMLTextAreaElement>("[data-testid='quote-text']") ?? null, "a new quote"));
     await act(async () => {

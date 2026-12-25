@@ -128,11 +128,12 @@ describe("the Bot page", () => {
     expect(html).not.toContain("<summary>Connection</summary>");
     expect(html).not.toContain('data-testid="bot-open-accounts"');
     expect(html).not.toContain("Post as me");
-    // Commands holds the command card, the hooks, and the quotes, in that order.
+    // Commands holds the command card and the hooks; quotes is its own sub-view.
     expect(html).toContain('data-testid="bot-commands"');
     expect(html).toContain('data-testid="add-command"');
     expect(html).toContain("Chat hooks");
-    expect(html).toContain('data-testid="bot-quotes"');
+    expect(html).toContain('data-testid="bot-command-view-quotes"');
+    expect(html).not.toContain('data-testid="bot-quotes"');
     // Every panel is mounted; only Commands is visible.
     expect(html).not.toMatch(/data-testid="bot-tab-panel-commands"[^>]*hidden/);
     for (const id of ["shoutouts", "timers", "moderation", "import-export"]) {
@@ -163,7 +164,6 @@ describe("the Bot page", () => {
     expect(moderationPanel).toBeLessThan(importPanel);
     // Each tab's sections keep their relative order.
     expect(place(html, 'data-testid="bot-commands"')).toBeLessThan(place(html, "Chat hooks"));
-    expect(place(html, "Chat hooks")).toBeLessThan(place(html, 'data-testid="bot-quotes"'));
     expect(place(html, "Chat timers")).toBeLessThan(place(html, 'data-testid="thank-viewers-link"'));
     expect(timersPanel).toBeLessThan(place(html, 'data-testid="thank-viewers-link"'));
     expect(place(html, 'data-testid="bot-filters"')).toBeGreaterThan(moderationPanel);
@@ -206,7 +206,8 @@ describe("the Bot page", () => {
     const html = bot();
     expect(html).toContain("Starting the bot…");
     expect(html).toContain("No commands yet.");
-    expect(html).toContain("No quotes yet.");
+    expect(html).not.toContain("No quotes yet.");
+    expect(html).toContain('data-testid="bot-command-view-quotes"');
     expect(html).toContain("No hooks yet.");
     expect(html).toContain("Shoutout line");
     expect(html).toContain("New timer");
@@ -536,9 +537,11 @@ describe("the Bot page in the desk", () => {
     for (const id of ["shoutouts", "timers", "moderation", "import-export"]) {
       expect(panel(page, id).hidden).toBe(true);
     }
-    // The sections are all mounted, wherever their tab is.
+    // The sections are all mounted, wherever their tab is. Quotes lives in its
+    // own Commands sub-view, so it is not mounted until that view is chosen.
     expect(page.querySelector('[data-testid="bot-commands"]')).not.toBeNull();
-    expect(page.querySelector('[data-testid="bot-quotes"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-command-view-quotes"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-quotes"]')).toBeNull();
     expect(page.querySelector('[data-testid="shoutouts"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="thank-viewers-link"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="bot-filters"]')).not.toBeNull();
@@ -1040,8 +1043,8 @@ describe("the Commands card's sub-views", () => {
     expect(page.querySelector('[data-testid="bot-command-row-hi"]')).toBeNull();
     expect(page.querySelector('[data-testid="add-command"]')).toBeNull();
     expect(page.querySelector('[data-testid="bot-command-search"]')).toBeNull();
-    // The hooks and quotes cards below the switch render under both lists.
-    expect(page.querySelector('[data-testid="bot-quotes"]')).not.toBeNull();
+    // The hooks render under both lists; quotes has a sub-view of its own.
+    expect(page.querySelector('[data-testid="bot-quotes"]')).toBeNull();
     expect(page.textContent).toContain("Chat hooks");
 
     await act(async () => {
@@ -1050,6 +1053,42 @@ describe("the Commands card's sub-views", () => {
     expect(page.querySelector('[data-testid="bot-command-row-hi"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="add-command"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="bot-builtin-commands"]')).toBeNull();
+    expect(page.querySelector('[data-testid="bot-quotes"]')).toBeNull();
+  });
+
+  it("renders the quotes library only in the Quotes sub-view", async () => {
+    const { page } = await mount({ quotes: [{ id: 7, text: "old quote", by: "someone", at: 1 }] });
+    const quotes = () => page.querySelector<HTMLElement>('[data-testid="bot-quotes"]');
+    // Custom is the default sub-view, and it never carries the quotes card.
+    expect(page.querySelector('[data-testid="bot-command-view-custom"]')?.getAttribute("aria-current")).toBe("page");
+    expect(page.querySelector('[data-testid="bot-command-row-hi"]')).not.toBeNull();
+    expect(quotes()).toBeNull();
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-default"]')?.click();
+    });
+    expect(page.querySelector('[data-testid="bot-builtin-commands"]')).not.toBeNull();
+    expect(quotes()).toBeNull();
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-quotes"]')?.click();
+    });
+    expect(page.querySelector('[data-testid="bot-command-view-quotes"]')?.getAttribute("aria-current")).toBe("page");
+    expect(quotes()).not.toBeNull();
+    expect(quotes()!.textContent).toContain("old quote");
+    expect(page.querySelector('[data-testid="quote-text"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="quote-add"]')).not.toBeNull();
+    expect(page.textContent).toContain("Import quotes");
+    expect(page.textContent).toContain("Import a saved list");
+    // The command lists are not rendered alongside it.
+    expect(page.querySelector('[data-testid="bot-command-row-hi"]')).toBeNull();
+    expect(page.querySelector('[data-testid="bot-builtin-commands"]')).toBeNull();
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-custom"]')?.click();
+    });
+    expect(quotes()).toBeNull();
+    expect(page.querySelector('[data-testid="bot-command-row-hi"]')).not.toBeNull();
   });
 
   it("shows a custom row as a compact preview with no row platform boxes", async () => {
@@ -1132,6 +1171,7 @@ describe("the Commands card's sub-views", () => {
     expect(html).toContain('data-testid="bot-command-views"');
     expect(html).toContain('data-testid="bot-command-view-custom"');
     expect(html).toContain('data-testid="bot-command-view-default"');
+    expect(html).toContain('data-testid="bot-command-view-quotes"');
     expect(html).not.toContain("<summary>Built-in commands</summary>");
     expect(html).not.toContain("!permit, !timeout, !ban, !unban");
 
@@ -1150,9 +1190,9 @@ describe("the Commands card's sub-views", () => {
     expect(text).toContain("Set up in the Shoutouts tab.");
     expect(text).toContain("Moderators can add and remove quotes with !quote add and !quote remove.");
     // The groups below the editable Voice commands group are reference only:
-    // no toggles or fake controls, just the two sub-view buttons.
+    // no toggles or fake controls, just the three sub-view buttons.
     expect([...page.querySelectorAll<HTMLElement>('[data-testid="bot-builtin-list"]')].every((list) => list.querySelectorAll("input, button").length === 0)).toBe(true);
-    expect(page.querySelectorAll('[data-testid="bot-commands"] button').length).toBe(2);
+    expect(page.querySelectorAll('[data-testid="bot-commands"] button').length).toBe(3);
   });
 
   it("reads the shoutout row's who-can-use line from the live audience", async () => {
@@ -1374,9 +1414,9 @@ describe("the Voice commands group in Commands → Default", () => {
     expect(page.querySelector('[data-testid="bot-config-tts"] input, [data-testid="bot-config-tts"] select, [data-testid="bot-config-ask"] input')).toBeNull();
     expect(ttsSaves).toEqual([]);
     expect(askSaves).toEqual([]);
-    // The tab itself is intact: the reference groups, hooks, quotes, and the custom list still render.
+    // The tab itself is intact: the reference groups, hooks, and the custom list still render.
     expect(page.querySelector('[data-testid="bot-builtin-commands"]')).not.toBeNull();
-    expect(page.querySelector('[data-testid="bot-quotes"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-quotes"]')).toBeNull();
     expect(page.textContent).toContain("Chat hooks");
     await act(async () => {
       page.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-custom"]')?.click();

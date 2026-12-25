@@ -110,11 +110,12 @@ function postingIdentity(section: BotSection): string {
   return account ? `posting as ${account}` : "posting as your bot account";
 }
 
-type CommandView = "custom" | "default";
+type CommandView = "custom" | "default" | "quotes";
 
 const COMMAND_VIEWS: readonly { id: CommandView; label: string }[] = [
   { id: "custom", label: "Custom" },
   { id: "default", label: "Default" },
+  { id: "quotes", label: "Quotes" },
 ];
 
 /**
@@ -1174,6 +1175,21 @@ export function BotView({
             </section>
           ))}
         </div>
+        ) : commandView === "quotes" ? (
+        <BotLibrary
+          part="quotes"
+          state={state}
+          busy={busy}
+          run={run}
+          setError={setError}
+          shoutout={shoutout}
+          setShoutout={setShoutout}
+          quoteImport={quoteImport}
+          setQuoteImport={setQuoteImport}
+          blockedWords={state.filters.blacklist}
+          filtersReady={state.status !== "Starting the bot…"}
+          enabledIds={enabled}
+        />
         ) : (
         <>
         <input
@@ -1373,20 +1389,6 @@ export function BotView({
         hookAllowBroadcaster={hookAllowBroadcaster} setHookAllowBroadcaster={setHookAllowBroadcaster}
         hookId={hookId} setHookId={setHookId}
         hookNote={hookNote} setHookNote={setHookNote}
-      />
-      <BotLibrary
-        part="quotes"
-        state={state}
-        busy={busy}
-        run={run}
-        setError={setError}
-        shoutout={shoutout}
-        setShoutout={setShoutout}
-        quoteImport={quoteImport}
-        setQuoteImport={setQuoteImport}
-        blockedWords={state.filters.blacklist}
-        filtersReady={state.status !== "Starting the bot…"}
-        enabledIds={enabled}
       />
       </div>
 
