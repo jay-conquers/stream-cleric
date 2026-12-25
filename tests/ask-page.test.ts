@@ -113,6 +113,8 @@ describe("Ask page", () => {
     expect(ops).toEqual(["create"]);
     expect(page.textContent).toContain("Viewers type !ask, a name, and a question.");
     expect(page.textContent).toContain("If they leave the name off, your first character answers.");
+    expect(page.querySelector('[data-testid="ask-ai-disclaimer"]')?.textContent).toContain("Ask needs an AI connection you provide");
+    expect(page.querySelector('[data-testid="ask-ai-disclaimer"]')?.textContent).toContain("and does nothing without one.");
     expect(page.textContent).toContain("Jeeves");
     expect(page.textContent).toContain("!ask jeeves");
     expect(page.textContent).toContain("Answers when no name is given");

@@ -31,6 +31,7 @@ import { AccountsSection } from "./settings/AccountsSection";
 import { AppSection } from "./settings/AppSection";
 import { ChatSection } from "./settings/ChatSection";
 import { IntegrationsSection } from "./settings/IntegrationsSection";
+import { SupportSection } from "./settings/SupportSection";
 
 
 export function SettingsView({
@@ -646,6 +647,8 @@ export function SettingsView({
               <AppSection />
 
               <IntegrationsSection />
+
+              <SupportSection />
             </SettingsProvider>
           </form>
         </div>

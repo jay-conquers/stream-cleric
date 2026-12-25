@@ -967,12 +967,15 @@ export function ChatOverlayView({
           <CheckRow checked={draft.hideCommands} onChange={(hideCommands) => edit({ hideCommands })}>
             Hide messages starting with !
           </CheckRow>
-          <CheckRow id="overlay-hide-own" checked={draft.hideOwnMessages === true} onChange={(hideOwnMessages) => edit({ hideOwnMessages })}>
+          <CheckRow
+            id="overlay-hide-own"
+            checked={draft.hideOwnMessages === true}
+            title="Hides your Twitch and YouTube messages on this overlay, including bot posts from those channel accounts. The match uses the account and the broadcaster or owner badge, so a handle change still hides them. The chat boxes in the app keep showing them."
+            onChange={(hideOwnMessages) => edit({ hideOwnMessages })}
+          >
             Hide my own messages
           </CheckRow>
-          <p className="form-note">
-            Hides your Twitch and YouTube messages on this overlay, including bot posts from those channel accounts. The match uses the account and the broadcaster or owner badge, so a handle change still hides them. The chat boxes in the app keep showing them.
-          </p>
+          <p className="form-note">Hides your own messages on this overlay.</p>
           <label>
             Hidden users, one per line
             <textarea

@@ -34,6 +34,7 @@ export const SETTINGS_SECTION_LABELS = {
   chat: "Chat",
   app: "App",
   integrations: "Integrations",
+  support: "Support / Donations",
 } as const;
 
 /** Left-nav order on the Settings screen. */
@@ -42,6 +43,7 @@ export const SETTINGS_SECTIONS = [
   { id: "chat", label: SETTINGS_SECTION_LABELS.chat },
   { id: "app", label: SETTINGS_SECTION_LABELS.app },
   { id: "integrations", label: SETTINGS_SECTION_LABELS.integrations },
+  { id: "support", label: SETTINGS_SECTION_LABELS.support },
 ] as const;
 
 export type SettingsSectionId = keyof typeof SETTINGS_SECTION_LABELS;

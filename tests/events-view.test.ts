@@ -143,7 +143,9 @@ describe("Alerts & sounds page", () => {
     expect(groups.every((position) => position > chips)).toBe(true);
     expect(groups).toEqual([...groups].sort((a, b) => a - b));
     expect(html).toContain("<h2>Channel points</h2>");
-    expect(html).toContain("<h2>Custom actions</h2>");
+    expect(html).toContain(">Custom actions</h2>");
+    expect(html).toContain('data-testid="actions-purpose"');
+    expect(html).toContain("Reusable multi-step actions you set up once");
     expect(html).toContain("<h2>Sound timers</h2>");
     expect(html).toContain('data-testid="sound-timer-list"');
     expect(html).toContain('data-testid="sound-timer-editor"');

@@ -363,6 +363,9 @@ export function AskView({
         onDiscard={discardSheet}
       />
       <h2>Ask</h2>
+      <div className="banner" data-testid="ask-ai-disclaimer">
+        <p>Ask needs an AI connection you provide — either a direct AI API connection, or an agent connected via MCP (not recommended) — and does nothing without one.</p>
+      </div>
       <p className="count">
         Viewers type !ask, a name, and a question. If they leave the name off, your first character answers.
       </p>

@@ -121,7 +121,8 @@ export function ActionsView({
     <section className="redeems" data-testid="actions">
       <header className="redeem-bar">
         <div>
-          <h2>Custom actions</h2>
+          <h2 title="Each action can run when a chat command, a channel point redeem, or another stream event happens — follows, subs, cheers, raids, tips, and more. A run can post in chat, play a sound, show an alert, read aloud with TTS, or send a webhook.">Custom actions</h2>
+          <p className="form-note" data-testid="actions-purpose">Reusable multi-step actions you set up once and run from chat commands, channel point redeems, or other stream events.</p>
           <p>{status}</p>
           <p className="count">Chat, sound, and alerts run only while Run actions is on. Turning it off stops them at once.</p>
         </div>

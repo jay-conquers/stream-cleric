@@ -19,6 +19,7 @@ export function SliderField({
   step,
   testId,
   disabled,
+  title,
   suffix,
   showValue = true,
   valueClassName,
@@ -36,6 +37,8 @@ export function SliderField({
   step?: number;
   testId?: string;
   disabled?: boolean;
+  /** Full explanation shown on hover, the repo's native title idiom. */
+  title?: string;
   /** Printed after the value, e.g. `%` for an opacity slider. */
   suffix?: string;
   showValue?: boolean;
@@ -62,7 +65,7 @@ export function SliderField({
     )
   ) : null;
   return (
-    <label className={className}>
+    <label className={className} title={title}>
       {label}
       <input
         type="range"

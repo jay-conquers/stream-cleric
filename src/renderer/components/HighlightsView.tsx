@@ -1386,7 +1386,7 @@ export function HighlightsView({
       ) : null}
 
       <div className="settings-block" data-testid="highlights-settings">
-        <label className="stacked-field">
+        <label className="stacked-field" title="Point it at the folder where your recordings are.">
           Recordings folder
           <input
             key={highlights.sourceFolder}
@@ -1406,7 +1406,7 @@ export function HighlightsView({
         <button type="button" className="ghost" data-testid="highlights-browse" disabled={busy === "browse"} onClick={() => void browse()}>
           Browse…
         </button>
-        <label className="stacked-field">
+        <label className="stacked-field" title="Point it at where you want completed reels to save. A rendered reel is exported here as a bundle with its thumbnails and title options. The run's own files are copied, never moved.">
           Export folder
           <input
             key={highlights.exportFolder}
@@ -1425,9 +1425,6 @@ export function HighlightsView({
         <button type="button" className="ghost" data-testid="highlights-export-browse" disabled={busy === "browse-export"} onClick={() => void browseExport()}>
           Browse…
         </button>
-        <p className="form-note" data-testid="highlights-export-folder-note">
-          A rendered reel is exported here as a bundle with its thumbnails and title options. The run's own files are copied, never moved.
-        </p>
         <details className="more-disclosure" data-testid="highlights-advanced">
           <summary>Advanced options</summary>
           <div className="highlight-advanced-group" data-testid="highlights-advanced-transcription">
