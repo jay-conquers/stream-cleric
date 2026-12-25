@@ -978,13 +978,12 @@ export function HighlightsView({
     setSetupBusy(true);
     setSetupFailure("");
     setSetupMessage("Setting up transcription…");
-    const call = bridge.highlightsTranscriptionSetup?.();
-    if (!call) {
+    if (!bridge.highlightsTranscriptionSetup) {
       setSetupBusy(false);
       setSetupFailure("Transcription setup is not available in this build.");
       return;
     }
-    void call.then((result) => {
+    void bridge.highlightsTranscriptionSetup().then((result) => {
       setSetupBusy(false);
       if (!result.ok) {
         setSetupFailure(result.message);
@@ -1004,13 +1003,12 @@ export function HighlightsView({
     if (!bridge || tokenBusy) return;
     setTokenBusy(true);
     setTokenNote("");
-    const call = bridge.highlightsTranscriptionToken?.(value);
-    if (!call) {
+    if (!bridge.highlightsTranscriptionToken) {
       setTokenBusy(false);
       setTokenNote("Saving a token is not available in this build.");
       return;
     }
-    void call.then((next) => {
+    void bridge.highlightsTranscriptionToken(value).then((next) => {
       setTokenBusy(false);
       setSetup(next);
       setTokenDraft("");
