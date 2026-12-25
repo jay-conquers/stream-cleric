@@ -22,9 +22,10 @@ afterEach(() => {
 
 const tempDir = () => makeTemp("cleric-durable-");
 
-function recordingOps(options?: { failSync?: boolean; shortWrite?: boolean; exists?: boolean }): { ops: DiskOps; calls: string[] } {
+function recordingOps(options?: { failSync?: boolean; shortWrite?: boolean; exists?: boolean; renameErrors?: string[] }): { ops: DiskOps; calls: string[] } {
   const calls: string[] = [];
   let created = false;
+  let renames = 0;
   const handle: FileOpener = {
     write: async (data, offset = 0) => {
       calls.push("write");
@@ -57,7 +58,14 @@ function recordingOps(options?: { failSync?: boolean; shortWrite?: boolean; exis
       calls.push("chmod");
     },
     rename: async () => {
+      const code = options?.renameErrors?.[renames];
+      renames += 1;
       calls.push("rename");
+      if (code) {
+        const error = new Error(`rename failed: ${code}`) as NodeJS.ErrnoException;
+        error.code = code;
+        throw error;
+      }
     },
   };
   return { ops, calls };
@@ -268,5 +276,33 @@ describe("durable saves", () => {
     expect(drains).toBe(1);
     expect(exits).toBe(0);
     expect(fs.readFileSync(file, "utf8")).toBe("saved\n");
+  });
+});
+
+describe("the atomic rename retry", () => {
+  it("retries a rename that fails once with ENOENT, and the save lands with the final chmod", async () => {
+    const { ops, calls } = recordingOps({ renameErrors: ["ENOENT"] });
+    await expect(writeAtomically("/settings.json", Buffer.from("{}\n"), ops)).resolves.toBeUndefined();
+    expect(calls).toEqual(["mkdir", "open:w", "write", "sync", "close", "chmod", "rename", "rename", "chmod"]);
+  });
+
+  it("retries a rename that fails twice with EPERM, then finishes", async () => {
+    const { ops, calls } = recordingOps({ renameErrors: ["EPERM", "EPERM"] });
+    await expect(writeAtomically("/settings.json", Buffer.from("{}\n"), ops)).resolves.toBeUndefined();
+    expect(calls.filter((call) => call === "rename")).toHaveLength(3);
+    expect(calls.at(-1)).toBe("chmod");
+  });
+
+  it("gives up after three retries when the rename always fails with ENOENT, and reports that error", async () => {
+    const { ops, calls } = recordingOps({ renameErrors: Array.from({ length: 10 }, () => "ENOENT") });
+    await expect(writeAtomically("/settings.json", Buffer.from("{}\n"), ops)).rejects.toMatchObject({ code: "ENOENT" });
+    // Four attempts total: the first, then the three bounded retries.
+    expect(calls.filter((call) => call === "rename")).toHaveLength(4);
+  });
+
+  it("does not retry a rename that fails with a non-transient code", async () => {
+    const { ops, calls } = recordingOps({ renameErrors: ["EINVAL"] });
+    await expect(writeAtomically("/settings.json", Buffer.from("{}\n"), ops)).rejects.toMatchObject({ code: "EINVAL" });
+    expect(calls.filter((call) => call === "rename")).toHaveLength(1);
   });
 });

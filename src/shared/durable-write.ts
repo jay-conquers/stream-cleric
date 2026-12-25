@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { chmodPrivateAsync } from "./private-mode.ts";
+import { sleep } from "./sleep.ts";
 
 /**
  * Settings and config saves must not run on the JavaScript thread.
@@ -55,6 +56,10 @@ export interface DiskOps {
 const lanes = new Map<string, Lane>();
 const inflight = new Set<Promise<void>>();
 const barriers = new Map<string, Promise<void>>();
+
+/** A rename that fails for a moment must not lose a save whose bytes are already fsynced. */
+const RENAME_RETRY_DELAYS_MS = [25, 75, 225];
+const RENAME_RETRY_CODES = new Set(["ENOENT", "EPERM", "EACCES", "EBUSY"]);
 
 const nodeOps: DiskOps = {
   async mkdir(dir: string): Promise<void> {
@@ -195,8 +200,28 @@ export async function writeAtomically(file: string, data: Buffer, ops: DiskOps =
     await handle.close();
   }
   await ops.chmod(tmp, 0o600);
-  await ops.rename(tmp, file);
+  await renameWithRetry(ops, tmp, file);
   await ops.chmod(file, 0o600);
+}
+
+/**
+ * On Windows a filter driver or an indexer can hold the temp file for a moment,
+ * and the rename fails even though the save's bytes are already fsynced. Retry
+ * only those transient codes, briefly and a bounded number of times, so a fully
+ * written save is not lost; any other failure is reported at once.
+ */
+async function renameWithRetry(ops: DiskOps, from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await ops.rename(from, to);
+      return;
+    } catch (err) {
+      const delay = RENAME_RETRY_DELAYS_MS[attempt];
+      const code = (err as NodeJS.ErrnoException).code;
+      if (delay === undefined || !code || !RENAME_RETRY_CODES.has(code)) throw err;
+      await sleep(delay);
+    }
+  }
 }
 
 /** Create a new file. `wx` fails when the name is already taken. */
