@@ -2,9 +2,11 @@
  * One Python helper for transcription, mirroring the RVC helper's shape.
  *
  * It speaks JSON lines on stdin/stdout. The process starts on the first
- * transcription, downloads the whisper model into the app data dir on first
- * use, and stays warm for later runs. Model-download and audio failures are
- * typed. The module imports no Electron, so a later headless seam can reuse it.
+ * transcription and stays warm for later runs. The model weights are fetched
+ * at setup time (`--fetch-model`), never at job time: the worker's environment
+ * is offline (`HF_HUB_OFFLINE=1`) and the transcribe path loads from disk only.
+ * Model and audio failures are typed. The module imports no Electron, so a
+ * later headless seam can reuse it.
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
@@ -73,7 +75,7 @@ export function whisperModelsRoot(): string {
 }
 
 const FIXED: Record<WhisperCode, string> = {
-  model: "The transcription model could not be downloaded. Check the connection and try again.",
+  model: "The transcription model could not be loaded from this computer.",
   audio: "That recording could not be transcribed.",
   internal: "Transcription failed.",
   protocol: "The transcription helper sent a reply that was too long.",
@@ -485,13 +487,32 @@ function killChild(child: ChildProcess): void {
   }
 }
 
+/**
+ * The job-time helper environment: fully offline. The model is resolved at
+ * setup time (`setupTranscription`), so the worker must never reach the
+ * network for weights; a missing model is a typed load failure, not a stall.
+ */
 export function helperEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
     HF_HUB_DISABLE_TELEMETRY: "1",
+    HF_HUB_OFFLINE: "1",
     PYTHONNOUSERSITE: "1",
     PYTHONUTF8: "1",
   };
+}
+
+/**
+ * The one network path in the feature: the setup-time model fetch. Same
+ * environment as the helper but with the offline switch cleared, plus the
+ * stored Hugging Face token when there is one. Job-time code never calls this.
+ */
+export function fetchHelperEnv(token?: string): NodeJS.ProcessEnv {
+  const env = helperEnv();
+  delete env.HF_HUB_OFFLINE;
+  const trimmed = (token ?? "").trim();
+  if (trimmed) env.HF_TOKEN = trimmed;
+  return env;
 }
 
 function helperHere(): string {

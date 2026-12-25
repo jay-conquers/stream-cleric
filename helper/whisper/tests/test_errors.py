@@ -11,7 +11,9 @@ sys.path.insert(0, str(ROOT))
 
 from whisper_errors import ModelProblem, is_download_failure  # noqa: E402
 
-DOWNLOAD_MESSAGE = "The transcription model could not be downloaded. Check the connection and try again."
+# The weights are fetched at setup time, so a failed load at job time never
+# promises a download.
+MODEL_MESSAGE = "The transcription model could not be loaded from this computer."
 
 
 class FakeRequestsConnectionError(Exception):
@@ -39,7 +41,7 @@ def test_network_failures_are_downloads() -> None:
         assert is_download_failure(err), f"{type(err).__name__} should be a download failure"
         problem = ModelProblem.from_load_error(err)
         assert problem.download is True
-        assert problem.message == DOWNLOAD_MESSAGE
+        assert problem.message == MODEL_MESSAGE
 
 
 def test_load_failures_are_not_downloads() -> None:
@@ -53,7 +55,7 @@ def test_load_failures_are_not_downloads() -> None:
         assert not is_download_failure(err), f"{type(err).__name__} should not be a download failure"
         problem = ModelProblem.from_load_error(err)
         assert problem.download is False
-        assert problem.message != DOWNLOAD_MESSAGE
+        assert problem.message != MODEL_MESSAGE
         assert "could not be loaded" in problem.message
         assert type(err).__name__ in problem.message
         assert len(problem.message) <= 160, problem.message
