@@ -680,22 +680,24 @@ export function ChatOverlayView({
       {error ? <p className="form-error">{error}</p> : null}
 
       <div className="overlay-pane" hidden={pane !== "layout"} data-testid="overlay-pane-layout">
-        <OverlayAddress url={combinedUrl} keyed={keyedPages} listening={overlayListening} onPort={onOverlayPort} />
-      {layoutOn && layoutScreen?.scenes ? (
-        <OverlayScenePanel
-          url={combinedUrl}
-          layouts={layoutScreen.layouts}
-          activeId={layoutScreen.layout?.id ?? ""}
-          primaryPlatform={layoutScreen.layout?.primaryPlatform ?? "twitch"}
-          scenes={layoutScreen.scenes}
-          obs={obs}
-          onShowLayout={showLayout}
-          onPrimary={savePrimary}
-          onCopyLayout={copyLayout}
-          onScenes={saveScenes}
-          onOpenObsSettings={onOpenObsSettings}
-        />
-      ) : null}
+        <div className="overlay-top">
+          <OverlayAddress url={combinedUrl} keyed={keyedPages} listening={overlayListening} onPort={onOverlayPort} />
+          {layoutOn && layoutScreen?.scenes ? (
+            <OverlayScenePanel
+              url={combinedUrl}
+              layouts={layoutScreen.layouts}
+              activeId={layoutScreen.layout?.id ?? ""}
+              primaryPlatform={layoutScreen.layout?.primaryPlatform ?? "twitch"}
+              scenes={layoutScreen.scenes}
+              obs={obs}
+              onShowLayout={showLayout}
+              onPrimary={savePrimary}
+              onCopyLayout={copyLayout}
+              onScenes={saveScenes}
+              onOpenObsSettings={onOpenObsSettings}
+            />
+          ) : null}
+        </div>
           {layoutOn ? (
             <p>Layout editor is on. Refresh the browser source once in OBS.</p>
           ) : layoutAsk ? (
