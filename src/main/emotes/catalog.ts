@@ -1,7 +1,7 @@
 import type { EmoteFlags } from "../../shared/feed-toggles";
 import { indexThirdParty, type ThirdPartyPayloads } from "../../shared/third-party";
 import type { WordEmote } from "../../shared/word-emotes";
-import { redactError } from "../../shared/redact";
+import { redactError, redactUrl } from "../../shared/redact";
 import type { Logger } from "../logger";
 
 const ALL_ON: EmoteFlags = { bttv: true, ffz: true, seventv: true };
@@ -101,7 +101,7 @@ export class EmoteCatalog {
       if (!response.ok) return undefined;
       return await response.json();
     } catch (err) {
-      this.deps.log.error("emote fetch failed", { url, message: redactError(err) });
+      this.deps.log.error("emote fetch failed", { url: redactUrl(url), message: redactError(err) });
       return undefined;
     }
   }

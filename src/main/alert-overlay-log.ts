@@ -33,6 +33,11 @@ export function registerAlertOverlayConnection(
   log: { info: (message: string, extra?: Record<string, unknown>) => void },
 ): void {
   server.registerRoute("POST", "/overlay/alerts/connection", async (req, res) => {
+    if (!server.checkSideDoor(req, "alerts")) {
+      res.writeHead(401, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ error: "Unauthorized" }));
+      return;
+    }
     const report = sanitizeAlertOverlayReport(await readJson(req));
     if (report) {
       log.info("alert overlay socket", {

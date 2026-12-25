@@ -25,6 +25,8 @@ import { EmoteImageCache } from "./emotes/image-cache";
 import { Logger } from "./logger";
 import { appLogPath } from "../shared/logger";
 import { OverlayServer } from "./server";
+import { OverlayAuthStore } from "./overlay-auth";
+import { SOCKET_AUTH_ENFORCED } from "./overlay-tickets";
 import { SettingsStore } from "./settings";
 import type { RedeemSnapshot } from "../shared/redeems";
 import { overlayEndpoint } from "../shared/overlay-address";
@@ -97,6 +99,7 @@ export class RuntimeCore {
   protected readonly bus = new ChatBus();
   protected readonly platforms = new PlatformRegistry<DeskPlatform>();
   protected readonly server: OverlayServer;
+  protected readonly overlayAuth: OverlayAuthStore;
   protected readonly auth: TwitchAuth;
   protected readonly helix: Helix;
   protected readonly emotes: EmoteCatalog;
@@ -232,9 +235,11 @@ export class RuntimeCore {
       },
       log: (level, message) => this.log[level](message),
     });
+    this.overlayAuth = new OverlayAuthStore(deps.dir);
     this.server = new OverlayServer(
       () => filterEnabled(this.bus.messages, (message) => message.platform, this.settings.load().platforms),
       this.log,
+      { auth: { signer: () => this.overlayAuth.signer(), enforce: SOCKET_AUTH_ENFORCED } },
     );
     this.auth = new TwitchAuth({
       clientId: () => this.settings.load().twitchClientId,
@@ -480,6 +485,16 @@ export class RuntimeCore {
 
   setHooks(hooks: { alwaysOnTop?: (value: boolean) => void; appearance?: (value: Appearance) => void; live?: () => void }): void {
     this.hooks = hooks;
+  }
+
+  /**
+   * Rotate the overlay root and drop every connected overlay client (design
+   * §2). The desk trigger is SA-3; SA-1 only needs the seam reachable from the
+   * runtime, not IPC or UI for it.
+   */
+  async rotateOverlayAuth(): Promise<void> {
+    await this.overlayAuth.rotate();
+    this.server.dropAllClients();
   }
 
   /** Twitch, YouTube, Kick, and a connected OBS stream or recording. */
