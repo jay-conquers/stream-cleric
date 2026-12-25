@@ -990,6 +990,8 @@ export function App() {
           onAnchorHandled={clearBotAnchor}
           onOpenOverlay={openOverlay}
           onOpenEvents={openEvents}
+          actions={actions}
+          onActionsChange={setActions}
         />
       ) : shownView === "events" ? (
         <EventsView
