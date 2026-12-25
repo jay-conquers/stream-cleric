@@ -12,6 +12,7 @@ import type { AppContext } from "../src/main/stages/types";
 import { PresentationLock } from "../src/shared/presentation-lock";
 import type { AppEvent, ChatMessage, Platform, WithoutSeq } from "../src/shared/types";
 import { RawWs, clientFrame } from "./helpers/raw-ws";
+import { flushDurableWrites } from "../src/shared/durable-write";
 
 const servers: OverlayServer[] = [];
 const engines: RedeemEngine[] = [];
@@ -20,6 +21,11 @@ const dirs: string[] = [];
 afterEach(async () => {
   while (engines.length > 0) await engines.pop()?.stop();
   await Promise.all(servers.splice(0).map((server) => server.stop()));
+  // No persist may be in flight when the dirs are deleted below: the RuntimeCore
+  // constructor's OverlayAuthStore fires a durable write that, under a slow fs
+  // (coverage), can still be mid-rename when rmSync removes the dir. Flush first
+  // so a genuine write failure surfaces loudly instead of as an ENOENT chmod.
+  await flushDurableWrites();
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 

@@ -306,3 +306,91 @@ describe("the atomic rename retry", () => {
     expect(calls.filter((call) => call === "rename")).toHaveLength(1);
   });
 });
+
+describe("concurrent atomic writes to one target", () => {
+  /**
+   * A virtual file set where `chmod` throws ENOENT for an unknown path (as the
+   * real `fs.promises.chmod` does) and `rename` moves bytes between paths. The
+   * first `chmod` parks until released, so two `writeAtomically` calls for the
+   * SAME target interleave deterministically: writer A pauses after close,
+   * writer B runs to completion (its rename removes B's temp), then A resumes.
+   */
+  function virtualDisk(): {
+    ops: DiskOps;
+    files: Map<string, Buffer>;
+    pauseA: Promise<void>;
+    releaseA: () => void;
+  } {
+    const files = new Map<string, Buffer>();
+    let chmods = 0;
+    let releaseA: () => void = () => undefined;
+    let signalPaused: () => void = () => undefined;
+    const pauseA = new Promise<void>((resolve) => {
+      signalPaused = resolve;
+    });
+    const releaseGate = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    const ops: DiskOps = {
+      mkdir: async () => undefined,
+      open: async (file, _flags) => {
+        // "w" truncates, exactly like the real open.
+        files.set(file, Buffer.alloc(0));
+        return {
+          write: async (data, offset = 0) => {
+            const current = files.get(file) ?? Buffer.alloc(0);
+            const end = offset + data.length;
+            const next = Buffer.alloc(Math.max(current.length, end));
+            current.copy(next);
+            data.copy(next, offset);
+            files.set(file, next);
+            return { bytesWritten: data.length };
+          },
+          sync: async () => undefined,
+          close: async () => undefined,
+        };
+      },
+      chmod: async (file) => {
+        chmods += 1;
+        if (chmods === 1) {
+          signalPaused();
+          await releaseGate;
+        }
+        if (!files.has(file)) {
+          const error = new Error("no such file") as NodeJS.ErrnoException;
+          error.code = "ENOENT";
+          throw error;
+        }
+      },
+      rename: async (from, to) => {
+        const content = files.get(from);
+        if (content === undefined) {
+          const error = new Error("no such file") as NodeJS.ErrnoException;
+          error.code = "ENOENT";
+          throw error;
+        }
+        files.set(to, content);
+        files.delete(from);
+      },
+    };
+    return { ops, files, pauseA, releaseA };
+  }
+
+  it("gives each writer its own temp so one cannot remove the other's mid-write", async () => {
+    const target = "/settings.json";
+    const payloadA = Buffer.from("writer-a-complete-payload");
+    const payloadB = Buffer.from("writer-b-complete-payload");
+    const disk = virtualDisk();
+
+    const a = writeAtomically(target, payloadA, disk.ops);
+    await disk.pauseA; // A has written, fsynced, closed, and is parked at chmod.
+    const b = writeAtomically(target, payloadB, disk.ops);
+    await b; // B runs to completion; its rename removes B's temp path.
+    disk.releaseA(); // A resumes its chmod.
+    await a; // Pre-fix this rejects ENOENT (B's rename removed A's shared temp).
+
+    // The final file is exactly one writer's complete payload — never a
+    // truncated or interleaved mix. A renames last, so A wins deterministically.
+    expect(disk.files.get(target)?.toString("utf8")).toBe(payloadA.toString("utf8"));
+  });
+});
