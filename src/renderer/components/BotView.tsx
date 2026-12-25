@@ -2,7 +2,7 @@ import { api } from "../api";
 import { useEffect, useRef, useState } from "react";
 import { brand } from "../../shared/brand";
 import type { BotSnapshot } from "../../shared/api";
-import { defaultShoutout, defaultThanks, type ShoutoutSettings } from "../../shared/bot-model";
+import { defaultShoutout, defaultThanks, type ShoutoutAudience, type ShoutoutSettings } from "../../shared/bot-model";
 import type { EventsPane } from "../../shared/desk-tabs";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { checksFromTarget, targetFromChecks } from "../../shared/platform/target";
@@ -83,6 +83,96 @@ function postingIdentity(section: BotSection): string {
   return account ? `posting as ${account}` : "posting as your bot account";
 }
 
+type CommandView = "custom" | "default";
+
+const COMMAND_VIEWS: readonly { id: CommandView; label: string }[] = [
+  { id: "custom", label: "Custom" },
+  { id: "default", label: "Default" },
+];
+
+/** One built-in command, as a reference row. */
+interface BuiltInRow {
+  name: string;
+  /** A second name the same command answers to. */
+  also?: string;
+  what: string;
+}
+
+/** Built-in commands grouped by the job they do. */
+interface BuiltInGroup {
+  title: string;
+  /** Who may run the group's commands. Left out when everyone can. */
+  who?: string;
+  commands: readonly BuiltInRow[];
+  note?: string;
+}
+
+/** Joins words the way the page reads them: "a", "a and b", "a, b and c". */
+function joinWords(words: readonly string[]): string {
+  if (words.length <= 1) return words[0] ?? "";
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+}
+
+/**
+ * The checked groups in the live shoutout audience, in the order the
+ * Shoutouts tab shows them. The broadcaster can always use !so, so the label
+ * says so unless everyone is already included.
+ */
+function shoutoutAudienceLabel(audience: ShoutoutAudience): string {
+  if (audience.everyone) return "everyone";
+  const groups = [
+    audience.mods ? "moderators" : "",
+    audience.vips ? "VIPs" : "",
+    audience.subscribers ? "subscribers" : "",
+    audience.followers ? "followers" : "",
+  ].filter(Boolean);
+  if (groups.length === 0) return "the broadcaster";
+  return joinWords([...groups, "the broadcaster"]);
+}
+
+/**
+ * The built-in commands, as reference rows grouped by job. The desk does not
+ * import the bot package, so the list lives here. Every who-can-use line is
+ * the one `builtInCommand` in packages/bot/src/engine.ts enforces; the
+ * shoutout audience is the only one of them that is a live setting.
+ */
+function builtInGroups(audience: ShoutoutAudience): readonly BuiltInGroup[] {
+  return [
+    {
+      title: "Moderation",
+      who: "moderators and the broadcaster",
+      commands: [
+        { name: "!permit", what: "Lets one viewer post a link once." },
+        { name: "!timeout", what: "Times a viewer out." },
+        { name: "!ban", what: "Bans a viewer." },
+        { name: "!unban", what: "Lifts a ban." },
+      ],
+    },
+    {
+      title: "Shoutouts",
+      who: shoutoutAudienceLabel(audience),
+      commands: [
+        { name: "!so", also: "!shoutout", what: "Shouts out a streamer and plays a clip from their channel." },
+      ],
+      note: "Set up in the Shoutouts tab.",
+    },
+    {
+      title: "Quotes",
+      commands: [
+        { name: "!quote", what: "Shows a saved quote. Moderators can add and remove quotes with !quote add and !quote remove." },
+      ],
+    },
+    {
+      title: "Info",
+      commands: [
+        { name: "!commands", also: "!cmds", what: "Lists your custom commands in chat." },
+        { name: "!followage", also: "!howlong", what: "Says how long someone has followed the channel." },
+        { name: "!accountage", what: "Says how old someone's account is." },
+      ],
+    },
+  ];
+}
+
 /**
  * The tab that holds the section a link names. An old link to one of Bot's
  * panes is turned into an anchor by `botAnchorFrom`, so the anchor names below
@@ -135,6 +225,8 @@ export function BotView({
   const [response, setResponse] = useState("");
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState("");
+  const [commandView, setCommandView] = useState<CommandView>("custom");
+  const [commandSearch, setCommandSearch] = useState("");
   const [level, setLevel] = useState("everyone");
   const [cooldown, setCooldown] = useState("5");
   const [busy, setBusy] = useState(false);
@@ -298,6 +390,17 @@ export function BotView({
     />
   );
   const shownTabs = BOT_TABS.filter((entry) => entry.id !== "shoutouts" || showTwitch);
+  // The search box narrows the custom list by name, keyword, or response. An
+  // empty box shows every command.
+  const searchNeedle = commandSearch.trim().toLowerCase();
+  const shownCommands = searchNeedle
+    ? state.commands.filter(
+        (command) =>
+          command.name.toLowerCase().includes(searchNeedle) ||
+          (command.keywords ?? []).some((word) => word.toLowerCase().includes(searchNeedle)) ||
+          command.response.toLowerCase().includes(searchNeedle),
+      )
+    : state.commands;
 
   return (
     <section className="bot-page" ref={root}>
@@ -356,31 +459,85 @@ export function BotView({
         <p className="form-note" data-testid="bot-tab-purpose-commands">{BOT_TAB_PURPOSE.commands}</p>
         <section className="bot-card" data-testid="bot-commands">
         <h3 title="Your commands, the built-in commands, chat hooks, and the quote library.">Commands</h3>
+        <SubNav
+          label="Command lists"
+          className="bot-sub"
+          testId="bot-command-views"
+          items={COMMAND_VIEWS}
+          value={commandView}
+          itemTestId={(id) => `bot-command-view-${id}`}
+          onChange={setCommandView}
+        />
+        {commandView === "default" ? (
+        <div className="bot-builtin" data-testid="bot-builtin-commands">
+          {builtInGroups(state.shoutout.audience).map((group) => (
+            <section className="bot-builtin-group" key={group.title}>
+              <h4>{group.title}</h4>
+              {group.who ? <p className="form-note">Who can use it: {group.who}</p> : null}
+              <ul className="bot-builtin-list">
+                {group.commands.map((row) => (
+                  <li key={row.name}>
+                    <strong>{row.name}</strong>
+                    {row.also ? <span className="bot-builtin-also"> (also {row.also})</span> : null}
+                    <span className="bot-builtin-what"> — {row.what}</span>
+                  </li>
+                ))}
+              </ul>
+              {group.note ? <p className="form-note">{group.note}</p> : null}
+            </section>
+          ))}
+        </div>
+        ) : (
+        <>
+        <input
+          type="search"
+          data-testid="bot-command-search"
+          placeholder="Search commands"
+          aria-label="Search commands"
+          value={commandSearch}
+          onChange={(event) => setCommandSearch(event.target.value)}
+        />
         <ul className="tts-list">
           {state.commands.length === 0 ? <li>No commands yet.</li> : null}
-          {state.commands.map((command) => (
-            <li key={command.id}>
-              <p className="tts-line">
-                <strong>!{command.name}</strong>
-                <span>
-                  {commandAudienceLabel(command.level)} · {platformLabel(command.platforms)} · {command.count} uses · {command.cooldownSec}s
-                </span>
-              </p>
-              <PlatformChecks
-                target={command.platforms}
-                disabled={busy}
-                enabledIds={enabled}
-                onChange={(platforms) => void run(() => api()!.botSaveCommand({ ...command, platforms }))}
-              />
-              <p>{command.response}</p>
-              {command.keywords && command.keywords.length > 0 ? <p className="form-note">Keywords: {command.keywords.join(", ")}</p> : null}
-              <div className="form-actions">
-                <button type="button" className="ghost" disabled={busy} onClick={() => editCommand(command)}>
-                  Edit
-                </button>
-                <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.botDeleteCommand(command.id))}>
-                  Delete
-                </button>
+          {shownCommands.length === 0 && state.commands.length > 0 ? <li className="form-note">No commands match.</li> : null}
+          {shownCommands.map((command) => (
+            <li key={command.id} data-testid={`bot-command-row-${command.name}`} className={command.enabled ? undefined : "bot-cmd-off"}>
+              <div className="bot-cmd-row">
+                <label className="bot-cmd-toggle">
+                  <input
+                    type="checkbox"
+                    checked={command.enabled}
+                    disabled={busy}
+                    aria-label={`Enable !${command.name}`}
+                    data-testid={`bot-command-enable-${command.name}`}
+                    onChange={(event) => void run(() => api()!.botSaveCommand({ ...command, enabled: event.target.checked }))}
+                  />
+                </label>
+                <div className="bot-cmd-body">
+                  <p className="tts-line bot-cmd-line">
+                    <strong>!{command.name}</strong>
+                    <span className="bot-cmd-preview" title={command.response}>{command.response}</span>
+                  </p>
+                  <p className="tts-line bot-cmd-meta">
+                    <span>
+                      {[
+                        commandAudienceLabel(command.level),
+                        platformLabel(command.platforms),
+                        `${command.count} uses`,
+                        `${command.cooldownSec}s`,
+                        ...(command.userCooldownSec > 0 ? [`${command.userCooldownSec}s per user`] : []),
+                      ].join(" · ")}
+                    </span>
+                  </p>
+                  <div className="form-actions">
+                    <button type="button" className="ghost" disabled={busy} onClick={() => editCommand(command)}>
+                      Edit
+                    </button>
+                    <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.botDeleteCommand(command.id))}>
+                      Delete
+                    </button>
+                  </div>
+                </div>
               </div>
             </li>
           ))}
@@ -460,10 +617,8 @@ export function BotView({
         </div>
         </>
         ) : null}
-        <details className="more-disclosure">
-          <summary>Built-in commands</summary>
-          !permit, !timeout, !ban, !unban, !commands, !cmds, !followage, !accountage, !so, !quote.
-        </details>
+        </>
+        )}
       </section>
 
 

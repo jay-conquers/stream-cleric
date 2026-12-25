@@ -718,6 +718,225 @@ describe("command audience labels", () => {
   });
 });
 
+describe("the Commands card's sub-views", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  const COMMANDS: BotSnapshot["commands"] = [
+    {
+      id: "cmd-hi",
+      name: "hi",
+      response: "Hello {user}, welcome to the stream!",
+      enabled: true,
+      cooldownSec: 5,
+      userCooldownSec: 15,
+      level: "everyone",
+      aliases: ["hello"],
+      keywords: ["greetings", "hey there"],
+      count: 12,
+      platforms: "twitch+youtube",
+    },
+    {
+      id: "cmd-lurk",
+      name: "lurk",
+      response: "Lurk away — enjoy the show.",
+      enabled: false,
+      cooldownSec: 0,
+      userCooldownSec: 0,
+      level: "sub",
+      aliases: [],
+      keywords: ["afk"],
+      count: 3,
+      platforms: "twitch",
+    },
+  ];
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    delete window.streamCleric;
+  });
+
+  /**
+   * Mount BotView over a fake bot that answers with `commands` and records
+   * every command save. A save replaces its row and comes back as the next
+   * snapshot, the way the API answers.
+   */
+  async function mount(patch: Partial<BotSnapshot> = {}): Promise<{ page: HTMLDivElement; saves: unknown[] }> {
+    let current: BotSnapshot = { ...IDLE_BOT, commands: COMMANDS, ...patch };
+    const saves: unknown[] = [];
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    window.streamCleric = {
+      getSnapshot: async () => ({} as never),
+      onEvent: () => () => undefined,
+      botState: async () => current,
+      botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
+      botSaveCommand: async (command: unknown) => {
+        saves.push(command);
+        const next = command as BotSnapshot["commands"][number];
+        current = { ...current, commands: current.commands.map((item) => (item.id === next.id ? { ...item, ...next } : item)) };
+        return current;
+      },
+      botDeleteCommand: async () => current,
+    } as unknown as StreamClericApi;
+    await act(async () => {
+      root?.render(createElement(BotView, { enabledIds: ["twitch"] }));
+    });
+    // The bot's first answer is one IPC round-trip away.
+    for (let i = 0; i < 5; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    return { page: host, saves };
+  }
+
+  it("opens on Custom and switches to Default and back", async () => {
+    const { page } = await mount();
+    expect(page.querySelector('[data-testid="bot-command-views"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-command-view-custom"]')?.getAttribute("aria-current")).toBe("page");
+    expect(page.querySelector('[data-testid="bot-command-view-default"]')?.getAttribute("aria-current")).toBeNull();
+    expect(page.querySelector('[data-testid="bot-command-search"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-command-row-hi"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="add-command"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-builtin-commands"]')).toBeNull();
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-default"]')?.click();
+    });
+    expect(page.querySelector('[data-testid="bot-builtin-commands"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-command-row-hi"]')).toBeNull();
+    expect(page.querySelector('[data-testid="add-command"]')).toBeNull();
+    expect(page.querySelector('[data-testid="bot-command-search"]')).toBeNull();
+    // The hooks and quotes cards below the switch render under both lists.
+    expect(page.querySelector('[data-testid="bot-quotes"]')).not.toBeNull();
+    expect(page.textContent).toContain("Chat hooks");
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-custom"]')?.click();
+    });
+    expect(page.querySelector('[data-testid="bot-command-row-hi"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="add-command"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-builtin-commands"]')).toBeNull();
+  });
+
+  it("shows a custom row as a compact preview with no row platform boxes", async () => {
+    const { page } = await mount();
+    const row = page.querySelector<HTMLElement>('[data-testid="bot-command-row-hi"]');
+    expect(row).not.toBeNull();
+    const preview = row!.querySelector(".bot-cmd-preview");
+    expect(preview?.textContent).toBe("Hello {user}, welcome to the stream!");
+    expect(preview?.getAttribute("title")).toBe("Hello {user}, welcome to the stream!");
+    expect(row!.querySelector(".bot-cmd-meta")?.textContent).toBe("Everyone · Twitch and YouTube · 12 uses · 5s · 15s per user");
+    // The platform boxes, the full response paragraph, and the keyword list
+    // came off the row; platforms stay in the editor.
+    expect(row!.querySelector(".composer-targets")).toBeNull();
+    expect(row!.textContent).not.toContain("Keywords:");
+    // One checkbox plus Edit and Delete are the row's only controls.
+    expect(row!.querySelectorAll('input[type="checkbox"]').length).toBe(1);
+    expect([...row!.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Edit", "Delete"]);
+  });
+
+  it("saves the whole command with only enabled flipped when the box is toggled", async () => {
+    const { page, saves } = await mount();
+    const box = page.querySelector<HTMLInputElement>('[data-testid="bot-command-enable-hi"]');
+    expect(box).not.toBeNull();
+    expect(box!.checked).toBe(true);
+    expect(box!.getAttribute("aria-label")).toBe("Enable !hi");
+
+    await act(async () => {
+      box!.click();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+
+    expect(saves.length).toBe(1);
+    expect(saves[0]).toEqual({ ...COMMANDS[0], enabled: false });
+    // The snapshot fields the row does not show must survive the save untouched.
+    const saved = saves[0] as BotSnapshot["commands"][number];
+    expect(saved.id).toBe("cmd-hi");
+    expect(saved.count).toBe(12);
+    expect(saved.aliases).toEqual(["hello"]);
+    expect(saved.userCooldownSec).toBe(15);
+    expect(saved.keywords).toEqual(["greetings", "hey there"]);
+    expect(saved.platforms).toBe("twitch+youtube");
+    // The returned snapshot re-renders the row as off and dimmed.
+    expect(page.querySelector<HTMLInputElement>('[data-testid="bot-command-enable-hi"]')?.checked).toBe(false);
+    expect(page.querySelector('[data-testid="bot-command-row-hi"]')?.classList.contains("bot-cmd-off")).toBe(true);
+  });
+
+  it("filters by name, keyword, and response text, and says when nothing matches", async () => {
+    const { page } = await mount();
+    const search = page.querySelector<HTMLInputElement>('[data-testid="bot-command-search"]');
+    expect(search).not.toBeNull();
+    expect(search!.placeholder).toBe("Search commands");
+    const rows = (): (string | null)[] =>
+      [...page.querySelectorAll('[data-testid^="bot-command-row-"]')].map((row) => row.getAttribute("data-testid"));
+
+    // Name, case-insensitively.
+    act(() => setControl(search, "LUR"));
+    expect(rows()).toEqual(["bot-command-row-lurk"]);
+
+    // A keyword on the hi command.
+    act(() => setControl(search, "GREET"));
+    expect(rows()).toEqual(["bot-command-row-hi"]);
+
+    // Response text.
+    act(() => setControl(search, "welcome"));
+    expect(rows()).toEqual(["bot-command-row-hi"]);
+
+    // Nothing matches, but the list itself is not empty.
+    act(() => setControl(search, "zzz"));
+    expect(rows()).toEqual([]);
+    expect(page.textContent).toContain("No commands match.");
+    expect(page.textContent).not.toContain("No commands yet.");
+
+    // Clearing the box brings both rows back.
+    act(() => setControl(search, ""));
+    expect(rows()).toEqual(["bot-command-row-hi", "bot-command-row-lurk"]);
+  });
+
+  it("replaces the old Built-in commands disclosure with readable Default rows", async () => {
+    const html = bot();
+    expect(html).toContain('data-testid="bot-command-views"');
+    expect(html).toContain('data-testid="bot-command-view-custom"');
+    expect(html).toContain('data-testid="bot-command-view-default"');
+    expect(html).not.toContain("<summary>Built-in commands</summary>");
+    expect(html).not.toContain("!permit, !timeout, !ban, !unban");
+
+    const { page } = await mount();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-default"]')?.click();
+    });
+    const text = plain(page.textContent ?? "");
+    // Every built-in from the old list is named, aliases included.
+    for (const name of ["!permit", "!timeout", "!ban", "!unban", "!commands", "!cmds", "!followage", "!howlong", "!accountage", "!so", "!shoutout", "!quote"]) {
+      expect(text).toContain(name);
+    }
+    // Grouped by job, each with the engine's who-can-use reading.
+    for (const title of ["Moderation", "Shoutouts", "Quotes", "Info"]) expect(text).toContain(title);
+    expect(text).toContain("Who can use it: moderators and the broadcaster");
+    expect(text).toContain("Set up in the Shoutouts tab.");
+    expect(text).toContain("Moderators can add and remove quotes with !quote add and !quote remove.");
+    // Reference only: no toggles or fake controls beyond the two sub-view buttons.
+    expect(page.querySelectorAll('[data-testid="bot-commands"] button').length).toBe(2);
+    expect(page.querySelectorAll('[data-testid="bot-commands"] input').length).toBe(0);
+  });
+
+  it("reads the shoutout row's who-can-use line from the live audience", async () => {
+    const { page } = await mount({
+      shoutout: { ...IDLE_BOT.shoutout, audience: { mods: false, vips: true, subscribers: true, followers: false, everyone: false } },
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-default"]')?.click();
+    });
+    expect(plain(page.textContent ?? "")).toContain("Who can use it: VIPs, subscribers and the broadcaster");
+  });
+});
+
 describe("Speech and Ask blocked-word links", () => {
   it("replaces the Speech word box and the Ask word box with a link to Chat → Safety", () => {
     const speech = renderToStaticMarkup(createElement(TtsView, {

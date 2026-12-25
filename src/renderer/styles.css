@@ -1521,6 +1521,25 @@ label.stacked-field textarea { resize: vertical; }
 .chat-link { text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .timer-editor { display: grid; gap: 8px; padding: 8px 0 12px; border-bottom: 1px solid var(--line); }
 .bot-card h3, .bot-card p { margin: 0; }
+/* A custom command is one compact row: the enable box, then the name and the
+   response clipped to a single line (the whole text is in its title). A row
+   whose command is off is dimmed so the state reads at a glance. */
+.bot-cmd-row { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.bot-cmd-toggle { flex: none; display: flex; align-items: center; margin-top: 2px; }
+.bot-cmd-body { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+.bot-cmd-line { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.bot-cmd-preview { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bot-cmd-meta span { color: var(--muted); font-size: 12px; }
+.bot-cmd-off { opacity: 0.55; }
+/* The Default sub-view is reference only: built-in commands grouped by job,
+   with no controls that imply a setting the app does not have. */
+.bot-builtin { display: grid; gap: 12px; }
+.bot-builtin-group { display: grid; gap: 4px; }
+.bot-builtin-group h4 { margin: 0; font-size: 13px; }
+.bot-builtin-group .form-note { margin: 0; }
+.bot-builtin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.bot-builtin-list li { padding-left: 10px; border-left: 2px solid var(--line); }
+.bot-builtin-also, .bot-builtin-what { color: var(--muted); font-size: 13px; }
 /* The Safety rail holds the panels that used to sit inside .bot-page, so its fields take that page's field styling too. */
 .bot-card textarea, .bot-page input, .bot-page select, .safety-rail input, .safety-rail select { width: 100%; border: 1px solid var(--line); background: var(--input); border-radius: 10px; padding: 8px 10px; }
 .redeem-bar { min-width: 0; }
