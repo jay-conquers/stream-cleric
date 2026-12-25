@@ -330,7 +330,7 @@ describe("overlay library widgets", () => {
     new Function(script);
     expect(script).not.toContain(".play(");
     expect(script).not.toContain("innerHTML");
-    expect(script).not.toContain("location.reload");
+    expect(script).toContain("refuseLayoutSocket");
     expect(script).toContain("textContent");
     expect(script).toContain("stream.online");
     expect(script).toContain("stream.offline");

@@ -16,7 +16,7 @@ import {
   type OverlayAuthorIdentity,
 } from "../../shared/chat-overlay";
 import { cssFamily } from "../../shared/font-file";
-import { overlayLinks } from "../../shared/overlay-address";
+import { overlayLinks, type OverlayKeyedPages } from "../../shared/overlay-address";
 import { LIVE_DRAG_DEFAULT } from "../../shared/overlay-editor";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
 import { sameOverlayScreen, type OverlayCanvasPatch, type OverlayLayoutScreen, type ResolvedLayout, type ResolvedWidget, type SceneMap, type WidgetTransform } from "../../shared/overlay-layout";
@@ -172,6 +172,7 @@ export function ChatOverlayView({
     setPane(focus.pane);
   }
   const [widgetLogs, setWidgetLogs] = useState<{ id: string; level: string; message: string }[]>([]);
+  const [keyedPages, setKeyedPages] = useState<OverlayKeyedPages | null>(null);
   const draftRef = useRef(draft);
   const timer = useRef<number | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -186,6 +187,18 @@ export function ChatOverlayView({
       if (timer.current) window.clearTimeout(timer.current);
     };
   }, []);
+
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge || typeof bridge.overlayKeyedUrls !== "function") return;
+    let live = true;
+    void bridge.overlayKeyedUrls().then((urls) => {
+      if (live) setKeyedPages(urls);
+    }).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [overlayUrl]);
 
   useEffect(() => {
     if (!layoutOn) return;
@@ -245,6 +258,8 @@ export function ChatOverlayView({
   }, [layoutOn]);
 
   const links = overlayLinks(overlayUrl);
+  const combinedUrl = keyedPages?.combined ?? links.combined;
+  const previewUrl = withEditor(combinedUrl);
   const rect = chatBoxRect(draft.box);
   const allowed = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const visibleMessages = messages.filter((message) => allowed.includes(message.platform));
@@ -665,10 +680,10 @@ export function ChatOverlayView({
       {error ? <p className="form-error">{error}</p> : null}
 
       <div className="overlay-pane" hidden={pane !== "layout"} data-testid="overlay-pane-layout">
-        <OverlayAddress url={links.combined} listening={overlayListening} onPort={onOverlayPort} />
+        <OverlayAddress url={combinedUrl} keyed={keyedPages} listening={overlayListening} onPort={onOverlayPort} />
       {layoutOn && layoutScreen?.scenes ? (
         <OverlayScenePanel
-          url={links.combined}
+          url={combinedUrl}
           layouts={layoutScreen.layouts}
           activeId={layoutScreen.layout?.id ?? ""}
           primaryPlatform={layoutScreen.layout?.primaryPlatform ?? "twitch"}
@@ -697,7 +712,7 @@ export function ChatOverlayView({
                 <button type="button" onClick={() => void confirmAdopt()}>Move things around</button>
                 <button type="button" className="ghost" onClick={() => setLayoutAsk(false)}>Cancel</button>
               </div>
-              <AdoptConfirm url={links.combined} />
+              <AdoptConfirm url={combinedUrl} />
             </div>
           ) : (
             <button
@@ -731,7 +746,7 @@ export function ChatOverlayView({
             selectType={focus?.pane === "layout" ? focus.widgetType ?? null : null}
             selectToken={focus?.token ?? 0}
             layout={layoutScreen.layout}
-            previewUrl={`${links.combined}?editor=1`}
+            previewUrl={previewUrl}
             liveDrag={liveDrag}
             onLiveDrag={setLiveDrag}
             onCommit={commitWidget}
@@ -1168,4 +1183,15 @@ function ChatBoxControls({ box, onChange }: { box: ChatBox; onChange: (box: Chat
       <p className="count">{boxSentence(box)}</p>
     </div>
   );
+}
+
+/** The editor preview is the same keyed URL with one URL-API parameter added. */
+function withEditor(url: string): string {
+  try {
+    const next = new URL(url);
+    next.searchParams.set("editor", "1");
+    return next.toString();
+  } catch {
+    return url;
+  }
 }

@@ -171,6 +171,8 @@ const api: StreamClericApi = {
   exportOverlayLayoutPackage: (includeFonts) => invoke("app:overlay-package-export-layout", includeFonts === true),
   showOverlayLayout: (layoutId) => invoke("app:overlay-layout-show", layoutId),
   copyOverlayLayout: () => invoke("app:overlay-layout-copy"),
+  overlayKeyedUrls: () => invoke("app:overlay-keyed-urls"),
+  rotateOverlayAuth: () => invoke("app:overlay-auth-rotate"),
   saveOverlayScenes: (patch) => invoke("app:overlay-layout-scenes", patch),
   setOverlayPrimary: (layoutId, platform) => invoke("app:overlay-layout-primary", layoutId, platform),
   useOverlayPositionEverywhere: (widgetId) => invoke("app:overlay-layout-everywhere", widgetId),

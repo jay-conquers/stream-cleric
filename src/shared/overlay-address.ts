@@ -4,6 +4,11 @@ export interface OverlayPages {
   chat: string;
 }
 
+/** The four overlay documents the desk can hand out, each already keyed. */
+export interface OverlayKeyedPages extends OverlayPages {
+  tts: string;
+}
+
 /**
  * Prefix a path the overlay page requests.
  * An empty prefix, which is what the desktop serves, returns the path unchanged.
@@ -42,13 +47,66 @@ export function overlayPortError(port: number): string | null {
   return null;
 }
 
+/**
+ * The URL for one logical overlay page, keeping the same origin. URL API
+ * composition, not string surgery: a keyed URL's query is preserved unless the
+ * caller asks to clear it.
+ */
+export function overlayPageUrl(pageUrl: string, pathname: string, options: { keepQuery?: boolean } = {}): string {
+  try {
+    const url = new URL(pageUrl);
+    url.pathname = pathname;
+    if (!options.keepQuery) {
+      url.search = "";
+      url.hash = "";
+    }
+    return url.toString();
+  } catch {
+    return pageUrl;
+  }
+}
+
 /** Split a chat or alerts overlay URL into the combined page and the two older pages. */
 export function overlayLinks(pageUrl: string): OverlayPages {
-  const base = pageUrl.replace(/\/overlay(?:\/(?:alerts|chat))?\/?$/, "");
-  if (!base || base === pageUrl) return { combined: pageUrl, alerts: pageUrl, chat: pageUrl };
+  let url: URL;
+  try {
+    url = new URL(pageUrl);
+  } catch {
+    return { combined: pageUrl, alerts: pageUrl, chat: pageUrl };
+  }
+  const match = /^(.*)\/overlay(?:\/(?:alerts|chat))?\/?$/.exec(url.pathname);
+  if (!match) return { combined: pageUrl, alerts: pageUrl, chat: pageUrl };
+  const base = match[1] ?? "";
+  const combined = new URL(url.toString());
+  combined.pathname = `${base}/overlay`;
+  combined.search = "";
+  combined.hash = "";
   return {
-    combined: `${base}/overlay`,
-    alerts: `${base}/overlay/alerts`,
-    chat: `${base}/overlay/chat`,
+    combined: combined.toString(),
+    alerts: overlayPageUrl(combined.toString(), `${base}/overlay/alerts`),
+    chat: overlayPageUrl(combined.toString(), `${base}/overlay/chat`),
+  };
+}
+
+/** Add the root key to one overlay URL. The key only ever lives in the transient URL. */
+export function keyedOverlayUrl(url: string, key: string, extra?: Record<string, string>): string {
+  const next = new URL(url);
+  next.searchParams.set("key", key);
+  for (const [name, value] of Object.entries(extra ?? {})) next.searchParams.set(name, value);
+  return next.toString();
+}
+
+/**
+ * The keyed page set for the desk. Composed with the URL API at the point of
+ * use from the unkeyed status snapshot (design §4/F9); callers never write the
+ * result into a snapshot, setting, or diagnostic.
+ */
+export function keyedOverlayPages(pages: OverlayPages, key: string): OverlayKeyedPages {
+  const combined = keyedOverlayUrl(pages.combined, key);
+  return {
+    combined,
+    alerts: keyedOverlayUrl(pages.alerts, key),
+    chat: keyedOverlayUrl(pages.chat, key),
+    tts: keyedOverlayUrl(overlayPageUrl(pages.combined, "/overlay/tts"), key),
   };
 }

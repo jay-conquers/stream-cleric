@@ -1,0 +1,213 @@
+import type { ServerResponse } from "node:http";
+import type { ConfigGuard } from "../shared/config-guard";
+import { overlayLayer } from "./redeems/combined-overlay";
+import { resolveLayout, type ResolvedLayout } from "../shared/overlay-layout";
+import { readOverlayLayout } from "./overlay-layout";
+import { PAGE_TICKETS_SENTINEL, type Scope, type TicketBindings, type TicketClaims, type TicketSigner } from "./overlay-tickets";
+import type { OverlayServerAuth } from "./server";
+
+/**
+ * Document-route authentication and the sentinel seam (design §4).
+ *
+ * The four document GETs are the trust-root channel. "Document" always means
+ * the resolved logical page, never the raw pathname: `/overlay` resolves by
+ * `layer=` plus the alerts/layout branch, exactly as the builder does. A key
+ * fetch takes its bindings from the query; a doc fetch takes them from the
+ * ticket and must present the ticket's audience.
+ */
+
+export type LogicalOverlayPage = "combined" | "chat" | "alerts" | "tts";
+
+export const OVERLAY_DOCUMENT_PATHS = ["/overlay", "/overlay/chat", "/overlay/alerts", "/overlay/tts"] as const;
+
+/** The token builders leave in the page; every document route replaces it. */
+export { PAGE_TICKETS_SENTINEL };
+
+/** The bubble a framed sub-document posts to its parent on an auth failure. */
+export const AUTH_FAILED_TYPE = "sc-auth-failed";
+
+/** The page-level audience a doc ticket carries for each logical page. */
+export function documentAudience(page: LogicalOverlayPage): string {
+  return page;
+}
+
+/**
+ * Resolve the logical page the way the document builders do. `/overlay`
+ * defaults to the combined page when alerts content exists, and to the chat
+ * page when it does not (the legacy branch's fall-through).
+ */
+export function logicalPage(pathname: string, url: URL, alertsAvailable: boolean): LogicalOverlayPage | null {
+  if (pathname === "/overlay/chat") return "chat";
+  if (pathname === "/overlay/alerts") return "alerts";
+  if (pathname === "/overlay/tts") return "tts";
+  if (pathname !== "/overlay") return null;
+  const layer = overlayLayer(url.searchParams.get("layer"));
+  if (layer === "chat") return "chat";
+  if (layer === "alerts") return "alerts";
+  if (layer === "tts") return "tts";
+  return alertsAvailable ? "combined" : "chat";
+}
+
+/**
+ * The socket scopes a logical page can use: the union of its layers' scopes,
+ * minus `events`, which is minted for nobody (design §3/§4).
+ */
+export function pageScopes(page: LogicalOverlayPage): Scope[] {
+  if (page === "chat") return ["chat"];
+  if (page === "alerts") return ["alerts"];
+  if (page === "tts") return ["tts"];
+  return ["chat", "alerts", "tts", "polls", "layout"];
+}
+
+/** The resolved layout id the page build binds: requested if resolvable, else default/active. */
+export function resolveDocumentLayoutId(dir: string, guard: ConfigGuard | undefined, requested: string): string {
+  const loaded = readOverlayLayout(dir, guard);
+  if (loaded.status !== "ready") return "";
+  if (requested) return resolveLayout(loaded.file, requested) ? requested : loaded.file.scenes.defaultLayoutId;
+  return loaded.file.activeId;
+}
+
+/** The preset a key-fetched chat page uses when no query preset is present. */
+export function keyPreset(url: URL): string {
+  return url.searchParams.get("preset") || "default";
+}
+
+/** The key fetch's claims: query identity plus the resolved layout id. */
+export function keyBindings(url: URL, dir: string, guard: ConfigGuard | undefined): TicketBindings {
+  const layout = resolveDocumentLayoutId(dir, guard, url.searchParams.get("layout")?.trim() ?? "");
+  return {
+    preset: keyPreset(url),
+    ed: url.searchParams.get("editor") === "1" ? 1 : 0,
+    ...(layout ? { layout } : {}),
+  };
+}
+
+/** The chat iframe's doc ticket: preset from the layout's chat widget, ed from the shell. */
+export function mintChatDocumentTicket(signer: TicketSigner, layout: ResolvedLayout, editor: boolean): string {
+  const chat = layout.widgets.find((widget) => widget.type === "builtin.chat");
+  const preset = chat && typeof chat.settings.presetId === "string" ? chat.settings.presetId : "default";
+  return signer.mintDocTicket("chat", { preset, ed: editor ? 1 : 0 });
+}
+
+/** A legacy combined page (no layout) derives the chat iframe from the fetch. */
+export function mintLegacyChatDocumentTicket(signer: TicketSigner, preset: string, editor: boolean): string {
+  return signer.mintDocTicket("chat", { preset: preset || "default", ed: editor ? 1 : 0 });
+}
+
+export interface DocumentAuthResult {
+  ok: boolean;
+  /** The scope→ticket map substituted into the page. Empty while not enforcing. */
+  tickets: Record<string, string>;
+  /** The identity the page build should use. */
+  bindings: TicketBindings;
+}
+
+const DENIED: DocumentAuthResult = { ok: false, tickets: {}, bindings: {} };
+
+/** One mint set for all scopes the page can use. */
+export function mintPageTickets(
+  signer: TicketSigner,
+  page: LogicalOverlayPage,
+  bindings: TicketBindings,
+): Record<string, string> {
+  const tickets: Record<string, string> = {};
+  for (const scope of pageScopes(page)) {
+    tickets[scope] = signer.mintSocketTicket(scope, bindings);
+  }
+  return tickets;
+}
+
+/**
+ * Authenticate one document fetch. Returns the ticket set to substitute and the
+ * bindings the page build should use, or `ok:false` for a refusal.
+ */
+export function authenticateDocument(input: {
+  server: { overlayAuth?: OverlayServerAuth };
+  url: URL;
+  page: LogicalOverlayPage;
+  dir: string;
+  guard?: ConfigGuard;
+}): DocumentAuthResult {
+  const auth = input.server.overlayAuth;
+  if (!auth || !auth.enforce) return { ok: true, tickets: {}, bindings: {} };
+
+  const key = input.url.searchParams.get("key");
+  if (key !== null) {
+    if (!auth.verifyRootKey?.(key)) return DENIED;
+    const bindings = keyBindings(input.url, input.dir, input.guard);
+    return { ok: true, tickets: mintPageTickets(auth.signer(), input.page, bindings), bindings };
+  }
+
+  const doc = input.url.searchParams.get("doc");
+  if (doc === null) return DENIED;
+  const claims = auth.signer().verify(doc);
+  if (!claims || claims.scp !== "doc") return DENIED;
+  if (claims.aud !== documentAudience(input.page)) return DENIED;
+  if (contradictsTicket(input.url, claims)) return DENIED;
+  const bindings: TicketBindings = {};
+  if (claims.preset !== undefined) bindings.preset = claims.preset;
+  if (claims.layout !== undefined) bindings.layout = claims.layout;
+  if (claims.ed !== undefined) bindings.ed = claims.ed;
+  return { ok: true, tickets: mintPageTickets(auth.signer(), input.page, bindings), bindings };
+}
+
+/** A doc fetch may not assert an identity the ticket did not carry. */
+function contradictsTicket(url: URL, claims: TicketClaims): boolean {
+  const preset = url.searchParams.get("preset");
+  if (preset !== null && claims.preset !== preset) return true;
+  const layout = url.searchParams.get("layout")?.trim();
+  if (layout !== undefined && layout !== "" && claims.layout !== layout) return true;
+  const editor = url.searchParams.get("editor");
+  if (editor !== null && (editor === "1" ? 1 : 0) !== (claims.ed ?? 0)) return true;
+  return false;
+}
+
+/** Replace the builder's sentinel with one JSON ticket set. */
+export function applyPageTickets(html: string, tickets: Record<string, string>): string {
+  return html.replaceAll(PAGE_TICKETS_SENTINEL, JSON.stringify(tickets));
+}
+
+/** The inline backstop the refusal page carries (design §4). */
+export function refusalBubbleScript(): string {
+  return `(function(){try{var w=window;if(w.parent&&w.parent!==w)w.parent.postMessage({type:"${AUTH_FAILED_TYPE}"},"*");}catch(e){}})();`;
+}
+
+/** The small HTML explanation page: words, not a void. No external subresources. */
+export function refusalPage(): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Cache-Control" content="no-store" />
+  <title>Overlay needs the current URL</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; color: #f4f4f5; font: 600 28px system-ui, sans-serif; }
+    body { display: grid; place-items: center; text-align: center; padding: 4vw; box-sizing: border-box; }
+    p { max-width: 34em; line-height: 1.35; text-shadow: 0 2px 6px #000; }
+  </style>
+</head>
+<body>
+  <p>This overlay source needs the current overlay URL from Stream Cleric.</p>
+  <script>${refusalBubbleScript()}</script>
+</body>
+</html>`;
+}
+
+/** The headers every document response carries (design §4). */
+export function documentResponseHeaders(length: number): Record<string, string> {
+  return {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": String(length),
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    // Deliberately no WWW-Authenticate: CEF would prompt instead of rendering.
+  };
+}
+
+/** Send the §4 refusal: HTML, no-store, no challenge, no-referrer. */
+export function sendDocumentRefusal(res: ServerResponse): void {
+  const body = refusalPage();
+  res.writeHead(401, documentResponseHeaders(Buffer.byteLength(body)));
+  res.end(body);
+}

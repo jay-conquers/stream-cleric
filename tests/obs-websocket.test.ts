@@ -12,6 +12,7 @@ import { ObsClient, type ObsWire, type ObsWireEvent } from "../src/main/obs/clie
 import { loadObsConnection, saveObsConnection } from "../src/main/obs/file";
 import { obsAuthentication, OBS_OPCODE } from "../src/main/obs/protocol";
 import { buildCombinedOverlay } from "../src/main/redeems/combined-overlay";
+import { applyPageTickets } from "../src/main/overlay-documents";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { OverlayServer } from "../src/main/server";
 import { SettingsStore } from "../src/main/settings";
@@ -828,12 +829,12 @@ describe("pinned layout sources", () => {
 
     const started = await start(dirs, servers, engines);
     const absent = await fetch(`http://127.0.0.1:${started.port}/overlay`).then((res) => res.text());
-    expect(absent).toBe(buildCombinedOverlay({
+    expect(absent).toBe(applyPageTickets(buildCombinedOverlay({
       alertsHtml: buildAlertsPage(VERSION).html,
       chatHtml: buildChatOverlayPage(VERSION).html,
       layer: "both",
       preset: "",
-    }));
+    }), {}));
     expect(absent).not.toContain("/ws/layout");
 
     await started.engine.adoptOverlayLayout("default");

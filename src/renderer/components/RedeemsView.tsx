@@ -5,7 +5,7 @@ import { allows, api } from "../api";
 import { CheckRow } from "./CheckRow";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SliderField } from "./SliderField";
-import { overlayLinks } from "../../shared/overlay-address";
+import { overlayPageUrl } from "../../shared/overlay-address";
 import {
   DEFAULT_VIDEO_PLACEMENT,
   MAX_SOUND_FILES,
@@ -299,7 +299,7 @@ function RewardEditor({
           type="button"
           onClick={() => {
             if (overlayCount === 0) {
-              reportRedeemError(`No overlay connected - add the OBS browser source (${overlayLinks(overlayUrl).combined}). The test stays queued and plays when OBS connects.`);
+              reportRedeemError(`No overlay connected - add the OBS browser source (${overlayPageUrl(overlayUrl, "/overlay")}). The test stays queued and plays when OBS connects.`);
             }
             void run(() => api()!.testRedeem(reward.id, mapping));
           }}

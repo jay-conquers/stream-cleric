@@ -2,6 +2,7 @@ import type { ChatOverlayFile, ChatOverlayStyle } from "./chat-overlay";
 import type { ChatSettingsPatch } from "./chat-settings";
 import type { ObsConnectionPublic } from "./obs-connection";
 import type { LayoutWidget, OverlayCanvasPatch, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "./overlay-layout";
+import type { OverlayKeyedPages } from "./overlay-address";
 import type { PackageConfirmView } from "./widget-package";
 import type { RegistryUpdate } from "./widget-registry";
 import type { RedeemCreateFields, RedeemMapping, RedeemSnapshot, RedeemWriteFields } from "./redeems";
@@ -220,6 +221,8 @@ export interface StreamClericApi {
   exportOverlayLayoutPackage(includeFonts?: boolean): Promise<{ saved: boolean } | null>;
   showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen>;
   copyOverlayLayout(): Promise<OverlayLayoutScreen>;
+  overlayKeyedUrls(): Promise<OverlayKeyedPages>;
+  rotateOverlayAuth(): Promise<void>;
   saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen>;
   setOverlayPrimary(layoutId: string, platform: "twitch" | "youtube" | "kick" | "rumble"): Promise<OverlayLayoutScreen>;
   useOverlayPositionEverywhere(widgetId: string): Promise<OverlayLayoutScreen>;

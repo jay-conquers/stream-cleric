@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ChatOverlayFile } from "../../shared/chat-overlay";
 import { MAX_CHAT_MESSAGES } from "../../shared/defaults";
 import { filterEnabled } from "../../shared/platform/selection";
@@ -21,6 +21,16 @@ import type { TtsPanel } from "../../shared/tts";
 import { writePrivateJson } from "../../shared/private-file";
 import { overlayHelloMessage } from "../redeems/overlay-page";
 import { buildCombinedOverlay, buildLayoutShell, buildTtsOverlayPage, overlayLayer } from "../redeems/combined-overlay";
+import {
+  applyPageTickets,
+  authenticateDocument,
+  documentResponseHeaders,
+  logicalPage,
+  mintChatDocumentTicket,
+  mintLegacyChatDocumentTicket,
+  sendDocumentRefusal,
+} from "../overlay-documents";
+import type { TicketBindings } from "../overlay-tickets";
 import { audioOwnerIds, publicObsConnection, type ObsConnectionPublic, type ObsSceneInfo } from "../../shared/obs-connection";
 import { applyLiveFact, emptyLiveFeed, liveEventFact, liveTextForWidgets, type LiveFeed } from "../../shared/live-feed";
 import { readLiveValues, type LivePlatform, type LiveValueKey } from "../../shared/live-snapshot";
@@ -252,22 +262,34 @@ export class ChatOverlayEngine {
     await this.saving;
     await this.migrateSpeechFont();
     const server = this.ctx.server;
+    const configDir = path.dirname(this.ctx.settings.file);
     const sendPage = (res: ServerResponse, html: string): void => {
-      res.writeHead(200, {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Content-Length": Buffer.byteLength(html),
-      });
+      res.writeHead(200, documentResponseHeaders(Buffer.byteLength(html)));
       res.end(html);
     };
-    server.registerRoute("GET", "/overlay/chat", (_req, res) => {
-      sendPage(res, this.page.html);
+    const serveDocument = (res: ServerResponse, url: URL, page: Parameters<typeof authenticateDocument>[0]["page"], html: string): void => {
+      const auth = authenticateDocument({ server, url, page, dir: configDir, guard: this.ctx.host.files });
+      if (!auth.ok) {
+        sendDocumentRefusal(res);
+        return;
+      }
+      sendPage(res, applyPageTickets(html, auth.tickets));
+    };
+    server.registerRoute("GET", "/overlay/chat", (_req, res, url) => {
+      serveDocument(res, url, "chat", this.page.html);
     });
     server.registerRoute("GET", "/overlay", (_req, res, url) => {
-      sendPage(res, this.overlayPage(url));
+      const alertsAvailable = !!this.ctx.host.redeems?.alertsPage();
+      const page = logicalPage("/overlay", url, alertsAvailable) ?? "combined";
+      const auth = authenticateDocument({ server, url, page, dir: configDir, guard: this.ctx.host.files });
+      if (!auth.ok) {
+        sendDocumentRefusal(res);
+        return;
+      }
+      sendPage(res, applyPageTickets(this.overlayPage(url, auth.bindings), auth.tickets));
     });
-    server.registerRoute("GET", "/overlay/tts", (_req, res) => {
-      sendPage(res, buildTtsOverlayPage(""));
+    server.registerRoute("GET", "/overlay/tts", (_req, res, url) => {
+      serveDocument(res, url, "tts", buildTtsOverlayPage(""));
     });
     server.registerPrefix("GET", "/overlay/tts-audio/", (_req, res, url) => {
       const id = decodeURIComponent(url.pathname.slice("/overlay/tts-audio/".length));
@@ -299,12 +321,7 @@ export class ChatOverlayEngine {
       return serveLayoutMedia(path.dirname(this.ctx.settings.file), res, url.pathname);
     });
     server.registerPrefix("GET", "/overlay/widget/", async (req, res, url) => {
-      const dest = req.headers["sec-fetch-dest"];
-      const fetchDest = typeof dest === "string" ? dest : Array.isArray(dest) ? dest[0] : undefined;
-      const credential = url.searchParams.get("ticket") ?? url.searchParams.get("doc") ?? undefined;
-      const served = await this.widgets.serve(url.pathname, fetchDest, credential);
-      res.writeHead(served.status, served.headers);
-      res.end(served.body);
+      await serveWidgetDocument(this.widgets, req, res, url);
     });
     server.registerRoute("GET", "/overlay/fonts", async (_req, res) => {
       const body = await fontCatalogBody(this.fonts);
@@ -996,27 +1013,33 @@ export class ChatOverlayEngine {
     }
   }
 
-  private overlayPage(url: URL): string {
+  private overlayPage(url: URL, bindings: TicketBindings): string {
     const layer = overlayLayer(url.searchParams.get("layer"));
-    const preset = url.searchParams.get("preset") ?? "";
+    const preset = bindings.preset ?? url.searchParams.get("preset") ?? "";
+    const editor = bindings.ed === 1;
     const alertsHtml = this.ctx.host.redeems?.alertsPage() ?? "";
+    const auth = this.ctx.server.overlayAuth;
+    const signer = auth?.enforce ? auth.signer() : null;
+    const legacyChatDoc = signer ? mintLegacyChatDocumentTicket(signer, preset, editor) : undefined;
     const legacy = buildCombinedOverlay({
       alertsHtml,
       chatHtml: this.page.html,
       layer,
       preset,
+      chatDocTicket: legacyChatDoc,
     });
     if (layer !== "both" || !alertsHtml) return legacy;
     const dir = path.dirname(this.ctx.settings.file);
     const loaded = readOverlayLayout(dir, this.ctx.host.files);
     if (loaded.status !== "ready") return legacy;
-    const requested = url.searchParams.get("layout")?.trim() ?? "";
+    const requested = (bindings.layout ?? url.searchParams.get("layout")?.trim() ?? "");
     const layoutId = requested
       ? (resolveLayout(loaded.file, requested) ? requested : loaded.file.scenes.defaultLayoutId)
       : loaded.file.activeId;
     const message = layoutMessage(loaded.file, layoutId, { installedPackageIds: readInstalledPackageIds(dir) });
     if (!message) return legacy;
-    return buildLayoutShell({ alertsHtml, message, editor: url.searchParams.get("editor") === "1" });
+    const chatDoc = signer ? mintChatDocumentTicket(signer, message.layout, editor) : undefined;
+    return buildLayoutShell({ alertsHtml, message, editor, chatDocTicket: chatDoc });
   }
 
   /** The shared blocked-word list. This does not rewrite the overlay file. */
@@ -1676,6 +1699,24 @@ function overlayIdentity(ctx: AppContext): OverlayAuthorIdentity {
     youtubeAccountChannelId: account,
     extraIds: ctx.host.bot?.service.alertPosters().selfIds,
   });
+}
+
+/**
+ * The package-widget document route (SA-2/SA-3). Exported so the route-level
+ * test exercises the same `?ticket=` / `?doc=` extraction the app registers.
+ */
+export async function serveWidgetDocument(
+  widgets: Pick<WidgetHost, "serve">,
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+): Promise<void> {
+  const dest = req.headers["sec-fetch-dest"];
+  const fetchDest = typeof dest === "string" ? dest : Array.isArray(dest) ? dest[0] : undefined;
+  const credential = url.searchParams.get("ticket") ?? url.searchParams.get("doc") ?? undefined;
+  const served = await widgets.serve(url.pathname, fetchDest, credential);
+  res.writeHead(served.status, served.headers);
+  res.end(served.body);
 }
 
 function readJsonFile(file: string): unknown {

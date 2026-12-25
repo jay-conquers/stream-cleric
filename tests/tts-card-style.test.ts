@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { launchBrowser, prepareBrowserTest, skipBrowserTest } from "./helpers/browser";
 import { loadTtsSettings, saveTtsSettings } from "../src/main/tts/settings-file";
 import { buildTtsOverlayPage } from "../src/main/redeems/combined-overlay";
+import { applyPageTickets } from "../src/main/overlay-documents";
 import { SpeechCardSettings } from "../src/renderer/components/SpeechCardSettings";
 import {
   applySpeechFrame,
@@ -578,7 +579,7 @@ function bootOverlay(
       return id;
     }) as typeof setInterval;
   }
-  const html = buildTtsOverlayPage("");
+  const html = applyPageTickets(buildTtsOverlayPage(""), {});
   const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html;
   document.body.innerHTML = body.replace(/<script[\s\S]*<\/script>/i, "");
   const script = html.match(/<script>\n([\s\S]*?)\n<\/script>/)?.[1];
@@ -618,7 +619,7 @@ describe("overlay speech card in a browser", () => {
         cardMotion: true,
         cardMotionStyle: "stepped",
       });
-      const html = buildTtsOverlayPage("").replace(/<body[^>]*>/, (open) => `${open}<script>
+      const html = applyPageTickets(buildTtsOverlayPage(""), {}).replace(/<body[^>]*>/, (open) => `${open}<script>
         window.WebSocket = function Socket(url) { window.__tts = this; this.url = url; this.readyState = 1; this.onmessage = null; };
         window.WebSocket.prototype.send = function () {};
         window.WebSocket.prototype.close = function () {};

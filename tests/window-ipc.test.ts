@@ -146,6 +146,8 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:overlay-package-export-layout",
     "app:overlay-layout-show",
     "app:overlay-layout-copy",
+    "app:overlay-keyed-urls",
+    "app:overlay-auth-rotate",
     "app:overlay-layout-scenes",
     "app:overlay-layout-primary",
     "app:overlay-layout-everywhere",
@@ -291,7 +293,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(221);
+    expect(seen.size).toBe(223);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

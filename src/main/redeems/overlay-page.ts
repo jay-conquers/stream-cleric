@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { brand } from "../../shared/brand";
 import { DEFAULT_FONT } from "../../shared/chat-overlay";
 import { overlayAsset } from "../../shared/overlay-address";
+import { PAGE_TICKETS_SENTINEL } from "../overlay-tickets";
 import { renderOverlay } from "../overlay-script";
 
 export interface OverlayHello {
@@ -58,6 +59,7 @@ function pageTemplate(prefix: string): string {
     scTokenSocketPath: JSON.stringify(socketPath),
     scTokenShoutoutPrefix: JSON.stringify(shoutoutPrefix),
     scTokenShoutoutDone: JSON.stringify(shoutoutDone),
+    scTokenTickets: PAGE_TICKETS_SENTINEL,
   });
   return `<!doctype html>
 <html lang="en">

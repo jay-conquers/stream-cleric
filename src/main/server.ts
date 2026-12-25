@@ -56,6 +56,13 @@ export interface OverlayServerAuth {
   signer: () => TicketSigner;
   /** The staging flag. Off means no ticket parsing at all. */
   enforce: boolean;
+  /**
+   * Constant-time check of a document fetch's `?key=`. The document routes
+   * (design §4) use it; socket upgrades never do. Optional so older test
+   * wiring keeps compiling, but an enforcing server without it refuses key
+   * fetches.
+   */
+  verifyRootKey?: (presented: string) => boolean;
 }
 
 /**
@@ -333,6 +340,36 @@ export class OverlayServer {
     }
   }
 
+  /**
+   * A page's failed socket attempt asks what an upgrade would have answered,
+   * because the browser WebSocket API does not expose the HTTP status. This
+   * probe performs the same whitelist/ticket/cap checks and returns the same
+   * status, without a 101 and without logging. 503 means pool backoff; 401
+   * means the page reloads (design §4).
+   */
+  private handleSocketStatus(url: URL, res: ServerResponse): void {
+    const pathname = url.searchParams.get("path") ?? "";
+    const scope = PATH_SCOPE.get(pathname) ?? null;
+    if (!scope) {
+      sendEmptyStatus(res, 404);
+      return;
+    }
+    if (!this.enforce) {
+      sendEmptyStatus(res, 204);
+      return;
+    }
+    const claims = this.readTicket(url, scope);
+    if (!claims) {
+      sendEmptyStatus(res, 401);
+      return;
+    }
+    if (this.scopeCount(scope) >= SCOPE_CAP[scope] || this.clients.size >= MAX_CLIENTS) {
+      sendEmptyStatus(res, 503);
+      return;
+    }
+    sendEmptyStatus(res, 204);
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
       if (!this.allowRequest(req, res)) return;
@@ -363,6 +400,10 @@ export class OverlayServer {
           if (!res.writableEnded) return;
           return;
         }
+      }
+      if (method === "GET" && url.pathname === "/overlay/socket-status") {
+        this.handleSocketStatus(url, res);
+        return;
       }
       if (method === "GET" && url.pathname === "/health") {
         const challenge = crypto.randomBytes(32).toString("hex");
@@ -842,4 +883,14 @@ function sendText(res: ServerResponse, status: number, body: string): void {
     "X-Content-Type-Options": "nosniff",
   });
   res.end(body);
+}
+
+/** An empty status answer for the socket-admission probe. No challenge header. */
+function sendEmptyStatus(res: ServerResponse, status: number): void {
+  res.writeHead(status, {
+    "Content-Length": "0",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end();
 }

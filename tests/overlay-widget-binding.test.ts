@@ -280,9 +280,14 @@ describe("SA-2 serve no-data verification", () => {
     const granted = await host.serve(pathname, undefined, widgetTicket);
     expect(granted.status).toBe(200);
 
-    const docTicket = s.mintDocTicket("layout");
+    const docTicket = s.mintWidgetDocTicket(WIDGET_ID);
     const viaDoc = await host.serve(pathname, undefined, docTicket);
     expect(viaDoc.status).toBe(200);
+
+    // A doc credential bound to another widget document does not authorize this one.
+    const otherDoc = s.mintWidgetDocTicket(WIDGET_ID_B);
+    const wrongDoc = await host.serve(pathname, undefined, otherDoc);
+    expect(wrongDoc.status).toBe(401);
 
     // A widget ticket for a different instance does not authorize this document.
     const otherTicket = s.mintWidgetTicket(WIDGET_ID_B, "client");

@@ -31,6 +31,7 @@ import { redeemSpeechText } from "../../shared/tts-builtin";
 import { EventSubClient, type EventSubRedemption } from "./eventsub";
 import { registerAlertOverlayConnection } from "../alert-overlay-log";
 import { buildAlertsPage, overlayHelloMessage } from "./overlay-page";
+import { applyPageTickets, authenticateDocument, documentResponseHeaders, sendDocumentRefusal } from "../overlay-documents";
 import { AlertQueue, type AlertJob } from "./queue";
 import { defaultSoundFolder, loadRedeemFile, normalizeMapping, saveRedeemFile, type RedeemFile } from "./store";
 import { OverlayAudio } from "../overlay-audio";
@@ -96,13 +97,20 @@ export class RedeemEngine {
     if (this.started) return;
     this.started = true;
     const server = this.ctx.server;
-    server.registerRoute("GET", "/overlay/alerts", (_req, res) => {
-      const html = this.overlay.html;
-      res.writeHead(200, {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Content-Length": Buffer.byteLength(html),
+    server.registerRoute("GET", "/overlay/alerts", (_req, res, url) => {
+      const auth = authenticateDocument({
+        server,
+        url,
+        page: "alerts",
+        dir: path.dirname(this.ctx.settings.file),
+        guard: this.ctx.host.files,
       });
+      if (!auth.ok) {
+        sendDocumentRefusal(res);
+        return;
+      }
+      const html = applyPageTickets(this.overlay.html, auth.tickets);
+      res.writeHead(200, documentResponseHeaders(Buffer.byteLength(html)));
       res.end(html);
     });
     registerAlertOverlayConnection(server, this.ctx.log);
