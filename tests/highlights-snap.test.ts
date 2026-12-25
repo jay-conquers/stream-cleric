@@ -99,6 +99,18 @@ describe("sentence snap", () => {
     ]);
   });
 
+  it("renders picks over an empty transcript without throwing, falling back to unsnapped ranges", () => {
+    const ranges = snapPicksForRender(
+      [{ startSec: 20, endSec: 40 }],
+      [],
+      [],
+      60,
+    );
+    expect(ranges).toEqual([
+      { startSec: 20 - SENTENCE_SNAP_PAD_SEC, endSec: 40 + SENTENCE_SNAP_PAD_SEC },
+    ]);
+  });
+
   it("splits a segment at terminal punctuation and keeps segment-only spans whole", () => {
     const spans = sentenceSpans([
       { start: 0, end: 10, text: "A. B.", words: [{ start: 0, end: 2, word: "A." }, { start: 3, end: 10, word: "B." }] },

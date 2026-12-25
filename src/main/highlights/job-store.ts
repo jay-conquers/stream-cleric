@@ -73,6 +73,7 @@ export function parseManifest(text: string): JobManifest | null {
     step: row.step as HighlightStepId,
     steps,
     heartbeat: row.heartbeat,
+    ...(row.noTranscript === true ? { noTranscript: true } : {}),
     report,
   };
 }
@@ -129,6 +130,7 @@ export function viewFromManifest(manifest: JobManifest): HighlightsRunView {
     status: manifest.report?.status ?? "running",
     heartbeat: manifest.heartbeat,
     ...(detail ? { stepDetail: detail } : {}),
+    ...(manifest.noTranscript ? { noTranscript: true } : {}),
     report: manifest.report,
   };
 }

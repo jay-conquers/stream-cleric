@@ -387,6 +387,12 @@ export interface JobManifest {
   steps: Record<HighlightStepId, StepRecord>;
   /** Written on progress heartbeats during long steps. */
   heartbeat: number;
+  /**
+   * True when transcription was unavailable and the run degraded to activity
+   * signals alone (#655 HF-4). The transcript is the honest empty shape and
+   * candidates came from signals, so no stage may present it as transcribed.
+   */
+  noTranscript?: boolean;
   report?: RunReport;
 }
 
@@ -401,6 +407,8 @@ export interface HighlightsRunView {
   heartbeat: number;
   /** The current step's latest detail line, when it has one. */
   stepDetail?: string;
+  /** The run degraded to activity signals because transcription was unavailable. */
+  noTranscript?: boolean;
   report?: RunReport;
   /**
    * The steps parked for the user's agent, each with when the run started
