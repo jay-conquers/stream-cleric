@@ -12,8 +12,10 @@ import { WidgetHost } from "../src/main/widget-host";
 import { saveOverlayLayout } from "../src/main/overlay-layout";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { defaultConfigGuard } from "../src/shared/config-guard";
-import { createTicketSigner, type TicketSigner } from "../src/main/overlay-tickets";
-import { createWidgetTicketHold } from "../src/shared/widget-ticket-shell";
+import { createTicketSigner, SOCKET_AUTH_ENFORCED, type TicketSigner } from "../src/main/overlay-tickets";
+import { createWidgetTicketHold, refreshDelayMs } from "../src/shared/widget-ticket-shell";
+import { layoutShellScript } from "../src/main/redeems/combined-overlay";
+import { layoutFrame, normalizeOverlayLayout } from "../src/shared/overlay-layout";
 import type { AppContext } from "../src/main/stages/types";
 import { RawWs } from "./helpers/raw-ws";
 import { until } from "./helpers/fetch-router";
@@ -124,10 +126,11 @@ function makeHost(dir: string, auth?: OverlayServerAuth, client?: (id: string) =
   return { host: widgetHost, sent };
 }
 
-function widgetUp(id: string, message: unknown, ticket?: string, inst?: string): string {
+function widgetUp(id: string, message: unknown, ticket?: string, inst?: string, refresh?: boolean): string {
   const frame: Record<string, unknown> = { type: "widget-up", id, message };
   if (inst !== undefined) frame.inst = inst;
   if (ticket !== undefined) frame.ticket = ticket;
+  if (refresh !== undefined) frame.refresh = refresh;
   return JSON.stringify(frame);
 }
 
@@ -197,20 +200,23 @@ describe("SA-2 host stamp verification", () => {
     expect(widgetDownEvents(sent, "widget-load").length).toBe(0);
   });
 
-  it("drops a frame with no stamp from a package instance while enforcing", async () => {
+  it("drops an unstamped non-ready frame from a package instance while enforcing", async () => {
     const dir = tmpdir();
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
     const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
     host.mintTicketsFor("client");
-    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }));
+    // An unstamped `store-set` is not the lapse bootstrap (only a `ready` is),
+    // so it is dropped with no mint and no load.
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "store-set", key: "x", value: "y" }));
     expect(widgetDownEvents(sent, "widget-load").length).toBe(0);
+    expect(sent.filter((row) => row.event.type === "widget-tickets").length).toBe(1);
   });
 });
 
 describe("SA-2 refresh replacement", () => {
-  it("replaces the held ticket and drops frames stamped with the old one", async () => {
+  it("replaces a near-expiry held ticket and drops frames stamped with the old one", async () => {
     const dir = tmpdir();
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
@@ -222,10 +228,11 @@ describe("SA-2 refresh replacement", () => {
     host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID));
     expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
 
-    // A second mint (refresh) replaces the held ticket. Advance the clock so the
-    // freshly minted ticket differs from the first (stateless HMAC mints identical
-    // tickets within the same second).
-    nowSec += 60;
+    // A second mint (refresh) replaces the held ticket only once it is inside the
+    // ≤120 s re-mint window (SA-2F F3). Advance the clock so the freshly minted
+    // ticket differs from the first (stateless HMAC mints identical tickets within
+    // the same second) and the held ticket has ~60 s of life left.
+    nowSec += 3540;
     host.mintTicketsFor("client");
     const frames = sent.filter((row) => row.event.type === "widget-tickets");
     const second = ((frames[frames.length - 1]?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
@@ -358,6 +365,354 @@ describe("SA-2 pre-mint on layout connect", () => {
     const ticket = tickets[0]?.ticket ?? "";
 
     ws.sendText(widgetUp(WIDGET_ID, { v: 1, type: "ready" }, ticket, WIDGET_ID));
+    await until(() => textFrames(ws).some((row) => row.type === "widget-down" && (row.message as { type?: string })?.type === "widget-load"), "the widget-load down frame");
+    ws.destroy();
+  });
+});
+
+describe("SA-2F shell enforce baking (F1)", () => {
+  it("renders the layout shell so the baked enforce literal is type-consistent with the boolean comparison", () => {
+    const adopted = normalizeOverlayLayout({ version: 1, layouts: [{ id: "main", name: "Main", widgets: [] }] });
+    if (!adopted.ok) throw new Error(adopted.message);
+    const script = layoutShellScript("/ws/layout", layoutFrame(adopted.file));
+    const match = /var enforced\s*=\s*([^;]+);/.exec(script);
+    expect(match).toBeTruthy();
+    const expression = (match as RegExpExecArray)[1].trim();
+    // The rendered expression must evaluate to the module const's current value.
+    expect(new Function(`return (${expression});`)()).toBe(SOCKET_AUTH_ENFORCED);
+    // And it must be the boolean comparison (`X === true`), not the string
+    // comparison (`X === "true"`) F1 found — so a future flip of the const still
+    // stamps. This is the type-consistency guard that goes red on drift.
+    expect(expression).toMatch(/^(true|false) === true$/);
+  });
+});
+
+describe("SA-2F refresh-ready path (F2)", () => {
+  it("a valid stamped refresh-ready delivers a fresh widget-tickets frame without a duplicate load", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    let nowSec = 2_000_000;
+    const s = signer(() => nowSec);
+    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    host.mintTicketsFor("client");
+    const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID));
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
+
+    // The shell's refresh timer fires at exp − 60 s; advance there so the held
+    // ticket is inside the ≤120 s re-mint window and a fresh ticket is delivered.
+    nowSec += 3540;
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID, true));
+    expect(sent.filter((row) => row.event.type === "widget-tickets").length).toBe(2);
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
+  });
+
+  it("drops an invalid-stamp or expired-stamp refresh without minting", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    let nowSec = 2_000_000;
+    const s = signer(() => nowSec);
+    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    host.mintTicketsFor("client");
+    const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID));
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
+
+    // Invalid stamp: a refresh-ready carrying a ticket that is not the held one.
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, "not-the-held-ticket", WIDGET_ID, true));
+    // Expired stamp: advance past exp and present the (now expired) held ticket.
+    nowSec += 3601;
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID, true));
+    expect(sent.filter((row) => row.event.type === "widget-tickets").length).toBe(1);
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
+  });
+
+  it("a refresh-ready for an instance with no session behaves as a real ready", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    const s = signer();
+    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    host.mintTicketsFor("client");
+    const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
+    // No ready yet — no session — so the refresh-ready falls through to a real ready.
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID, true));
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
+  });
+});
+
+describe("SA-2F shell refresh timer (F2)", () => {
+  it("pins refreshDelayMs for a normal expiry and the 1 s floor", () => {
+    const nowMs = 1_000_000_000;
+    const nowSec = nowMs / 1000;
+    // exp = now + 3600 s → the timer fires at exp − 60 s, i.e. 3540 s out.
+    expect(refreshDelayMs(nowSec + 3600, nowMs)).toBe(3540 * 1000);
+    // Near or past expiry floors to 1 s.
+    expect(refreshDelayMs(nowSec + 30, nowMs)).toBe(1000);
+    expect(refreshDelayMs(nowSec - 1, nowMs)).toBe(1000);
+  });
+});
+
+describe("SA-2F held-ticket re-mint (F3)", () => {
+  it("does not replace a still-valid held ticket on a layout re-send", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    const s = signer();
+    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    host.mintTicketsFor("client");
+    const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
+    // A second layout frame re-mints; the held ticket is still comfortably valid,
+    // so it is NOT replaced and no new frame is delivered.
+    host.mintTicketsFor("client");
+    expect(sent.filter((row) => row.event.type === "widget-tickets").length).toBe(1);
+    // An in-flight frame stamped with the pre-existing ticket still dispatches.
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID));
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
+  });
+});
+
+describe("SA-2F lapse bootstrap (F3)", () => {
+  it("accepts an unstamped ready only for a bound instance, mints fresh tickets, and loads", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    let nowSec = 2_000_000;
+    const s = signer(() => nowSec);
+    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    host.mintTicketsFor("client");
+    const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
+
+    // Advance past exp — the held ticket is now expired.
+    nowSec += 3601;
+    // The shell's unstamped synthetic ready (no ticket, refresh marker).
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, undefined, undefined, true));
+    // Fresh tickets arrived (a second widget-tickets frame)…
+    expect(sent.filter((row) => row.event.type === "widget-tickets").length).toBe(2);
+    const fresh = ((sent.filter((row) => row.event.type === "widget-tickets")[1]?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
+    // …and the ready was processed as a first ready (widget-load).
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
+    // A subsequent stamped frame with the fresh ticket dispatches.
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, fresh, WIDGET_ID));
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(2);
+    // The pre-existing expired ticket does not dispatch.
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID));
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(2);
+  });
+
+  it("does not bootstrap a stamped-but-invalid frame", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    const s = signer();
+    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    host.mintTicketsFor("client");
+    // A wrong ticket (a string) is a stamped-but-invalid frame, never a bootstrap.
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, "wrong", WIDGET_ID));
+    expect(sent.filter((row) => row.event.type === "widget-tickets").length).toBe(1);
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(0);
+  });
+
+  it("does not bootstrap a non-ready command or an unbound instance", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    const s = signer();
+    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    host.mintTicketsFor("client");
+    // A store-set (not a ready) is never a bootstrap.
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "store-set", key: "x", value: "y" }));
+    // An unbound instance id is never a bootstrap.
+    host.handleText("client", widgetUp("00000000-0000-4000-8000-0000000000ff", { v: 1, type: "ready" }));
+    expect(sent.filter((row) => row.event.type === "widget-tickets").length).toBe(1);
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(0);
+  });
+});
+
+describe("SA-2F shell holder bound + forget (F4)", () => {
+  it("caps the pending queue per instance at 32", () => {
+    const hold = createWidgetTicketHold();
+    for (let i = 0; i < 40; i += 1) {
+      hold.stamp("a", { v: 1, type: "store-set", key: `k${i}`, value: i });
+    }
+    // Only the first 32 were queued; the rest were refused.
+    expect(hold.stamp("a", { v: 1, type: "store-set", key: "k40", value: 40 }).kind).toBe("dropped");
+    hold.hold([{ instanceId: "a", ticket: "T1", exp: 1_000_000 }]);
+    expect(hold.drain("a").length).toBe(32);
+  });
+
+  it("forget clears the held ticket and the pending queue", () => {
+    const hold = createWidgetTicketHold();
+    hold.hold([{ instanceId: "a", ticket: "T1", exp: 1_000_000 }]);
+    hold.stamp("b", { v: 1, type: "ready" });
+    expect(hold.current("a")?.ticket).toBe("T1");
+    hold.forget("a");
+    // Held ticket is gone — a later stamp queues as if new.
+    expect(hold.current("a")).toBeUndefined();
+    expect(hold.stamp("a", { v: 1, type: "ready" }).kind).toBe("queued");
+    // The pending queue for the forgotten instance is also cleared.
+    hold.forget("b");
+    expect(hold.hold([{ instanceId: "b", ticket: "T2", exp: 2_000_000 }])).toEqual([]);
+  });
+
+  it("current() returns a copy, not the live entry", () => {
+    const hold = createWidgetTicketHold();
+    hold.hold([{ instanceId: "a", ticket: "T1", exp: 1_000_000 }]);
+    const copy = hold.current("a");
+    copy!.ticket = "HACKED";
+    const result = hold.stamp("a", { v: 1, type: "ready" });
+    expect(result.kind).toBe("frame");
+    expect(JSON.parse((result as { text: string }).text).ticket).toBe("T1");
+  });
+});
+
+describe("SA-2F drop prunes held tickets (F6)", () => {
+  it("mint-then-disconnect without a ready leaves no held state", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    const s = signer();
+    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    host.mintTicketsFor("client");
+    const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
+    // Disconnect before any ready: the held ticket must be pruned.
+    host.drop("client");
+    // A frame stamped with the (now-dropped) ticket no longer dispatches.
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID));
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(0);
+  });
+});
+
+describe("SA-2F document seam credential cases (F5)", () => {
+  it("serves 401 for an expired widget credential or a wrong-scope credential while enforcing", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    let nowSec = 2_000_000;
+    const s = signer(() => nowSec);
+    const { host } = makeHost(dir, { signer: () => s, enforce: true });
+    const pathname = `/overlay/widget/${WIDGET_ID}`;
+
+    const expired = s.mintWidgetTicket(WIDGET_ID, "client");
+    nowSec += 3601;
+    expect((await host.serve(pathname, undefined, expired)).status).toBe(401);
+
+    const chatTicket = s.mintSocketTicket("chat");
+    expect((await host.serve(pathname, undefined, chatTicket)).status).toBe(401);
+  });
+});
+
+describe("SA-2F flag-off refresh gate (F8)", () => {
+  it("a flag-off refresh:true ready re-loads exactly as pre-SA-2", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    const { host, sent } = makeHost(dir);
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }));
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
+    // A refresh:true ready with an existing session must still re-load flag-off.
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, undefined, undefined, true));
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(2);
+  });
+});
+
+describe("SA-2F minted-ticket claims at the WS level (F7)", () => {
+  it("decodes the connect-time ticket and asserts conn/inst/scp/exp", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    const s = signer();
+    const bus = new ChatBus();
+    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: { signer: () => s, enforce: true } });
+    servers.push(server);
+    const port = await server.start(0);
+    const ctx = fakeContext(dir, bus, server);
+    const engine = new ChatOverlayEngine(ctx);
+    engines.push(engine);
+    await engine.start();
+
+    const layoutTicket = s.mintSocketTicket("layout");
+    const ws = await RawWs.connect(port, `/ws/layout?ticket=${encodeURIComponent(layoutTicket)}`);
+    await until(() => textFrames(ws).some((frame) => frame.type === "widget-tickets"), "the widget-tickets frame");
+    const frame = textFrames(ws).find((row) => row.type === "widget-tickets");
+    const tickets = (frame?.tickets ?? []) as { instanceId: string; ticket: string; exp: number }[];
+    expect(tickets.map((t) => t.instanceId)).toEqual([WIDGET_ID]);
+    const claims = s.verify(tickets[0]?.ticket ?? "");
+    expect(claims).not.toBeNull();
+    expect(claims?.scp).toBe("widget");
+    expect(claims?.inst).toBe(WIDGET_ID);
+    expect(typeof claims?.conn).toBe("string");
+    expect(claims?.conn).toMatch(/^[0-9a-f-]{36}$/);
+    expect(claims?.exp).toBeGreaterThan(2_000_000);
+    ws.destroy();
+  });
+});
+
+describe("SA-2F re-send over a socket (F3)", () => {
+  it("a second layout frame does not replace a still-valid held ticket", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    const s = signer();
+    const bus = new ChatBus();
+    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: { signer: () => s, enforce: true } });
+    servers.push(server);
+    const port = await server.start(0);
+    const ctx = fakeContext(dir, bus, server);
+    const engine = new ChatOverlayEngine(ctx);
+    engines.push(engine);
+    await engine.start();
+
+    const layoutTicket = s.mintSocketTicket("layout");
+    const ws = await RawWs.connect(port, `/ws/layout?ticket=${encodeURIComponent(layoutTicket)}`);
+    await until(() => textFrames(ws).some((frame) => frame.type === "widget-tickets"), "the widget-tickets frame");
+    const first = ((textFrames(ws).find((row) => row.type === "widget-tickets")?.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
+
+    // A widget move commits and broadcasts a full layout frame (a re-send).
+    await engine.commitOverlayWidget(WIDGET_ID, { x: 10, y: 10, width: 320, height: 180, rotation: 0 });
+    await until(() => textFrames(ws).filter((row) => row.type === "layout").length >= 2, "a second layout frame");
+
+    // The still-valid held ticket is not replaced — no second widget-tickets frame.
+    expect(textFrames(ws).filter((row) => row.type === "widget-tickets").length).toBe(1);
+
+    // An in-flight frame stamped with the pre-existing ticket still dispatches.
+    ws.sendText(widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID));
+    await until(() => textFrames(ws).some((row) => row.type === "widget-down" && (row.message as { type?: string })?.type === "widget-load"), "the widget-load down frame");
+    ws.destroy();
+  });
+});
+
+describe("SA-2F lapse recovery over a socket (F3)", () => {
+  it("recovers a lapsed ticket: an unstamped ready re-mints and a first-load package gets its widget-load", async () => {
+    const dir = tmpdir();
+    writePackage(dir);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    let nowSec = 2_000_000;
+    const s = signer(() => nowSec);
+    const bus = new ChatBus();
+    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: { signer: () => s, enforce: true } });
+    servers.push(server);
+    const port = await server.start(0);
+    const ctx = fakeContext(dir, bus, server);
+    const engine = new ChatOverlayEngine(ctx);
+    engines.push(engine);
+    await engine.start();
+
+    const layoutTicket = s.mintSocketTicket("layout");
+    const ws = await RawWs.connect(port, `/ws/layout?ticket=${encodeURIComponent(layoutTicket)}`);
+    await until(() => textFrames(ws).some((frame) => frame.type === "widget-tickets"), "the widget-tickets frame");
+    const first = ((textFrames(ws).find((row) => row.type === "widget-tickets")?.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
+
+    // Advance the clock past exp, then send the shell's unstamped synthetic ready.
+    nowSec += 3601;
+    ws.sendText(widgetUp(WIDGET_ID, { v: 1, type: "ready" }, undefined, undefined, true));
+    // Fresh tickets arrive…
+    await until(() => textFrames(ws).filter((row) => row.type === "widget-tickets").length >= 2, "a fresh widget-tickets frame");
+    const fresh = ((textFrames(ws).filter((row) => row.type === "widget-tickets")[1]?.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
+    expect(fresh).not.toBe(first);
+    // …and the first-load package gets its widget-load.
     await until(() => textFrames(ws).some((row) => row.type === "widget-down" && (row.message as { type?: string })?.type === "widget-load"), "the widget-load down frame");
     ws.destroy();
   });

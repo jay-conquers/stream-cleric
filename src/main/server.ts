@@ -319,8 +319,17 @@ export class OverlayServer {
       if (client.layoutId && frameId && client.layoutId !== frameId) continue;
       client.send(payload);
       // A layout frame (one carrying a `layout` body) is the pre-mint trigger
-      // for widget instance tickets (design §6 / SA-2).
-      if (frameId) for (const listener of this.layoutSentListeners) listener(client.id);
+      // for widget instance tickets (design §6 / SA-2). A minting throw must not
+      // abort delivery to the remaining clients (F8), so listeners run guarded.
+      if (frameId) {
+        for (const listener of this.layoutSentListeners) {
+          try {
+            listener(client.id);
+          } catch {
+            // swallow — a failed re-mint must not break layout delivery
+          }
+        }
+      }
     }
   }
 

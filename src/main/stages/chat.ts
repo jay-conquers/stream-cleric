@@ -331,7 +331,11 @@ export class ChatOverlayEngine {
           owner: false,
         });
         this.layouts.send(info.id, info.layoutId);
-        this.widgets.mintTicketsFor(info.id);
+        try {
+          this.widgets.mintTicketsFor(info.id);
+        } catch {
+          // a minting throw must not kill a just-admitted socket (F8)
+        }
         this.pushWidgetState(info.id);
         this.syncAudioOwners();
         return;
