@@ -89,6 +89,8 @@ interface Fake {
   render: ReturnType<typeof vi.fn>;
   generateThumbs: ReturnType<typeof vi.fn>;
   chooseThumb: ReturnType<typeof vi.fn>;
+  saveSettings: ReturnType<typeof vi.fn>;
+  setPreferences: (value: string) => void;
 }
 
 function fake(over: { run?: RawRun | null; review?: RawReview | null } = {}): Fake {
@@ -165,6 +167,12 @@ function fake(over: { run?: RawRun | null; review?: RawReview | null } = {}): Fa
     reviews.set(runId, next);
     return next;
   });
+  let aiPreferences = "";
+  const saveSettings = vi.fn(async (patch: unknown) => {
+    const row = patch as { highlights?: { aiPreferences?: unknown } };
+    if (typeof row.highlights?.aiPreferences === "string") aiPreferences = row.highlights.aiPreferences;
+    return { highlights: { ...defaultHighlights(), aiPreferences } };
+  });
 
   const desk: McpReadDesk = {
     status: async () => ({}),
@@ -185,6 +193,7 @@ function fake(over: { run?: RawRun | null; review?: RawReview | null } = {}): Fa
       sourceFolder: "/Users/alice/Recordings",
       exportFolder: "/Users/alice/Exports",
       autoPrepare: true,
+      aiPreferences,
       selectionModel: { connectionId: "ask", model: "grok-4.7" },
       titlingModel: { connectionId: "ask", model: "" },
     }),
@@ -239,6 +248,7 @@ function fake(over: { run?: RawRun | null; review?: RawReview | null } = {}): Fa
     renderHighlightsReview: render,
     generateHighlightsThumbnails: generateThumbs,
     chooseHighlightsThumbnail: chooseThumb,
+    saveSettings,
   };
 
   return {
@@ -260,6 +270,8 @@ function fake(over: { run?: RawRun | null; review?: RawReview | null } = {}): Fa
     render,
     generateThumbs,
     chooseThumb,
+    saveSettings,
+    setPreferences: (value: string) => { aiPreferences = value; },
   };
 }
 
@@ -300,13 +312,17 @@ async function call(port: number, token: string, name: string, args: Record<stri
   return toolText(response.body);
 }
 
-async function start(read: McpReadDesk, confirm: McpConfirmer = async () => "allow"): Promise<{ port: number; token: string; store: McpStore; audit: McpAudit }> {
+async function start(
+  read: McpReadDesk,
+  confirm: McpConfirmer = async () => "allow",
+  grants: Parameters<McpStore["setGrants"]>[1] = { highlights: true, deletes: true },
+): Promise<{ port: number; token: string; store: McpStore; audit: McpAudit }> {
   const dir = tempDir("cleric-mcp-highlights-");
   const store = new McpStore(dir);
   await store.setEnabled(true);
   const created = await store.create("Cursor");
   const id = store.state().tokens[0]?.id ?? "";
-  await store.setGrants(id, { highlights: true, deletes: true });
+  await store.setGrants(id, grants);
   const audit = new McpAudit(dir);
   const log = new Logger(null);
   const server = new OverlayServer(() => [], log);
@@ -423,6 +439,14 @@ describe("highlights reads", () => {
     expect(reviewView.previews).toEqual(["one.mp4"]);
     expect(reviewView.outputs?.reel).toBe("reel.mp4");
     expect(reviewView.thumbnails["option-a"]).toBe("option-a.jpg");
+  });
+
+  it("returns the stored AI preferences text in full (#633)", async () => {
+    const f = fake();
+    f.setPreferences("Title every episode as 'Game — Moment'. Keep thumbnail lines short.");
+    const started = await start(f.desk);
+    const settings = JSON.parse(await call(started.port, started.token, "highlights_settings_read")) as { aiPreferences: string };
+    expect(settings.aiPreferences).toBe("Title every episode as 'Game — Moment'. Keep thumbnail lines short.");
   });
 
   it("refuses a run read with no id or an extra key", async () => {
@@ -745,6 +769,62 @@ describe("highlights selection and spend disclosure", () => {
     expect(approve?.before).toMatchObject({ runId: RUN, state: "in-review" });
     expect(approve?.after).toMatchObject({ runId: RUN, state: "approved" });
     expect(JSON.stringify(approve)).not.toContain("/Users/alice");
+  });
+});
+
+describe("highlights AI preferences write (#633)", () => {
+  const guide = "Title every episode as 'Game — Moment'. Keep thumbnail lines short.";
+
+  it("hides the write without the Highlights grant and refuses a direct call", async () => {
+    const f = fake();
+    const started = await start(f.desk, async () => "allow", {});
+    const listed = await raw(started.port, started.token, "tools/list") as { body: unknown };
+    const tools = (listed.body as { result?: { tools?: { name: string }[] } }).result?.tools ?? [];
+    expect(tools.map((tool) => tool.name)).not.toContain("highlights_preferences_save");
+
+    const text = await call(started.port, started.token, "highlights_preferences_save", { aiPreferences: guide });
+    expect(text).not.toContain("\"ok\":true");
+    expect(f.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("saves a confirmed set through the app's own settings save and audits before and after", async () => {
+    const f = fake();
+    f.setPreferences("Old guide");
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm);
+    const text = await call(started.port, started.token, "highlights_preferences_save", { aiPreferences: guide });
+    expect(text).toContain("\"ok\":true");
+    expect(f.saveSettings).toHaveBeenCalledWith({ highlights: { aiPreferences: guide } });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe(
+      `Cursor wants to set the Highlights AI preferences (${guide.length.toLocaleString("en-US")} characters of guidance for picking and titling).`,
+    );
+    const entry = started.audit.recent().find((row) => row.tool === "highlights_preferences_save");
+    expect(entry?.before).toEqual({ aiPreferences: "Old guide" });
+    expect(entry?.after).toEqual({ aiPreferences: guide });
+  });
+
+  it("clears the text on an empty value and names the clear", async () => {
+    const f = fake();
+    f.setPreferences("Old guide");
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm);
+    const text = await call(started.port, started.token, "highlights_preferences_save", { aiPreferences: "" });
+    expect(text).toContain("\"ok\":true");
+    expect(f.saveSettings).toHaveBeenCalledWith({ highlights: { aiPreferences: "" } });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to clear the Highlights AI preferences.");
+    const entry = started.audit.recent().find((row) => row.tool === "highlights_preferences_save");
+    expect(entry?.before).toEqual({ aiPreferences: "Old guide" });
+    expect(entry?.after).toEqual({ aiPreferences: "" });
+  });
+
+  it("refuses a write over 10,000 characters before the dialog", async () => {
+    const f = fake();
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm);
+    const text = await call(started.port, started.token, "highlights_preferences_save", { aiPreferences: "x".repeat(10_001) });
+    expect(text).toContain("10,000");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(f.saveSettings).not.toHaveBeenCalled();
   });
 });
 

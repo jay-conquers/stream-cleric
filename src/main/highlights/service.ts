@@ -523,6 +523,7 @@ export class HighlightsService {
       candidates,
       transcript,
       sourceName: manifest ? path.basename(manifest.sourcePath) : undefined,
+      aiPreferences: this.settings().aiPreferences,
     });
     const reply = await this.callModel(target.connection, target.model, prompt);
     const picks = parseSelectionReply(reply, candidates);
@@ -553,6 +554,7 @@ export class HighlightsService {
       sourceName: path.basename(manifest.sourcePath),
       picks,
       transcript: readTranscript(dir),
+      aiPreferences: this.settings().aiPreferences,
     });
     const reply = await this.callModel(target.connection, target.model, prompt);
     const draft = parseTitlingReply(reply);

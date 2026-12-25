@@ -158,7 +158,17 @@ export interface HighlightsSettings {
   selectionBrain?: HighlightsBrain;
   /** The brain that drafts titles and thumbnail lines. Absent means the same as `selectionBrain`. */
   titlingBrain?: HighlightsBrain;
+  /**
+   * The channel's own style conventions for the AI steps (#633): title
+   * formats, thumbnail-text habits, series rules. Empty means none. It is
+   * content the prompts follow, never a security control, and is stored
+   * verbatim apart from the length cap.
+   */
+  aiPreferences: string;
 }
+
+/** The longest AI preferences document the app stores. The merge enforces it on every write path. */
+export const HIGHLIGHTS_AI_PREFERENCES_MAX = 10_000;
 
 /**
  * What one Highlights control changed. A field left out keeps its saved
@@ -178,6 +188,7 @@ export function defaultHighlights(): HighlightsSettings {
     reelBuildOfferSeen: false,
     selectionModel: { connectionId: "", model: "" },
     titlingModel: { connectionId: "", model: "" },
+    aiPreferences: "",
   };
 }
 
@@ -193,6 +204,11 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
   const reelBuildOfferSeen = typeof row.reelBuildOfferSeen === "boolean" ? row.reelBuildOfferSeen : base.reelBuildOfferSeen === true;
   const selectionModel = modelLinkFromPatch(row.selectionModel, base.selectionModel ?? fallback.selectionModel);
   const titlingModel = modelLinkFromPatch(row.titlingModel, base.titlingModel ?? fallback.titlingModel);
+  // AI preferences are document text, not a path: stored verbatim apart from
+  // the cap. The cap lives here because this merge is every write path's one
+  // enforcement point (UI save, MCP write, and file load alike).
+  const savedPreferences = typeof base.aiPreferences === "string" ? base.aiPreferences : fallback.aiPreferences;
+  const aiPreferences = typeof row.aiPreferences === "string" ? row.aiPreferences.slice(0, HIGHLIGHTS_AI_PREFERENCES_MAX) : savedPreferences;
   // A brain is kept only when the patch or the saved value names one of the
   // three. Absence is kept too: it is how a file from before agent mode
   // says "the default", and only `highlightsBrainFor` can settle that.
@@ -207,6 +223,7 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
     reelBuildOfferSeen,
     selectionModel,
     titlingModel,
+    aiPreferences,
     ...(selectionBrain ? { selectionBrain } : {}),
     ...(titlingBrain ? { titlingBrain } : {}),
   };

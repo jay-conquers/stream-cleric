@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HighlightsAgentStep, HighlightsBrain, HighlightsConnectionSummary, HighlightsExportResult, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing, TranscriptionSetupState } from "../../shared/highlights";
-import { HIGHLIGHTS_BRAIN_LABELS, HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsBrainFor, highlightsObsNotice } from "../../shared/highlights";
+import { HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_BRAIN_LABELS, HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsBrainFor, highlightsObsNotice } from "../../shared/highlights";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
 import {
   candidateBadges,
@@ -228,6 +228,40 @@ function BrainField({
         <option value="agent">{HIGHLIGHTS_BRAIN_LABELS.agent} — a run waits for your agent to submit</option>
       </select>
     </label>
+  );
+}
+
+/**
+ * The AI preferences document (#633): one free-text field saved on blur. It
+ * remounts when the saved text changes (the folder-field idiom), so the
+ * textarea and its counter reset together when an agent writes new text while
+ * the page is open.
+ */
+function AiPreferencesField({ value, onSave }: { value: string; onSave: (text: string) => void }) {
+  const [length, setLength] = useState(() => value.length);
+  return (
+    <div className="highlight-advanced-group" data-testid="highlights-ai-preferences-group">
+      <h4>AI preferences</h4>
+      <label
+        className="stacked-field"
+        title="Guides how the AI picks moments and drafts titles and thumbnail lines, using your channel's own conventions. It shapes the draft; you still approve the cut."
+      >
+        AI preferences
+        <textarea
+          key={value}
+          data-testid="highlights-ai-preferences"
+          defaultValue={value}
+          rows={6}
+          maxLength={HIGHLIGHTS_AI_PREFERENCES_MAX}
+          placeholder="Paste an existing style guide here, like title formats and thumbnail-text habits."
+          onChange={(event) => setLength(event.currentTarget.value.length)}
+          onBlur={(event) => onSave(event.currentTarget.value)}
+        />
+      </label>
+      <span className="count" data-testid="highlights-ai-preferences-count">
+        {length.toLocaleString("en-US")} / {HIGHLIGHTS_AI_PREFERENCES_MAX.toLocaleString("en-US")}
+      </span>
+    </div>
   );
 }
 
@@ -1180,6 +1214,18 @@ export function HighlightsView({
     }
   }
 
+  async function savePreferences(nextText: string): Promise<void> {
+    if (nextText === highlights.aiPreferences) return;
+    setSaveNote("Saving…");
+    try {
+      await onSaveHighlights({ aiPreferences: nextText });
+      setSaveNote("Saved");
+    } catch (err) {
+      setSaveNote("");
+      setError(plainIpcError(err, "The AI preferences could not be saved."));
+    }
+  }
+
   async function browseExport(): Promise<void> {
     const bridge = api();
     if (!bridge) return;
@@ -1499,6 +1545,11 @@ export function HighlightsView({
               Prepare highlights automatically when a recording stops
             </label>
           </div>
+          <AiPreferencesField
+            key={highlights.aiPreferences}
+            value={highlights.aiPreferences}
+            onSave={(nextText) => void savePreferences(nextText)}
+          />
           {connections === null || connectionsError ? null : (
             <ModelHelp
               connections={connections}
