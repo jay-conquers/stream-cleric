@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — #655 HF-3: job-record audit, restart pinning, readActiveJob seam (PR #668 merged)
+
+- **PR #668 merged (c870ff8).** Highlights reliability wave (#655), batch 3 of 4. An audit batch: the persisted job record chain — record → restart reconcile → page surfacing → resume — was largely built by #447/HF-1/HF-2; HF-3 proved it end to end, pinned it with tests, fixed the one gap found, and added the seam #640 will consume.
+- **Audit outcome:** record completeness and restart reconcile were found as-is and are now pinned — including a genuine restart test (abandon mid-transcribe → fresh store/index/runner over the same root → forced reconcile → `interrupted` → retry succeeds reusing persisted chunks) and a structural test that startup reconcile is kicked off before any highlights handler is registered. One gap fixed: the interrupted note on the Highlights page now names the step it stopped at ("It stopped at the transcribing step.", from `report.failedStep`). New module `src/main/highlights/job-state.ts`: `readActiveJob(runsRoot, index)` — a pure read (no writes, no reconcile, no service construction) over the same sources the page uses; an index-terminal run counts as finished even if its manifest lagged. Nothing imports it yet; #640 is the consumer, and no close handling was built. Kept deliberately: an interrupted run's in-flight step stays `running` with no `endedAt` (the #447 shape; the report timestamps the run's end).
+- **Base note:** the branch was rebased onto main @ bdb4598 before merge so it builds on the #666 durable-write hardening (transient-rename retries in `writeAtomically`, from the #665 investigation); HF-3's record chain is pinned against the hardened writer, and the run report carries a coordinator addendum recording the rebase. Design assumption updated: a manifest write is retried-not-guaranteed at the rename.
+- **Verification:** builder gates (3,164/3,164 on its qualifying run; one of its three runs had a single failure whose name was lost to output filtering and did not reproduce — disclosed in the run report, not claimed as a flake) plus coordinator re-run on the rebased tree — typecheck ×2 clean, lint 0 errors / 134 warnings (base), targeted suites 88/88 (incl. the #666 durable-write tests), full suite 3,167/3,168 with the sole failure being the standing widget-registry browser-timeout flake, named in the log. PR CI: **all checks green, no flakes**.
+- **Model/cost:** Flash (ollama-cloud/deepseek-v4.1-flash) via OpenCode, one run, **$0.09** at the Ollama binding meter ($155.61595 → $155.5234). Session `ses_d550a230fffeKVN6rlo9PF8BCL`. Run report: `RUN-REPORT-HF-3.md`.
+- **Next:** HF-4 (signals-only degradation) completes the wave; v0.42.0 follows with the #654 fix (PR #656) and the #666 hardening already on main.
+
+---
+
 ## 2026-12-24 — Muse — #655 HF-2: supervised helper — progress, one respawn, chunked resume (PR #663 merged)
 
 - **PR #663 merged (60bf220).** Highlights reliability wave (#655), batch 2 of 4. HF-1 made job time offline; HF-2 makes a dying or stalled transcription visible, self-healing once, and resumable instead of restarting from zero.
