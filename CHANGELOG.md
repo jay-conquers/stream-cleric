@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.43.0
+
 Dec 25, 2026. Overlay sources and overlay sockets are authenticated now. An overlay page is served only to a source that presents the app's overlay key, so an OBS browser source pasted before this release shows a short explanation page until it is given the current URL — copy it from Settings, Integrations, under Overlay key. That URL carries a private key, so keep it to yourself: anyone holding it can load the overlay. If you think it has leaked, Rotate key issues a new one in a single step: every overlay source connected at that moment is dropped and every old URL stops working, so paste the new URL into OBS once and carry on. Sockets follow the same key: every overlay page now connects with a short-lived ticket, and the app renews it on the live connection, so a page can run all night without a reload. The one break is `/ws/events`, the reserved custom-source socket: no built-in page has ever used it, and a socket there now needs a ticket that this release mints for no page, so a custom source reading that socket will be refused until the hosted custom-source path lands. Installed package widgets are bound to the layout connection that hosts them, which means a widget's traffic reaches the app only from the overlay page that is actually showing it. Nothing else changes: settings, the bot, and the assistant (MCP) surface are untouched. The app shows a one-time notice after the upgrade with a link to the setting, and dismissing it is permanent.
 
 ## 0.42.0
