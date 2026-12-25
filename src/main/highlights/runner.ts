@@ -22,12 +22,16 @@ import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
 import type { WhisperHelper } from "./whisper-helper";
-import type { WhisperInstallFailure, WhisperInstallProgress } from "./whisper-runtime";
+import type { WhisperModelName } from "../../shared/whisper-release";
 
-/** The provisioning seam the runner needs. `WhisperRuntime` satisfies it. */
+/**
+ * The presence seam the runner needs. `WhisperRuntime` satisfies it. Job time
+ * only asks questions here: the environment and the model are resolved at
+ * setup time, so the runner never provisions and never downloads.
+ */
 export interface WhisperProvisioner {
   isInstalled(): boolean;
-  ensureInstalled(onProgress?: (progress: WhisperInstallProgress) => void | Promise<void>): Promise<{ ok: true; python: string } | WhisperInstallFailure>;
+  modelPresent(model: WhisperModelName): boolean;
 }
 
 export interface HighlightsRunnerDeps {
@@ -322,12 +326,17 @@ export class HighlightsRunner {
     }
     if (step === "transcribe") {
       const wav = path.join(dir, "audio.wav");
-      // Provision the pinned Python environment before the helper starts. The
-      // first install can take a while, so each phase refreshes the step detail
-      // and heartbeat; a failure is the step's reason, never a silent fallback.
+      // Job time is offline (#655): the environment and the model were resolved
+      // at setup, so this step only asserts they are there. It never installs
+      // and never downloads; a missing piece is a plain sentence pointing at
+      // the setup row, not a stalled fetch mistaken for a hung helper.
       if (this.runtime) {
-        const provisioned = await this.runtime.ensureInstalled((progress) => this.noteProgress(runId, step, progress));
-        if (!provisioned.ok) throw new StepError(provisioned.message);
+        if (!this.runtime.isInstalled()) {
+          throw new StepError("The transcription environment is not installed. Open the Highlights settings and run transcription setup.");
+        }
+        if (!this.runtime.modelPresent(this.settings().whisperModel)) {
+          throw new StepError("The transcription model is not downloaded. Open the Highlights settings and run transcription setup.");
+        }
       }
       const prep = await this.media.run("ffmpeg", transcriptionPrepArgs(sourcePath, wav), { signal });
       if (!prep.ok) throw new StepError(prep.message);
@@ -414,19 +423,6 @@ export class HighlightsRunner {
     const loud = await loudnormTwoPass(this.media, concatOut, reelPath, signal);
     if (!loud.ok) throw new StepError(loud.message);
     return reelPath;
-  }
-
-  /** Record install progress on the running step so a long first install never looks hung. */
-  private async noteProgress(runId: string, step: WorkStep, progress: WhisperInstallProgress): Promise<void> {
-    const manifest = this.store.read(runId);
-    if (!manifest || manifest.report) return;
-    const record = manifest.steps[step];
-    if (record.status !== "running") return;
-    await this.store.write({
-      ...manifest,
-      heartbeat: this.now(),
-      steps: { ...manifest.steps, [step]: { ...record, detail: progress.message } },
-    });
   }
 
   private withTimeout(step: WorkStep, work: () => Promise<string | undefined>, controller: AbortController): Promise<string | undefined> {
