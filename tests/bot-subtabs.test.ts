@@ -937,6 +937,305 @@ describe("the Commands card's sub-views", () => {
   });
 });
 
+describe("the command editor", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  const COMMANDS: BotSnapshot["commands"] = [
+    {
+      id: "cmd-hi",
+      name: "hi",
+      response: "Hello {user}!",
+      enabled: true,
+      cooldownSec: 5,
+      userCooldownSec: 20,
+      level: "everyone",
+      aliases: ["hello", "hey"],
+      keywords: ["greetings"],
+      count: 12,
+      platforms: "twitch",
+    },
+    {
+      id: "cmd-lurk",
+      name: "lurk",
+      response: "Lurk away.",
+      enabled: false,
+      cooldownSec: 0,
+      userCooldownSec: 0,
+      level: "sub",
+      aliases: [],
+      keywords: [],
+      count: 3,
+      platforms: "twitch",
+    },
+  ];
+
+  const TOKENS = [
+    "{user}",
+    "{touser}",
+    "{count}",
+    "{uptime}",
+    "{game}",
+    "{title}",
+    "{followage}",
+    "{amount}",
+    "{1}",
+    "{random.chatter}",
+    "{random: a|b}",
+    "{random: 1-20}",
+  ];
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    delete window.streamCleric;
+  });
+
+  /** Mount the page over a fake bot that records every command save. */
+  async function mount(): Promise<{ page: HTMLDivElement; saves: unknown[] }> {
+    let current: BotSnapshot = { ...IDLE_BOT, commands: COMMANDS };
+    const saves: unknown[] = [];
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    window.streamCleric = {
+      getSnapshot: async () => ({} as never),
+      onEvent: () => () => undefined,
+      botState: async () => current,
+      botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
+      botSaveCommand: async (command: unknown) => {
+        saves.push(command);
+        const next = command as BotSnapshot["commands"][number];
+        current = { ...current, commands: current.commands.map((item) => (item.id === next.id ? { ...item, ...next } : item)) };
+        return current;
+      },
+      botDeleteCommand: async () => current,
+    } as unknown as StreamClericApi;
+    await act(async () => {
+      root?.render(createElement(BotView, { enabledIds: ["twitch"] }));
+    });
+    // The bot's first answer is one IPC round-trip away.
+    for (let i = 0; i < 5; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    return { page: host, saves };
+  }
+
+  /** Click a control and let every promise the click started settle. */
+  async function click(node: Element | null): Promise<void> {
+    expect(node).not.toBeNull();
+    await act(async () => {
+      (node as HTMLElement).click();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+  }
+
+  function field(page: HTMLElement, id: string): HTMLInputElement {
+    const node = page.querySelector<HTMLInputElement>(`[data-testid="${id}"]`);
+    expect(node, id).not.toBeNull();
+    return node!;
+  }
+
+  /** The button in the Commands card whose whole text is `label`. */
+  function button(page: HTMLElement, label: string): HTMLElement | null {
+    return [...page.querySelectorAll<HTMLElement>('[data-testid="bot-commands"] button')].find((node) => node.textContent === label) ?? null;
+  }
+
+  async function openAdd(page: HTMLElement): Promise<void> {
+    await click(page.querySelector('[data-testid="add-command"]'));
+  }
+
+  async function openEdit(page: HTMLElement, name: string): Promise<void> {
+    const row = page.querySelector(`[data-testid="bot-command-row-${name}"]`);
+    expect(row, name).not.toBeNull();
+    await click(row!.querySelector("button"));
+  }
+
+  it("keeps Name, Response, platforms, and the Variables helper outside Advanced", async () => {
+    const { page } = await mount();
+    await openAdd(page);
+    const advanced = page.querySelector<HTMLDetailsElement>('[data-testid="bot-command-advanced"]');
+    expect(advanced).not.toBeNull();
+    expect(advanced!.querySelector("summary")?.textContent).toBe("Advanced");
+
+    // The basic fields render, and none of them are inside the expander.
+    for (const id of ["bot-command-name", "bot-command-response", "bot-variables"]) {
+      const node = page.querySelector(`[data-testid="${id}"]`);
+      expect(node, id).not.toBeNull();
+      expect(advanced!.contains(node)).toBe(false);
+    }
+    const platforms = page.querySelector('[data-testid="bot-commands"] .composer-targets');
+    expect(platforms).not.toBeNull();
+    expect(advanced!.contains(platforms)).toBe(false);
+
+    // Everything a command rarely changes lives inside it, in this order.
+    const order = ["bot-command-level", "bot-command-cooldown", "bot-command-user-cooldown", "bot-command-aliases", "bot-command-keywords"];
+    for (const id of order) {
+      const node = page.querySelector(`[data-testid="${id}"]`);
+      expect(node, id).not.toBeNull();
+      expect(advanced!.contains(node)).toBe(true);
+    }
+    const markup = advanced!.innerHTML;
+    let last = -1;
+    for (const id of order) {
+      const at = markup.indexOf(`data-testid="${id}"`);
+      expect(at, id).toBeGreaterThan(last);
+      last = at;
+    }
+    // The notes that go with the new fields, and the keyword note that no
+    // longer says "above" (the cooldown is two fields up now).
+    const text = plain(page.textContent ?? "");
+    expect(text).toContain("0 means no per-user limit.");
+    expect(text).toContain("Other names that run this command, without the !.");
+    expect(text).toContain("A keyword fires when that word or phrase appears in a normal message. The cooldown stops it repeating.");
+    expect(text).not.toContain("The cooldown above stops it repeating.");
+  });
+
+  it("fills the new fields from the command being edited, and resets them for a new one", async () => {
+    const { page } = await mount();
+    await openEdit(page, "hi");
+    expect(field(page, "bot-command-user-cooldown").value).toBe("20");
+    expect(field(page, "bot-command-aliases").value).toBe("hello, hey");
+    expect(field(page, "bot-command-keywords").value).toBe("greetings");
+    expect(field(page, "bot-command-cooldown").value).toBe("5");
+    expect(page.querySelector<HTMLSelectElement>('[data-testid="bot-command-level"]')?.value).toBe("everyone");
+
+    // A command with the per-user limit off and no aliases shows its own values.
+    await openEdit(page, "lurk");
+    expect(field(page, "bot-command-user-cooldown").value).toBe("0");
+    expect(field(page, "bot-command-aliases").value).toBe("");
+    expect(page.querySelector<HTMLSelectElement>('[data-testid="bot-command-level"]')?.value).toBe("sub");
+
+    // Cancel, then a new command starts from the form's defaults.
+    await click(button(page, "Cancel"));
+    expect(page.querySelector('[data-testid="bot-command-name"]')).toBeNull();
+    await openAdd(page);
+    expect(field(page, "bot-command-user-cooldown").value).toBe("15");
+    expect(field(page, "bot-command-aliases").value).toBe("");
+    expect(field(page, "bot-command-keywords").value).toBe("");
+    expect(field(page, "bot-command-cooldown").value).toBe("5");
+  });
+
+  it("saves the entered per-user cooldown and parsed aliases, keeping enabled and count", async () => {
+    const { page, saves } = await mount();
+    await openEdit(page, "hi");
+    act(() => setControl(field(page, "bot-command-user-cooldown"), "45"));
+    act(() => setControl(field(page, "bot-command-aliases"), " buddy, , friend "));
+    await click(button(page, "Save command"));
+
+    expect(saves.length).toBe(1);
+    const saved = saves[0] as BotSnapshot["commands"][number];
+    expect(saved.id).toBe("cmd-hi");
+    expect(saved.name).toBe("hi");
+    expect(saved.userCooldownSec).toBe(45);
+    expect(saved.aliases).toEqual(["buddy", "friend"]);
+    expect(saved.keywords).toEqual(["greetings"]);
+    expect(saved.cooldownSec).toBe(5);
+    // The save still carries the row's live state: `enabled` is sent, and
+    // `count` is left out so the bot keeps the row's own count.
+    expect(saved.enabled).toBe(true);
+    expect("count" in saved).toBe(false);
+    expect(page.querySelector('[data-testid="bot-command-row-hi"] .bot-cmd-meta')?.textContent).toContain("12 uses");
+  });
+
+  it("saves a new command with the 15-second default and the aliases it was given", async () => {
+    const { page, saves } = await mount();
+    await openAdd(page);
+    act(() => setControl(field(page, "bot-command-name"), "hype"));
+    act(() => setControl(field(page, "bot-command-response"), "Hype train!"));
+    act(() => setControl(field(page, "bot-command-aliases"), "letsgo, hype"));
+    await click(button(page, "Save command"));
+
+    expect(saves.length).toBe(1);
+    const saved = saves[0] as (BotSnapshot["commands"][number] & { id?: string }) | undefined;
+    expect(saved?.id).toBeUndefined();
+    expect(saved?.name).toBe("hype");
+    expect(saved?.response).toBe("Hype train!");
+    expect(saved?.userCooldownSec).toBe(15);
+    expect(saved?.aliases).toEqual(["letsgo", "hype"]);
+    expect(saved?.enabled).toBe(true);
+  });
+
+  it("saves a cleared per-user cooldown as 0, which the engine reads as no limit", async () => {
+    const { page, saves } = await mount();
+    await openEdit(page, "hi");
+    act(() => setControl(field(page, "bot-command-user-cooldown"), ""));
+    await click(button(page, "Save command"));
+    expect((saves[0] as BotSnapshot["commands"][number]).userCooldownSec).toBe(0);
+  });
+
+  it("lists every variable and inserts one where the cursor is", async () => {
+    const { page, saves } = await mount();
+    await openAdd(page);
+    const section = page.querySelector<HTMLElement>('[data-testid="bot-variables"]');
+    expect(section).not.toBeNull();
+    const buttons = [...section!.querySelectorAll("button")];
+    expect(buttons.map((node) => node.textContent)).toEqual(TOKENS);
+    for (const node of buttons) expect(node.getAttribute("type")).toBe("button");
+    const text = plain(section!.textContent ?? "");
+    for (const what of [
+      "who typed it",
+      "the name after the command",
+      "how many times this command has run",
+      "how long the stream has been live",
+      "the game or category being streamed",
+      "the stream title",
+      "how long the viewer has followed",
+      "the first word after the command",
+      "a random viewer in chat",
+      "picks one of the choices",
+      "a random number in the range",
+    ]) {
+      expect(text, what).toContain(what);
+    }
+    // {2} and {3} are named where {1} is explained.
+    expect(text).toContain("{2}, {3}");
+
+    const response = page.querySelector<HTMLTextAreaElement>('[data-testid="bot-command-response"]');
+    expect(response).not.toBeNull();
+    act(() => setControl(response, "Hello , welcome to the stream"));
+    response!.focus();
+    response!.setSelectionRange(6, 6);
+    await click(buttons[0]!);
+    expect(response!.value).toBe("Hello {user}, welcome to the stream");
+    // Focus comes back and the caret sits just past the inserted token.
+    expect(document.activeElement).toBe(response);
+    expect(response!.selectionStart).toBe(12);
+    expect(response!.selectionEnd).toBe(12);
+    // Clicking a variable edits the draft; it never saves anything.
+    expect(saves).toEqual([]);
+  });
+
+  it("appends a variable when the response field has not been focused", async () => {
+    const { page } = await mount();
+    await openAdd(page);
+    const response = page.querySelector<HTMLTextAreaElement>('[data-testid="bot-command-response"]');
+    expect(response).not.toBeNull();
+    act(() => setControl(response, "Thanks "));
+    const user = [...page.querySelectorAll<HTMLElement>('[data-testid="bot-variables"] button')].find((node) => node.textContent === "{user}");
+    await click(user ?? null);
+    expect(response!.value).toBe("Thanks {user}");
+    expect(response!.selectionStart).toBe("Thanks {user}".length);
+  });
+
+  it("replaces the prose Variables disclosure with the helper", async () => {
+    const { page } = await mount();
+    await openAdd(page);
+    const markup = plain(page.querySelector('[data-testid="bot-commands"]')!.innerHTML);
+    expect(markup).not.toContain("<summary>Variables</summary>");
+    expect(markup).not.toContain("is who typed it");
+    // The helper is the only disclosure besides Advanced.
+    expect([...page.querySelectorAll('[data-testid="bot-commands"] summary')].map((node) => node.textContent)).toEqual(["Advanced"]);
+    // It sits under the Response, before the platform boxes.
+    expect(place(markup, 'data-testid="bot-command-response"')).toBeLessThan(place(markup, 'data-testid="bot-variables"'));
+    expect(place(markup, 'data-testid="bot-variables"')).toBeLessThan(place(markup, 'class="composer-targets"'));
+  });
+});
+
 describe("Speech and Ask blocked-word links", () => {
   it("replaces the Speech word box and the Ask word box with a link to Chat → Safety", () => {
     const speech = renderToStaticMarkup(createElement(TtsView, {

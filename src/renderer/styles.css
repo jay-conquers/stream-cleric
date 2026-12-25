@@ -1531,6 +1531,29 @@ label.stacked-field textarea { resize: vertical; }
 .bot-cmd-preview { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bot-cmd-meta span { color: var(--muted); font-size: 12px; }
 .bot-cmd-off { opacity: 0.55; }
+/* The Advanced expander stacks one field per row so a rarely changed setting
+   is still readable when it is open. */
+.bot-advanced-fields { display: grid; gap: 8px; margin-top: 8px; }
+.bot-advanced-fields > label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.bot-advanced-fields > .form-note { margin: 0; }
+/* The Variables helper sits under the Response: one row per token, and the
+   token itself is the button that puts it in the text at the cursor. */
+.bot-variables { display: grid; gap: 6px; }
+.bot-variables h4 { margin: 0; font-size: 13px; }
+.bot-variable-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.bot-variable-row { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.bot-variable-token {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--on-fill);
+  font: inherit;
+  font-size: 12px;
+}
+.bot-variable-token:hover { background: var(--bg-hot); }
+.bot-variable-what { min-width: 0; color: var(--muted); font-size: 12px; }
 /* The Default sub-view is reference only: built-in commands grouped by job,
    with no controls that imply a setting the app does not have. */
 .bot-builtin { display: grid; gap: 12px; }
