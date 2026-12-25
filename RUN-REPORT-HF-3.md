@@ -76,3 +76,16 @@ Disclosure: the full suite was run three times on the final code. Run 1 (at `ed0
 Counts context: base `87bb2ca` holds 294 test files; this branch adds 1 file (`job-state`) and 11 test cases (7 job-state, 2 job-record/restart, 1 running-detail view, 1 IPC ordering), for 295 files / 3,164 tests.
 
 This report commit changes only this markdown file.
+
+## Coordinator addendum (post-build)
+
+After this report was written, investigation of an unrelated CI failure
+(issue #665) found a real defect in the batch's substrate: 
+had zero tolerance for a transient rename failure, so one transient ENOENT
+could silently lose a manifest write. The fix (PR #666, merge c69acd9)
+retries the rename on transient codes only. This branch was rebased onto
+main @ bdb4598 (which includes #666 and its bookkeeping #667) before its PR
+was merged, and the coordinator re-ran the full gates on the rebased tree.
+HF-3's design assumption is updated accordingly: a manifest write is
+retried-not-guaranteed at the rename, and the record chain above is pinned
+against the hardened writer.
