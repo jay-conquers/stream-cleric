@@ -196,6 +196,123 @@ export function BlockedWords({
   );
 }
 
+/** A whole-number input that commits on blur or Enter, the same commit point the page's other numeric boxes use. */
+function FilterNumberField({
+  label,
+  testId,
+  value,
+  disabled,
+  onSave,
+}: {
+  label: string;
+  testId: string;
+  value: number;
+  disabled: boolean;
+  onSave: (value: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+  const editing = useRef(false);
+  useEffect(() => {
+    if (!editing.current) setText(String(value));
+  }, [value]);
+  return (
+    <label>
+      {label}
+      <input
+        data-testid={testId}
+        inputMode="numeric"
+        value={text}
+        disabled={disabled}
+        onFocus={() => {
+          editing.current = true;
+        }}
+        onChange={(event) => setText(event.target.value.replace(/[^\d]/g, ""))}
+        onBlur={() => {
+          editing.current = false;
+          onSave(Math.max(0, Math.round(Number(text) || 0)));
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+        }}
+      />
+    </label>
+  );
+}
+
+/** One filter rule's shared shape. Links has no thresholds, so they are optional. */
+type FilterRule = { enabled: boolean; action: "delete" | "timeout"; timeoutSec: number; minLength?: number; maxPercent?: number };
+
+/**
+ * One filter rule (links, caps, or symbols) in the uniform shape every rule
+ * shares: an Enabled toggle, an Action choice, the Timeout only when the
+ * action is Timeout, the caps/symbols thresholds, and the one exempt footer.
+ * Every change hands the whole rule object back through `onRule`, which
+ * spreads it over the current stored rule before saving.
+ */
+function FilterRuleEditor({
+  testId,
+  label,
+  rule,
+  hasThresholds,
+  busy,
+  onRule,
+}: {
+  testId: string;
+  label: string;
+  rule: FilterRule;
+  hasThresholds: boolean;
+  busy: boolean;
+  onRule: (next: FilterRule) => void;
+}) {
+  return (
+    <>
+      <CheckRow testId={`bot-filter-${testId}-enabled`} checked={rule.enabled} disabled={busy} onChange={(enabled) => onRule({ ...rule, enabled })}>
+        {label}
+      </CheckRow>
+      <label>
+        Action
+        <select
+          data-testid={`bot-filter-${testId}-action`}
+          disabled={busy}
+          value={rule.action}
+          onChange={(event) => onRule({ ...rule, action: event.target.value as "delete" | "timeout" })}
+        >
+          <option value="delete">Delete</option>
+          <option value="timeout">Timeout</option>
+        </select>
+      </label>
+      {rule.action === "timeout" ? (
+        <FilterNumberField
+          label="Timeout (seconds)"
+          testId={`bot-filter-${testId}-timeout`}
+          value={rule.timeoutSec}
+          disabled={busy}
+          onSave={(timeoutSec) => onRule({ ...rule, timeoutSec })}
+        />
+      ) : null}
+      {hasThresholds ? (
+        <>
+          <FilterNumberField
+            label="Minimum length"
+            testId={`bot-filter-${testId}-min-length`}
+            value={rule.minLength ?? 0}
+            disabled={busy}
+            onSave={(minLength) => onRule({ ...rule, minLength })}
+          />
+          <FilterNumberField
+            label="Max %"
+            testId={`bot-filter-${testId}-max-percent`}
+            value={rule.maxPercent ?? 0}
+            disabled={busy}
+            onSave={(maxPercent) => onRule({ ...rule, maxPercent })}
+          />
+        </>
+      ) : null}
+      <p className="form-note">Moderators and the broadcaster are always exempt.</p>
+    </>
+  );
+}
+
 type Run = (work: () => Promise<BotSnapshot>) => Promise<boolean>;
 
 function QuoteDraft({ busy, onAdd }: { busy: boolean; onAdd: (text: string) => Promise<boolean> }) {
@@ -527,24 +644,30 @@ export function BotLibrary(props: {
           enabledIds={enabled}
           onChange={(platforms) => void runAction(() => api()!.botSaveFilters({ platforms }))}
         />
-        <CheckRow
-          checked={state.filters.links.enabled}
-          onChange={(enabled) => void runAction(() => api()!.botSaveFilters({ links: { enabled, action: "delete", timeoutSec: 30 } }))}
-        >
-          Delete links unless a mod used !permit
-        </CheckRow>
-        <CheckRow
-          checked={state.filters.caps.enabled}
-          onChange={(enabled) => void runAction(() => api()!.botSaveFilters({ caps: { ...state.filters.caps, enabled } }))}
-        >
-          Caps limit ({state.filters.caps.maxPercent}% after {state.filters.caps.minLength} letters)
-        </CheckRow>
-        <CheckRow
-          checked={state.filters.symbols.enabled}
-          onChange={(enabled) => void runAction(() => api()!.botSaveFilters({ symbols: { ...state.filters.symbols, enabled } }))}
-        >
-          Symbol spam limit
-        </CheckRow>
+        <FilterRuleEditor
+          testId="links"
+          label="Delete links unless a mod used !permit"
+          rule={state.filters.links}
+          hasThresholds={false}
+          busy={busy}
+          onRule={(links) => void runAction(() => api()!.botSaveFilters({ links }))}
+        />
+        <FilterRuleEditor
+          testId="caps"
+          label="Caps limit"
+          rule={state.filters.caps}
+          hasThresholds
+          busy={busy}
+          onRule={(caps) => void runAction(() => api()!.botSaveFilters({ caps }))}
+        />
+        <FilterRuleEditor
+          testId="symbols"
+          label="Symbol spam limit"
+          rule={state.filters.symbols}
+          hasThresholds
+          busy={busy}
+          onRule={(symbols) => void runAction(() => api()!.botSaveFilters({ symbols }))}
+        />
         <BlockedWords
           blacklist={props.shared ? props.shared.words : blockedWords}
           ready={props.onShared ? props.shared != null : filtersReady}

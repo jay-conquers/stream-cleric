@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/renderer/App";
 import { AskView } from "../src/renderer/components/AskView";
 import { BotView, IDLE_BOT } from "../src/renderer/components/BotView";
+import { SafetyRail } from "../src/renderer/components/SafetyRail";
 import { commandAudienceLabel } from "../src/renderer/components/bot-editors";
 import { Composer } from "../src/renderer/components/Composer";
 import { TtsView, EMPTY_TTS_PANEL } from "../src/renderer/components/TtsView";
@@ -164,7 +165,7 @@ describe("the Bot page", () => {
     expect(place(html, "Chat hooks")).toBeLessThan(place(html, 'data-testid="bot-quotes"'));
     expect(place(html, "Chat timers")).toBeLessThan(place(html, 'data-testid="thank-viewers-link"'));
     expect(timersPanel).toBeLessThan(place(html, 'data-testid="thank-viewers-link"'));
-    expect(place(html, 'data-testid="bot-moderation-moved"')).toBeGreaterThan(moderationPanel);
+    expect(place(html, 'data-testid="bot-filters"')).toBeGreaterThan(moderationPanel);
     expect(place(html, 'data-testid="bot-download-config"')).toBeGreaterThan(importPanel);
   });
 
@@ -175,7 +176,7 @@ describe("the Bot page", () => {
       commands: "Commands the bot answers in chat — yours, the built-ins, hooks, and quotes.",
       shoutouts: "Shout out another streamer with !so and play a clip from their channel.",
       timers: "Messages the bot posts on a timer while you stream. These are chat timers — sound timers live in Alerts & Rewards.",
-      moderation: "Chat filters and moderation tools live in Chat → Safety.",
+      moderation: "Keep chat clean: word filters, link and caps rules, shield mode, and the mod log.",
       "import-export": "Your whole bot configuration in one file — download it any time.",
     };
     for (const [id, text] of Object.entries(purposes)) {
@@ -187,7 +188,7 @@ describe("the Bot page", () => {
     expect(place(html, 'data-testid="bot-tab-purpose-commands"')).toBeLessThan(place(html, 'data-testid="bot-commands"'));
     expect(place(html, 'data-testid="bot-tab-purpose-shoutouts"')).toBeLessThan(place(html, 'data-testid="shoutouts"'));
     expect(place(html, 'data-testid="bot-tab-purpose-timers"')).toBeLessThan(place(html, "Chat timers"));
-    expect(place(html, 'data-testid="bot-tab-purpose-moderation"')).toBeLessThan(place(html, 'data-testid="bot-moderation-moved"'));
+    expect(place(html, 'data-testid="bot-tab-purpose-moderation"')).toBeLessThan(place(html, 'data-testid="bot-filters"'));
     expect(place(html, 'data-testid="bot-tab-purpose-import-export"')).toBeLessThan(place(html, 'data-testid="bot-download-config"'));
   });
 
@@ -196,7 +197,6 @@ describe("the Bot page", () => {
     expect(shown).toContain('title="Your commands, the built-in commands, chat hooks, and the quote library."');
     expect(shown).toContain('title="The !so line, who can use it, and the clip that plays on the overlay."');
     expect(shown).toContain('title="Messages the bot posts on an interval while you stream. Sound timers are on Alerts & Rewards."');
-    expect(shown).toContain('title="Moderation lives in Chat → Safety; this tab points there."');
     expect(shown).toContain('title="Download the bot\'s saved configuration as one JSON file."');
   });
 
@@ -211,36 +211,20 @@ describe("the Bot page", () => {
     expect(html).toContain("New timer");
   });
 
-  it("keeps the pointer to Chat → Safety on the page, and leaves the moderation tools out", () => {
+  it("replaces the pointer with the full moderation tools, and leaves the pointer card out", () => {
     const html = bot();
-    expect(html).toContain('data-testid="bot-moderation-moved"');
-    expect(html).toContain("Moderation moved. Shield mode, chat settings, blocked terms, unban requests, and the mod log now live in Chat → Safety.");
-    expect(html).toContain('data-testid="bot-open-safety"');
-    expect(html).toContain("Open Safety");
-    // The pointer is in its own tab, after Timers.
-    expect(place(html, 'data-testid="bot-tab-panel-timers"')).toBeLessThan(place(html, 'data-testid="bot-moderation-moved"'));
-    for (const marker of MODERATION_PANELS) expect(html).not.toContain(marker);
-  });
-
-  it("opens the Safety rail from the pointer", async () => {
-    const opened: number[] = [];
-    const host = document.createElement("div");
-    document.body.append(host);
-    const root = createRoot(host);
-    try {
-      await act(async () => {
-        root.render(createElement(BotView, { enabledIds: ["twitch"], onOpenSafety: () => opened.push(1) }));
-      });
-      const pointer = host.querySelector<HTMLButtonElement>('[data-testid="bot-open-safety"]');
-      expect(pointer).not.toBeNull();
-      await act(async () => {
-        pointer?.click();
-      });
-      expect(opened).toEqual([1]);
-    } finally {
-      act(() => root.unmount());
-      host.remove();
-    }
+    // The pointer card is gone.
+    expect(html).not.toContain('data-testid="bot-moderation-moved"');
+    expect(html).not.toContain('data-testid="bot-open-safety"');
+    expect(html).not.toContain("Moderation moved.");
+    expect(html).not.toContain("Open Safety");
+    // The moderation tools are back, in their own tab after Timers.
+    expect(place(html, 'data-testid="bot-tab-panel-timers"')).toBeLessThan(place(html, 'data-testid="bot-filters"'));
+    for (const marker of MODERATION_PANELS) expect(html).toContain(marker);
+    // The shared-settings note sits under the purpose line.
+    expect(html).toContain('data-testid="bot-moderation-shared-note"');
+    expect(html).toContain("These are the same settings as Chat → Safety.");
+    expect(place(html, 'data-testid="bot-tab-purpose-moderation"')).toBeLessThan(place(html, 'data-testid="bot-moderation-shared-note"'));
   });
 
   it("routes the old YouTube bot link to Settings", () => {
@@ -289,7 +273,7 @@ describe("a link that still names one of the old panes", () => {
 
   it("names sections the page has, in the tab that holds them", () => {
     const html = bot();
-    expect(html).toMatch(/data-testid="bot-moderation-moved"[^>]*data-bot-anchor="moderation"/);
+    expect(html).toMatch(/data-testid="bot-filters"[^>]*data-bot-anchor="filters"/);
     // With Twitch on, the automation sections start in the Shoutouts tab, so a
     // link to Automation has a group to land on there.
     const group = html.match(/<div class="bot-group" data-bot-anchor="automation">/);
@@ -312,8 +296,8 @@ describe("a link that still names one of the old panes", () => {
     expect(app).not.toContain("onOpenAsk");
     expect(app).not.toContain("openSpeechAudience");
     expect(app).not.toContain("botPane");
-    // The pointer's action is still the rail with no section named.
-    expect(app).toContain("onOpenSafety={() => openSafety()}");
+    // The pointer card is gone, so Bot takes no onOpenSafety prop any more.
+    expect(app).not.toContain("onOpenSafety={() => openSafety()}");
     expect(app).not.toContain('openBot("moderation"');
     // The pane list is gone; the tab row uses the shared sub-navigation.
     const tabs = fs.readFileSync("src/shared/desk-tabs.ts", "utf8");
@@ -382,16 +366,16 @@ describe("a link to a section of the Bot page", () => {
     expect(scrollIntoView!.mock.instances[0]).toBe(shoutouts);
     expect(handled()).toBe(1);
 
-    // An old link to Moderation selects that tab and lands on the pointer.
-    const pointer = page.querySelector('[data-testid="bot-moderation-moved"]');
-    expect(pointer).not.toBeNull();
+    // An old link to Moderation selects that tab and lands on the filters editor.
+    const filters = page.querySelector('[data-testid="bot-filters"]');
+    expect(filters).not.toBeNull();
     await act(async () => {
-      link("moderation");
+      link("filters");
     });
     expect(tabOn(page, "moderation")).toBe(true);
     expect(panel(page, "moderation").hidden).toBe(false);
     expect(scrollIntoView).toHaveBeenCalledTimes(2);
-    expect(scrollIntoView!.mock.instances[1]).toBe(pointer);
+    expect(scrollIntoView!.mock.instances[1]).toBe(filters);
     expect(handled()).toBe(2);
 
     // An old link to Automation with no section named selects Shoutouts while
@@ -556,7 +540,7 @@ describe("the Bot page in the desk", () => {
     expect(page.querySelector('[data-testid="bot-quotes"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="shoutouts"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="thank-viewers-link"]')).not.toBeNull();
-    expect(page.querySelector('[data-testid="bot-moderation-moved"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-filters"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="bot-download-config"]')).not.toBeNull();
     // Opening by tab names no section, so the page is not scrolled anywhere.
     expect(scrollIntoView).not.toHaveBeenCalled();
@@ -574,17 +558,19 @@ describe("the Bot page in the desk", () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
-  it("opens the Chat view's Safety rail from the pointer", async () => {
+  it("shows the full Moderation tab, and no longer a pointer to the Safety rail", async () => {
     const page = await openBotTab();
     expect(page.querySelector('[data-testid="safety-rail"]')).toBeNull();
+    // The pointer card is gone; the moderation tools render in the tab instead.
+    expect(page.querySelector('[data-testid="bot-open-safety"]')).toBeNull();
     await act(async () => {
-      page.querySelector<HTMLButtonElement>('[data-testid="bot-open-safety"]')?.click();
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-tab-moderation"]')?.click();
     });
-    // The Chat view with its rail open replaced Bot, and the Bot tab is no longer the one that is on.
-    expect(page.querySelector('[data-testid="bot-connection"]')).toBeNull();
-    expect(page.querySelector('[data-testid="safety-rail"]')).not.toBeNull();
-    expect(page.querySelector('[data-testid="desk-tab-chat"]')!.classList.contains("on")).toBe(true);
-    expect(page.querySelector('[data-testid="desk-tab-bot"]')!.classList.contains("on")).toBe(false);
+    expect(page.querySelector('[data-testid="bot-filters"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="mod-log"]')).not.toBeNull();
+    // The desk stays on the Bot view; nothing jumped to the Chat rail.
+    expect(page.querySelector('[data-testid="bot-connection"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="desk-tab-bot"]')!.classList.contains("on")).toBe(true);
   });
 });
 
@@ -1556,5 +1542,232 @@ describe("Speech and Ask blocked-word links", () => {
     const askSource = fs.readFileSync("src/renderer/components/AskView.tsx", "utf8");
     expect(askSource).toContain("Pre-filter");
     expect(askSource).toContain("Canned lines");
+  });
+});
+
+describe("the Moderation tab's filters editor", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    delete window.streamCleric;
+  });
+
+  /** Mount BotView over a fake bot that records every filter save and answers with the next snapshot. */
+  async function mount(patch: Partial<BotSnapshot> = {}): Promise<{ page: HTMLDivElement; saves: unknown[] }> {
+    let current: BotSnapshot = { ...IDLE_BOT, ...patch };
+    const saves: unknown[] = [];
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    window.streamCleric = {
+      getSnapshot: async () => ({} as never),
+      onEvent: () => () => undefined,
+      botState: async () => current,
+      botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
+      botSaveFilters: async (filters: unknown) => {
+        saves.push(filters);
+        current = { ...current, filters: { ...current.filters, ...(filters as Partial<BotSnapshot["filters"]>) } };
+        return current;
+      },
+      blockedWords: async () => SHARED,
+    } as unknown as StreamClericApi;
+    await act(async () => {
+      root?.render(createElement(BotView, { enabledIds: ["twitch"] }));
+    });
+    for (let i = 0; i < 5; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>('[data-testid="bot-tab-moderation"]')?.click();
+    });
+    return { page: host, saves };
+  }
+
+  function choose(element: HTMLSelectElement | null, value: string): void {
+    expect(element).not.toBeNull();
+    element!.value = value;
+    element!.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  it("gives each rule the uniform shape: an Action select, a Timeout on Timeout, and thresholds on caps and symbols", async () => {
+    const { page } = await mount();
+    // Every rule has an Enabled toggle and an Action select.
+    for (const id of ["links", "caps", "symbols"]) {
+      expect(page.querySelector(`[data-testid="bot-filter-${id}-enabled"]`)).not.toBeNull();
+      expect(page.querySelector(`[data-testid="bot-filter-${id}-action"]`)).not.toBeNull();
+    }
+    // Timeout is hidden while the action is Delete, and revealed for Timeout.
+    expect(page.querySelector('[data-testid="bot-filter-links-timeout"]')).toBeNull();
+    expect(page.querySelector('[data-testid="bot-filter-caps-timeout"]')).toBeNull();
+    expect(page.querySelector('[data-testid="bot-filter-symbols-timeout"]')).toBeNull();
+    // Caps and symbols expose their thresholds; links has none.
+    for (const id of ["caps", "symbols"]) {
+      expect(page.querySelector(`[data-testid="bot-filter-${id}-min-length"]`)).not.toBeNull();
+      expect(page.querySelector(`[data-testid="bot-filter-${id}-max-percent"]`)).not.toBeNull();
+    }
+    expect(page.querySelector('[data-testid="bot-filter-links-min-length"]')).toBeNull();
+    // The exempt footer appears once per rule.
+    expect(page.textContent?.match(/Moderators and the broadcaster are always exempt\./g)).toHaveLength(3);
+
+    await act(async () => {
+      choose(page.querySelector<HTMLSelectElement>('[data-testid="bot-filter-caps-action"]'), "timeout");
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+    expect(page.querySelector('[data-testid="bot-filter-caps-timeout"]')).not.toBeNull();
+  });
+
+  it("toggles links on with the current action and timeout preserved", async () => {
+    const { page, saves } = await mount({
+      filters: { ...IDLE_BOT.filters, links: { enabled: false, action: "timeout", timeoutSec: 99 } },
+    });
+    await act(async () => {
+      page.querySelector<HTMLInputElement>('[data-testid="bot-filter-links-enabled"]')?.click();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+    expect(saves).toEqual([{ links: { enabled: true, action: "timeout", timeoutSec: 99 } }]);
+  });
+
+  it("saves a changed Action or Timeout as the whole rule object", async () => {
+    const { page, saves } = await mount({
+      filters: { ...IDLE_BOT.filters, caps: { ...IDLE_BOT.filters.caps, action: "timeout", timeoutSec: 45 } },
+    });
+    // Changing the timeout commits the whole caps rule, thresholds included.
+    const timeout = page.querySelector<HTMLInputElement>('[data-testid="bot-filter-caps-timeout"]');
+    expect(timeout).not.toBeNull();
+    await act(async () => {
+      setControl(timeout, "120");
+      timeout?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+    expect(saves).toEqual([{ caps: { ...IDLE_BOT.filters.caps, action: "timeout", timeoutSec: 120 } }]);
+  });
+});
+
+describe("the Moderation tab's panels", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    delete window.streamCleric;
+  });
+
+  it("renders each panel's distinctive content from the snapshot", async () => {
+    const snapshot = {
+      modLog: [
+        { id: "m1", platform: "twitch", channel: "examplechannel", timestamp: 1, action: "timeout", actor: "modbot", target: "viewer", durationSeconds: 10, reason: "", summary: "Timed out viewer for 10 minutes" },
+      ],
+      unbanRequests: [{ id: "r1", userId: "u1", userLogin: "bannedviewer", userName: "BannedViewer", text: "Sorry, let me back in.", createdAt: 1 }],
+      chatSettings: { slowMode: true, slowModeWaitSeconds: 30, followerMode: false, followerModeDurationMinutes: 0, subscriberMode: false, emoteMode: false, uniqueChatMode: false, nonModeratorChatDelay: false, nonModeratorChatDelaySeconds: null },
+      shieldMode: { active: true, moderatorName: "modbot", lastActivatedAt: null },
+      blockedTerms: [{ id: "t1", text: "spam", createdAt: 1, expiresAt: null }],
+      auth: { loggedIn: true, login: "examplechannel", userId: "123", scopes: ["moderator:manage:chat_settings", "moderator:manage:shield_mode", "moderator:manage:unban_requests", "moderator:manage:blocked_terms"], missingScopes: [], clientIdSet: true },
+      status: { twitch: { state: "idle", detail: "" }, youtube: { state: "idle", detail: "" }, kick: { state: "idle", detail: "" }, rumble: { state: "idle", detail: "" }, overlay: overlayEndpoint(false, "127.0.0.1", 4777) },
+      settings: { feed: { modLog: true } },
+    };
+    window.streamCleric = {
+      getSnapshot: async () => snapshot,
+      onEvent: () => () => undefined,
+      botState: async () => IDLE_BOT,
+      botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
+      blockedWords: async () => SHARED,
+    } as unknown as StreamClericApi;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(BotView, { enabledIds: ["twitch"] }));
+    });
+    for (let i = 0; i < 6; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    expect(host.querySelector('[data-testid="shield-mode"]')?.textContent).toContain("Shield mode is on");
+    expect(host.querySelector('[data-testid="unban-queue"]')?.textContent).toContain("BannedViewer");
+    expect(host.querySelector('[data-testid="mod-log"]')?.textContent).toContain("Timed out viewer for 10 minutes");
+    expect(host.querySelector('[data-testid="chat-settings"]')?.textContent).toContain("Slow mode");
+    expect(host.querySelector('[data-testid="blocked-terms"]')?.textContent).toContain("spam");
+  });
+});
+
+describe("one shared settings store, two views", () => {
+  let roots: Root[] = [];
+  let hosts: HTMLDivElement[] = [];
+
+  afterEach(() => {
+    for (const root of roots) act(() => root.unmount());
+    roots = [];
+    hosts = [];
+    delete window.streamCleric;
+  });
+
+  it("sends the same filters save from the Bot tab and from the Safety rail", async () => {
+    const filterSaves: unknown[] = [];
+    const bridge = {
+      getSnapshot: async () => ({} as never),
+      onEvent: () => () => undefined,
+      botState: async () => IDLE_BOT,
+      botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
+      botSaveFilters: async (filters: unknown) => {
+        filterSaves.push(filters);
+        return IDLE_BOT;
+      },
+      blockedWords: async () => SHARED,
+      saveBlockedWords: async (next: unknown) => next,
+    } as unknown as StreamClericApi;
+    window.streamCleric = bridge;
+
+    const mountOne = async (element: ReturnType<typeof createElement>): Promise<HTMLDivElement> => {
+      const host = document.createElement("div");
+      document.body.append(host);
+      const root = createRoot(host);
+      roots.push(root);
+      hosts.push(host);
+      await act(async () => {
+        root.render(element);
+      });
+      for (let i = 0; i < 5; i += 1) {
+        await act(async () => {
+          await Promise.resolve();
+        });
+      }
+      return host;
+    };
+
+    const bot = await mountOne(createElement(BotView, { enabledIds: ["twitch"] }));
+    await act(async () => {
+      bot.querySelector<HTMLButtonElement>('[data-testid="bot-tab-moderation"]')?.click();
+    });
+    await act(async () => {
+      bot.querySelector<HTMLInputElement>('[data-testid="bot-filter-links-enabled"]')?.click();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+
+    const rail = await mountOne(createElement(SafetyRail, {
+      enabledIds: ["twitch"],
+      modLog: { actions: [], enabled: true, twitchMissingReadScopes: false, youtubeConnected: false },
+      unbanQueue: { requests: [], canResolve: true },
+      modSettings: { settings: null, shield: null, canManageSettings: true, canManageShield: true },
+      blockedTerms: { terms: [], canManage: true },
+    }));
+    await act(async () => {
+      rail.querySelector<HTMLInputElement>('[data-testid="bot-filter-links-enabled"]')?.click();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    });
+
+    expect(filterSaves).toHaveLength(2);
+    expect(filterSaves[0]).toEqual({ links: { enabled: true, action: "delete", timeoutSec: 30 } });
+    expect(filterSaves[1]).toEqual(filterSaves[0]);
   });
 });
