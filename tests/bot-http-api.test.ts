@@ -221,6 +221,13 @@ describe("bot http api", () => {
     await post("/api/import/config", { commands: [{ name: "one", response: "1" }], channelLogin: "imported" });
     const exported = await call(port, { path: "/api/export", headers: auth });
     expect(exported.json).toMatchObject({ channelLogin: "imported", commands: [expect.objectContaining({ name: "one" })] });
+    const canonical = await call(port, { path: "/api/export/canonical", headers: auth });
+    expect(JSON.parse(canonical.json.json)).toMatchObject({
+      format: "stream-cleric-bot",
+      version: 1,
+      commands: [expect.objectContaining({ name: "one", response: "1" })],
+    });
+    expect(canonical.json.summary).toContain("`!one` — 1");
     expect((await post("/api/import/json", { commands: [{ command: "two", response: "2" }] })).json.commands.map((item: { name: string }) => item.name)).toEqual(["one", "two"]);
     const jwt = `header.${Buffer.from(JSON.stringify({ channel: "a".repeat(24) })).toString("base64url")}.sig-SECRET`;
     const imported = await post("/api/import/streamelements", { jwt });

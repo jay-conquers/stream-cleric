@@ -347,6 +347,8 @@ export interface StreamClericApi {
   botLink(): Promise<{ mode: "embedded" | "server"; serverUrl: string; tokenSet: boolean }>;
   saveBotLink(patch: { mode: "embedded" | "server"; serverUrl: string; adminToken?: string }): Promise<{ mode: "embedded" | "server"; serverUrl: string; tokenSet: boolean }>;
   botExport(): Promise<unknown>;
+  /** The canonical export (#713): serialized JSON and a Markdown summary, ready to download. */
+  botExportCanonical(): Promise<{ json: string; summary: string }>;
   botYoutubeLogin(): Promise<BotSnapshot>;
   botYoutubeLogout(): Promise<BotSnapshot>;
   botYoutubeCancel(): Promise<BotSnapshot>;

@@ -91,6 +91,9 @@ describe("remote bot boundary", () => {
     await expect(sayBot.postActionChat("hello", ["twitch"])).resolves.toEqual({ results: [{ platform: "twitch", posted: true }] });
     const exportBot = botResponding(jsonResponse({ channelLogin: "examplechannel", anything: [1, 2, 3] }));
     await expect(exportBot.exportConfig()).resolves.toEqual({ channelLogin: "examplechannel", anything: [1, 2, 3] });
+    const canonicalBot = botResponding(jsonResponse({ json: '{"format":"stream-cleric-bot"}', summary: "# Stream Cleric bot export" }));
+    await expect(canonicalBot.exportCanonical()).resolves.toEqual({ json: '{"format":"stream-cleric-bot"}', summary: "# Stream Cleric bot export" });
+    await expect(botResponding(jsonResponse({ json: 1, summary: "x" })).exportCanonical()).rejects.toThrow("The bot did not send back an export.");
   });
 
   it("pins the guard's shape decisions", () => {

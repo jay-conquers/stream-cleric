@@ -1,3 +1,4 @@
+import { canonicalExportFiles } from "./bot-export.ts";
 import { commandRecord, hookRecord, listRecord, timerRecord, VIA_DESK, VIA_IMPORT, type BotChange, type BotChangeVia } from "./change-log.ts";
 import { COMMAND_CAP, normalizeCommand, normalizeFilters, normalizeRegulars, normalizeShoutout, normalizeTimer, type BotCommand, type BotFile, type BotTimer } from "./model.ts";
 import { importQuoteList, normalizeQuotes } from "./quotes.ts";
@@ -43,6 +44,16 @@ export class BotEditing extends BotState {
       hooks: this.file.hooks,
       regulars: this.file.regulars,
     };
+  }
+
+
+  /**
+   * The canonical export (#713): configuration only, with a Markdown summary.
+   * Both strings are ready to download. exportConfig above stays the raw
+   * backup/restore artifact and is deliberately unchanged.
+   */
+  exportCanonical(now = Date.now()): { json: string; summary: string } {
+    return canonicalExportFiles(this.file, now);
   }
 
 

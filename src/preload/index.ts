@@ -204,6 +204,7 @@ const api: StreamClericApi = {
   botLink: () => invoke("app:bot-link"),
   saveBotLink: (patch) => invoke("app:bot-link-save", patch),
   botExport: () => invoke("app:bot-export"),
+  botExportCanonical: () => invoke("app:bot-export-canonical"),
   botYoutubeLogin: () => invoke("app:bot-youtube-login"),
   botYoutubeLogout: () => invoke("app:bot-youtube-logout"),
   botYoutubeCancel: () => invoke("app:bot-youtube-cancel"),

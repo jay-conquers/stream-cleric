@@ -327,6 +327,11 @@ export class AccountDeskService {
     return this.botOps().exportConfig();
   }
 
+  /** The canonical export (#713), ready to download: JSON plus a Markdown summary. */
+  botExportCanonical(): Promise<{ json: string; summary: string }> {
+    return this.botOps().exportCanonical();
+  }
+
   botYoutubeLogin(): Promise<BotSnapshot> {
     return this.botOps().youtubeLogin();
   }
@@ -370,6 +375,7 @@ export class AccountDeskService {
         importJson: (payload: unknown) => remote.importJson(payload),
         addImported: (payload: unknown) => remote.addImported(payload),
         exportConfig: () => remote.exportConfig(),
+        exportCanonical: () => remote.exportCanonical(),
         youtubeLogin: () => this.deps.youtubeLoginForBot().then((tokens) => remote.importYoutubeTokens(tokens)),
         youtubeLogout: () => remote.youtubeLogout(),
         youtubeCancel: () => remote.youtubeCancel(),
@@ -438,6 +444,7 @@ export class AccountDeskService {
       },
       addImported: async (payload: unknown) => bot.service.addImported(payload),
       exportConfig: async () => bot.service.exportConfig(),
+      exportCanonical: async () => bot.service.exportCanonical(),
       youtubeLogin: async () => {
         await bot.service.startYoutubeLogin();
         return snap();
