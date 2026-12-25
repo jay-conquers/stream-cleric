@@ -304,7 +304,7 @@ describe("the shared blocked-words list", () => {
     expect(saved[0]).toEqual({ ...SHARED, words: [...SHARED.words, { word: "spam", action: "ban", timeoutSec: 60 }], migrated: true });
   });
 
-  it("has the one editor in the window: the rail, and no longer the Bot panel", () => {
+  it("has two views of the one shared list: the rail and the Bot Moderation tab", () => {
     const editors: string[] = [];
     const walk = (dir: string): void => {
       for (const name of fs.readdirSync(dir)) {
@@ -314,24 +314,17 @@ describe("the shared blocked-words list", () => {
       }
     };
     walk(path.join("src", "renderer"));
-    expect(editors, "the shared blocked-words list has one editor, the Safety rail").toEqual(["src/renderer/components/SafetyRail.tsx"]);
+    expect(editors, "the shared blocked-words list has two views of the one store").toEqual([
+      "src/renderer/components/BotView.tsx",
+      "src/renderer/components/SafetyRail.tsx",
+    ]);
 
-    // The Bot panel no longer loads or holds the list either.
-    const loads: string[] = [];
-    window.streamCleric = {
-      onEvent: () => () => undefined,
-      botState: async () => IDLE_BOT,
-      botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
-      blockedWords: () => {
-        loads.push("loaded");
-        return Promise.resolve(SHARED);
-      },
-    } as unknown as StreamClericApi;
-    // Bot is one page with every section on it, so one render covers the whole page.
-    const html = renderToStaticMarkup(createElement(BotView));
-    expect(html).not.toContain("Words this app blocks");
-    expect(html).not.toContain("Bot chat filters");
-    expect(fs.readFileSync("src/renderer/components/BotView.tsx", "utf8")).not.toContain("saveBlockedWords");
+    // The Bot Moderation tab renders the filters editor again, so the shared
+    // list is editable from the Bot page too.
+    const html = renderToStaticMarkup(createElement(BotView, { enabledIds: ["twitch"] }));
+    expect(html).toContain("Words this app blocks");
+    expect(html).toContain('data-testid="bot-filters"');
+    expect(fs.readFileSync("src/renderer/components/BotView.tsx", "utf8")).toContain("saveBlockedWords");
   });
 });
 
@@ -347,8 +340,8 @@ describe("jumps to Safety", () => {
     expect(app).not.toContain("<AskView");
     // The dashboard's mod attention jump opens it at the mod log.
     expect(app).toContain('onOpenModLog={() => openSafety("mod-log")}');
-    // Bot's pointer opens the rail with no section named.
-    expect(app).toContain("onOpenSafety={() => openSafety()}");
+    // Bot's Moderation tab is a full view now; it takes no openSafety jump.
+    expect(app).not.toContain("onOpenSafety={() => openSafety()}");
     expect(app).not.toContain('openBot("moderation"');
     expect(app).not.toContain('onOpenBot=');
     // The jump switches to the Chat view with the rail open and names the section,

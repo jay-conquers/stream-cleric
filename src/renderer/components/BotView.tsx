@@ -16,6 +16,21 @@ import { BotLibrary } from "./bot-library";
 import type { OverlayFocus } from "./OverlayJump";
 import { SubNav } from "./SubNav";
 import { PlatformChecks, botConnectionTone, commandAudienceLabel, platformLabel } from "./bot-editors";
+import type { AuthState, ConnectionStatus, ModAction } from "../../shared/types";
+import type { SharedBlockedWords } from "../../shared/blocked-words";
+import type { BlockedTerm } from "../../shared/blocked-terms";
+import { canManageBlockedTerms } from "../../shared/blocked-terms";
+import type { ChatSettingsView, ShieldModeView } from "../../shared/chat-settings";
+import { canManageChatSettings, canManageShieldMode } from "../../shared/chat-settings";
+import type { UnbanRequest } from "../../shared/unban-requests";
+import { canManageUnbanRequests } from "../../shared/unban-requests";
+import { twitchLoginMissesReadScopes } from "../../shared/scopes";
+import { youtubeModLogConnected } from "../../shared/moderation";
+import { BlockedTermsPanel } from "./BlockedTermsPanel";
+import { ChatSettingsPanel } from "./ChatSettingsPanel";
+import { ModLogPanel } from "./ModLogPanel";
+import { ShieldModePanel } from "./ShieldModePanel";
+import { UnbanQueuePanel } from "./UnbanQueuePanel";
 
 /** The snapshot shown until the bot's first answer arrives. The Safety rail's filters editor starts from the same one. */
 export const IDLE_BOT: BotSnapshot = {
@@ -68,7 +83,7 @@ const BOT_TAB_PURPOSE: Record<BotTab, string> = {
   commands: "Commands the bot answers in chat — yours, the built-ins, hooks, and quotes.",
   shoutouts: "Shout out another streamer with !so and play a clip from their channel.",
   timers: "Messages the bot posts on a timer while you stream. These are chat timers — sound timers live in Alerts & Rewards.",
-  moderation: "Chat filters and moderation tools live in Chat → Safety.",
+  moderation: "Keep chat clean: word filters, link and caps rules, shield mode, and the mod log.",
   "import-export": "Your whole bot configuration in one file — download it any time.",
 };
 
@@ -292,7 +307,6 @@ export function BotView({
   onAnchorHandled,
   onOpenOverlay,
   onOpenEvents,
-  onOpenSafety,
 }: {
   enabledIds?: readonly string[];
   /** The section a link names, by its `data-bot-anchor`. The page selects its tab, scrolls to it, and hands it back. */
@@ -301,8 +315,6 @@ export function BotView({
   onAnchorHandled?: () => void;
   onOpenOverlay?: (focus: OverlayFocus) => void;
   onOpenEvents?: (pane: EventsPane) => void;
-  /** Opens the Safety rail on the Chat view. The page's pointer to where moderation moved uses it. */
-  onOpenSafety?: () => void;
 }) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
@@ -319,6 +331,18 @@ export function BotView({
   const [cooldown, setCooldown] = useState("5");
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"embedded" | "server">("embedded");
+  // The moderation panels read the same stores App feeds the Safety rail: one
+  // snapshot on mount, then the same event types keep them live. BotView is a
+  // second view of the same stores, not a copy — a save here is the same save.
+  const [modLog, setModLog] = useState<ModAction[]>([]);
+  const [unbanRequests, setUnbanRequests] = useState<UnbanRequest[]>([]);
+  const [chatSettings, setChatSettings] = useState<ChatSettingsView | null>(null);
+  const [shieldMode, setShieldMode] = useState<ShieldModeView | null>(null);
+  const [blockedTerms, setBlockedTerms] = useState<BlockedTerm[]>([]);
+  const [auth, setAuth] = useState<AuthState>({ loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: false });
+  const [deskStatus, setDeskStatus] = useState<ConnectionStatus | null>(null);
+  const [feedModLog, setFeedModLog] = useState(true);
+  const [shared, setShared] = useState<SharedBlockedWords | null>(null);
   const showKick = enabled.includes("kick");
   const [commandTwitch, setCommandTwitch] = useState(showTwitch || (!showYoutube && !showKick));
   const [commandYoutube, setCommandYoutube] = useState(showYoutube && !showTwitch && !showKick);
@@ -450,6 +474,70 @@ export function BotView({
       gone = true;
     };
   }, []);
+
+  // The moderation panels load from the desk snapshot the same way App fills
+  // the Safety rail, then stay current on the same event types App applies.
+  // A separate subscription from the bot one keeps the two concerns apart.
+  useEffect(() => {
+    let gone = false;
+    const bridge = api();
+    const loadSnapshot = bridge?.getSnapshot;
+    if (loadSnapshot) {
+      void loadSnapshot().then((snap) => {
+        if (gone) return;
+        setModLog(snap.modLog ?? []);
+        setUnbanRequests(snap.unbanRequests ?? []);
+        setChatSettings(snap.chatSettings ?? null);
+        setShieldMode(snap.shieldMode ?? null);
+        setBlockedTerms(snap.blockedTerms ?? []);
+        setAuth(snap.auth ?? { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: false });
+        setDeskStatus(snap.status ?? null);
+        setFeedModLog(snap.settings?.feed?.modLog ?? true);
+      }).catch(() => undefined);
+    }
+    const unsubscribe = bridge?.onEvent((event) => {
+      if (gone) return;
+      if (event.type === "mod-log") setModLog((current) => [...current, event.action].slice(-300));
+      else if (event.type === "mod-log-clear") setModLog([]);
+      else if (event.type === "unban-requests") setUnbanRequests(event.requests);
+      else if (event.type === "chat-settings") setChatSettings(event.settings);
+      else if (event.type === "shield-mode") setShieldMode(event.shield);
+      else if (event.type === "blocked-terms") setBlockedTerms(event.terms);
+      else if (event.type === "auth") setAuth(event.auth);
+      else if (event.type === "status") setDeskStatus(event.status);
+    });
+    return () => {
+      gone = true;
+      unsubscribe?.();
+    };
+  }, []);
+
+  // The shared blocked-words list is loaded and saved the same way the Safety
+  // rail does: both are views of the one store, so a save here is a save there.
+  useEffect(() => {
+    let gone = false;
+    const loadBlocked = api()?.blockedWords;
+    if (loadBlocked) void loadBlocked().then((next) => {
+      if (!gone) setShared(next);
+    }).catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, []);
+
+  async function saveShared(next: SharedBlockedWords): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setShared(await bridge.saveBlockedWords({ ...next, migrated: true }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Blocked words were not saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   /** Save one !tts field through the Speech page's own call. The panel that comes back is the fresh stored state. */
   async function saveTtsCommand(patch: Partial<Pick<BuiltinTtsSettings, "commandAudience" | "triggerPlatforms" | "cooldownMs" | "userCooldownMs">>): Promise<void> {
@@ -601,6 +689,15 @@ export function BotView({
   // command is ask, or the first saved profile if that command was renamed.
   const activeAsk: AskProfileView | undefined =
     ask?.profiles.find((row) => row.profile.command === "ask") ?? ask?.profiles[0];
+
+  // The moderation panels' capability flags, computed the same way App builds
+  // the Safety rail's props: each manage flag gated on Twitch being on.
+  const modCanManageUnban = showTwitch && canManageUnbanRequests(auth.scopes);
+  const modCanManageSettings = showTwitch && canManageChatSettings(auth.scopes);
+  const modCanManageShield = showTwitch && canManageShieldMode(auth.scopes);
+  const modCanManageBlockedTerms = showTwitch && canManageBlockedTerms(auth.scopes);
+  const modTwitchMissingReadScopes = showTwitch && twitchLoginMissesReadScopes(auth);
+  const modYoutubeConnected = showYoutube && (deskStatus ? youtubeModLogConnected(deskStatus.youtube.state) : false);
 
   return (
     <section className="bot-page" ref={root}>
@@ -1060,13 +1157,34 @@ export function BotView({
 
       <div className="bot-tab-panel" data-testid="bot-tab-panel-moderation" hidden={activeTab !== "moderation"}>
         <p className="form-note" data-testid="bot-tab-purpose-moderation">{BOT_TAB_PURPOSE.moderation}</p>
-        <h3 title="Moderation lives in Chat → Safety; this tab points there.">Moderation</h3>
-        <section className="bot-card" data-testid="bot-moderation-moved" data-bot-anchor="moderation">
-          <p>Moderation moved. Shield mode, chat settings, blocked terms, unban requests, and the mod log now live in Chat → Safety.</p>
-          <button type="button" className="ghost" data-testid="bot-open-safety" onClick={() => onOpenSafety?.()}>
-            Open Safety
-          </button>
-        </section>
+        <p className="form-note" data-testid="bot-moderation-shared-note">These are the same settings as Chat → Safety.</p>
+        <BotLibrary
+          part="moderation"
+          state={state}
+          busy={busy}
+          run={run}
+          setError={setError}
+          shoutout={shoutout}
+          setShoutout={setShoutout}
+          quoteImport={quoteImport}
+          setQuoteImport={setQuoteImport}
+          blockedWords={state.filters.blacklist}
+          filtersReady={state.status !== "Starting the bot…"}
+          enabledIds={enabled}
+          shared={shared}
+          onShared={(next) => void saveShared({ ...next, migrated: true })}
+        />
+        {showTwitch ? <ShieldModePanel shield={shieldMode} canManage={modCanManageShield} /> : null}
+        {showTwitch ? <ChatSettingsPanel settings={chatSettings} canManage={modCanManageSettings} /> : null}
+        {showTwitch ? <BlockedTermsPanel terms={blockedTerms} canManage={modCanManageBlockedTerms} /> : null}
+        {showTwitch ? <UnbanQueuePanel requests={unbanRequests} canResolve={modCanManageUnban} /> : null}
+        <ModLogPanel
+          actions={modLog}
+          enabled={feedModLog}
+          enabledIds={enabled}
+          twitchMissingReadScopes={modTwitchMissingReadScopes}
+          youtubeConnected={modYoutubeConnected}
+        />
       </div>
 
       <div className="bot-tab-panel" data-testid="bot-tab-panel-import-export" hidden={activeTab !== "import-export"}>
