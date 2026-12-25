@@ -8,12 +8,10 @@ import { createHmac, timingSafeEqual } from "node:crypto";
  * validates claim shape and expiry. Nothing is stored; a ticket that fails any
  * check is simply not a ticket.
  *
- * Everything here is wired behind `SOCKET_AUTH_ENFORCED` (design §13): with it
- * off, the runtime never parses a ticket and behaves as before.
+ * Enforcement is how the overlay server works, not a mode: a server constructed
+ * with the runtime's auth wiring verifies tickets on every socket, document, and
+ * widget path. SA-4 removed the staging constant (§13) that used to gate this.
  */
-
-/** Staging flag (§13). SA-3 flips it on; SA-4 removes it. Not a setting, not persisted. */
-export const SOCKET_AUTH_ENFORCED = true;
 
 /**
  * The builder token value every document route replaces (design §4's pinned

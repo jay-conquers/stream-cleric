@@ -50,17 +50,19 @@ export interface SocketOpenInfo {
   openedAt: number;
 }
 
-/** Ticket enforcement wiring passed by the runtime (design §5/§13). */
+/**
+ * Ticket auth wiring passed by the runtime (design §5). A server constructed
+ * with it authenticates every socket, document, and side-door request; a server
+ * constructed without it (tests that predate the auth work) admits as before.
+ * RuntimeCore always wires it, so in the app enforcement always applies.
+ */
 export interface OverlayServerAuth {
   /** The current ticket signer, rotation-aware. */
   signer: () => TicketSigner;
-  /** The staging flag. Off means no ticket parsing at all. */
-  enforce: boolean;
   /**
    * Constant-time check of a document fetch's `?key=`. The document routes
    * (design §4) use it; socket upgrades never do. Optional so older test
-   * wiring keeps compiling, but an enforcing server without it refuses key
-   * fetches.
+   * wiring keeps compiling, but a wired server without it refuses key fetches.
    */
   verifyRootKey?: (presented: string) => boolean;
 }
@@ -101,8 +103,8 @@ export class OverlayServer {
     this.auth = options.auth;
   }
 
-  private get enforce(): boolean {
-    return this.auth?.enforce === true;
+  private get wired(): boolean {
+    return this.auth !== undefined;
   }
 
   registerRoute(method: string, pathname: string, handler: RouteHandler): void {
@@ -242,16 +244,18 @@ export class OverlayServer {
   }
 
   /**
-   * Side-door admission (design §8): when not enforcing, every request passes.
-   * When enforcing, the `x-overlay-ticket` header must carry a valid ticket
-   * whose scope is exactly `scope`. The header value is never logged.
+   * Side-door admission (design §8): the `x-overlay-ticket` header must carry a
+   * valid ticket whose scope is exactly `scope`. A server with no auth wiring
+   * (tests that predate the auth work) has no tickets to check, so it admits.
+   * The header value is never logged.
    */
   checkSideDoor(req: IncomingMessage, scope: Scope): boolean {
-    if (!this.enforce) return true;
+    const auth = this.auth;
+    if (!auth) return true;
     const header = req.headers["x-overlay-ticket"];
     const token = typeof header === "string" ? header : Array.isArray(header) ? header[0] : undefined;
     if (!token) return false;
-    const claims = this.auth?.signer().verify(token) ?? null;
+    const claims = auth.signer().verify(token);
     return !!claims && claims.scp === scope;
   }
 
@@ -277,7 +281,7 @@ export class OverlayServer {
       if (client.awaitingPong) client.close();
       else client.ping();
     }
-    if (this.enforce) this.pushRefresh();
+    this.pushRefresh();
   }
 
   /**
@@ -352,10 +356,6 @@ export class OverlayServer {
     const scope = PATH_SCOPE.get(pathname) ?? null;
     if (!scope) {
       sendEmptyStatus(res, 404);
-      return;
-    }
-    if (!this.enforce) {
-      sendEmptyStatus(res, 204);
       return;
     }
     const claims = this.readTicket(url, scope);
@@ -488,13 +488,8 @@ export class OverlayServer {
       socket.destroy();
       return;
     }
-    // Not enforcing keeps today's order exactly: the global cap is checked
-    // before the path whitelist. Enforcing uses §5's pinned order (below).
-    if (!this.enforce && this.clients.size >= MAX_CLIENTS) {
-      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-      socket.destroy();
-      return;
-    }
+    // §5's pinned order is the only order: Host/Origin → path whitelist → WS
+    // headers → ticket → per-scope cap → global cap → 101.
     const url = new URL(req.url ?? "/", `http://${this.host}`);
     const scope = PATH_SCOPE.get(url.pathname) ?? null;
     if (!scope) {
@@ -509,7 +504,7 @@ export class OverlayServer {
       return;
     }
     let claims: TicketClaims | null = null;
-    if (this.enforce) {
+    if (this.wired) {
       claims = this.readTicket(url, scope);
       if (!claims) {
         // Identical empty 401 for missing/malformed/bad-signature/expired/
@@ -519,16 +514,16 @@ export class OverlayServer {
         socket.destroy();
         return;
       }
-      if (scope && this.scopeCount(scope) >= SCOPE_CAP[scope]) {
+      if (this.scopeCount(scope) >= SCOPE_CAP[scope]) {
         socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
         socket.destroy();
         return;
       }
-      if (this.clients.size >= MAX_CLIENTS) {
-        socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-        socket.destroy();
-        return;
-      }
+    }
+    if (this.clients.size >= MAX_CLIENTS) {
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      socket.destroy();
+      return;
     }
     const accept = crypto.createHash("sha1").update(key + GUID).digest("base64");
     socket.write(
@@ -552,8 +547,9 @@ export class OverlayServer {
         client.send(JSON.stringify({ type: "tts-pong" }));
         return;
       }
-      // Path gate (design §5/F5): a leaked ticket admits only its own scope.
-      if (this.enforce) {
+      // Path gate (design §5/F5): a leaked ticket admits only its own scope, so
+      // these text commands are delivered only from the socket that owns them.
+      if (claims) {
         const type = frameType(text);
         if (type === "tts-done" && url.pathname !== "/ws/tts") return;
         if (type === "overlay-hello" && url.pathname !== "/ws/alerts") return;

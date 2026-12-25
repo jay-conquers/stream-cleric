@@ -12,7 +12,7 @@ import { WidgetHost } from "../src/main/widget-host";
 import { saveOverlayLayout } from "../src/main/overlay-layout";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { defaultConfigGuard } from "../src/shared/config-guard";
-import { createTicketSigner, SOCKET_AUTH_ENFORCED, type TicketSigner } from "../src/main/overlay-tickets";
+import { createTicketSigner, type TicketSigner } from "../src/main/overlay-tickets";
 import { createWidgetTicketHold, refreshDelayMs } from "../src/shared/widget-ticket-shell";
 import { layoutShellScript } from "../src/main/redeems/combined-overlay";
 import { layoutFrame, normalizeOverlayLayout } from "../src/shared/overlay-layout";
@@ -144,7 +144,7 @@ describe("SA-2 host stamp verification", () => {
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     const frame = sent.find((row) => row.event.type === "widget-tickets");
     const tickets = (frame?.event.tickets ?? []) as { instanceId: string; ticket: string }[];
@@ -159,7 +159,7 @@ describe("SA-2 host stamp verification", () => {
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID, WIDGET_ID_B));
     const s = signer();
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     const frame = sent.find((row) => row.event.type === "widget-tickets");
     const tickets = (frame?.event.tickets ?? []) as { instanceId: string; ticket: string }[];
@@ -177,7 +177,7 @@ describe("SA-2 host stamp verification", () => {
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     let nowSec = 1_000_000;
     const s = signer(() => nowSec);
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     const frame = sent.find((row) => row.event.type === "widget-tickets");
     const ticket = ((frame?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
@@ -191,7 +191,7 @@ describe("SA-2 host stamp verification", () => {
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     const frame = sent.find((row) => row.event.type === "widget-tickets");
     const ticket = ((frame?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
@@ -205,7 +205,7 @@ describe("SA-2 host stamp verification", () => {
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     // An unstamped `store-set` is not the lapse bootstrap (only a `ready` is),
     // so it is dropped with no mint and no load.
@@ -222,7 +222,7 @@ describe("SA-2 refresh replacement", () => {
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     let nowSec = 2_000_000;
     const s = signer(() => nowSec);
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
     host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID));
@@ -253,7 +253,7 @@ describe("SA-2 down-frame routing", () => {
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client-a");
     host.mintTicketsFor("client-b");
     const ticketA = ((sent.find((row) => row.event.type === "widget-tickets" && row.clientId === "client-a")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
@@ -270,7 +270,7 @@ describe("SA-2 serve no-data verification", () => {
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
-    const { host } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host } = makeHost(dir, { signer: () => s });
     const pathname = `/overlay/widget/${WIDGET_ID}`;
 
     const refused = await host.serve(pathname);
@@ -295,11 +295,11 @@ describe("SA-2 serve no-data verification", () => {
     expect(wrong.status).toBe(401);
   });
 
-  it("bypasses the check while not enforcing", async () => {
+  it("bypasses the check when the host has no auth wiring", async () => {
     const dir = tmpdir();
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
-    const { host } = makeHost(dir, { signer: () => signer(), enforce: false });
+    const { host } = makeHost(dir);
     const granted = await host.serve(`/overlay/widget/${WIDGET_ID}`);
     expect(granted.status).toBe(200);
   });
@@ -333,15 +333,15 @@ describe("SA-2 shell ticket hold", () => {
   });
 });
 
-describe("SA-2 flag off", () => {
-  it("dispatches a ticketless ready when not enforcing, as today", async () => {
+describe("SA-2 host with no auth wiring", () => {
+  it("dispatches a ticketless ready when the host was built without auth, as before the binding", async () => {
     const dir = tmpdir();
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const { host, sent } = makeHost(dir);
     host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }));
     expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
-    // No widget-tickets frame is minted while off.
+    // No widget-tickets frame is minted without the auth wiring.
     expect(sent.some((row) => row.event.type === "widget-tickets")).toBe(false);
   });
 });
@@ -353,7 +353,7 @@ describe("SA-2 pre-mint on layout connect", () => {
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
     const bus = new ChatBus();
-    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: { signer: () => s, enforce: true } });
+    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: { signer: () => s } });
     servers.push(server);
     const port = await server.start(0);
     const ctx = fakeContext(dir, bus, server);
@@ -375,20 +375,21 @@ describe("SA-2 pre-mint on layout connect", () => {
   });
 });
 
-describe("SA-2F shell enforce baking (F1)", () => {
-  it("renders the layout shell so the baked enforce literal is type-consistent with the boolean comparison", () => {
+describe("SA-4 shell stamping (supersedes the SA-2F F1 enforce-baking pin)", () => {
+  it("renders the layout shell with the stamping path and no enforcement switch", () => {
     const adopted = normalizeOverlayLayout({ version: 1, layouts: [{ id: "main", name: "Main", widgets: [] }] });
     if (!adopted.ok) throw new Error(adopted.message);
     const script = layoutShellScript("/ws/layout", layoutFrame(adopted.file));
-    const match = /var enforced\s*=\s*([^;]+);/.exec(script);
-    expect(match).toBeTruthy();
-    const expression = (match as RegExpExecArray)[1].trim();
-    // The rendered expression must evaluate to the module const's current value.
-    expect(new Function(`return (${expression});`)()).toBe(SOCKET_AUTH_ENFORCED);
-    // And it must be the boolean comparison (`X === true`), not the string
-    // comparison (`X === "true"`) F1 found — so a future flip of the const still
-    // stamps. This is the type-consistency guard that goes red on drift.
-    expect(expression).toMatch(/^(true|false) === true$/);
+    // SA-4 removed the staging flag and the `scTokenEnforce` token it baked, so
+    // there is no shell-side on/off switch left to get type-inconsistent (the
+    // F1 failure mode) or to leave every package widget dead at a flip.
+    expect(script).not.toContain("scTokenEnforce");
+    expect(script).not.toMatch(/var enforced\s*=/);
+    // The stamping path, the holder's queue, and the per-instance doc credential
+    // are unconditional now.
+    expect(script).toContain("ticketHold.stamp(");
+    expect(script).toContain("ticketHold.document(");
+    expect(script).toContain("applyWidgetDocument");
   });
 });
 
@@ -399,7 +400,7 @@ describe("SA-2F refresh-ready path (F2)", () => {
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     let nowSec = 2_000_000;
     const s = signer(() => nowSec);
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
     host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID));
@@ -419,7 +420,7 @@ describe("SA-2F refresh-ready path (F2)", () => {
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     let nowSec = 2_000_000;
     const s = signer(() => nowSec);
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
     host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, first, WIDGET_ID));
@@ -439,7 +440,7 @@ describe("SA-2F refresh-ready path (F2)", () => {
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
     // No ready yet — no session — so the refresh-ready falls through to a real ready.
@@ -466,7 +467,7 @@ describe("SA-2F held-ticket re-mint (F3)", () => {
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
     // A second layout frame re-mints; the held ticket is still comfortably valid,
@@ -486,7 +487,7 @@ describe("SA-2F lapse bootstrap (F3)", () => {
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     let nowSec = 2_000_000;
     const s = signer(() => nowSec);
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
 
@@ -512,7 +513,7 @@ describe("SA-2F lapse bootstrap (F3)", () => {
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     // A wrong ticket (a string) is a stamped-but-invalid frame, never a bootstrap.
     host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, "wrong", WIDGET_ID));
@@ -525,7 +526,7 @@ describe("SA-2F lapse bootstrap (F3)", () => {
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     // A store-set (not a ready) is never a bootstrap.
     host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "store-set", key: "x", value: "y" }));
@@ -579,7 +580,7 @@ describe("SA-2F drop prunes held tickets (F6)", () => {
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
-    const { host, sent } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host, sent } = makeHost(dir, { signer: () => s });
     host.mintTicketsFor("client");
     const first = ((sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string }[])[0]?.ticket ?? "";
     // Disconnect before any ready: the held ticket must be pruned.
@@ -597,7 +598,7 @@ describe("SA-2F document seam credential cases (F5)", () => {
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     let nowSec = 2_000_000;
     const s = signer(() => nowSec);
-    const { host } = makeHost(dir, { signer: () => s, enforce: true });
+    const { host } = makeHost(dir, { signer: () => s });
     const pathname = `/overlay/widget/${WIDGET_ID}`;
 
     const expired = s.mintWidgetTicket(WIDGET_ID, "client");
@@ -609,15 +610,16 @@ describe("SA-2F document seam credential cases (F5)", () => {
   });
 });
 
-describe("SA-2F flag-off refresh gate (F8)", () => {
-  it("a flag-off refresh:true ready re-loads exactly as pre-SA-2", async () => {
+describe("SA-2F refresh-ready gate with no auth wiring (F8)", () => {
+  it("a refresh:true ready on an unwired host re-loads exactly as before the binding", async () => {
     const dir = tmpdir();
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const { host, sent } = makeHost(dir);
     host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }));
     expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
-    // A refresh:true ready with an existing session must still re-load flag-off.
+    // A refresh:true ready with an existing session must still re-load when the
+    // host carries no binding to refresh.
     host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, undefined, undefined, true));
     expect(widgetDownEvents(sent, "widget-load").length).toBe(2);
   });
@@ -630,7 +632,7 @@ describe("SA-2F minted-ticket claims at the WS level (F7)", () => {
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
     const bus = new ChatBus();
-    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: { signer: () => s, enforce: true } });
+    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: { signer: () => s } });
     servers.push(server);
     const port = await server.start(0);
     const ctx = fakeContext(dir, bus, server);
@@ -662,7 +664,7 @@ describe("SA-2F re-send over a socket (F3)", () => {
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const s = signer();
     const bus = new ChatBus();
-    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: { signer: () => s, enforce: true } });
+    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: { signer: () => s } });
     servers.push(server);
     const port = await server.start(0);
     const ctx = fakeContext(dir, bus, server);
@@ -697,7 +699,7 @@ describe("SA-2F lapse recovery over a socket (F3)", () => {
     let nowSec = 2_000_000;
     const s = signer(() => nowSec);
     const bus = new ChatBus();
-    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: { signer: () => s, enforce: true } });
+    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: { signer: () => s } });
     servers.push(server);
     const port = await server.start(0);
     const ctx = fakeContext(dir, bus, server);
