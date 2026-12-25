@@ -1,7 +1,8 @@
 import { api } from "../api";
 import { useEffect, useRef, useState } from "react";
 import { brand } from "../../shared/brand";
-import type { BotSnapshot } from "../../shared/api";
+import type { ActionsScreen, BotSnapshot } from "../../shared/api";
+import { validateRules, type EditorRule } from "../../shared/actions-form";
 import type { AskProfile } from "../../shared/ask-ai";
 import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
 import { defaultShoutout, defaultThanks, type ShoutoutAudience, type ShoutoutSettings } from "../../shared/bot-model";
@@ -293,6 +294,63 @@ function SecondsField({
 }
 
 /**
+ * A whole-seconds input over the string an action rule stores. The box keeps the
+ * typed text while it has focus; blur or Enter commits, the same point the Voice
+ * fields use, so a half-typed number never reaches the store. An empty or
+ * non-numeric entry puts the stored value back instead of saving, and a save
+ * that fails does the same so the row always shows what the store holds.
+ */
+function RuleSecondsField({
+  label,
+  testId,
+  value,
+  disabled,
+  onSave,
+}: {
+  label: string;
+  testId: string;
+  value: string;
+  disabled: boolean;
+  onSave: (seconds: string) => Promise<boolean>;
+}) {
+  const [text, setText] = useState(value);
+  const editing = useRef(false);
+  useEffect(() => {
+    if (!editing.current) setText(value);
+  }, [value]);
+  function commit(): void {
+    editing.current = false;
+    const next = text.trim();
+    if (!/^\d+$/.test(next) || next === value) {
+      setText(value);
+      return;
+    }
+    void onSave(next).then((ok) => {
+      if (!ok) setText(value);
+    });
+  }
+  return (
+    <label>
+      {label}
+      <input
+        data-testid={testId}
+        inputMode="numeric"
+        value={text}
+        disabled={disabled}
+        onFocus={() => {
+          editing.current = true;
+        }}
+        onChange={(event) => setText(event.target.value.replace(/[^\d]/g, ""))}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+        }}
+      />
+    </label>
+  );
+}
+
+/**
  * Bot is a tabbed workspace under one header. The tabs, in order, are
  * Commands (the default), Shoutouts (only while Twitch is on), Timers,
  * Moderation, and Import / Export. Every panel stays mounted; the inactive ones
@@ -311,6 +369,8 @@ export function BotView({
   onAnchorHandled,
   onOpenOverlay,
   onOpenEvents,
+  actions = null,
+  onActionsChange,
 }: {
   enabledIds?: readonly string[];
   /** The section a link names, by its `data-bot-anchor`. The page selects its tab, scrolls to it, and hands it back. */
@@ -319,6 +379,10 @@ export function BotView({
   onAnchorHandled?: () => void;
   onOpenOverlay?: (focus: OverlayFocus) => void;
   onOpenEvents?: (pane: EventsPane) => void;
+  /** The one actions screen App owns. A second view of it, the way the Moderation tab shares the Safety rail's store. */
+  actions?: ActionsScreen | null;
+  /** The saved screen, handed back so the owner's single copy of the rules moves with the save. */
+  onActionsChange?: (screen: ActionsScreen) => void;
 }) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
@@ -367,6 +431,10 @@ export function BotView({
   const [ttsLoadError, setTtsLoadError] = useState(() => (api()?.ttsState ? "" : "The speech settings are not available here."));
   const [askLoadError, setAskLoadError] = useState(() => (api()?.askScreen ? "" : "The Ask settings are not available here."));
   const [voiceBusy, setVoiceBusy] = useState(false);
+  // The Custom actions group's saves go through the actions desk, which is a
+  // different round trip from the bot's; its own flag keeps the two groups
+  // from disabling each other.
+  const [actionBusy, setActionBusy] = useState(false);
   const [quoteImport, setQuoteImport] = useState("");
   const [hookName, setHookName] = useState("");
   const [hookTrigger, setHookTrigger] = useState("ask");
@@ -575,6 +643,36 @@ export function BotView({
     }
   }
 
+  /**
+   * Save one rule from the Custom actions group. The full next list goes back
+   * the way Alerts & Rewards saves it, so a change here and a change there are
+   * the same change. The screen the desk returns is handed to the owner; the
+   * props stay the only copy of the rules, so a failed save needs no rollback.
+   */
+  async function saveActionRule(next: EditorRule): Promise<boolean> {
+    const bridge = api();
+    const screen = actions;
+    if (!bridge || !screen) return false;
+    const nextRules = screen.rules.map((rule) => (rule.id === next.id ? next : rule));
+    const problems = validateRules(nextRules, { allowPrivateHttp: screen.allowPrivateHttp === true });
+    if (problems[0]) {
+      setError(problems[0]);
+      return false;
+    }
+    setActionBusy(true);
+    setError(null);
+    try {
+      const saved = await bridge.actionsSave(nextRules);
+      onActionsChange?.(saved);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That action command did not save.");
+      return false;
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   // A link that names a section of this page (the shoutouts section, an old
   // link to the Automation pane or to Moderation) first selected the tab that
   // holds it above, then puts the section in view and hands the anchor back,
@@ -708,6 +806,16 @@ export function BotView({
   // snapshot, so a preset click and a manual filter edit both move the
   // highlight without a second piece of state to keep in step.
   const protectionPreset = protectionPresetOf(state.filters);
+
+  // The actions that answer a chat command, in the screen's own order. A rule
+  // qualifies when it has the chat-command kind and a command word typed, the
+  // same test the actions engine uses. A missing screen or one the desk refused
+  // leaves the list empty, so this sub-view renders exactly as it did before
+  // the group existed.
+  const actionCommands =
+    actions && !actions.refused
+      ? actions.rules.filter((rule) => rule.kinds.includes("chat.command") && rule.command.trim() !== "")
+      : [];
 
   // The first-run checklist is derived from state the page already shows, and
   // is recomputed on every render — no new state, no effects, no persistence.
@@ -848,10 +956,11 @@ export function BotView({
         {commandView === "default" ? (
         <div className="bot-builtin" data-testid="bot-builtin-commands">
           {/*
-            Voice commands sits first because these are the only real controls in
-            this sub-view; the groups below are reference rows. Every control here
-            writes the same store the Voice page writes, so the two views can
-            never disagree about a saved value.
+            The real controls come first — Voice commands, then the custom
+            actions that answer a chat command — because the groups below them
+            are reference rows. Every control up here writes the store its own
+            page writes, so the two views can never disagree about a saved
+            value.
           */}
           <section className="bot-builtin-group bot-voice-commands" data-testid="bot-voice-commands">
             <h4>Voice commands</h4>
@@ -971,6 +1080,41 @@ export function BotView({
               )}
             </section>
           </section>
+          {actionCommands.length > 0 ? (
+            <section className="bot-builtin-group" data-testid="bot-action-commands">
+              <h4>Custom actions</h4>
+              <p className="form-note">These are the actions set up in Alerts & Rewards. Turning a command off or changing its cooldowns here changes it there too.</p>
+              {actionCommands.map((rule) => (
+                <section className="bot-config-row" key={rule.id} data-testid={`bot-action-command-${rule.id}`}>
+                  <h5><strong>!{rule.command.trim()}</strong> {rule.name}</h5>
+                  <CheckRow
+                    testId={`bot-action-enabled-${rule.id}`}
+                    checked={rule.enabled}
+                    disabled={actionBusy}
+                    onChange={(enabled) => void saveActionRule({ ...rule, enabled })}
+                  >
+                    Enabled
+                  </CheckRow>
+                  <div className="custom-offset">
+                    <RuleSecondsField
+                      label="Cooldown (seconds)"
+                      testId={`bot-action-cooldown-${rule.id}`}
+                      value={rule.cooldownSeconds}
+                      disabled={actionBusy}
+                      onSave={(cooldownSeconds) => saveActionRule({ ...rule, cooldownSeconds })}
+                    />
+                    <RuleSecondsField
+                      label="Per-user cooldown (seconds)"
+                      testId={`bot-action-user-cooldown-${rule.id}`}
+                      value={rule.userCooldownSeconds}
+                      disabled={actionBusy}
+                      onSave={(userCooldownSeconds) => saveActionRule({ ...rule, userCooldownSeconds })}
+                    />
+                  </div>
+                </section>
+              ))}
+            </section>
+          ) : null}
           {builtInGroups(state.shoutout.audience).map((group) => (
             <section className="bot-builtin-group" key={group.title}>
               <h4>{group.title}</h4>

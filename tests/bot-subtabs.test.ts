@@ -24,7 +24,8 @@ import { botAnchorFrom } from "../src/shared/desk-tabs";
 import { overlayEndpoint } from "../src/shared/overlay-address";
 import { defaultOptionalNotices } from "../src/shared/optional-counts";
 import { twitchLink, youtubeLink } from "../src/shared/send-targets";
-import type { BotSnapshot } from "../src/shared/api";
+import type { ActionsScreen, BotSnapshot } from "../src/shared/api";
+import { emptyRule, emptyStep, type EditorRule } from "../src/shared/actions-form";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
 import type { TtsPanel } from "../src/shared/tts";
 import { emptyTwitchPinState } from "../src/shared/twitch-pins";
@@ -613,6 +614,76 @@ describe("the Bot page's mounted tab panels", () => {
     });
     expect(timers.hidden).toBe(false);
     expect(draft()?.value).toBe("an unsaved timer message");
+  });
+});
+
+describe("the Timers panel's editor", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    delete window.streamCleric;
+  });
+
+  const TIMER: BotSnapshot["timers"][number] = {
+    id: "timer-plug",
+    name: "Plug",
+    enabled: true,
+    messages: ["Welcome in!", "Grab a snack."],
+    messageIndex: 0,
+    message: "Welcome in!",
+    mode: "live",
+    intervalSec: 600,
+    minChatLines: 4,
+    linesSince: 0,
+    lastFiredAt: 0,
+    offlineIntervalSec: 1800,
+    offlineMinChatLines: 0,
+    offlineLinesSince: 0,
+    offlineLastFiredAt: 0,
+    platforms: "twitch",
+  };
+
+  it("shows the full field set and both message lines of a saved timer", async () => {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    window.streamCleric = {
+      getSnapshot: async () => ({} as never),
+      onEvent: () => () => undefined,
+      botState: async () => ({ ...IDLE_BOT, timers: [TIMER] }),
+      botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
+    } as unknown as StreamClericApi;
+    await act(async () => {
+      root?.render(createElement(BotView, { enabledIds: ["twitch"] }));
+    });
+    for (let i = 0; i < 5; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>('[data-testid="bot-tab-timers"]')?.click();
+    });
+    const timers = panel(host, "timers");
+    const editor = timers.querySelector<HTMLElement>(".timer-editor");
+    expect(editor).not.toBeNull();
+    // Every field the timer editor offers has its label. The offline pair is
+    // not shown for a live-only timer; these are the live-mode fields.
+    const labels = [...editor!.querySelectorAll("label")].map((label) => label.textContent);
+    for (const expected of ["Name", "When", "Every (seconds)", "After this many chat lines", "Enabled"]) {
+      expect(labels.some((label) => label?.startsWith(expected)), expected).toBe(true);
+    }
+    const messages = editor!.querySelector<HTMLTextAreaElement>("textarea");
+    expect(messages).not.toBeNull();
+    expect(labels.some((label) => label?.startsWith("Messages"))).toBe(true);
+    // A saved timer with two lines opens with both of them in the box.
+    expect(messages!.value).toBe("Welcome in!\nGrab a snack.");
+    expect(editor!.textContent).toContain("2 messages");
   });
 });
 
@@ -1312,6 +1383,184 @@ describe("the Voice commands group in Commands → Default", () => {
     });
     expect(page.querySelector('[data-testid="bot-command-row-hi"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="add-command"]')).not.toBeNull();
+  });
+});
+
+describe("the Custom actions group in Commands → Default", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    delete window.streamCleric;
+  });
+
+  // One action exposed as a chat command, plus a redeem action that is not a
+  // command. Bot must show the first and nothing of the second.
+  const HYPE: EditorRule = {
+    ...emptyRule(),
+    id: "rule-hype",
+    name: "Hype cheer",
+    enabled: true,
+    kinds: ["chat.command"],
+    platforms: ["twitch"],
+    command: "hype",
+    cooldownSeconds: "30",
+    userCooldownSeconds: "10",
+    steps: [{ ...emptyStep("chat"), text: "Hype!" }],
+  };
+  const REDEEM: EditorRule = {
+    ...emptyRule(),
+    id: "rule-redeem",
+    name: "Redeem shout",
+    enabled: true,
+    kinds: ["redeem"],
+    rewardTitle: "Shout",
+  };
+
+  function screen(rules: EditorRule[], patch: Partial<ActionsScreen> = {}): ActionsScreen {
+    return { enabled: true, refused: false, message: "", paused: false, rules, log: [], allowPrivateHttp: false, ...patch };
+  }
+
+  /**
+   * Mount BotView over a fake desk that answers with the actions screen and
+   * records every save, plus a harness that does what App does: it owns the one
+   * screen and takes the saved one back.
+   */
+  async function mount(options: {
+    actions: ActionsScreen | null;
+    saveFails?: boolean;
+  }): Promise<{ page: HTMLDivElement; saves: EditorRule[][]; handed: ActionsScreen[] }> {
+    const saves: EditorRule[][] = [];
+    const handed: ActionsScreen[] = [];
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    window.streamCleric = {
+      getSnapshot: async () => ({} as never),
+      onEvent: () => () => undefined,
+      botState: async () => IDLE_BOT,
+      botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
+      actionsSave: async (rules: EditorRule[]) => {
+        saves.push(rules);
+        if (options.saveFails) throw new Error("The actions desk said no.");
+        return screen(rules);
+      },
+    } as unknown as StreamClericApi;
+    const initial = options.actions;
+    await act(async () => {
+      root?.render(createElement(function ActionsHarness() {
+        const [current, setCurrent] = useState<ActionsScreen | null>(initial);
+        return createElement(BotView, {
+          enabledIds: ["twitch"],
+          actions: current,
+          onActionsChange: (next) => {
+            handed.push(next);
+            setCurrent(next);
+          },
+        });
+      }));
+    });
+    for (let i = 0; i < 6; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-default"]')?.click();
+    });
+    return { page: host, saves, handed };
+  }
+
+  it("lists only the chat-command rules, between the Voice group and the reference groups", async () => {
+    const { page } = await mount({ actions: screen([HYPE, REDEEM]) });
+    const group = page.querySelector<HTMLElement>('[data-testid="bot-action-commands"]');
+    expect(group).not.toBeNull();
+    expect(group!.querySelector("h4")?.textContent).toBe("Custom actions");
+    expect(group!.textContent).toContain(
+      "These are the actions set up in Alerts & Rewards. Turning a command off or changing its cooldowns here changes it there too.",
+    );
+    // Real controls sit together: Voice, then Custom actions, then reference.
+    const builtin = page.querySelector('[data-testid="bot-builtin-commands"]')!;
+    const voice = page.querySelector('[data-testid="bot-voice-commands"]');
+    expect(builtin.firstElementChild).toBe(voice);
+    expect(voice!.nextElementSibling).toBe(group);
+    expect(group!.nextElementSibling?.querySelector("h4")?.textContent).toBe("Moderation");
+
+    const row = group!.querySelector<HTMLElement>('[data-testid="bot-action-command-rule-hype"]');
+    expect(row).not.toBeNull();
+    expect(row!.querySelector("h5")?.textContent).toBe("!hype Hype cheer");
+    expect(row!.querySelector<HTMLInputElement>('[data-testid="bot-action-enabled-rule-hype"]')?.checked).toBe(true);
+    expect(row!.querySelector<HTMLInputElement>('[data-testid="bot-action-cooldown-rule-hype"]')?.value).toBe("30");
+    expect(row!.querySelector<HTMLInputElement>('[data-testid="bot-action-user-cooldown-rule-hype"]')?.value).toBe("10");
+    expect(group!.querySelectorAll('[data-testid^="bot-action-command-"]').length).toBe(1);
+    // The redeem action is not a chat command, so Bot never mentions it.
+    expect(page.querySelector('[data-testid="bot-action-command-rule-redeem"]')).toBeNull();
+    expect(page.textContent).not.toContain("Redeem shout");
+  });
+
+  it("toggles one rule's enabled on the full list and hands back the saved screen", async () => {
+    const { page, saves, handed } = await mount({ actions: screen([HYPE, REDEEM]) });
+    await act(async () => {
+      page.querySelector<HTMLInputElement>('[data-testid="bot-action-enabled-rule-hype"]')?.click();
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(saves.length).toBe(1);
+    // The whole list goes back in screen order with only that rule changed.
+    expect(saves[0].map((rule) => rule.id)).toEqual(["rule-hype", "rule-redeem"]);
+    expect(saves[0][0]).toEqual({ ...HYPE, enabled: false });
+    expect(saves[0][1]).toEqual(REDEEM);
+    // Everything the row does not edit survives the save untouched.
+    expect(saves[0][0].cooldownSeconds).toBe("30");
+    expect(saves[0][0].userCooldownSeconds).toBe("10");
+    expect(saves[0][0].steps).toEqual(HYPE.steps);
+    expect(handed.length).toBe(1);
+    expect(page.querySelector<HTMLInputElement>('[data-testid="bot-action-enabled-rule-hype"]')?.checked).toBe(false);
+  });
+
+  it("commits a new cooldown string for that rule only, and puts an empty entry back", async () => {
+    const { page, saves } = await mount({ actions: screen([HYPE, REDEEM]) });
+    const input = (): HTMLInputElement | null =>
+      page.querySelector<HTMLInputElement>('[data-testid="bot-action-cooldown-rule-hype"]');
+    await act(async () => {
+      setControl(input(), "45");
+      input()?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(saves.length).toBe(1);
+    expect(saves[0][0]).toEqual({ ...HYPE, cooldownSeconds: "45" });
+    expect(saves[0][1]).toEqual(REDEEM);
+    expect(input()?.value).toBe("45");
+
+    // An empty entry restores the stored value and saves nothing.
+    await act(async () => {
+      setControl(input(), "");
+      input()?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+    expect(saves.length).toBe(1);
+    expect(input()?.value).toBe("45");
+  });
+
+  it("renders Default as before when there is no actions screen", async () => {
+    const { page } = await mount({ actions: null });
+    expect(page.querySelector('[data-testid="bot-builtin-commands"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-action-commands"]')).toBeNull();
+    expect(page.querySelector('[data-testid="bot-voice-commands"]')).not.toBeNull();
+  });
+
+  it("renders no group when no rule is a chat command", async () => {
+    const { page } = await mount({ actions: screen([REDEEM]) });
+    expect(page.querySelector('[data-testid="bot-builtin-commands"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-action-commands"]')).toBeNull();
+  });
+
+  it("renders no group when the desk refused the screen", async () => {
+    const { page } = await mount({ actions: screen([HYPE], { refused: true, message: "Actions are unavailable." }) });
+    expect(page.querySelector('[data-testid="bot-action-commands"]')).toBeNull();
   });
 });
 
