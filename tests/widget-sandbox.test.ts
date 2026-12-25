@@ -10,6 +10,7 @@ import { DeskHost } from "../src/main/desk-host";
 import { Logger } from "../src/shared/logger";
 import { importLayoutMedia, readLayoutMedia } from "../src/main/overlay-media";
 import { OverlayServer } from "../src/main/server";
+import { OverlayAuthStore } from "../src/main/overlay-auth";
 import { SettingsStore } from "../src/main/settings";
 import { ChatOverlayEngine } from "../src/main/stages/chat";
 import type { AppContext } from "../src/main/stages/types";
@@ -36,6 +37,7 @@ import { OverlayPackageSettings } from "../src/renderer/components/OverlayPackag
 import { expectPrivateMode } from "./expect-mode";
 import { launchBrowser, prepareBrowserTest, skipBrowserTest } from "./helpers/browser";
 import { tempDir } from "./helpers/tmp";
+import { flushDurableWrites } from "../src/shared/durable-write";
 
 const VERSION = "0.18.0";
 const PNG = Buffer.from(
@@ -52,6 +54,7 @@ afterEach(async () => {
   engines.length = 0;
   for (const server of servers) await server.stop();
   servers.length = 0;
+  await flushDurableWrites();
   for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
   dirs.length = 0;
 });
@@ -404,7 +407,7 @@ describe("sandboxed widget host", () => {
 
 describe("hostile widget frame", () => {
   it.skipIf(skipBrowserTest(found))("blocks network, parent access, and a spoofed message", async () => {
-    const started = await start();
+    const started = await start({}, { enforce: true });
     await started.engine.adoptOverlayLayout("default");
     const source = [
       'parent.postMessage({ v: 1, type: "ready" }, "*");',
@@ -433,8 +436,12 @@ describe("hostile widget frame", () => {
     const browser = await launchBrowser(found);
     try {
       const page = await browser.newPage();
-      await page.goto(`http://127.0.0.1:${started.port}/overlay`, { waitUntil: "domcontentloaded" });
+      await page.goto(`http://127.0.0.1:${started.port}/overlay?key=${encodeURIComponent(started.root)}`, { waitUntil: "domcontentloaded" });
       await page.waitForSelector("#layout-widgets iframe");
+      await page.waitForFunction(() => {
+        const frame = document.querySelector<HTMLIFrameElement>("#layout-widgets iframe");
+        return !!frame && (frame.getAttribute("src") ?? "").includes("/overlay/widget/");
+      });
       const sandboxed = await page.evaluate(() => {
         const frames = [...document.querySelectorAll("iframe")].filter((item): item is HTMLIFrameElement => item instanceof HTMLIFrameElement && item.parentElement?.id !== "speech-frame");
         const widgetFrames = frames.filter((item) => (item.getAttribute("src") ?? "").includes("/overlay/widget/"));
@@ -518,10 +525,20 @@ function freshDir(): string {
   return dir;
 }
 
-async function start(extra: Partial<AppContext> = {}): Promise<{ dir: string; port: number; engine: ChatOverlayEngine; bus: ChatBus }> {
+async function start(
+  extra: Partial<AppContext> = {},
+  options: { enforce?: boolean } = {},
+): Promise<{ dir: string; port: number; engine: ChatOverlayEngine; bus: ChatBus; root: string }> {
   const dir = freshDir();
   const bus = new ChatBus();
-  const server = new OverlayServer(() => bus.messages, new Logger(null));
+  const store = options.enforce ? new OverlayAuthStore(dir) : null;
+  const server = new OverlayServer(() => bus.messages, new Logger(null), store ? {
+    auth: {
+      signer: () => store.signer(),
+      enforce: true,
+      verifyRootKey: (key) => store.verifyRootKey(key),
+    },
+  } : undefined);
   servers.push(server);
   const port = await server.start(0);
   const ctx: AppContext = {
@@ -542,7 +559,7 @@ async function start(extra: Partial<AppContext> = {}): Promise<{ dir: string; po
   const engine = new ChatOverlayEngine(ctx);
   engines.push(engine);
   await engine.start();
-  return { dir, port, engine, bus };
+  return { dir, port, engine, bus, root: store?.rootSecret() ?? "" };
 }
 
 async function install(engine: ChatOverlayEngine, js: string, permissions?: string[]): Promise<{ js: string }> {

@@ -1019,7 +1019,8 @@ export class ChatOverlayEngine {
     const editor = bindings.ed === 1;
     const alertsHtml = this.ctx.host.redeems?.alertsPage() ?? "";
     const auth = this.ctx.server.overlayAuth;
-    const signer = auth?.enforce ? auth.signer() : null;
+    const enforce = auth?.enforce === true;
+    const signer = enforce ? auth.signer() : null;
     const legacyChatDoc = signer ? mintLegacyChatDocumentTicket(signer, preset, editor) : undefined;
     const legacy = buildCombinedOverlay({
       alertsHtml,
@@ -1039,7 +1040,7 @@ export class ChatOverlayEngine {
     const message = layoutMessage(loaded.file, layoutId, { installedPackageIds: readInstalledPackageIds(dir) });
     if (!message) return legacy;
     const chatDoc = signer ? mintChatDocumentTicket(signer, message.layout, editor) : undefined;
-    return buildLayoutShell({ alertsHtml, message, editor, chatDocTicket: chatDoc });
+    return buildLayoutShell({ alertsHtml, message, editor, chatDocTicket: chatDoc, enforce });
   }
 
   /** The shared blocked-word list. This does not rewrite the overlay file. */
