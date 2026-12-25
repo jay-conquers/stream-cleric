@@ -326,6 +326,9 @@ export function HighlightRunCard({
       <button type="button" className="highlight-run-main" aria-pressed={selected} onClick={onSelect}>
         <span className="chips">
           <strong>{baseName(run.sourcePath)}</strong>
+          {run.noTranscript ? (
+            <span className="chip" data-testid={`highlight-no-transcript-${run.runId}`}>No transcript — built from activity signals</span>
+          ) : null}
           {selected ? <span className="chip">Selected</span> : null}
         </span>
         <span className="count">
@@ -501,6 +504,7 @@ function ThumbnailOption({ runId, option, name, chosen, busy, onChoose }: {
 /** The review/approval surface for a run that has picks. */
 function HighlightReviewSection({
   runId,
+  noTranscript,
   proposal,
   onProposal,
   canDraftTitles,
@@ -509,6 +513,8 @@ function HighlightReviewSection({
   onRendered,
 }: {
   runId: string;
+  /** The run degraded to activity signals because transcription was unavailable. */
+  noTranscript: boolean;
   proposal: HighlightsProposal | null;
   onProposal: (proposal: HighlightsProposal) => void;
   canDraftTitles: boolean;
@@ -649,6 +655,9 @@ function HighlightReviewSection({
     <section className="dash-panel" data-testid="highlight-review">
       <header className="dash-panel-head">
         <h3>Review</h3>
+        {noTranscript ? (
+          <span className="chip" data-testid="highlight-review-no-transcript">No transcript — built from activity signals</span>
+        ) : null}
         <span className="count" data-testid="highlight-review-state">{stateLabel[review.state]}</span>
       </header>
 
@@ -1699,6 +1708,7 @@ export function HighlightsView({
         <HighlightReviewSection
           key={selectedRunId}
           runId={selectedRunId}
+          noTranscript={selectedRun?.noTranscript === true}
           proposal={proposal}
           onProposal={setProposal}
           canDraftTitles={Boolean(titlingTarget.connection?.hasKey) && brains.titling === "model"}

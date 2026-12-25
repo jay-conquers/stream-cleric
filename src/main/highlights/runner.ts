@@ -21,7 +21,7 @@ import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./r
 import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
-import type { WhisperHelper, WhisperProgress } from "./whisper-helper";
+import type { WhisperCode, WhisperHelper, WhisperProgress } from "./whisper-helper";
 import type { WhisperModelName } from "../../shared/whisper-release";
 
 /**
@@ -60,10 +60,35 @@ export const TRANSCRIBE_CHUNK_SEC = 300;
 
 type WorkStep = "source" | "transcribe" | "scan" | "shortlist" | "review" | "render";
 
+/** What a step produced. `detail` lands on the done step record for a step that ends without doing its usual work. */
+interface StepOutcome {
+  artifact?: string;
+  detail?: string;
+  /** The run's transcript is the honest empty shape: transcription was skipped, not silently absent. */
+  noTranscript?: boolean;
+}
+
+/**
+ * The transcription helper codes that mean transcription is unavailable on
+ * this machine, not that the recording is broken. "audio", "unsafe",
+ * "internal", and "protocol" stay hard failures: they mean the recording or
+ * the helper contract failed, so degrading would hide a real problem. "busy"
+ * is not a degradation case either; it is a transient call that can be retried.
+ */
+const TRANSCRIPTION_UNAVAILABLE_CODES: ReadonlySet<WhisperCode> = new Set(["stalled", "model", "env"]);
+
+/** The done step's detail, and the run log line's sentence, for a signals-only run. */
+const SIGNALS_ONLY_DETAIL = "Skipped: transcription unavailable — signals only.";
+const SIGNALS_ONLY_SUMMARY = "The run finished without a transcript (transcription was unavailable), so candidates were built from activity signals alone.";
+
 class StepError extends Error {
-  constructor(message: string) {
+  /** The helper failure code this step failed with, when it has one. */
+  readonly code?: WhisperCode;
+
+  constructor(message: string, code?: WhisperCode) {
     super(message);
     this.name = "StepError";
+    this.code = code;
   }
 }
 
@@ -196,17 +221,18 @@ export class HighlightsRunner {
     let stopHeartbeat: (() => void) | null = null;
     try {
       stopHeartbeat = this.armHeartbeat(runId);
-      const artifact = await this.withTimeout(step, () => this.performStep(step, runId, stepController.signal), stepController);
+      const outcome = await this.withTimeout(step, () => this.performStep(step, runId, stepController.signal), stepController);
       const now = this.now();
       const done: JobManifest = {
         ...current,
         step,
         heartbeat: now,
-        steps: { ...current.steps, [step]: { status: "done", startedAt: started, endedAt: now } },
+        steps: { ...current.steps, [step]: { status: "done", startedAt: started, endedAt: now, ...(outcome.detail ? { detail: outcome.detail } : {}) } },
+        ...(outcome.noTranscript ? { noTranscript: true } : {}),
       };
-      if (step === "render" && artifact) done.report = this.renderReport(current, artifact);
+      if (step === "render" && outcome.artifact) done.report = this.renderReport(current, outcome.artifact);
       await this.store.write(done);
-      this.log(`highlights step done: ${step}`);
+      this.log(`highlights step done: ${step}${outcome.detail ? `: ${outcome.detail}` : ""}`);
       return done;
     } catch (err) {
       const reason = err instanceof Error ? err.message : "The step failed.";
@@ -266,7 +292,9 @@ export class HighlightsRunner {
     const quiet = readCandidates(path.join(this.store.dirOf(current.runId), "candidates.json")) === 0;
     const summary = quiet
       ? "The run finished. The stream was quiet, so there are no candidates."
-      : "The run finished and produced its shortlist.";
+      : current.noTranscript
+        ? SIGNALS_ONLY_SUMMARY
+        : "The run finished and produced its shortlist.";
     return this.finish(current, artifacts, "success", summary, undefined, "");
   }
 
@@ -294,17 +322,18 @@ export class HighlightsRunner {
     let stopHeartbeat: (() => void) | null = null;
     try {
       stopHeartbeat = this.armHeartbeat(runId);
-      const artifact = await this.withTimeout(step, () => this.performStep(step, runId, stepController.signal), stepController);
+      const outcome = await this.withTimeout(step, () => this.performStep(step, runId, stepController.signal), stepController);
       const now = this.now();
       const done: JobManifest = {
         ...current,
         step,
         heartbeat: now,
-        steps: { ...current.steps, [step]: { status: "done", startedAt: started, endedAt: now } },
+        steps: { ...current.steps, [step]: { status: "done", startedAt: started, endedAt: now, ...(outcome.detail ? { detail: outcome.detail } : {}) } },
+        ...(outcome.noTranscript ? { noTranscript: true } : {}),
       };
       await this.store.write(done);
-      this.log(`highlights step done: ${step}`);
-      return { manifest: done, artifact };
+      this.log(`highlights step done: ${step}${outcome.detail ? `: ${outcome.detail}` : ""}`);
+      return { manifest: done, artifact: outcome.artifact };
     } catch (err) {
       if (runSignal.aborted) {
         const finished = await this.finish(current, manifest.report?.artifacts ?? {}, "cancelled", "This run was cancelled.", step, "Cancelled by the user.");
@@ -323,15 +352,15 @@ export class HighlightsRunner {
     }
   }
 
-  private async performStep(step: WorkStep, runId: string, signal: AbortSignal): Promise<string | undefined> {
+  private async performStep(step: WorkStep, runId: string, signal: AbortSignal): Promise<StepOutcome> {
     const manifest = this.store.read(runId);
     const sourcePath = manifest?.sourcePath ?? "";
     const dir = this.store.dirOf(runId);
     if (step === "review") {
-      return this.renderPreviews(sourcePath, dir, signal);
+      return { artifact: await this.renderPreviews(sourcePath, dir, signal) };
     }
     if (step === "render") {
-      return this.renderFinalStep(sourcePath, dir, signal);
+      return { artifact: await this.renderFinalStep(sourcePath, dir, signal) };
     }
     if (step === "source") {
       const probe = await this.media.probe(sourcePath);
@@ -340,59 +369,27 @@ export class HighlightsRunner {
       if (!probe.info.hasAudio) throw new StepError("The recording has no audio track.");
       const artifact = path.join(dir, "probe.json");
       writeArtifact(artifact, probe.info);
-      return artifact;
+      return { artifact };
     }
     if (step === "transcribe") {
-      const wav = path.join(dir, "audio.wav");
-      // Job time is offline (#655): the environment and the model were resolved
-      // at setup, so this step only asserts they are there. It never installs
-      // and never downloads; a missing piece is a plain sentence pointing at
-      // the setup row, not a stalled fetch mistaken for a hung helper.
-      if (this.runtime) {
-        if (!this.runtime.isInstalled()) {
-          throw new StepError("The transcription environment is not installed. Open the Highlights settings and run transcription setup.");
+      try {
+        return { artifact: await this.transcribeStep(sourcePath, runId, dir, signal) };
+      } catch (err) {
+        if (err instanceof StepError && err.code && TRANSCRIPTION_UNAVAILABLE_CODES.has(err.code)) {
+          const durationMs = readDuration(path.join(dir, "probe.json"));
+          const usableSignals = readSignals(sourcePath, manifest?.sourceStartMs ?? 0, durationMs) !== undefined;
+          if (usableSignals) {
+            // Transcription cannot run on this machine, but the run's own
+            // activity signals can still seed an honest shortlist. The step
+            // ends done, so retryStep will not re-attempt transcription for
+            // this run; a user who fixes setup starts a fresh run.
+            const artifact = path.join(dir, "transcript.json");
+            writeArtifact(artifact, { segments: [], noTranscript: true });
+            return { artifact, detail: SIGNALS_ONLY_DETAIL, noTranscript: true };
+          }
         }
-        if (!this.runtime.modelPresent(this.settings().whisperModel)) {
-          throw new StepError("The transcription model is not downloaded. Open the Highlights settings and run transcription setup.");
-        }
+        throw err;
       }
-      const prep = await this.media.run("ffmpeg", transcriptionPrepArgs(sourcePath, wav), { signal });
-      if (!prep.ok) throw new StepError(prep.message);
-      if (prep.code !== 0) throw new StepError("The recording could not be transcribed.");
-      // Transcribe in chunks of TRANSCRIBE_CHUNK_SEC so a long recording's
-      // helper progress is visible, and so a failed chunk resumes instead of
-      // restarting the whole recording from zero.
-      const durationMs = readDuration(path.join(dir, "probe.json"));
-      const chunkCount = Math.max(1, Math.ceil(durationMs / (TRANSCRIBE_CHUNK_SEC * 1000)));
-      const chunks: ShortlistSegment[][] = [];
-      for (let index = 0; index < chunkCount; index += 1) {
-        const startSec = index * TRANSCRIBE_CHUNK_SEC;
-        const chunkFile = path.join(dir, `transcript-chunk-${index}.json`);
-        // A chunk file that already exists and parses is reused, never
-        // re-transcribed — this is what lets a retry resume at the missing
-        // chunk instead of restarting.
-        const existing = readChunk(chunkFile);
-        if (existing) {
-          chunks.push(existing.segments);
-          continue;
-        }
-        const chunkWav = path.join(dir, `chunk-${index}.wav`);
-        const cut = await this.media.run("ffmpeg", transcriptionChunkArgs(wav, startSec, TRANSCRIBE_CHUNK_SEC, chunkWav), { signal });
-        if (!cut.ok) throw new StepError(cut.message);
-        if (cut.code !== 0) throw new StepError("The recording could not be transcribed.");
-        const onProgress = (progress: WhisperProgress) => {
-          const position = progress.doneSec == null ? "" : ` (${Math.floor(progress.doneSec)}s)`;
-          void this.noteProgress(runId, "transcribe", `Transcribing chunk ${index + 1} of ${chunkCount}${position}`);
-        };
-        const transcribed = await this.whisper.transcribe({ audio: chunkWav, model: this.settings().whisperModel }, onProgress, signal);
-        if (!transcribed.ok) throw new StepError(transcribed.detail ? `${transcribed.message} ${transcribed.detail}` : transcribed.message);
-        const offsetSegments = transcribed.segments.map((segment) => offsetSegment(segment, startSec));
-        writeArtifact(chunkFile, { startSec, segments: offsetSegments });
-        chunks.push(offsetSegments);
-      }
-      const artifact = path.join(dir, "transcript.json");
-      writeArtifact(artifact, { segments: chunks.flat() });
-      return artifact;
     }
     if (step === "scan") {
       const wav = path.join(dir, "audio.wav");
@@ -400,7 +397,7 @@ export class HighlightsRunner {
       if (!scanned.ok) throw new StepError(scanned.message);
       const artifact = path.join(dir, "scan.json");
       writeArtifact(artifact, scanned.result);
-      return artifact;
+      return { artifact };
     }
     const transcript = readSegments(path.join(dir, "transcript.json"));
     const scan = readScan(path.join(dir, "scan.json"));
@@ -414,7 +411,66 @@ export class HighlightsRunner {
       signals,
     });
     const artifact = path.join(dir, "candidates.json");
-    writeArtifact(artifact, { candidates, quiet: candidates.length === 0 });
+    writeArtifact(artifact, {
+      candidates,
+      quiet: candidates.length === 0,
+      ...(manifest?.noTranscript ? { noTranscript: true } : {}),
+    });
+    return { artifact };
+  }
+
+  private async transcribeStep(sourcePath: string, runId: string, dir: string, signal: AbortSignal): Promise<string> {
+    const wav = path.join(dir, "audio.wav");
+    // Job time is offline (#655): the environment and the model were resolved
+    // at setup, so this step only asserts they are there. It never installs
+    // and never downloads; a missing piece is a plain sentence pointing at
+    // the setup row, not a stalled fetch mistaken for a hung helper. The
+    // failure carries "env" or "model" so the degrade branch can tell setup
+    // gaps from a broken recording.
+    if (this.runtime) {
+      if (!this.runtime.isInstalled()) {
+        throw new StepError("The transcription environment is not installed. Open the Highlights settings and run transcription setup.", "env");
+      }
+      if (!this.runtime.modelPresent(this.settings().whisperModel)) {
+        throw new StepError("The transcription model is not downloaded. Open the Highlights settings and run transcription setup.", "model");
+      }
+    }
+    const prep = await this.media.run("ffmpeg", transcriptionPrepArgs(sourcePath, wav), { signal });
+    if (!prep.ok) throw new StepError(prep.message);
+    if (prep.code !== 0) throw new StepError("The recording could not be transcribed.");
+    // Transcribe in chunks of TRANSCRIBE_CHUNK_SEC so a long recording's
+    // helper progress is visible, and so a failed chunk resumes instead of
+    // restarting the whole recording from zero.
+    const durationMs = readDuration(path.join(dir, "probe.json"));
+    const chunkCount = Math.max(1, Math.ceil(durationMs / (TRANSCRIBE_CHUNK_SEC * 1000)));
+    const chunks: ShortlistSegment[][] = [];
+    for (let index = 0; index < chunkCount; index += 1) {
+      const startSec = index * TRANSCRIBE_CHUNK_SEC;
+      const chunkFile = path.join(dir, `transcript-chunk-${index}.json`);
+      // A chunk file that already exists and parses is reused, never
+      // re-transcribed — this is what lets a retry resume at the missing
+      // chunk instead of restarting.
+      const existing = readChunk(chunkFile);
+      if (existing) {
+        chunks.push(existing.segments);
+        continue;
+      }
+      const chunkWav = path.join(dir, `chunk-${index}.wav`);
+      const cut = await this.media.run("ffmpeg", transcriptionChunkArgs(wav, startSec, TRANSCRIBE_CHUNK_SEC, chunkWav), { signal });
+      if (!cut.ok) throw new StepError(cut.message);
+      if (cut.code !== 0) throw new StepError("The recording could not be transcribed.");
+      const onProgress = (progress: WhisperProgress) => {
+        const position = progress.doneSec == null ? "" : ` (${Math.floor(progress.doneSec)}s)`;
+        void this.noteProgress(runId, "transcribe", `Transcribing chunk ${index + 1} of ${chunkCount}${position}`);
+      };
+      const transcribed = await this.whisper.transcribe({ audio: chunkWav, model: this.settings().whisperModel }, onProgress, signal);
+      if (!transcribed.ok) throw new StepError(transcribed.detail ? `${transcribed.message} ${transcribed.detail}` : transcribed.message, transcribed.code);
+      const offsetSegments = transcribed.segments.map((segment) => offsetSegment(segment, startSec));
+      writeArtifact(chunkFile, { startSec, segments: offsetSegments });
+      chunks.push(offsetSegments);
+    }
+    const artifact = path.join(dir, "transcript.json");
+    writeArtifact(artifact, { segments: chunks.flat() });
     return artifact;
   }
 
@@ -472,8 +528,8 @@ export class HighlightsRunner {
     return reelPath;
   }
 
-  private withTimeout(step: WorkStep, work: () => Promise<string | undefined>, controller: AbortController): Promise<string | undefined> {
-    return new Promise<string | undefined>((resolve, reject) => {
+  private withTimeout(step: WorkStep, work: () => Promise<StepOutcome>, controller: AbortController): Promise<StepOutcome> {
+    return new Promise<StepOutcome>((resolve, reject) => {
       if (controller.signal.aborted) {
         reject(new StepError("Cancelled by the user."));
         return;

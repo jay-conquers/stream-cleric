@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { HighlightsJobStore, HEARTBEAT_STALE_MS, parseManifest } from "../src/main/highlights/job-store";
+import { HighlightsJobStore, HEARTBEAT_STALE_MS, parseManifest, viewFromManifest } from "../src/main/highlights/job-store";
 import { HighlightsRunner } from "../src/main/highlights/runner";
 import { HighlightsRunIndex } from "../src/main/highlights/run-index";
 import type { MediaRunner } from "../src/main/highlights/media";
@@ -384,6 +384,37 @@ describe("highlights runner", () => {
     const preview = calls.find((args) => args.includes("-ss"));
     expect(preview?.[preview.indexOf("-ss") + 1]).toBe("0.000");
     expect(preview?.[preview.indexOf("-t") + 1]).toBe("30.250");
+  });
+
+  it("renders previews from picks over an empty transcript without throwing", async () => {
+    const root = tempDir();
+    const store = makeStore(root, 1_000);
+    let previewCuts = 0;
+    const media = fakeMedia();
+    (media as { run: typeof media.run }).run = async () => {
+      previewCuts += 1;
+      return { ok: true as const, code: 0, stdout: "", stderr: "" };
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media,
+      whisper: { transcribe: async () => ({ ok: true as const, segments: [] }) } as unknown as WhisperHelper,
+      settings: () => defaultHighlights(),
+      now: () => 1_000,
+    });
+    const final = await runner.startRun("/tmp/rec.mp4");
+    const runDir = store.dirOf(final.runId);
+    expect(JSON.parse(fs.readFileSync(path.join(runDir, "transcript.json"), "utf8"))).toEqual({ segments: [] });
+    fs.writeFileSync(path.join(runDir, HIGHLIGHTS_SELECTION_FILE), JSON.stringify({
+      version: 1,
+      picks: [{ startSec: 20, endSec: 40 }],
+      updatedAt: 1,
+    }));
+
+    const reviewed = await runner.startReview(final.runId);
+
+    expect(reviewed.steps.review.status).toBe("done");
+    expect(previewCuts).toBeGreaterThan(0);
   });
 
   it("cancels a run into a terminal cancelled state", async () => {
@@ -827,5 +858,148 @@ describe("highlights run record across a restart", () => {
       segments: { start: number }[];
     };
     expect(transcript.segments.map((segment) => segment.start)).toEqual([5, 305, 605]);
+  });
+});
+
+describe("highlights runner signals-only degradation", () => {
+  const SOURCE_START_MS = 1_000;
+  const SIGNALS_ONLY_DETAIL = "Skipped: transcription unavailable — signals only.";
+  const SIGNALS_ONLY_SUMMARY = "The run finished without a transcript (transcription was unavailable), so candidates were built from activity signals alone.";
+
+  function rig(options: {
+    code?: "stalled" | "audio" | "internal" | "model" | "env";
+    signals?: { startedAtMs: number; atMs: number } | null;
+    runtime?: { isInstalled: () => boolean; modelPresent: (model: string) => boolean };
+  } = {}) {
+    const root = tempDir();
+    const sourceDir = tempDir();
+    const sourcePath = path.join(sourceDir, "rec.mp4");
+    fs.writeFileSync(sourcePath, "fake recording");
+    if (options.signals) {
+      fs.writeFileSync(`${sourcePath}.signals.json`, JSON.stringify({
+        version: 1,
+        startedAtMs: options.signals.startedAtMs,
+        buckets: [],
+        events: [{ atMs: options.signals.atMs, kind: "raid", magnitude: 50 }],
+      }));
+    }
+    const store = makeStore(root, 1_000);
+    let transcribed = 0;
+    const whisper = {
+      transcribe: async () => {
+        transcribed += 1;
+        return { ok: false as const, code: options.code ?? "stalled", message: "The transcription helper stopped answering." };
+      },
+    } as unknown as WhisperHelper;
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia({ durationMs: 60_000 }),
+      whisper,
+      ...(options.runtime ? { runtime: options.runtime as never } : {}),
+      settings: () => defaultHighlights(),
+      now: () => 1_000,
+      sourceStartMs: () => SOURCE_START_MS,
+    });
+    return { runner, store, sourcePath, counts: () => ({ transcribed }) };
+  }
+
+  it("degrades a stalled helper to signals-only when usable signals exist", async () => {
+    const { runner, store, sourcePath } = rig({
+      code: "stalled",
+      signals: { startedAtMs: SOURCE_START_MS, atMs: SOURCE_START_MS + 20_000 },
+    });
+    const final = await runner.startRun(sourcePath);
+
+    expect(final.report?.status).toBe("success");
+    expect(final.noTranscript).toBe(true);
+    expect(final.steps.transcribe.status).toBe("done");
+    expect(final.steps.transcribe.detail).toBe(SIGNALS_ONLY_DETAIL);
+    expect(final.report?.summary).toBe(SIGNALS_ONLY_SUMMARY);
+
+    const dir = store.dirOf(final.runId);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "transcript.json"), "utf8"))).toEqual({ segments: [], noTranscript: true });
+    const candidates = JSON.parse(fs.readFileSync(path.join(dir, "candidates.json"), "utf8")) as {
+      noTranscript?: boolean;
+      candidates: { seeds: string[] }[];
+    };
+    expect(candidates.noTranscript).toBe(true);
+    expect(candidates.candidates.length).toBeGreaterThan(0);
+    expect(candidates.candidates.some((candidate) => candidate.seeds.includes("signal"))).toBe(true);
+
+    const persisted = parseManifest(fs.readFileSync(path.join(dir, "job.json"), "utf8"));
+    expect(persisted?.noTranscript).toBe(true);
+    expect(viewFromManifest(persisted!)).toMatchObject({ noTranscript: true });
+    expect(store.listRuns().runs[0]?.noTranscript).toBe(true);
+  });
+
+  it("carries an environment failure into the same degrade branch when signals exist", async () => {
+    const { runner, sourcePath, counts } = rig({
+      signals: { startedAtMs: SOURCE_START_MS, atMs: SOURCE_START_MS + 20_000 },
+      runtime: { isInstalled: () => false, modelPresent: () => true },
+    });
+    const final = await runner.startRun(sourcePath);
+
+    expect(final.report?.status).toBe("success");
+    expect(final.noTranscript).toBe(true);
+    expect(final.steps.transcribe.detail).toBe(SIGNALS_ONLY_DETAIL);
+    expect(counts().transcribed).toBe(0);
+  });
+
+  it("keeps the transcribe failure when there is no signals file", async () => {
+    const { runner, store, sourcePath, counts } = rig({ code: "stalled", signals: null });
+    const final = await runner.startRun(sourcePath);
+
+    expect(final.report?.status).toBe("failed");
+    expect(final.report?.failedStep).toBe("transcribe");
+    expect(final.report?.reason).toMatch(/stopped answering/i);
+    expect(final.noTranscript).toBeUndefined();
+    expect(final.steps.transcribe.status).toBe("failed");
+    expect(counts().transcribed).toBe(1);
+    const dir = store.dirOf(final.runId);
+    expect(fs.existsSync(path.join(dir, "transcript.json"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "candidates.json"))).toBe(false);
+  });
+
+  it("keeps the transcribe failure when the signals do not overlap the recording", async () => {
+    const { runner, sourcePath } = rig({
+      code: "stalled",
+      signals: { startedAtMs: 1_000_000, atMs: 1_020_000 },
+    });
+    const final = await runner.startRun(sourcePath);
+
+    expect(final.report?.status).toBe("failed");
+    expect(final.report?.failedStep).toBe("transcribe");
+    expect(final.noTranscript).toBeUndefined();
+  });
+
+  it("does not degrade an audio failure even when signals exist", async () => {
+    const { runner, store, sourcePath } = rig({
+      code: "audio",
+      signals: { startedAtMs: SOURCE_START_MS, atMs: SOURCE_START_MS + 20_000 },
+    });
+    const final = await runner.startRun(sourcePath);
+
+    expect(final.report?.status).toBe("failed");
+    expect(final.report?.failedStep).toBe("transcribe");
+    expect(final.noTranscript).toBeUndefined();
+    const dir = store.dirOf(final.runId);
+    expect(fs.existsSync(path.join(dir, "transcript.json"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "candidates.json"))).toBe(false);
+  });
+
+  it("does not re-attempt transcription when a degraded run is retried", async () => {
+    const { runner, sourcePath, counts } = rig({
+      code: "stalled",
+      signals: { startedAtMs: SOURCE_START_MS, atMs: SOURCE_START_MS + 20_000 },
+    });
+    const degraded = await runner.startRun(sourcePath);
+    expect(degraded.noTranscript).toBe(true);
+
+    const again = await runner.retryStep(degraded.runId);
+    expect(again.report?.status).toBe("success");
+    expect(again.noTranscript).toBe(true);
+    expect(again.steps.transcribe.status).toBe("done");
+    expect(again.steps.transcribe.detail).toBe(SIGNALS_ONLY_DETAIL);
+    expect(counts().transcribed).toBe(1);
   });
 });

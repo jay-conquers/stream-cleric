@@ -109,6 +109,22 @@ describe("shortlist builder", () => {
     expect(covering?.reasons.chat).toBeGreaterThan(0);
   });
 
+  it("builds candidates from activity signals when the transcript is empty", () => {
+    const input: ShortlistInput = {
+      loudness: [],
+      silence: [],
+      scenes: [],
+      transcript: [],
+      signals: {
+        buckets: Array.from({ length: 8 }, (_, i) => (i === 4 ? 30 : 1)),
+        events: [{ atSec: 20, kind: "raid", magnitude: 100 }],
+      },
+    };
+    const candidates = buildShortlist(input);
+    expect(candidates.length).toBeGreaterThanOrEqual(1);
+    expect(candidates.some((candidate) => candidate.seeds.includes("signal"))).toBe(true);
+  });
+
   it("still produces candidates from audio alone when signals are absent", () => {
     const input: ShortlistInput = {
       loudness: Array.from({ length: 30 }, (_, i) => loud(i, -30)),

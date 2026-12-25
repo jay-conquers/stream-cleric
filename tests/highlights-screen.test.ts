@@ -407,6 +407,47 @@ describe("Highlights view", () => {
     expect(page.querySelector('[data-testid="highlights-running-note"]')?.textContent).toContain("scanning the audio");
   });
 
+  it("marks a signals-only run with a visible no-transcript badge", async () => {
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({
+        status: "success",
+        step: "shortlist",
+        noTranscript: true,
+        report: {
+          status: "success",
+          summary: "The run finished without a transcript (transcription was unavailable), so candidates were built from activity signals alone.",
+          artifacts: {},
+          finishedAt: Date.now(),
+        },
+      })],
+    });
+    const page = await mount();
+    expect(page.querySelector('[data-testid="highlight-no-transcript-run-1"]')?.textContent).toBe("No transcript — built from activity signals");
+  });
+
+  it("carries the no-transcript badge into the review header", async () => {
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({
+        status: "success",
+        step: "shortlist",
+        noTranscript: true,
+        report: {
+          status: "success",
+          summary: "The run finished without a transcript (transcription was unavailable), so candidates were built from activity signals alone.",
+          artifacts: {},
+          finishedAt: Date.now(),
+        },
+      })],
+      highlightsCandidates: async () => candidates([candidate()]),
+      highlightsSelection: async () => ({ version: 1, picks: [{ startSec: 30, endSec: 60 }], updatedAt: 1 }),
+    });
+    const page = await mount();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(page.querySelector('[data-testid="highlight-review-no-transcript"]')?.textContent).toBe("No transcript — built from activity signals");
+  });
+
   it("reads a stale heartbeat as stalled, not silently running", async () => {
     window.streamCleric = bridge({
       highlightsListRuns: async () => [run({ heartbeat: Date.now() - 45_000 })],
