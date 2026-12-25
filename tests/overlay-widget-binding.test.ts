@@ -304,7 +304,7 @@ describe("SA-2 shell ticket hold", () => {
     const stamped = drained.map((message) => hold.stamp("a", message));
     expect(stamped.every((result) => result.kind === "frame")).toBe(true);
     const texts = stamped.map((result) => (result.kind === "frame" ? result.text : ""));
-    const parsed = texts.map((text) => JSON.parse(text) as { type: string; id: string; ticket: string; message: { type: string } });
+    const parsed = texts.map((text) => JSON.parse(text) as { type: string; id: string; ticket: string; inst: string; message: { type: string } });
     expect(parsed.map((frame) => frame.message.type)).toEqual(["ready", "store-get"]);
     expect(parsed.every((frame) => frame.id === "a" && frame.ticket === "T1" && frame.inst === "a")).toBe(true);
   });
