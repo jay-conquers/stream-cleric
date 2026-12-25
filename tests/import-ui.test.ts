@@ -187,6 +187,49 @@ describe("the shared import preview", () => {
     expect(second.payloads[0]).toMatchObject({ overwrite: true });
   });
 
+  it("lists a colliding command only when the replace box is checked, and never lists a colliding regular", async () => {
+    const value = preview({
+      commands: [
+        COMMAND,
+        { ...COMMAND, id: "cmd-hug", name: "hug", response: "hugs {user}" },
+      ],
+      timers: [TIMER, { ...TIMER, id: "timer-lurk", name: "lurk" }],
+      regulars: ["alice", "bob"],
+      collisions: { commands: ["so"], timers: ["plug"], regulars: ["alice"] },
+    });
+    const { page } = await mountPreview(value, APPLIED);
+    const section = (id: string): Element =>
+      page.querySelector(`[data-testid="import-preview-${id}"]`) as Element;
+    const count = (id: string): string =>
+      section(id).querySelector("p.count")?.textContent ?? "";
+
+    // Unchecked: colliding names are skipped, so only the new ones are listed
+    // and counted. Colliding regulars stay out even here.
+    expect(count("commands")).toBe("command");
+    expect(section("commands").textContent).toContain("!hug");
+    expect(section("commands").textContent).not.toContain("!so");
+    expect(count("timers")).toBe("timer");
+    expect(section("timers").textContent).toContain("lurk");
+    expect(section("timers").textContent).not.toContain("plug");
+    expect(count("regulars")).toBe("regular");
+    expect(section("regulars").textContent).toContain("bob");
+    expect(section("regulars").textContent).not.toContain("alice");
+
+    const box = page.querySelector<HTMLInputElement>('[data-testid="import-overwrite"]');
+    await act(async () => {
+      box!.click();
+    });
+
+    // Checked: commands and timers will be replaced, so they count again.
+    expect(count("commands")).toBe("commands");
+    expect(section("commands").textContent).toContain("!so");
+    expect(count("timers")).toBe("timers");
+    expect(section("timers").textContent).toContain("plug");
+    // Regulars are merged, never replaced: still one, still not alice.
+    expect(count("regulars")).toBe("regular");
+    expect(section("regulars").textContent).not.toContain("alice");
+  });
+
   it("speaks the new counts in the confirm result", () => {
     const text = importResultText({
       ...APPLIED,

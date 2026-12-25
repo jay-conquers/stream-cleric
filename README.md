@@ -84,8 +84,8 @@ Import is on the Bot → Import / Export tab and under Settings → Integrations
 | Source | What can be imported | What cannot |
 |---|---|---|
 | Twitch | Channel point custom rewards, through Helix Get Custom Reward and the existing login. The scope is `channel:read:redemptions` or `channel:manage:redemptions`. A login that has neither asks you to reconnect and leaves chat and moderation working. | Sound and video files. Twitch does not store them. The import does not create or edit rewards, and it does not create actions. |
-| Nightbot | Custom commands and timers, from pasted JSON or a one-time token with the `commands` and `timers` scopes. `*/N * * * *` timers become live timers. | Default commands, which have no message. Other cron lines. Channel point rewards. |
-| StreamElements | Commands and timers, from pasted JSON or a one-time JWT. The headless import route uses a JWT the same way. | Channel point rewards. The JWT is not saved. |
+| Nightbot | Custom commands, timers, regulars, and spam protection settings, from pasted JSON or a one-time token. `*/N * * * *` timers become live timers. | Default commands, which have no message. Other cron lines. Channel point rewards. |
+| StreamElements | Commands, timers, and spam protection settings, from pasted JSON or a one-time JWT. The headless import route uses a JWT the same way. | Channel point rewards. The JWT is not saved. |
 | Firebot | Local sound and video paths from a pasted v5 `channel-rewards.json`. | Writing that file back. The usual Main profile file is still `~/.config/Firebot/v5/profiles/Main/channel-rewards.json` on Linux, `%APPDATA%\Firebot\v5\profiles\Main\channel-rewards.json` on Windows, and `~/Library/Application Support/Firebot/v5/profiles/Main/channel-rewards.json` on macOS. |
 | YouTube, Kick, and other bots | Nothing. YouTube memberships and Super Chat are live events, not a command or reward list. A JSON export from another bot can be read by the JSON importer. | A direct import. |
 

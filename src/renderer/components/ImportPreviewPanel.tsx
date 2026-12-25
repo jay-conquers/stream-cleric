@@ -47,6 +47,19 @@ export function ImportPreviewPanel({
     ...preview.collisions.timers.map((name) => name),
     ...preview.collisions.regulars.map((name) => name),
   ];
+  // Without the replace choice, colliding commands and timers are skipped on
+  // confirm. Colliding regulars are never added or replaced, so they stay
+  // out of "Will be added" whichever way the box is set.
+  const collidingCommands = new Set(preview.collisions.commands);
+  const collidingTimers = new Set(preview.collisions.timers);
+  const collidingRegulars = new Set(preview.collisions.regulars);
+  const addCommands = overwrite
+    ? preview.commands
+    : preview.commands.filter((command) => !collidingCommands.has(command.name));
+  const addTimers = overwrite
+    ? preview.timers
+    : preview.timers.filter((timer) => !collidingTimers.has(timer.name));
+  const addRegulars = preview.regulars.filter((login) => !collidingRegulars.has(login));
 
   function confirm(): void {
     void run(async () => {
@@ -88,9 +101,9 @@ export function ImportPreviewPanel({
       {ready ? (
         <div data-testid="import-preview-add">
           <p className="count">Will be added</p>
-          <PreviewNames id="commands" names={preview.commands.map((command) => `!${command.name}`)} />
-          <PreviewNames id="timers" names={preview.timers.map((timer) => timer.name)} />
-          <PreviewNames id="regulars" names={preview.regulars} />
+          <PreviewNames id="commands" names={addCommands.map((command) => `!${command.name}`)} />
+          <PreviewNames id="timers" names={addTimers.map((timer) => timer.name)} />
+          <PreviewNames id="regulars" names={addRegulars} />
           <PreviewNames id="quotes" names={preview.quotes.map((quote) => quote.text)} />
           <PreviewNames id="effects" names={preview.effects.map((effect) => effect.title)} />
           <PreviewNames
