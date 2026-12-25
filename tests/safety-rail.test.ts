@@ -66,7 +66,7 @@ describe("the Safety rail on the Chat view", () => {
     const html = markup();
     expect(html).toContain('data-testid="safety-rail"');
     expect(html).toContain('class="safety-title">Safety<');
-    for (const panel of ['data-testid="shield-mode"', 'data-testid="unban-queue"', 'data-testid="mod-log"', 'data-testid="chat-settings"', 'data-testid="blocked-terms"', 'data-testid="bot-filters"']) {
+    for (const panel of ['data-testid="shield-mode"', 'data-testid="unban-queue"', 'data-testid="mod-log"', 'data-testid="chat-settings"', 'data-testid="blocked-terms"', 'data-testid="bot-filters"', 'data-testid="bot-activity"']) {
       expect(html).toContain(panel);
     }
     expect(html).toContain("Moderation rules");

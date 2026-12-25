@@ -422,6 +422,7 @@ function botSnapshot(patch: Partial<BotSnapshot> = {}): BotSnapshot {
     timers: [],
     filters: file.filters,
     log: [],
+    changes: [],
     seJwtSet: false,
     platforms: [],
     youtubeLogin: null,

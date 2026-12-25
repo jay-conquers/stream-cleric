@@ -345,6 +345,39 @@ describe("bot change record", () => {
   });
 });
 
+describe("the snapshot's change rows", () => {
+  const KEYS = ["area", "name", "op", "t", "via"];
+
+  it("carry only the five fields the desk reads, never what a change read or left", async () => {
+    const { service } = bot();
+    await service.saveHook({ name: "reader", trigger: "ask", url: "https://hooks.example/in", secret: FAKE.hookSecret });
+    await service.saveHook({ name: "reader", trigger: "ask", url: "https://hooks.example/in", secret: `${FAKE.hookSecret}-two` });
+    const rows = service.snapshot(0).changes;
+    expect(rows).toEqual([
+      { t: expect.any(Number), area: "hooks", op: "add", name: "reader", via: "desk" },
+      { t: expect.any(Number), area: "hooks", op: "update", name: "reader", via: "desk" },
+    ]);
+    for (const row of rows) expect(Object.keys(row).sort()).toEqual(KEYS);
+    // The record itself still holds what the edit was, redacted. The snapshot
+    // is the five plain fields and nothing else: a secret can be in either
+    // side of a change, and the desk has no use for all that config.
+    expect(service.changeLog()[0]?.after).toMatchObject({ secret: "[redacted]" });
+    const text = JSON.stringify(rows);
+    expect(text).not.toContain(FAKE.hookSecret);
+    expect(text).not.toContain("[redacted]");
+  });
+
+  it("hold the newest rows and no more than the desk's cap of 80", async () => {
+    const { service } = bot();
+    for (let index = 0; index < 85; index += 1) await service.saveCommand({ name: `cmd${index}`, response: "x" });
+    expect(service.changeLog()).toHaveLength(85);
+    const rows = service.snapshot(0).changes;
+    expect(rows).toHaveLength(80);
+    expect(rows[0]?.name).toBe("cmd5");
+    expect(rows.at(-1)?.name).toBe("cmd84");
+  });
+});
+
 describe("bot-changes.json", () => {
   const row = (index: number) => ({ t: index, area: "commands", op: "add", name: `command-${index}`, after: { response: "hi" }, via: "desk" });
 

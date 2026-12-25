@@ -34,7 +34,7 @@ import type { ModLogEntry } from "./model.ts";
 
 export type { BotLoginPrompt, BotSnapshot, PlatformSection };
 
-/** How many moderation log rows the snapshot carries to the desk. */
+/** How many moderation log rows, and how many config change rows, the snapshot carries to the desk. */
 const DESK_LOG_ROWS = 80;
 
 export interface ChannelTokenBridge {
@@ -71,6 +71,10 @@ export class BotService extends BotChat {
       regulars: this.file.regulars,
       // The desk reads these five fields. What a moderation action read and left stays in the log itself.
       log: this.log.tail(DESK_LOG_ROWS, (entry) => ({ t: entry.t, action: entry.action, user: entry.user, text: entry.text, by: entry.by })),
+      // The change record's fields as the desk needs them, trimmed the same
+      // way: before/after can carry hook secrets and whole config objects, so
+      // they stay in bot-changes.json and in the diagnostics export.
+      changes: this.changes.tail(DESK_LOG_ROWS, (entry) => ({ t: entry.t, area: entry.area, op: entry.op, name: entry.name, via: entry.via })),
       seJwtSet: this.secrets.seJwt.length > 0,
       platforms: this.platformSections(),
       youtubeLogin: youtube?.loginPrompt() ?? null,

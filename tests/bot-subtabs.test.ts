@@ -54,9 +54,8 @@ const MODERATION_PANELS = [
   'data-testid="chat-settings"',
   'data-testid="blocked-terms"',
   'data-testid="unban-queue"',
-  'data-testid="mod-log"',
+  'data-testid="bot-log"',
   'data-testid="bot-filters"',
-  'data-testid="bot-activity"',
 ];
 
 /** The page's markup on one render. Twitch is on, so every section it gates is there. */
@@ -223,6 +222,10 @@ describe("the Bot page", () => {
     // The moderation tools are back, in their own tab after Timers.
     expect(place(html, 'data-testid="bot-tab-panel-timers"')).toBeLessThan(place(html, 'data-testid="bot-filters"'));
     for (const marker of MODERATION_PANELS) expect(html).toContain(marker);
+    // The unified Activity view replaces the old separate Bot activity card in
+    // this tab: one list over the bot log, the platform mod log, and changes.
+    expect(html).not.toContain('data-testid="bot-activity"');
+    expect(html).toContain('data-testid="bot-log-filters"');
     // The shared-settings note sits under the purpose line.
     expect(html).toContain('data-testid="bot-moderation-shared-note"');
     expect(html).toContain("These are the same settings as Chat → Safety.");
@@ -571,7 +574,7 @@ describe("the Bot page in the desk", () => {
       page.querySelector<HTMLButtonElement>('[data-testid="bot-tab-moderation"]')?.click();
     });
     expect(page.querySelector('[data-testid="bot-filters"]')).not.toBeNull();
-    expect(page.querySelector('[data-testid="mod-log"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-log"]')).not.toBeNull();
     // The desk stays on the Bot view; nothing jumped to the Chat rail.
     expect(page.querySelector('[data-testid="bot-connection"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="desk-tab-bot"]')!.classList.contains("on")).toBe(true);
@@ -2252,7 +2255,11 @@ describe("the Moderation tab's panels", () => {
     window.streamCleric = {
       getSnapshot: async () => snapshot,
       onEvent: () => () => undefined,
-      botState: async () => IDLE_BOT,
+      botState: async () => ({
+        ...IDLE_BOT,
+        log: [{ t: 4, action: "command", user: "ace", text: "!hello", by: "bot" }],
+        changes: [{ t: 5, area: "commands", op: "add", name: "hello", via: "desk" }],
+      }),
       botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
       blockedWords: async () => SHARED,
     } as unknown as StreamClericApi;
@@ -2269,7 +2276,13 @@ describe("the Moderation tab's panels", () => {
     }
     expect(host.querySelector('[data-testid="shield-mode"]')?.textContent).toContain("Shield mode is on");
     expect(host.querySelector('[data-testid="unban-queue"]')?.textContent).toContain("BannedViewer");
-    expect(host.querySelector('[data-testid="mod-log"]')?.textContent).toContain("Timed out viewer for 10 minutes");
+    // One Activity view holds the platform row, the bot's own row, and the
+    // change row; the old separate Bot activity card is not here too.
+    const activity = host.querySelector('[data-testid="bot-log"]');
+    expect(activity?.textContent).toContain("Timed out viewer for 10 minutes");
+    expect(activity?.textContent).toContain("!hello");
+    expect(activity?.textContent).toContain("Command added: !hello · via the app");
+    expect(host.querySelector('[data-testid="bot-activity"]')).toBeNull();
     expect(host.querySelector('[data-testid="chat-settings"]')?.textContent).toContain("Slow mode");
     expect(host.querySelector('[data-testid="blocked-terms"]')?.textContent).toContain("spam");
   });
