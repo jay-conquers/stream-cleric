@@ -232,6 +232,41 @@ describe("SA-1 push-refresh", () => {
       ws.destroy();
     }
   });
+
+  it("refreshes again within the refreshed ticket's window, not once per connection", async () => {
+    let nowSec = 2_000_000;
+    const s = signer(KEY, () => nowSec);
+    const server = enforcingServer({ signer: () => s, enforce: true }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
+    const port = await server.start(0);
+    // A ticket expiring 5 s out: within the 60 s refresh window at once.
+    const shortTicket = s.mint({ v: 1, scp: "chat", exp: nowSec + 5 });
+    const ws = await RawWs.connect(port, `/ws/chat?ticket=${shortTicket}`);
+    const stopPings = answerPings(ws);
+    try {
+      await until(() => textFrames(ws).filter((frame) => frame.type === "ticket-refresh").length === 1, "the first ticket-refresh frame");
+      const first = textFrames(ws).filter((frame) => frame.type === "ticket-refresh")[0];
+      const firstExp = typeof first?.exp === "number" ? first.exp : 0;
+      expect(firstExp).toBeGreaterThan(nowSec);
+      // Advance to within 60 s of the *refreshed* ticket's expiry; the guard must
+      // not consider the expiry already covered, so a second refresh fires.
+      nowSec = firstExp - 50;
+      await until(() => textFrames(ws).filter((frame) => frame.type === "ticket-refresh").length >= 2, "the second ticket-refresh frame");
+      const second = textFrames(ws).filter((frame) => frame.type === "ticket-refresh")[1];
+      const secondTicket = typeof second?.ticket === "string" ? second.ticket : "";
+      const secondExp = typeof second?.exp === "number" ? second.exp : 0;
+      expect(secondTicket).not.toBe("");
+      expect(secondExp).toBeGreaterThan(firstExp);
+      // Advance past the first refresh's expiry; the *second* refreshed ticket
+      // must still admit a reconnect.
+      nowSec = firstExp + 50;
+      const reconnect = await RawWs.connect(port, `/ws/chat?ticket=${secondTicket}`);
+      expect(server.clientCount("/ws/chat")).toBeGreaterThanOrEqual(1);
+      reconnect.destroy();
+    } finally {
+      stopPings();
+      ws.destroy();
+    }
+  });
 });
 
 describe("SA-1 side doors", () => {

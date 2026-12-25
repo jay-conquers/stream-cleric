@@ -277,6 +277,12 @@ export class OverlayServer {
       if (client.scope === "doc" || client.scope === "widget") continue;
       if (client.ticketExp - nowSec > 60) continue;
       if (client.refreshSentForExp === client.ticketExp) continue;
+      // Record the expiry the refresh is sent *for* (the ticketExp current at
+      // send time), not the new ticket's expiry. Otherwise `refreshSentForExp`
+      // would equal `client.ticketExp` forever after the first refresh and the
+      // guard above would block every subsequent refresh, leaving a live page
+      // on a stale ticket — exactly what §4 exists to prevent.
+      const forExp = client.ticketExp;
       const fresh = auth.signer().mintSocketTicket(client.scope, {
         preset: client.claims.preset,
         layout: client.claims.layout,
@@ -286,7 +292,7 @@ export class OverlayServer {
       if (!verified) continue;
       client.send(JSON.stringify({ type: "ticket-refresh", scope: client.scope, ticket: fresh, exp: verified.exp }));
       client.ticketExp = verified.exp;
-      client.refreshSentForExp = verified.exp;
+      client.refreshSentForExp = forExp;
     }
   }
 
