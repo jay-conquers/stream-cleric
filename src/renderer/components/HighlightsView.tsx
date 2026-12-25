@@ -101,7 +101,7 @@ function reasonForPick(proposal: HighlightsProposal | null, pick: HighlightPick)
   return picked?.reason ?? "";
 }
 
-/** One feature's connection and model choice in Advanced — Model help. */
+/** One feature's connection and model choice in the Brains and model help group. */
 function ModelLinkField({
   feature,
   prefix,
@@ -232,7 +232,7 @@ function BrainField({
 }
 
 /**
- * The Advanced — Model help disclosure. Each step's brain comes first, since
+ * The Brains and model help group inside Advanced options. Each step's brain comes first, since
  * it decides what running that step does. The connection and model each
  * step's model brain calls follow, but only when a connection exists; with
  * none they are one plain note, not dead controls. The brain choices stay,
