@@ -469,11 +469,28 @@ describe("Highlights view", () => {
     const page = await mount();
     const retry = page.querySelector<HTMLButtonElement>('[data-testid="highlight-retry-run-1"]');
     expect(retry?.textContent).toBe("Retry");
-    expect(page.querySelector('[data-testid="highlights-stopped-note"]')?.textContent).toContain("Retry is on the run above.");
+    const note = page.querySelector('[data-testid="highlights-stopped-note"]');
+    expect(note?.textContent).toContain("This run was interrupted before it finished.");
+    // The sentence names the step the run stopped at, from the report.
+    expect(note?.textContent).toContain("It stopped at the transcribing step.");
+    expect(note?.textContent).toContain("The app stopped while the transcribe step was running.");
+    expect(note?.textContent).toContain("Retry is on the run above.");
     await act(async () => {
       retry?.click();
     });
     expect(retried).toBe("run-1");
+  });
+
+  it("shows a running run's current step detail", async () => {
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({
+        step: "transcribe",
+        status: "running",
+        stepDetail: "Transcribing chunk 2 of 3",
+      })],
+    });
+    const page = await mount();
+    expect(page.querySelector('[data-testid="highlight-detail-run-1"]')?.textContent).toBe("Transcribing chunk 2 of 3");
   });
 
   it("asks before discarding a terminal run and removes it from the list", async () => {
