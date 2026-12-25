@@ -4,8 +4,11 @@ One Python process that transcribes audio for the highlights pipeline. It
 speaks JSON lines on stdin/stdout, the same protocol shape as the RVC helper:
 
 - The client sends `{"id": N, "op": "transcribe", "audio": <wav>, "model": "small"|"base"}`.
-- The helper streams `{"id": N, "event": "progress", "phase": "model"|"transcribe"}`.
+- The helper streams `{"id": N, "event": "progress", "phase": "model"|"transcribe"}`; during transcription the transcribe lines also carry `doneSec` (last segment end) and, when the model reports it, `totalSec` (recording duration), throttled to one per 2 wall-clock seconds.
 - It ends with `{"id": N, "ok": true, "segments": [...]}` or a typed failure.
+
+A loaded model is cached per `(model, download_root)` for the process's life, so
+chunked transcription does not rebuild the `WhisperModel` for every chunk.
 
 The runtime packages (`faster-whisper` + `CTranslate2`) and the model weights
 are fetched at setup time (`--fetch-model small|base`) into the app data dir;

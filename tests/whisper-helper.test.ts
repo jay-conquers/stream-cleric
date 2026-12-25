@@ -9,6 +9,7 @@ import {
   WhisperHelper,
   openWhisperProcess,
   whisperHelperScript,
+  type WhisperProgress,
   type WhisperSession,
 } from "../src/main/highlights/whisper-helper";
 
@@ -39,7 +40,7 @@ class Scripted implements WhisperSession {
   private lines: string[] = [];
   private waiters: Array<(line: string | null) => void> = [];
 
-  constructor(private readonly mode: "ok" | "die" | "badreply" | "model" = "ok") {
+  constructor(private readonly mode: "ok" | "die" | "badreply" | "model" | "stall" | "progress" = "ok") {
     if (mode === "die") {
       this.exited = true;
       return;
@@ -54,6 +55,10 @@ class Scripted implements WhisperSession {
       this.push(null);
       return;
     }
+    if (this.mode === "stall") {
+      // Never answers: the read eventually times out (a stall), not an exit.
+      return;
+    }
     if (this.mode === "model") {
       // A real helper reports the typed failure and stays alive for the next
       // line, which is exactly how a failed attempt's process state survives.
@@ -62,6 +67,12 @@ class Scripted implements WhisperSession {
     }
     if (this.mode === "badreply") {
       this.push(JSON.stringify({ id: (msg.id ?? 0) + 100, ok: true, segments: [] }));
+      this.push(JSON.stringify({ id: msg.id, ok: true, segments: SEGMENTS }));
+      return;
+    }
+    if (this.mode === "progress") {
+      this.push(JSON.stringify({ id: msg.id, event: "progress", phase: "model" }));
+      this.push(JSON.stringify({ id: msg.id, event: "progress", phase: "transcribe", doneSec: 12.5, totalSec: 30 }));
       this.push(JSON.stringify({ id: msg.id, ok: true, segments: SEGMENTS }));
       return;
     }
@@ -202,6 +213,63 @@ describe("whisper helper", () => {
     const second = await helper.transcribe({ audio: "/tmp/a.wav", model: "small" });
     expect(second).toMatchObject({ ok: true });
     expect(opened).toBe(2);
+    helper.close();
+  });
+
+  it("respawns once and returns the second session's result when the first stalls", async () => {
+    let opened = 0;
+    const helper = new WhisperHelper({
+      command: "/fake/python",
+      livenessMs: 20,
+      open: () => {
+        opened += 1;
+        return opened === 1 ? new Scripted("stall") : new Scripted("ok");
+      },
+    });
+    const result = await helper.transcribe({ audio: "/tmp/a.wav", model: "small" });
+    expect(result).toMatchObject({ ok: true });
+    expect(opened).toBe(2);
+    helper.close();
+  });
+
+  it("returns the stalled failure when both attempts stall", async () => {
+    let opened = 0;
+    const helper = new WhisperHelper({
+      command: "/fake/python",
+      livenessMs: 20,
+      open: () => {
+        opened += 1;
+        return new Scripted("stall");
+      },
+    });
+    const result = await helper.transcribe({ audio: "/tmp/a.wav", model: "small" });
+    expect(result).toMatchObject({ ok: false, code: "stalled" });
+    expect(result.ok === false && result.message).toBe("The transcription helper stopped answering.");
+    expect(opened).toBe(2);
+    helper.close();
+  });
+
+  it("does not retry a typed helper error internally", async () => {
+    let opened = 0;
+    const helper = new WhisperHelper({
+      command: "/fake/python",
+      open: () => {
+        opened += 1;
+        return new Scripted("model");
+      },
+    });
+    const result = await helper.transcribe({ audio: "/tmp/a.wav", model: "small" });
+    expect(result).toMatchObject({ ok: false, code: "model" });
+    expect(opened).toBe(1);
+    helper.close();
+  });
+
+  it("forwards doneSec and totalSec on progress lines", async () => {
+    const session = new Scripted("progress");
+    const helper = new WhisperHelper({ command: "/fake/python", open: () => session });
+    const progress: WhisperProgress[] = [];
+    await helper.transcribe({ audio: "/tmp/a.wav", model: "small" }, (p) => progress.push(p));
+    expect(progress.some((p) => p.phase === "transcribe" && p.doneSec === 12.5 && p.totalSec === 30)).toBe(true);
     helper.close();
   });
 

@@ -14,9 +14,12 @@ weights and exits.
 passes it; tests do.
 
 The client sends: {"id": N, "op": "transcribe", "audio": <wav path>, "model": "small"|"base"}.
-The helper streams {"id": N, "event": "progress", "phase": "model"|"transcribe"} lines,
-then a final {"id": N, "ok": true, "segments": [{start, end, text, words: [{start, end, word}]}]}
-or {"id": N, "ok": false, "code": "audio"|"model"|"internal", "message": ...}.
+The helper streams {"id": N, "event": "progress", "phase": "model"|"transcribe"} lines;
+during iteration the transcribe lines also carry "doneSec" (last segment end) and,
+when the model reports it, "totalSec" (recording duration), throttled to one per
+2 wall-clock seconds. The final reply is {"id": N, "ok": true, "segments": [{start,
+end, text, words: [{start, end, word}]}]} or {"id": N, "ok": false, "code":
+"audio"|"model"|"internal", "message": ...}.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ import json
 import os
 import sys
 import threading
+import time
 
 from whisper_errors import AudioProblem, HelperError, ModelProblem
 
@@ -33,6 +37,16 @@ from whisper_errors import AudioProblem, HelperError, ModelProblem
 MAX_LINE_CHARS = 1024 * 1024
 
 MODELS = ("small", "base")
+
+# How often (wall-clock) a transcribe may emit a progress line while iterating
+# segments. One line always precedes the loop; the rest are throttled so a
+# long recording's stdout stays a heartbeat, not a flood.
+PROGRESS_INTERVAL_SEC = 2.0
+
+# A loaded model, keyed by (model, download_root). Chunked transcription asks
+# the same key many times; rebuilding the WhisperModel per op is the dominant
+# waste and the helper process stays warm by design.
+_MODEL_CACHE: dict[tuple[str, str], object] = {}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -100,6 +114,35 @@ def _transcribe(args, message: dict) -> dict:
     _reply(_with_id(message, {"event": "progress", "phase": "model"}))
     if args.protocol_only:
         return {"ok": True, "segments": _fake_segments()}
+    whisper = _load_model(args, model)
+    segments, info = whisper.transcribe(audio, word_timestamps=True)
+    total_sec = getattr(info, "duration", None)
+    total_sec = round(float(total_sec), 3) if total_sec is not None else None
+    result: list[dict] = []
+    interval = _progress_interval()
+    # One progress line before the loop so the client knows the transcribe
+    # phase began; the rest are throttled to at most one per `interval`.
+    _progress(message, 0.0, total_sec)
+    last_emit = time.monotonic()
+    for segment in segments:
+        words = [
+            {"start": round(word.start, 3), "end": round(word.end, 3), "word": word.word}
+            for word in (segment.words or [])
+        ]
+        result.append({"start": round(segment.start, 3), "end": round(segment.end, 3), "text": segment.text, "words": words})
+        now = time.monotonic()
+        if now - last_emit >= interval:
+            last_emit = now
+            _progress(message, segment.end, total_sec)
+    return {"ok": True, "segments": result}
+
+
+def _load_model(args, model: str):
+    """Load (or reuse) the WhisperModel for `model` under `download_root`."""
+    key = (model, args.download_root or "")
+    cached = _MODEL_CACHE.get(key)
+    if cached is not None:
+        return cached
     try:
         from faster_whisper import WhisperModel  # noqa: PLC0415
 
@@ -118,16 +161,26 @@ def _transcribe(args, message: dict) -> dict:
         reason = " ".join(str(err).split())[:400]
         sys.stderr.write(f"model {stage} failed: {type(err).__name__}: {reason}\n")
         raise problem from err
-    _reply(_with_id(message, {"event": "progress", "phase": "transcribe"}))
-    segments, _info = whisper.transcribe(audio, word_timestamps=True)
-    result: list[dict] = []
-    for segment in segments:
-        words = [
-            {"start": round(word.start, 3), "end": round(word.end, 3), "word": word.word}
-            for word in (segment.words or [])
-        ]
-        result.append({"start": round(segment.start, 3), "end": round(segment.end, 3), "text": segment.text, "words": words})
-    return {"ok": True, "segments": result}
+    _MODEL_CACHE[key] = whisper
+    return whisper
+
+
+def _progress(message: dict, done_sec: float, total_sec: float | None) -> None:
+    payload: dict = {"event": "progress", "phase": "transcribe", "doneSec": round(float(done_sec), 3)}
+    if total_sec is not None:
+        payload["totalSec"] = total_sec
+    _reply(_with_id(message, payload))
+
+
+def _progress_interval() -> float:
+    raw = os.environ.get("STREAM_CLERIC_WHISPER_PROGRESS_INTERVAL", "").strip()
+    try:
+        value = float(raw) if raw else PROGRESS_INTERVAL_SEC
+    except ValueError:
+        return PROGRESS_INTERVAL_SEC
+    if value <= 0:
+        return PROGRESS_INTERVAL_SEC
+    return min(value, 5.0)
 
 
 def _fetch_model(args) -> int:

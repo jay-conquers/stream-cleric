@@ -16,12 +16,12 @@ import { concatList, intermediateArgs } from "../../shared/highlights-render";
 import { snapPicksForRender, type SnapRange } from "../../shared/highlights-snap";
 import { HEARTBEAT_MS, type HighlightsJobStore } from "./job-store";
 import type { MediaRunner } from "./media";
-import { transcriptionPrepArgs } from "./media";
+import { transcriptionChunkArgs, transcriptionPrepArgs } from "./media";
 import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
 import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
-import type { WhisperHelper } from "./whisper-helper";
+import type { WhisperHelper, WhisperProgress } from "./whisper-helper";
 import type { WhisperModelName } from "../../shared/whisper-release";
 
 /**
@@ -49,9 +49,14 @@ export interface HighlightsRunnerDeps {
   stepTimeoutMs?: number;
   /** The run index (#485). A run that ends here is put in it. */
   index?: HighlightsRunIndex;
+  /** App log for stage transitions. No secrets, no transcript text. */
+  log?: (message: string) => void;
 }
 
 const DEFAULT_STEP_TIMEOUT_MS = 30 * 60 * 1000;
+
+/** The transcribe step works in chunks of this many seconds of `audio.wav`. */
+export const TRANSCRIBE_CHUNK_SEC = 300;
 
 type WorkStep = "source" | "transcribe" | "scan" | "shortlist" | "review" | "render";
 
@@ -77,6 +82,7 @@ export class HighlightsRunner {
   private readonly schedule: (ms: number, fn: () => void) => () => void;
   private readonly stepTimeoutMs: number;
   private readonly index: HighlightsRunIndex | null;
+  private readonly log: (message: string) => void;
   private readonly controllers = new Map<string, AbortController>();
 
   constructor(deps: HighlightsRunnerDeps) {
@@ -90,6 +96,7 @@ export class HighlightsRunner {
     this.schedule = deps.schedule ?? defaultSchedule;
     this.stepTimeoutMs = deps.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
     this.index = deps.index ?? null;
+    this.log = deps.log ?? (() => undefined);
   }
 
   startRun(sourcePath: string): Promise<JobManifest> {
@@ -97,6 +104,7 @@ export class HighlightsRunner {
     const startMs = this.sourceStart(sourcePath);
     return this.store.createRun(sourcePath, startMs).then((manifest) => {
       this.controllers.set(manifest.runId, controller);
+      this.log(`highlights run started: ${manifest.runId} (${path.basename(sourcePath)})`);
       return this.execute(manifest, controller.signal).finally(() => {
         this.controllers.delete(manifest.runId);
       });
@@ -111,12 +119,16 @@ export class HighlightsRunner {
   retryStep(runId: string): Promise<JobManifest> {
     const manifest = this.store.read(runId);
     if (!manifest) return Promise.reject(new Error("That run could not be found."));
-    if (!manifest.report) return this.resume(manifest);
+    if (!manifest.report) {
+      this.log(`highlights retry started: ${runId}`);
+      return this.resume(manifest);
+    }
     const linear: WorkStep[] = ["source", "transcribe", "scan", "shortlist"];
     const failed = linear.find((step) => manifest.steps[step].status === "failed");
     const interrupted = manifest.report.status === "interrupted" ? interruptedWorkStep(manifest.report.failedStep) : undefined;
     const resumeStep = failed ?? interrupted;
     if (!resumeStep) return Promise.resolve(manifest);
+    this.log(`highlights retry started: ${runId}`);
     const controller = new AbortController();
     this.controllers.set(runId, controller);
     const resumed: JobManifest = { ...manifest, report: undefined, step: resumeStep, steps: { ...manifest.steps, [resumeStep]: { status: "pending" } } };
@@ -179,6 +191,7 @@ export class HighlightsRunner {
       steps: { ...manifest.steps, [step]: { status: "running", startedAt: started } },
     };
     await this.store.write(current);
+    this.log(`highlights step started: ${step}`);
 
     let stopHeartbeat: (() => void) | null = null;
     try {
@@ -193,9 +206,11 @@ export class HighlightsRunner {
       };
       if (step === "render" && artifact) done.report = this.renderReport(current, artifact);
       await this.store.write(done);
+      this.log(`highlights step done: ${step}`);
       return done;
     } catch (err) {
       const reason = err instanceof Error ? err.message : "The step failed.";
+      this.log(`highlights step failed: ${step}: ${reason}`);
       const failed: JobManifest = {
         ...current,
         heartbeat: this.now(),
@@ -274,6 +289,7 @@ export class HighlightsRunner {
       steps: { ...manifest.steps, [step]: { status: "running", startedAt: started } },
     };
     await this.store.write(current);
+    this.log(`highlights step started: ${step}`);
 
     let stopHeartbeat: (() => void) | null = null;
     try {
@@ -287,6 +303,7 @@ export class HighlightsRunner {
         steps: { ...current.steps, [step]: { status: "done", startedAt: started, endedAt: now } },
       };
       await this.store.write(done);
+      this.log(`highlights step done: ${step}`);
       return { manifest: done, artifact };
     } catch (err) {
       if (runSignal.aborted) {
@@ -294,6 +311,7 @@ export class HighlightsRunner {
         return { manifest: finished };
       }
       const reason = err instanceof Error ? err.message : "The step failed.";
+      this.log(`highlights step failed: ${step}: ${reason}`);
       const finished = await this.finish(current, manifest.report?.artifacts ?? {}, "failed", `The run failed at the ${step} step.`, step, reason);
       return { manifest: finished };
     } finally {
@@ -341,10 +359,39 @@ export class HighlightsRunner {
       const prep = await this.media.run("ffmpeg", transcriptionPrepArgs(sourcePath, wav), { signal });
       if (!prep.ok) throw new StepError(prep.message);
       if (prep.code !== 0) throw new StepError("The recording could not be transcribed.");
-      const transcribed = await this.whisper.transcribe({ audio: wav, model: this.settings().whisperModel }, undefined, signal);
-      if (!transcribed.ok) throw new StepError(transcribed.detail ? `${transcribed.message} ${transcribed.detail}` : transcribed.message);
+      // Transcribe in chunks of TRANSCRIBE_CHUNK_SEC so a long recording's
+      // helper progress is visible, and so a failed chunk resumes instead of
+      // restarting the whole recording from zero.
+      const durationMs = readDuration(path.join(dir, "probe.json"));
+      const chunkCount = Math.max(1, Math.ceil(durationMs / (TRANSCRIBE_CHUNK_SEC * 1000)));
+      const chunks: ShortlistSegment[][] = [];
+      for (let index = 0; index < chunkCount; index += 1) {
+        const startSec = index * TRANSCRIBE_CHUNK_SEC;
+        const chunkFile = path.join(dir, `transcript-chunk-${index}.json`);
+        // A chunk file that already exists and parses is reused, never
+        // re-transcribed — this is what lets a retry resume at the missing
+        // chunk instead of restarting.
+        const existing = readChunk(chunkFile);
+        if (existing) {
+          chunks.push(existing.segments);
+          continue;
+        }
+        const chunkWav = path.join(dir, `chunk-${index}.wav`);
+        const cut = await this.media.run("ffmpeg", transcriptionChunkArgs(wav, startSec, TRANSCRIBE_CHUNK_SEC, chunkWav), { signal });
+        if (!cut.ok) throw new StepError(cut.message);
+        if (cut.code !== 0) throw new StepError("The recording could not be transcribed.");
+        const onProgress = (progress: WhisperProgress) => {
+          const position = progress.doneSec == null ? "" : ` (${Math.floor(progress.doneSec)}s)`;
+          void this.noteProgress(runId, "transcribe", `Transcribing chunk ${index + 1} of ${chunkCount}${position}`);
+        };
+        const transcribed = await this.whisper.transcribe({ audio: chunkWav, model: this.settings().whisperModel }, onProgress, signal);
+        if (!transcribed.ok) throw new StepError(transcribed.detail ? `${transcribed.message} ${transcribed.detail}` : transcribed.message);
+        const offsetSegments = transcribed.segments.map((segment) => offsetSegment(segment, startSec));
+        writeArtifact(chunkFile, { startSec, segments: offsetSegments });
+        chunks.push(offsetSegments);
+      }
       const artifact = path.join(dir, "transcript.json");
-      writeArtifact(artifact, { segments: transcribed.segments });
+      writeArtifact(artifact, { segments: chunks.flat() });
       return artifact;
     }
     if (step === "scan") {
@@ -471,6 +518,23 @@ export class HighlightsRunner {
     };
   }
 
+  /**
+   * Record a progress line on the running step's detail so a long transcribe
+   * never looks hung. The store write refreshes the heartbeat at the same
+   * time. Mirrors the shape HF-1 removed for install progress.
+   */
+  private async noteProgress(runId: string, step: WorkStep, message: string): Promise<void> {
+    const manifest = this.store.read(runId);
+    if (!manifest || manifest.report) return;
+    const record = manifest.steps[step];
+    if (record.status !== "running") return;
+    await this.store.write({
+      ...manifest,
+      heartbeat: this.now(),
+      steps: { ...manifest.steps, [step]: { ...record, detail: message } },
+    });
+  }
+
   private finish(manifest: JobManifest, artifacts: Record<string, string>, status: RunReport["status"], summary: string, failedStep: JobManifest["step"] | undefined, reason: string): Promise<JobManifest> {
     const now = this.now();
     const report: RunReport = {
@@ -489,6 +553,7 @@ export class HighlightsRunner {
       report,
       ...(failedStep ? { steps: { ...manifest.steps, [failedStep]: { ...manifest.steps[failedStep], status: "failed" as const, endedAt: now, detail: reason } } } : {}),
     };
+    this.log(`highlights run finished: ${status} — ${summary}`);
     // The index row goes out before the manifest write is awaited, as the job
     // store sends it for an interrupted run (#485). The two are written
     // together and neither holds the other up, so the run's promise resolves
@@ -531,6 +596,27 @@ function readSegments(file: string): ShortlistSegment[] {
   } catch {
     return [];
   }
+}
+
+/** A persisted chunk, or null when the file is absent or does not parse. */
+function readChunk(file: string): { startSec: number; segments: ShortlistSegment[] } | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { startSec?: number; segments?: ShortlistSegment[] };
+    if (typeof parsed.startSec !== "number" || !Array.isArray(parsed.segments)) return null;
+    return { startSec: parsed.startSec, segments: parsed.segments };
+  } catch {
+    return null;
+  }
+}
+
+/** Shift a chunk's segments and words to absolute recording time. */
+function offsetSegment(segment: ShortlistSegment, offset: number): ShortlistSegment {
+  return {
+    start: segment.start + offset,
+    end: segment.end + offset,
+    text: segment.text,
+    words: segment.words.map((word) => ({ start: word.start + offset, end: word.end + offset, word: word.word })),
+  };
 }
 
 function readScan(file: string): { peaks: ShortlistLoudness[]; silence: ShortlistSilence[]; scenes: number[]; durationMs?: number } | null {

@@ -148,7 +148,7 @@ export class HighlightsService {
     const media = options.media ?? new MediaRunner();
     const whisper = options.whisper ?? new WhisperHelper({ log: options.log });
     const runtime = options.runtime ?? new WhisperRuntime({ log: options.log });
-    this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings, index: this.index });
+    this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings, index: this.index, log: options.log });
     this.media = media;
     this.runtime = runtime;
     this.settings = options.settings;

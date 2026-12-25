@@ -251,6 +251,16 @@ export function transcriptionPrepArgs(source: string, outWav: string): string[] 
   return ["-y", "-i", source, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", outWav];
 }
 
+/**
+ * ffmpeg args to cut one transcription chunk (at most `durationSec` of the
+ * prepared 16 kHz mono WAV, starting at `startSec`) back to the same 16 kHz
+ * mono shape. `-ss` before `-i` seeks on input; the source is already PCM so
+ * the cut is sample-accurate.
+ */
+export function transcriptionChunkArgs(audio: string, startSec: number, durationSec: number, outWav: string): string[] {
+  return ["-y", "-ss", Math.max(0, startSec).toFixed(3), "-t", Math.max(0, durationSec).toFixed(3), "-i", audio, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", outWav];
+}
+
 export function parseFps(value: string | null): number | null {
   if (!value) return null;
   const match = /^(\d+)\/(\d+)$/.exec(value);

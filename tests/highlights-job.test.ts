@@ -610,3 +610,103 @@ describe("highlights runner transcription assertions", () => {
     expect(counts().mediaRuns).toBeGreaterThan(0);
   });
 });
+
+describe("highlights runner chunked transcription and logging", () => {
+  // Three 300-second chunks.
+  const DURATION_MS = 3 * 300 * 1000;
+
+  /** A whisper fake that returns one segment per chunk and can stall chunk 2. */
+  function chunkedWhisper(transcribed: string[]) {
+    let chunk2Attempts = 0;
+    return {
+      transcribe: async ({ audio }: { audio: string }) => {
+        transcribed.push(audio);
+        const match = /chunk-(\d+)\.wav$/.exec(audio);
+        const index = match ? Number(match[1]) : 0;
+        if (index === 2) {
+          chunk2Attempts += 1;
+          if (chunk2Attempts === 1) {
+            return { ok: false as const, code: "stalled" as const, message: "The transcription helper stopped answering." };
+          }
+        }
+        return {
+          ok: true as const,
+          segments: [{ start: 5, end: 6, text: `chunk${index}`, words: [{ start: 5, end: 5.5, word: "w" }] }],
+        };
+      },
+    } as unknown as WhisperHelper;
+  }
+
+  it("fails at transcribe with the stalled reason, keeping completed chunks on disk", async () => {
+    const root = tempDir();
+    const store = makeStore(root, 1_000);
+    const transcribed: string[] = [];
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia({ durationMs: DURATION_MS }),
+      whisper: chunkedWhisper(transcribed),
+      settings: () => defaultHighlights(),
+      now: () => 1_000,
+    });
+    const final = await runner.startRun("/tmp/rec.mp4");
+    expect(final.report?.status).toBe("failed");
+    expect(final.report?.failedStep).toBe("transcribe");
+    expect(final.report?.reason).toMatch(/stopped answering/i);
+    const dir = store.dirOf(final.runId);
+    expect(fs.existsSync(path.join(dir, "transcript-chunk-0.json"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "transcript-chunk-1.json"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "transcript-chunk-2.json"))).toBe(false);
+    expect(transcribed.length).toBe(3);
+  });
+
+  it("retryStep re-transcribes only the missing chunk and reassembles absolute times", async () => {
+    const root = tempDir();
+    const store = makeStore(root, 1_000);
+    const transcribed: string[] = [];
+    const whisper = chunkedWhisper(transcribed);
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia({ durationMs: DURATION_MS }),
+      whisper,
+      settings: () => defaultHighlights(),
+      now: () => 1_000,
+    });
+    const failed = await runner.startRun("/tmp/rec.mp4");
+    expect(failed.report?.status).toBe("failed");
+
+    const before = transcribed.length;
+    const resumed = await runner.retryStep(failed.runId);
+    expect(resumed.report?.status).toBe("success");
+
+    // Only the missing chunk's audio was asked of the helper on retry.
+    const dir = store.dirOf(failed.runId);
+    expect(transcribed.slice(before)).toEqual([path.join(dir, "chunk-2.wav")]);
+
+    // The final transcript holds every chunk's segments at absolute times.
+    const transcript = JSON.parse(fs.readFileSync(path.join(dir, "transcript.json"), "utf8")) as { segments: { start: number }[] };
+    expect(transcript.segments.map((segment) => segment.start)).toEqual([5, 305, 605]);
+  });
+
+  it("emits log lines for run start, step start, step failure, and run finish", async () => {
+    const root = tempDir();
+    const store = makeStore(root, 1_000);
+    const logs: string[] = [];
+    const whisper = {
+      transcribe: async () => ({ ok: false as const, code: "internal" as const, message: "Transcription failed." }),
+    } as unknown as WhisperHelper;
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper,
+      settings: () => defaultHighlights(),
+      now: () => 1_000,
+      log: (message) => logs.push(message),
+    });
+    const final = await runner.startRun("/tmp/rec.mp4");
+    expect(final.report?.status).toBe("failed");
+    expect(logs.some((line) => line.includes("run started"))).toBe(true);
+    expect(logs.some((line) => line.includes("step started: source"))).toBe(true);
+    expect(logs.some((line) => line.includes("step failed: transcribe"))).toBe(true);
+    expect(logs.some((line) => line.includes("run finished: failed"))).toBe(true);
+  });
+});
