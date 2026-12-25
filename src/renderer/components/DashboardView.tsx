@@ -1,18 +1,23 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { AlertsFile } from "../../shared/alerts";
 import type { ActionsScreen, BotSnapshot } from "../../shared/api";
 import {
   DASHBOARD_PANELS,
+  dashboardChatSide,
   dashboardPanelShown,
+  dashboardPanelSize,
   dashboardReadiness,
   dashboardSetup,
   dashboardSetupTitles,
   defaultDashboardLayout,
   moveDashboardPanel,
+  moveDashboardPanelTo,
   platformConnectionLabel,
   readinessSummary,
   resolveDashboardOrder,
+  setDashboardChatSide,
   setDashboardPanelShown,
+  setDashboardPanelSize,
   visibleDashboardPanels,
   type DashboardLayoutSettings,
   type DashboardPanelId,
@@ -45,15 +50,17 @@ const PLATFORM_IDS = ["twitch", "youtube", "kick", "rumble"] as const;
 
 /**
  * The desk's home screen: stream panels in the main area, the unified chat
- * column on the right. The chat column is here from the start so the
+ * column beside them. The chat column is here from the start so the
  * dashboard can stay up during a stream; Chat itself stays one click away
  * in the tab bar. The first panel is the go-live readiness check — a
  * pre-flight list, not analytics.
  *
- * The main column is modular: panels come from the registry in
+ * The main area is a two-column grid: panels come from the registry in
  * `shared/dashboard.ts`, rendered in the streamer's saved order minus the
- * ones they turned off (Edit layout, top right). The chat column is not a
- * panel and never moves or hides. The setup guide is not a panel either.
+ * ones they turned off (Edit layout, top right). A wide panel takes the
+ * whole row; a square one shares its row with a neighbour. The chat column
+ * is not a panel and never moves or hides — only which side it sits on is
+ * the streamer's choice. The setup guide is not a panel either.
  * Until a platform is connected it is the page, and the panels stay off —
  * except that a guide step which opens Stream info brings that one panel up.
  */
@@ -178,6 +185,9 @@ export function DashboardView({
   /** Null follows the stream: expanded before going live, slim bar while live. */
   const [expandedChoice, setExpandedChoice] = useState<boolean | null>(null);
   const [editing, setEditing] = useState(false);
+  /** The panel mid-drag, and the slot the pointer is currently over. Edit mode only. */
+  const [draggingId, setDraggingId] = useState<DashboardPanelId | null>(null);
+  const [dragOverId, setDragOverId] = useState<DashboardPanelId | null>(null);
   const [ttsPanel, setTtsPanel] = useState<TtsPanel | null>(null);
   const [ttsBusy, setTtsBusy] = useState(false);
   const [ttsError, setTtsError] = useState("");
@@ -486,9 +496,38 @@ export function DashboardView({
 
   const panelLabel = (id: DashboardPanelId): string => DASHBOARD_PANELS.find((panel) => panel.id === id)?.label ?? id;
   const orderedPanels = resolveDashboardOrder(layout);
+  const chatSide = dashboardChatSide(layout);
+
+  // Drag-and-drop reorder, Edit layout only. Native HTML5 drag events: the
+  // dragged slot is lifted and dropped onto another slot, which moves it to
+  // that slot's place in the order. The ↑/↓ buttons stay as the keyboard
+  // path, and both write the same order array.
+  function dragStart(event: DragEvent<HTMLDivElement>, id: DashboardPanelId): void {
+    setDraggingId(id);
+    event.dataTransfer.setData("text/plain", id);
+    event.dataTransfer.effectAllowed = "move";
+  }
+  function dragOver(event: DragEvent<HTMLDivElement>, id: DashboardPanelId): void {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    if (draggingId !== null && draggingId !== id) setDragOverId(id);
+  }
+  function dropOn(event: DragEvent<HTMLDivElement>, targetId: DashboardPanelId): void {
+    event.preventDefault();
+    const sourceId = event.dataTransfer.getData("text/plain") as DashboardPanelId;
+    if (sourceId && sourceId !== targetId) {
+      onLayoutChange(moveDashboardPanelTo(layout, sourceId, orderedPanels.indexOf(targetId)));
+    }
+    setDraggingId(null);
+    setDragOverId(null);
+  }
+  function dragEnd(): void {
+    setDraggingId(null);
+    setDragOverId(null);
+  }
 
   return (
-    <div className="workspace dashboard">
+    <div className={chatSide === "left" ? "workspace dashboard chat-left" : "workspace dashboard"}>
       <section className="dashboard-main">
         <div className="dash-panel-head">
           <h2 className="dashboard-title">Dashboard</h2>
@@ -498,7 +537,7 @@ export function DashboardView({
             </button>
           )}
         </div>
-        {guideOwnsPage ? null : <p className="dashboard-note">Your stream at a glance. Chat stays on the right.</p>}
+        {guideOwnsPage ? null : <p className="dashboard-note">Your stream at a glance.</p>}
 
         <SetupGuide
           setup={guide}
@@ -515,50 +554,108 @@ export function DashboardView({
           <>
             <div className="dash-layout-bar" data-testid="dashboard-layout-editor">
               <p className="dashboard-note">
-                Move panels or turn them off. Chat always stays on the right, and turning a panel off does not turn its
-                feature off.
+                Move, resize, or turn panels off. Turning a panel off does not turn its feature off.
               </p>
+              <div className="dash-chat-side" role="group" aria-label="Chat side">
+                <span className="dash-chat-side-label">Chat:</span>
+                <button
+                  type="button"
+                  className="ghost"
+                  aria-pressed={chatSide === "right"}
+                  onClick={() => onLayoutChange(setDashboardChatSide(layout, "right"))}
+                >
+                  Right
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  aria-pressed={chatSide === "left"}
+                  onClick={() => onLayoutChange(setDashboardChatSide(layout, "left"))}
+                >
+                  Left
+                </button>
+              </div>
               <button type="button" className="ghost" onClick={() => onLayoutChange(defaultDashboardLayout())}>
                 Reset to default
               </button>
             </div>
-            {orderedPanels.map((id, index) => (
-              <div key={id} className={dashboardPanelShown(layout, id) ? "dash-slot" : "dash-slot is-hidden"}>
-                <div className="dash-slot-bar">
-                  <span className="dash-slot-label">{panelLabel(id)}</span>
-                  <label className="dash-slot-toggle">
-                    <input
-                      type="checkbox"
-                      checked={dashboardPanelShown(layout, id)}
-                      onChange={(event) => onLayoutChange(setDashboardPanelShown(layout, id, event.target.checked))}
-                    />
-                    Shown
-                  </label>
-                  <button
-                    type="button"
-                    className="ghost"
-                    aria-label={`Move ${panelLabel(id)} up`}
-                    disabled={index === 0}
-                    onClick={() => onLayoutChange(moveDashboardPanel(layout, id, -1))}
+            <div className="dash-grid">
+              {orderedPanels.map((id, index) => {
+                const shown = dashboardPanelShown(layout, id);
+                const size = dashboardPanelSize(layout, id);
+                const slotClass = [
+                  "dash-slot",
+                  size === "wide" ? "is-wide" : "",
+                  shown ? "" : "is-hidden",
+                  dragOverId === id ? "drag-over" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                return (
+                  <div
+                    key={id}
+                    className={slotClass}
+                    draggable
+                    onDragStart={(event) => dragStart(event, id)}
+                    onDragOver={(event) => dragOver(event, id)}
+                    onDragLeave={() => {
+                      if (dragOverId === id) setDragOverId(null);
+                    }}
+                    onDrop={(event) => dropOn(event, id)}
+                    onDragEnd={dragEnd}
                   >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost"
-                    aria-label={`Move ${panelLabel(id)} down`}
-                    disabled={index === orderedPanels.length - 1}
-                    onClick={() => onLayoutChange(moveDashboardPanel(layout, id, 1))}
-                  >
-                    ↓
-                  </button>
-                </div>
-                {panelNodes[id] ?? (id === "stream-health" ? <p className="dashboard-note">Not showing right now — OBS is not connected.</p> : null)}
-              </div>
-            ))}
+                    <div className="dash-slot-bar">
+                      <span className="dash-slot-label">{panelLabel(id)}</span>
+                      <label className="dash-slot-toggle">
+                        <input
+                          type="checkbox"
+                          checked={shown}
+                          onChange={(event) => onLayoutChange(setDashboardPanelShown(layout, id, event.target.checked))}
+                        />
+                        Shown
+                      </label>
+                      <button
+                        type="button"
+                        className="ghost"
+                        data-testid={`dash-slot-size-${id}`}
+                        aria-pressed={size === "wide"}
+                        onClick={() => onLayoutChange(setDashboardPanelSize(layout, id, size === "wide" ? "square" : "wide"))}
+                      >
+                        {size === "wide" ? "Wide" : "Square"}
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost"
+                        aria-label={`Move ${panelLabel(id)} up`}
+                        disabled={index === 0}
+                        onClick={() => onLayoutChange(moveDashboardPanel(layout, id, -1))}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost"
+                        aria-label={`Move ${panelLabel(id)} down`}
+                        disabled={index === orderedPanels.length - 1}
+                        onClick={() => onLayoutChange(moveDashboardPanel(layout, id, 1))}
+                      >
+                        ↓
+                      </button>
+                    </div>
+                    {panelNodes[id] ?? (id === "stream-health" ? <p className="dashboard-note">Not showing right now — OBS is not connected.</p> : null)}
+                  </div>
+                );
+              })}
+            </div>
           </>
         ) : (
-          visibleDashboardPanels(layout).map((id) => <Fragment key={id}>{panelNodes[id]}</Fragment>)
+          <div className="dash-grid">
+            {visibleDashboardPanels(layout).map((id) => (
+              <div key={id} className={dashboardPanelSize(layout, id) === "wide" ? "dash-cell is-wide" : "dash-cell"}>
+                {panelNodes[id]}
+              </div>
+            ))}
+          </div>
         )}
       </section>
       <section className="chat-column dashboard-chat">

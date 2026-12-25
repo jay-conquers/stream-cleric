@@ -3,8 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   DASHBOARD_PANELS,
+  dashboardChatSide,
   dashboardLayoutFromPatch,
   dashboardPanelShown,
+  dashboardPanelSize,
   dashboardReadiness,
   dashboardSetup,
   dashboardSetupTitles,
@@ -15,12 +17,15 @@ import {
   formatBitrate,
   modAttention,
   moveDashboardPanel,
+  moveDashboardPanelTo,
   parseDashboardLayout,
   readinessSummary,
   recentEvents,
   resolveDashboardOrder,
   streamHealthView,
+  setDashboardChatSide,
   setDashboardPanelShown,
+  setDashboardPanelSize,
   tonightStats,
   visibleDashboardPanels,
 } from "../src/shared/dashboard";
@@ -358,6 +363,24 @@ describe("dashboard stream info panel", () => {
     expect(html).toContain('data-testid="dashboard-events"');
     // The panel takes the keyboard as a whole when a jump puts it in view.
     expect(dashboardHtml()).toMatch(/<section class="dash-panel" data-testid="dashboard-stream-info" tabindex="-1">/);
+  });
+});
+
+describe("dashboard grid rendering", () => {
+  it("lays panels out in a grid, wide panels spanning the full row", () => {
+    const html = dashboardHtml();
+    expect(html).toContain('class="dash-grid"');
+    // Tonight and readiness are the two wide strips; they span the whole row.
+    expect(html.match(/class="dash-cell is-wide"/g)).toHaveLength(2);
+    // The square panels share a row and carry the plain cell class.
+    expect(html).toContain('class="dash-cell"');
+  });
+
+  it("puts the chat column on the left when the layout says so, and right by default", () => {
+    expect(dashboardHtml({ layout: setDashboardChatSide(undefined, "left") })).toContain(
+      'class="workspace dashboard chat-left"',
+    );
+    expect(dashboardHtml()).toContain('class="workspace dashboard"');
   });
 });
 
@@ -789,7 +812,7 @@ describe("dashboard layout", () => {
     expect(DASHBOARD_PANELS.map((panel) => panel.id)).toEqual(DEFAULT_ORDER);
     expect(resolveDashboardOrder(undefined)).toEqual(DEFAULT_ORDER);
     expect(visibleDashboardPanels(undefined)).toEqual(DEFAULT_ORDER);
-    expect(defaultDashboardLayout()).toEqual({ order: DEFAULT_ORDER, hidden: [] });
+    expect(defaultDashboardLayout()).toEqual({ order: DEFAULT_ORDER, hidden: [], sizes: {}, chatSide: "right" });
   });
 
   it("falls back to the default for missing or broken saved values", () => {
@@ -802,13 +825,15 @@ describe("dashboard layout", () => {
     // A non-array hidden hides nothing, but the streamer's valid custom
     // order survives — the bad value must not take the good one with it.
     const parsed = parseDashboardLayout({ order: ["events", "tonight"], hidden: 3 });
-    expect(parsed).toEqual({ order: ["events", "tonight"], hidden: [] });
+    expect(parsed).toEqual({ order: ["events", "tonight"], hidden: [], sizes: {}, chatSide: "right" });
     expect(resolveDashboardOrder(parsed)[0]).toBe("events");
     // And the mirror image: a broken order falls back alone, a valid
     // hidden list is kept.
     expect(parseDashboardLayout({ order: "tonight", hidden: ["events"] })).toEqual({
       order: DEFAULT_ORDER,
       hidden: ["events"],
+      sizes: {},
+      chatSide: "right",
     });
   });
 
@@ -817,24 +842,24 @@ describe("dashboard layout", () => {
       order: ["events", 3, "tonight"],
       hidden: ["mod-log", null, "events"],
     });
-    expect(parsed).toEqual({ order: ["events", "tonight"], hidden: ["mod-log", "events"] });
+    expect(parsed).toEqual({ order: ["events", "tonight"], hidden: ["mod-log", "events"], sizes: {}, chatSide: "right" });
     expect(visibleDashboardPanels(parsed)).not.toContain("mod-log");
     expect(visibleDashboardPanels(parsed)).toContain("tonight");
   });
 
   it("drops saved ids the registry no longer knows, and duplicates", () => {
     const parsed = parseDashboardLayout({ order: ["events", "gone", "events", "tonight"], hidden: ["gone", "events"] });
-    expect(parsed).toEqual({ order: ["events", "tonight"], hidden: ["events"] });
+    expect(parsed).toEqual({ order: ["events", "tonight"], hidden: ["events"], sizes: {}, chatSide: "right" });
     expect(visibleDashboardPanels(parsed)).toEqual(["tonight", "stream-health", "readiness", "ask-activity", "mod-log", "stream-info", "quick-poll"]);
   });
 
   it("slots panels missing from an older save into their default place", () => {
-    const older = { order: ["tonight", "events", "quick-poll"], hidden: [] as string[] };
+    const older = { order: ["tonight", "events", "quick-poll"], hidden: [] as string[], sizes: {}, chatSide: "right" as const };
     expect(resolveDashboardOrder(older)).toEqual(DEFAULT_ORDER);
   });
 
   it("keeps the streamer's order and fills the gaps around it", () => {
-    const saved = { order: ["quick-poll", "tonight"], hidden: [] as string[] };
+    const saved = { order: ["quick-poll", "tonight"], hidden: [] as string[], sizes: {}, chatSide: "right" as const };
     expect(resolveDashboardOrder(saved)).toEqual(["quick-poll", "tonight", "stream-health", "readiness", "ask-activity", "mod-log", "stream-info", "events"]);
   });
 
@@ -867,6 +892,8 @@ describe("dashboard layout", () => {
     expect(dashboardLayoutFromPatch(current, { order: ["events"], hidden: [] })).toEqual({
       order: ["events"],
       hidden: [],
+      sizes: {},
+      chatSide: "right",
     });
   });
 
@@ -876,6 +903,114 @@ describe("dashboard layout", () => {
     expect(saved.dashboardLayout).toEqual(layout);
     expect(mergeSettings(saved, {}).dashboardLayout).toEqual(layout);
     expect(mergeSettings(DEFAULT_SETTINGS, {}).dashboardLayout).toEqual(defaultDashboardLayout());
+  });
+});
+
+describe("dashboard panel sizes and chat side", () => {
+  it("falls back to the registry default size for a panel without an explicit choice", () => {
+    // Tonight and readiness are the wide strips; everything else is square.
+    expect(dashboardPanelSize(undefined, "tonight")).toBe("wide");
+    expect(dashboardPanelSize(undefined, "readiness")).toBe("wide");
+    expect(dashboardPanelSize(undefined, "mod-log")).toBe("square");
+    expect(dashboardPanelSize(undefined, "quick-poll")).toBe("square");
+    // Unknown ids read as square.
+    expect(dashboardPanelSize(undefined, "gone")).toBe("square");
+  });
+
+  it("keeps a size the streamer set explicitly, over the registry default", () => {
+    const wide = setDashboardPanelSize(undefined, "mod-log", "wide");
+    expect(dashboardPanelSize(wide, "mod-log")).toBe("wide");
+    // Other panels keep their own size.
+    expect(dashboardPanelSize(wide, "quick-poll")).toBe("square");
+    // An explicit square overrides the wide default.
+    expect(dashboardPanelSize(setDashboardPanelSize(undefined, "readiness", "square"), "readiness")).toBe("square");
+    // An unknown id is a no-op.
+    expect(setDashboardPanelSize(undefined, "gone", "wide")).toEqual(defaultDashboardLayout());
+  });
+
+  it("sanitises the saved sizes object per entry", () => {
+    const parsed = parseDashboardLayout({
+      sizes: { "mod-log": "wide", gone: "wide", events: "big", tonight: "square", "stream-info": 3 },
+    });
+    expect(parsed.sizes).toEqual({ "mod-log": "wide", tonight: "square" });
+    // A non-object sizes falls back to empty without discarding the order.
+    expect(parseDashboardLayout({ order: ["events"], sizes: "wide" }).sizes).toEqual({});
+    expect(parseDashboardLayout({ order: ["events"], sizes: ["mod-log"] }).sizes).toEqual({});
+  });
+
+  it("defaults the chat side to right and only accepts left otherwise", () => {
+    expect(dashboardChatSide(undefined)).toBe("right");
+    expect(dashboardChatSide(parseDashboardLayout({ chatSide: "left" }))).toBe("left");
+    expect(dashboardChatSide(parseDashboardLayout({ chatSide: "RIGHT" }))).toBe("right");
+    expect(dashboardChatSide(parseDashboardLayout({ chatSide: 3 }))).toBe("right");
+    expect(dashboardChatSide(parseDashboardLayout({ chatSide: undefined }))).toBe("right");
+    expect(setDashboardChatSide(undefined, "left").chatSide).toBe("left");
+  });
+
+  it("parses a pre-W1 layout (no sizes or chat side) into defaults", () => {
+    const preW1 = { order: ["events", "tonight"], hidden: ["mod-log"] };
+    const parsed = parseDashboardLayout(preW1);
+    expect(parsed).toEqual({ order: ["events", "tonight"], hidden: ["mod-log"], sizes: {}, chatSide: "right" });
+    expect(dashboardPanelSize(parsed, "readiness")).toBe("wide");
+    expect(dashboardChatSide(parsed)).toBe("right");
+  });
+
+  it("carries sizes and chat side through hide/show and stepwise moves", () => {
+    const layout = setDashboardChatSide(setDashboardPanelSize(undefined, "mod-log", "wide"), "left");
+    const hidden = setDashboardPanelShown(layout, "events", false);
+    expect(hidden.sizes).toEqual({ "mod-log": "wide" });
+    expect(hidden.chatSide).toBe("left");
+    const moved = moveDashboardPanel(hidden, "quick-poll", -1);
+    expect(moved.sizes).toEqual({ "mod-log": "wide" });
+    expect(moved.chatSide).toBe("left");
+  });
+});
+
+describe("dashboard drag reorder", () => {
+  const DEFAULT_ORDER = ["tonight", "stream-health", "readiness", "ask-activity", "mod-log", "stream-info", "events", "quick-poll"];
+
+  it("moves a panel to a target index", () => {
+    expect(moveDashboardPanelTo(undefined, "quick-poll", 0).order).toEqual([
+      "quick-poll",
+      "tonight",
+      "stream-health",
+      "readiness",
+      "ask-activity",
+      "mod-log",
+      "stream-info",
+      "events",
+    ]);
+  });
+
+  it("moves a panel to the end when the target is past it", () => {
+    expect(moveDashboardPanelTo(undefined, "tonight", 99).order).toEqual([
+      "stream-health",
+      "readiness",
+      "ask-activity",
+      "mod-log",
+      "stream-info",
+      "events",
+      "quick-poll",
+      "tonight",
+    ]);
+  });
+
+  it("clamps a negative target to the start", () => {
+    expect(moveDashboardPanelTo(undefined, "events", -5).order[0]).toBe("events");
+  });
+
+  it("is a no-op when the target is the panel's own slot, and for unknown ids", () => {
+    expect(moveDashboardPanelTo(undefined, "quick-poll", 7).order).toEqual(DEFAULT_ORDER);
+    expect(moveDashboardPanelTo(undefined, "mod-log", 4).order).toEqual(DEFAULT_ORDER);
+    expect(moveDashboardPanelTo(undefined, "gone", 3).order).toEqual(DEFAULT_ORDER);
+  });
+
+  it("keeps hidden and sizes through a drag move", () => {
+    const layout = setDashboardChatSide(setDashboardPanelSize(setDashboardPanelShown(undefined, "events", false), "mod-log", "wide"), "left");
+    const moved = moveDashboardPanelTo(layout, "quick-poll", 0);
+    expect(moved.hidden).toEqual(["events"]);
+    expect(moved.sizes).toEqual({ "mod-log": "wide" });
+    expect(moved.chatSide).toBe("left");
   });
 });
 

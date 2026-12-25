@@ -112,7 +112,7 @@ describe("settings change history, the #455 and #462 shape (#482)", () => {
     const store = new SettingsStore(dir);
 
     await store.update({ chatAlert: { ...defaultChatAlert(), volume: 0.5, enabled: true } });
-    await store.update({ dashboardLayout: { order: ["quick-poll", "tonight"], hidden: [] } });
+    await store.update({ dashboardLayout: { order: ["quick-poll", "tonight"], hidden: [], sizes: {}, chatSide: "right" } });
     await store.history.settled();
 
     const [layout, chime] = reloaded(dir);

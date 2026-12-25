@@ -223,35 +223,47 @@ export function formatRelativeTime(timestamp: number, now: number): string {
 /**
  * The dashboard's panel registry and the streamer's saved layout.
  *
- * The main column is a list of panels from this registry, in the order
- * the streamer left them, minus the ones they turned off. The chat column
- * is not a panel: it is always there and never moves — the dashboard
- * never gates chat. The setup guide is not a panel either; until a
- * platform is connected it is the page and the panels stay off.
+ * The main column is a two-column grid of panels from this registry, in
+ * the order the streamer left them, minus the ones they turned off. Each
+ * panel is either square (half the row) or wide (the whole row); the
+ * streamer can override a panel's size in Edit layout, and a panel they
+ * have not sized falls back to its registry default. The chat column is
+ * not a panel: it is always there and never moves or hides — only which
+ * side it sits on is the streamer's choice. The setup guide is not a
+ * panel either; until a platform is connected it is the page and the
+ * panels stay off.
  *
  * The saved value is `settings.dashboardLayout` in settings.json: an
- * ordered list of panel ids plus a hidden list. Resolving merges the saved value with the
- * registry, so a panel added by an update appears in its default place
- * for existing users, and a saved id that no longer exists is dropped.
+ * ordered list of panel ids, a hidden list, a per-panel size map, and the
+ * chat side. Resolving merges the saved value with the registry, so a
+ * panel added by an update appears in its default place (and size) for
+ * existing users, and a saved id that no longer exists is dropped.
  */
 
 export type DashboardPanelId = "tonight" | "stream-health" | "readiness" | "ask-activity" | "mod-log" | "stream-info" | "events" | "quick-poll";
 
+/** How a panel lays out in the grid: half the row (square) or the whole row (wide). */
+export type DashboardPanelSize = "square" | "wide";
+/** Which side of the dashboard the chat column sits on. */
+export type DashboardChatSide = "left" | "right";
+
 export interface DashboardPanelDef {
   id: DashboardPanelId;
   label: string;
+  /** The panel's default grid size, used until the streamer chooses otherwise. */
+  defaultSize: DashboardPanelSize;
 }
 
 /** Registry order is the default layout: the order the dashboard shipped with. */
 export const DASHBOARD_PANELS: readonly DashboardPanelDef[] = [
-  { id: "tonight", label: "Tonight" },
-  { id: "stream-health", label: "Stream health" },
-  { id: "readiness", label: "Readiness" },
-  { id: "ask-activity", label: "Ask activity" },
-  { id: "mod-log", label: "Mod attention" },
-  { id: "stream-info", label: "Stream info" },
-  { id: "events", label: "Quick actions & events" },
-  { id: "quick-poll", label: "Quick poll" },
+  { id: "tonight", label: "Tonight", defaultSize: "wide" },
+  { id: "stream-health", label: "Stream health", defaultSize: "square" },
+  { id: "readiness", label: "Readiness", defaultSize: "wide" },
+  { id: "ask-activity", label: "Ask activity", defaultSize: "square" },
+  { id: "mod-log", label: "Mod attention", defaultSize: "square" },
+  { id: "stream-info", label: "Stream info", defaultSize: "square" },
+  { id: "events", label: "Quick actions & events", defaultSize: "square" },
+  { id: "quick-poll", label: "Quick poll", defaultSize: "square" },
 ];
 
 const PANEL_IDS = DASHBOARD_PANELS.map((panel) => panel.id);
@@ -261,10 +273,18 @@ export interface DashboardLayoutSettings {
   order: string[];
   /** Panel ids the streamer turned off. */
   hidden: string[];
+  /**
+   * Panels the streamer sized explicitly, keyed by id. A panel with no
+   * entry here uses its registry default. Entries for ids the registry
+   * no longer knows are dropped on parse.
+   */
+  sizes: Record<string, DashboardPanelSize>;
+  /** Which side the chat column sits on. */
+  chatSide: DashboardChatSide;
 }
 
 export function defaultDashboardLayout(): DashboardLayoutSettings {
-  return { order: [...PANEL_IDS], hidden: [] };
+  return { order: [...PANEL_IDS], hidden: [], sizes: {}, chatSide: "right" };
 }
 
 function knownIds(ids: readonly unknown[]): string[] {
@@ -279,14 +299,37 @@ function knownIds(ids: readonly unknown[]): string[] {
 }
 
 /**
- * Accept the saved `{ order, hidden }` shape. Sanitisation is per field
- * and per value, deliberately: a field that is missing or not an array
- * falls back on its own (a non-array `order` to the registry order, a
- * non-array `hidden` to nothing hidden) without discarding the other
- * field's valid value, and inside an array each id the registry no
- * longer knows — and each duplicate — is dropped individually. Only a
- * value that is not a layout object at all falls back to the whole
- * default: every panel in registry order, none hidden.
+ * Accept the saved `sizes` object, keeping only entries for known panel
+ * ids whose value is a real size. A non-object `sizes` (or an array)
+ * yields no sizes; inside the object each bad entry is dropped alone.
+ */
+function knownSizes(sizes: unknown): Record<string, DashboardPanelSize> {
+  if (!sizes || typeof sizes !== "object" || Array.isArray(sizes)) return {};
+  const kept: Record<string, DashboardPanelSize> = {};
+  for (const [id, size] of Object.entries(sizes as Record<string, unknown>)) {
+    if (!PANEL_IDS.includes(id as DashboardPanelId)) continue;
+    if (size !== "square" && size !== "wide") continue;
+    kept[id] = size;
+  }
+  return kept;
+}
+
+/** The saved chat side, defaulting right. Anything but "left" reads as "right". */
+function knownChatSide(value: unknown): DashboardChatSide {
+  return value === "left" ? "left" : "right";
+}
+
+/**
+ * Accept the saved `{ order, hidden, sizes, chatSide }` shape.
+ * Sanitisation is per field and per value, deliberately: a field that is
+ * missing or not the right shape falls back on its own (a non-array
+ * `order` to the registry order, a non-array `hidden` to nothing hidden,
+ * a non-object `sizes` to the registry defaults, a non-"left" `chatSide`
+ * to right) without discarding the other fields' valid values, and
+ * inside an array each id the registry no longer knows — and each
+ * duplicate — is dropped individually. Only a value that is not a layout
+ * object at all falls back to the whole default: every panel in registry
+ * order, none hidden, registry sizes, chat right.
  */
 export function parseDashboardLayout(saved: unknown): DashboardLayoutSettings {
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return defaultDashboardLayout();
@@ -294,6 +337,8 @@ export function parseDashboardLayout(saved: unknown): DashboardLayoutSettings {
   return {
     order: Array.isArray(row.order) ? knownIds(row.order) : [...PANEL_IDS],
     hidden: Array.isArray(row.hidden) ? knownIds(row.hidden) : [],
+    sizes: knownSizes(row.sizes),
+    chatSide: knownChatSide(row.chatSide),
   };
 }
 
@@ -366,7 +411,12 @@ export function setDashboardPanelShown(
   const hidden = new Set(parsed.hidden);
   if (shown) hidden.delete(id);
   else hidden.add(id);
-  return { order: parsed.order, hidden: PANEL_IDS.filter((panelId) => hidden.has(panelId)) };
+  return {
+    order: parsed.order,
+    hidden: PANEL_IDS.filter((panelId) => hidden.has(panelId)),
+    sizes: parsed.sizes,
+    chatSide: parsed.chatSide,
+  };
 }
 
 /**
@@ -383,10 +433,73 @@ export function moveDashboardPanel(
   const order = resolveDashboardOrder(parsed);
   const index = order.indexOf(id as DashboardPanelId);
   const swapWith = index + direction;
-  if (index < 0 || swapWith < 0 || swapWith >= order.length) return { order, hidden: parsed.hidden };
+  if (index < 0 || swapWith < 0 || swapWith >= order.length) {
+    return { order, hidden: parsed.hidden, sizes: parsed.sizes, chatSide: parsed.chatSide };
+  }
   const next = [...order];
   [next[index], next[swapWith]] = [next[swapWith], next[index]];
-  return { order: next, hidden: parsed.hidden };
+  return { order: next, hidden: parsed.hidden, sizes: parsed.sizes, chatSide: parsed.chatSide };
+}
+
+/** The panel's grid size: the streamer's explicit choice, else the registry default. Unknown ids are square. */
+export function dashboardPanelSize(layout: DashboardLayoutSettings | undefined, id: string): DashboardPanelSize {
+  const parsed = parseDashboardLayout(layout ?? defaultDashboardLayout());
+  const explicit = parsed.sizes[id];
+  if (explicit === "square" || explicit === "wide") return explicit;
+  return DASHBOARD_PANELS.find((panel) => panel.id === id)?.defaultSize ?? "square";
+}
+
+/** Set a panel's explicit grid size. Unknown ids leave the layout unchanged. */
+export function setDashboardPanelSize(
+  layout: DashboardLayoutSettings | undefined,
+  id: string,
+  size: DashboardPanelSize,
+): DashboardLayoutSettings {
+  const parsed = parseDashboardLayout(layout ?? defaultDashboardLayout());
+  if (!PANEL_IDS.includes(id as DashboardPanelId)) return parsed;
+  return {
+    order: parsed.order,
+    hidden: parsed.hidden,
+    sizes: { ...parsed.sizes, [id]: size },
+    chatSide: parsed.chatSide,
+  };
+}
+
+/** The side the chat column sits on. */
+export function dashboardChatSide(layout: DashboardLayoutSettings | undefined): DashboardChatSide {
+  return parseDashboardLayout(layout ?? defaultDashboardLayout()).chatSide;
+}
+
+/** Set the chat column's side. */
+export function setDashboardChatSide(
+  layout: DashboardLayoutSettings | undefined,
+  chatSide: DashboardChatSide,
+): DashboardLayoutSettings {
+  const parsed = parseDashboardLayout(layout ?? defaultDashboardLayout());
+  return { ...parsed, chatSide };
+}
+
+/**
+ * Move a panel to a position in the resolved order, for drag-and-drop.
+ * The panel is lifted out of its current slot and inserted at
+ * `targetIndex` (clamped into range). An unknown id leaves the layout
+ * unchanged. This is the same order semantics `moveDashboardPanel`
+ * uses — the stepwise arrow buttons and the drag both rewrite one array.
+ */
+export function moveDashboardPanelTo(
+  layout: DashboardLayoutSettings | undefined,
+  id: string,
+  targetIndex: number,
+): DashboardLayoutSettings {
+  const parsed = parseDashboardLayout(layout ?? defaultDashboardLayout());
+  const order = resolveDashboardOrder(parsed);
+  if (!order.includes(id as DashboardPanelId)) {
+    return { order, hidden: parsed.hidden, sizes: parsed.sizes, chatSide: parsed.chatSide };
+  }
+  const without = order.filter((panelId) => panelId !== id);
+  const clamped = Math.max(0, Math.min(Math.trunc(targetIndex), without.length));
+  without.splice(clamped, 0, id as DashboardPanelId);
+  return { order: without, hidden: parsed.hidden, sizes: parsed.sizes, chatSide: parsed.chatSide };
 }
 
 export interface ModAttention {

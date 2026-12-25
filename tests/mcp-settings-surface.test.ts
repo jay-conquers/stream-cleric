@@ -113,7 +113,7 @@ function fullSettings(over: Partial<Record<string, unknown>> = {}): Settings {
     appearance: "dark",
     updateCheck: true,
     optionalCounts: { twitchSubs: false, youtubeMembers: false },
-    dashboardLayout: { order: ["tonight", "stream-health"], hidden: [] },
+    dashboardLayout: { order: ["tonight", "stream-health"], hidden: [], sizes: {}, chatSide: "right" },
     highlights: defaultHighlights(),
     overlayNotice: { dismissed: true },
     nav: { onStream: "chat" },
