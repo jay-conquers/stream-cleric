@@ -78,6 +78,7 @@
     "autoPrepare": false,
     "autoPrepareOfferSeen": false,
     "reelBuildOfferSeen": false,
+    "aiPreferences": "",
     "selectionModel": {
       "connectionId": "",
       "model": ""

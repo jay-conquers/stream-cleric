@@ -370,9 +370,9 @@ describe("mcp category flags", () => {
     expect(READ_TOOL_NAMES).toHaveLength(36);
     expect(LOCAL_TOOL_NAMES).toHaveLength(8);
     expect(LIVE_TOOL_NAMES).toHaveLength(29);
-    expect(GUARDED_TOOL_NAMES).toHaveLength(46);
-    // 119 across the four classes, plus the two Ask-session tools.
-    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(119);
+    expect(GUARDED_TOOL_NAMES).toHaveLength(47);
+    // 120 across the four classes, plus the two Ask-session tools.
+    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(120);
   });
 
   it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {

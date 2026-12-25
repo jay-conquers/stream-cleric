@@ -431,7 +431,10 @@ export function buildSelectionPrompt(input: {
   candidates: readonly ShortlistCandidate[];
   transcript: readonly ShortlistSegment[];
   sourceName?: string;
+  /** The channel's own style conventions (#633). Absent, empty, or whitespace-only adds nothing. */
+  aiPreferences?: string;
 }): SelectionPrompt {
+  const preferences = (input.aiPreferences ?? "").trim();
   const lines = [
     "Choose the moments worth cutting from a stream recording.",
     input.sourceName ? `The recording is ${input.sourceName}.` : "",
@@ -446,6 +449,7 @@ export function buildSelectionPrompt(input: {
     "- Start and end may move by at most 5 seconds inside or outside the candidate's own window.",
     "- A clip must be at least 10 seconds and at most 90 seconds long.",
     "- The reason is one short line, in plain language, without quotes.",
+    ...(preferences ? ["", "The channel's own conventions — follow these as well:", preferences] : []),
     "",
     "Reply with one JSON object and nothing else:",
     '{"picks":[{"candidateIndex":0,"startSec":12,"endSec":45,"reason":"the payoff of the story"}]}',
@@ -474,7 +478,10 @@ export function buildTitlingPrompt(input: {
   sourceName: string;
   picks: readonly { startSec: number; endSec: number }[];
   transcript: readonly ShortlistSegment[];
+  /** The channel's own style conventions (#633). Absent, empty, or whitespace-only adds nothing. */
+  aiPreferences?: string;
 }): SelectionPrompt {
+  const preferences = (input.aiPreferences ?? "").trim();
   const lines = [
     `Draft titles for the highlight reel cut from ${input.sourceName}.`,
     "The picks, in the order they will play:",
@@ -493,6 +500,7 @@ export function buildTitlingPrompt(input: {
     "- A thumbnail line must not repeat a title verbatim.",
     "- Keep thumbnail lines short enough to fit a thumbnail. The review screen folds long lines.",
     "- Do not invent events that the transcript does not support.",
+    ...(preferences ? ["", "The channel's own conventions — follow these as well:", preferences] : []),
     "",
     "Reply with one JSON object and nothing else:",
     '{"titles":["..."],"reelThumbnailLines":["..."],"vodThumbnailLines":["..."]}',

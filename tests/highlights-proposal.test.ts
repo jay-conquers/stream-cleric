@@ -214,6 +214,40 @@ describe("prompts", () => {
   });
 });
 
+describe("AI preferences in prompts (#633)", () => {
+  const guide = "Title every episode as 'Game — Moment'. Keep thumbnail lines under 50 characters.";
+  const heading = "The channel's own conventions — follow these as well:";
+
+  it("adds the conventions to both prompts after the built-in rules", () => {
+    const selection = buildSelectionPrompt({ candidates: CANDIDATES, transcript: TRANSCRIPT, sourceName: "stream.mp4", aiPreferences: guide });
+    const titling = buildTitlingPrompt({
+      sourceName: "stream.mp4",
+      picks: [{ startSec: 10, endSec: 40 }],
+      transcript: TRANSCRIPT,
+      aiPreferences: guide,
+    });
+    for (const [name, prompt] of [["selection", selection], ["titling", titling]] as const) {
+      expect(prompt.user, name).toContain(heading);
+      expect(prompt.user, name).toContain(guide);
+      const rules = prompt.user.indexOf("Rules:");
+      const conventions = prompt.user.indexOf(heading);
+      const reply = prompt.user.indexOf("Reply with one JSON object and nothing else:");
+      expect(rules, name).toBeGreaterThanOrEqual(0);
+      expect(conventions, name).toBeGreaterThan(rules);
+      expect(reply, name).toBeGreaterThan(conventions);
+    }
+  });
+
+  it("leaves both prompts byte-identical when the preferences are absent, empty, or whitespace-only", () => {
+    const selection = { candidates: CANDIDATES, transcript: TRANSCRIPT, sourceName: "stream.mp4" };
+    const titling = { sourceName: "stream.mp4", picks: [{ startSec: 10, endSec: 40 }], transcript: TRANSCRIPT };
+    for (const blank of [undefined, "", "   \n\t  "]) {
+      expect(buildSelectionPrompt({ ...selection, aiPreferences: blank })).toEqual(buildSelectionPrompt(selection));
+      expect(buildTitlingPrompt({ ...titling, aiPreferences: blank })).toEqual(buildTitlingPrompt(titling));
+    }
+  });
+});
+
 describe("completion text", () => {
   it("reads a plain string and a parts array, and returns empty for anything else", () => {
     expect(completionText({ choices: [{ message: { content: "hello" } }] })).toBe("hello");

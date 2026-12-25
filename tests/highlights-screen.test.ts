@@ -694,6 +694,34 @@ describe("Highlights view", () => {
     expect(saves.at(-1)?.selectionModel).toEqual({ connectionId: "meta", model: "Ember 1.1" });
   });
 
+  it("edits the AI preferences, counts characters, and saves on blur (#633)", async () => {
+    const saves: HighlightsPatch[] = [];
+    window.streamCleric = bridge({});
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...HIGHLIGHTS, aiPreferences: "Old" },
+      onSaveHighlights: async (next) => {
+        saves.push(next);
+      },
+    }));
+    const area = page.querySelector<HTMLTextAreaElement>('[data-testid="highlights-ai-preferences"]');
+    expect(area?.value).toBe("Old");
+    expect(page.querySelector('[data-testid="highlights-ai-preferences-count"]')?.textContent).toContain("3 / 10,000");
+
+    const next = "Title every episode as 'Game — Moment'.";
+    if (area) {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      await act(async () => {
+        setValue?.call(area, next);
+        area.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(page.querySelector('[data-testid="highlights-ai-preferences-count"]')?.textContent).toContain(`${next.length} / 10,000`);
+      await act(async () => {
+        area.dispatchEvent(new Event("focusout", { bubbles: true }));
+      });
+    }
+    expect(saves.at(-1)).toEqual({ aiPreferences: next });
+  });
+
   // #456: the Model field offers the connection's own model IDs and still takes free text.
   it("offers the connection's model IDs as suggestions, and fetches again when the connection changes", async () => {
     const asked: string[] = [];

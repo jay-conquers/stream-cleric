@@ -22,7 +22,7 @@ import { parseSavedSelection, type PlatformSelection } from "./platform/selectio
 import { DEFAULT_OVERLAY_PORT } from "./defaults";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
 import { ALERT_KINDS, type AlertKind, type AlertPlatforms } from "./alerts";
-import { HIGHLIGHTS_AGENT_STEPS, HIGHLIGHTS_BRAINS, HIGHLIGHT_STEP_LABELS, HIGHLIGHTS_RUN_INDEX_REASON_MAX, type HighlightStepId, type HighlightsAgentStep, type HighlightsBrain, type RunStatus } from "./highlights";
+import { HIGHLIGHTS_AGENT_STEPS, HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_BRAINS, HIGHLIGHT_STEP_LABELS, HIGHLIGHTS_RUN_INDEX_REASON_MAX, type HighlightStepId, type HighlightsAgentStep, type HighlightsBrain, type RunStatus } from "./highlights";
 import { MAX_TITLE_OPTIONS, SELECTION_EXCERPT_MAX, TITLE_LINE_MAX } from "./highlights-proposal";
 import type { ReviewState } from "./highlights-review";
 import type { CharacterVoiceStatus } from "./character-voice";
@@ -174,6 +174,7 @@ export const GUARDED_TOOL_NAMES = [
   "ask_profiles_save",
   "ask_memory_clear",
   "highlights_selection_save",
+  "highlights_preferences_save",
   "highlights_propose_selection",
   "highlights_titles_draft",
   "highlights_review_approve",
@@ -292,7 +293,7 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   highlights_selection_read: "One run's current ordered picks, by start and end with each duration. No path.",
   highlights_proposal_read: "The run's proposal: proposed picks with reasons, drafted titles and thumbnail lines, and the connection label and model recorded with each. A half the user's agent submitted names the agent instead. No endpoint and no key.",
   highlights_review_read: "One run's review view: state, the two title lines, previews and the final reel by file name, the two thumbnail options by option, and, for a run waiting on the user's agent, which steps it waits on and since when. No media bytes and no path.",
-  highlights_settings_read: "The Highlights settings: whether a source folder is set, the whisper model, auto-prepare, the brain each judgment step uses (none, a model, or the user's agent), and the selection and titling model links as a connection id and model. The two offer-seen flags are not read, and the source folder value never crosses.",
+  highlights_settings_read: "The Highlights settings: whether a source folder is set, the whisper model, auto-prepare, the AI preferences text, the brain each judgment step uses (none, a model, or the user's agent), and the selection and titling model links as a connection id and model. The two offer-seen flags are not read, and the source folder value never crosses.",
   audit_recent: "Recent MCP audit entries, already redacted. Needs the safety grant. Writes are listed, and so is each chat_recent, events_recent, ask_memory_read, unban_requests_list, and ask_pending read, and each Ask question pushed. Reading it is itself recorded. Other reads are not listed.",
 };
 
@@ -745,6 +746,7 @@ export type McpAuditBefore =
   | McpBlockedTerms
   | McpHighlightsRunAudit
   | McpHighlightsSelectionAudit
+  | McpHighlightsPreferencesAudit
   | McpHighlightsReviewAudit
   | McpHighlightsExportAudit
   | McpHighlightsProposalAudit
@@ -782,6 +784,7 @@ export type McpAuditAfter =
   | McpBlockedTerms
   | McpHighlightsRunAudit
   | McpHighlightsSelectionAudit
+  | McpHighlightsPreferencesAudit
   | McpHighlightsReviewAudit
   | McpHighlightsExportAudit
   | McpHighlightsProposalAudit
@@ -2456,6 +2459,14 @@ export interface McpHighlightsSettingsRead {
   sourceFolderSet: boolean;
   whisperModel: "small" | "base";
   autoPrepare: boolean;
+  /**
+   * The stored AI preferences text, passed through in full (defensively
+   * capped), and deliberately not redacted like the folder values (#633).
+   * These preferences are content the owner's agent maintains, not a path or
+   * a secret, so a future reader must not "fix" this back into a redaction.
+   * The source folder value and `exportFolder` stay in the app.
+   */
+  aiPreferences: string;
   selectionModel: { connectionId: string; model: string };
   titlingModel: { connectionId: string; model: string };
   /** The brain the selection step uses (#539): none, a model, or the user's agent. Present when the desk said. */
@@ -2509,6 +2520,15 @@ export interface McpHighlightsRunAudit {
 export interface McpHighlightsSelectionAudit {
   runId: string;
   pickIds: (string | null)[];
+}
+
+/**
+ * The audit's AI preferences row (#633): the stored text before and after a
+ * write. Unlike the folder values this is content, so the row carries the
+ * text, run through the audit's public-text scrubber and the app's own cap.
+ */
+export interface McpHighlightsPreferencesAudit {
+  aiPreferences: string;
 }
 
 /** The audit's review row. */
@@ -2794,6 +2814,9 @@ export function redactHighlightsSettings(input: unknown): McpHighlightsSettingsR
     sourceFolderSet: typeof row.sourceFolder === "string" && row.sourceFolder.trim() !== "",
     whisperModel: row.whisperModel === "base" ? "base" : "small",
     autoPrepare: row.autoPrepare === true,
+    // Content, not a path or a secret: passed through in full, capped only as
+    // a backstop. See the interface comment before changing this.
+    aiPreferences: typeof row.aiPreferences === "string" ? row.aiPreferences.slice(0, HIGHLIGHTS_AI_PREFERENCES_MAX) : "",
     selectionModel: {
       connectionId: publicText(selection?.connectionId, 80),
       model: publicText(selection?.model, 80),
@@ -2804,6 +2827,14 @@ export function redactHighlightsSettings(input: unknown): McpHighlightsSettingsR
     },
     ...(brainOf(row.selectionBrain) ? { selectionBrain: brainOf(row.selectionBrain) } : {}),
     ...(brainOf(row.titlingBrain) ? { titlingBrain: brainOf(row.titlingBrain) } : {}),
+  };
+}
+
+/** The audit's AI preferences row: the settings block's text, scrubbed and capped. */
+export function redactHighlightsPreferences(input: unknown): McpHighlightsPreferencesAudit {
+  const row = jsonObject(input) ?? {};
+  return {
+    aiPreferences: scrubPublicText(typeof row.aiPreferences === "string" ? row.aiPreferences : "", HIGHLIGHTS_AI_PREFERENCES_MAX),
   };
 }
 

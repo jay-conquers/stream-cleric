@@ -34,6 +34,7 @@ import {
   redactHighlightsCandidates,
   redactHighlightsAwaiting,
   redactHighlightsPending,
+  redactHighlightsPreferences,
   redactHighlightsProposal,
   redactHighlightsReview,
   redactHighlightsRun,
@@ -524,6 +525,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   highlights_thumbnail_generate: "Generate the two thumbnail options from the two title lines while the review is a draft or in review. Once the review is approved, the thumbnails are frozen; rejecting it back to draft allows generation again. No logo path is accepted; the app renders without a logo when none was chosen. Confirmed in the app unless this token opts out.",
   highlights_thumbnail_choose: "Persist one of the two generated thumbnail options. Confirmed in the app unless this token opts out.",
   highlights_selection_save: "Replace a highlights run's ordered picks by candidate id. Unknown ids refuse before the dialog and at dispatch. Confirmed in the app unless this token opts out.",
+  highlights_preferences_save: "Replace the Highlights AI preferences: the free-text style guide the moment-picking and titling prompts follow. The whole text is replaced each call; an empty text clears it. Longer than 10,000 characters refuses rather than truncating. Confirmed in the app unless this token opts out.",
   highlights_propose_selection: "Run the selection step of a highlights run. With a model as that step's brain, the model drafts the starting picks from the shortlist and this spends the person's model money. With the person's agent as the brain, the run parks and waits for the agent to submit through highlights_proposal_submit instead; no model is called. With none, the call refuses.",
   highlights_titles_draft: "Run the titling step of a highlights run. With a model as that step's brain, the model drafts titles and thumbnail lines from the current picks and this spends the person's model money. With the person's agent as the brain, the run parks and waits for the agent to submit instead; with none, the call refuses.",
   highlights_proposal_submit: "Submit picks or titles for a highlights run as the person's agent, for a step the run is parked waiting on. Pick moments by candidate id in play order; give titles and thumbnail lines as text, which is scrubbed and cut to the lengths the reel keeps. The same validation as a model draft applies, the proposal records the agent as its author, and the person still reviews and approves it in the app. Confirmed in the app unless this token opts out.",
@@ -2805,6 +2807,10 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       }
       case "blocked_terms_set":
         return redactBlockedTerms(await must(desk.blockedWords, "The blocked word list is not available.")());
+      case "highlights_preferences_save": {
+        const saved = jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
+        return redactHighlightsPreferences(saved);
+      }
       case "highlights_run_start":
         return null;
       case "highlights_run_cancel":
@@ -3676,6 +3682,12 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
     }
     case "blocked_terms_set":
       return redactBlockedTerms(value);
+    case "highlights_preferences_save": {
+      // The app's settings save answers with the saved Settings row; fall back
+      // to the desk's own read if a desk returns a narrower shape.
+      const saved = jsonObject(jsonObject(value)?.highlights) ?? jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
+      return redactHighlightsPreferences(saved);
+    }
     case "highlights_run_start":
     case "highlights_run_cancel":
     case "highlights_run_retry":
@@ -4174,6 +4186,10 @@ async function dispatch(
       if (call.ask !== undefined) input.ask = call.ask;
       return must(desk.saveBlockedWords, "The blocked words cannot be changed.")(input);
     }
+    case "highlights_preferences_save":
+      // The app's own settings save, the same path the UI's highlights patch
+      // lands in. The store's merge caps and stores the text verbatim.
+      return must(desk.saveSettings, "The settings cannot be changed.")({ highlights: { aiPreferences: call.aiPreferences } });
     case "ask_test": {
       // Re-check at dispatch: the profile or the named character may have been
       // deleted while the dialog was open.
@@ -4414,6 +4430,11 @@ function publicResult(call: McpCall, value: unknown): unknown {
       speech: view.speech,
       ask: view.ask,
     };
+  }
+  if (call.tool === "highlights_preferences_save") {
+    // Content the owner's agent maintains: the saved text crosses back in
+    // full, with its length, never redacted like a folder value.
+    return { ok: true, aiPreferences: call.aiPreferences, characters: call.aiPreferences.length };
   }
   if (call.tool === "highlights_run_start" || call.tool === "highlights_run_cancel" || call.tool === "highlights_run_retry") {
     const view = redactHighlightsRun(value);

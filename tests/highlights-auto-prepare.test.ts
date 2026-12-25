@@ -95,6 +95,7 @@ describe("auto-prepare settings", () => {
       reelBuildOfferSeen: false,
       selectionModel: { connectionId: "", model: "" },
       titlingModel: { connectionId: "", model: "" },
+      aiPreferences: "",
     });
   });
 

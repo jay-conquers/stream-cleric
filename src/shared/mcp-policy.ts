@@ -43,6 +43,7 @@ import { RESOLUTION_TEXT_MAX, validResolutionText, type UnbanDecision } from "./
 import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "./poll-graph";
 import { foldTitleLine } from "./highlights-review";
 import { MAX_PROPOSED_PICKS, MAX_TITLE_OPTIONS, TITLE_LINE_MAX } from "./highlights-proposal";
+import { HIGHLIGHTS_AI_PREFERENCES_MAX } from "./highlights";
 import {
   POLL_DURATION_MAX_SEC,
   POLL_DURATION_MIN_SEC,
@@ -187,6 +188,7 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   highlights_run_discard: "deletes",
   ask_memory_clear: "speech",
   highlights_selection_save: "highlights",
+  highlights_preferences_save: "highlights",
   highlights_propose_selection: "highlights",
   highlights_titles_draft: "highlights",
   highlights_review_approve: "highlights",
@@ -358,6 +360,7 @@ export type McpCall =
   | { tool: "highlights_thumbnail_generate"; runId: string; reelTitleLine: string; vodTitleLine: string }
   | { tool: "highlights_thumbnail_choose"; runId: string; option: "option-a" | "option-b" }
   | { tool: "highlights_selection_save"; runId: string; candidateIds: string[] }
+  | { tool: "highlights_preferences_save"; aiPreferences: string }
   | { tool: "highlights_propose_selection"; runId: string }
   | { tool: "highlights_titles_draft"; runId: string }
   | { tool: "highlights_export"; runId: string }
@@ -1013,6 +1016,9 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   // An agent's titling submission carries free text too, so it plans here,
   // before the flat screen, for the same reason as the two calls above.
   if (name === "highlights_proposal_submit" || name === "highlights_proposal_revise") return planHighlightsProposal(name, row);
+  // The preferences document is free text the owner maintains, so its own
+  // planner runs before the flat URL/path screen.
+  if (name === "highlights_preferences_save") return planHighlightsPreferencesSave(row);
   if (hasRefusedKey(row, name)) return { ok: false, refused: true, message: "That call is refused." };
   return planKnown(name, row);
 }
@@ -1505,6 +1511,10 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       const named = labels.length > 0 ? `: ${labels.map((label) => `"${scrubPublicText(label, 40)}"`).join(", ")}` : "";
       return `${who} wants to replace the picks for the highlights run "${run}"${named}.`;
     }
+    case "highlights_preferences_save":
+      return call.aiPreferences === ""
+        ? `${who} wants to clear the Highlights AI preferences.`
+        : `${who} wants to set the Highlights AI preferences (${call.aiPreferences.length.toLocaleString("en-US")} characters of guidance for picking and titling).`;
     case "highlights_propose_selection":
       // With the agent as the step's brain the call parks the run and calls no
       // model, so the sentence must not speak of a model or of spending.
@@ -1803,6 +1813,24 @@ function planHighlightsSelectionSave(row: Record<string, unknown>): ActionPlan {
     if (candidateIds.length > 100) return incompleteAction("That is too many picks for one reel.");
   }
   return { ok: true, call: { tool: "highlights_selection_save", runId, candidateIds } };
+}
+
+/**
+ * Replace the channel's AI preferences (#633). The whole document is replaced
+ * each call; an empty string clears it. The value is content, stored verbatim,
+ * so it is deliberately not scrubbed or trimmed here. A write past the app's
+ * 10,000-character cap is refused with a sentence that names the limit rather
+ * than silently truncated: the normalizer cap is the backstop for every other
+ * write path, and the agent is told the truth about its own call.
+ */
+function planHighlightsPreferencesSave(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "aiPreferences");
+  if (extra.length > 0) return refusedAction();
+  if (typeof row.aiPreferences !== "string") return incompleteAction("The AI preferences must be text.");
+  if (row.aiPreferences.length > HIGHLIGHTS_AI_PREFERENCES_MAX) {
+    return incompleteAction(`The AI preferences are limited to ${HIGHLIGHTS_AI_PREFERENCES_MAX.toLocaleString("en-US")} characters.`);
+  }
+  return { ok: true, call: { tool: "highlights_preferences_save", aiPreferences: row.aiPreferences } };
 }
 
 /**

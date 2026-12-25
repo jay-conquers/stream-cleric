@@ -317,6 +317,34 @@ describe("highlights titling proposal", () => {
   });
 });
 
+describe("AI preferences threading (#633)", () => {
+  const guide = "Series titles start with the channel name. Thumbnail text stays under 50 characters.";
+
+  it("sends the saved preferences to the selection model call", async () => {
+    const { service, runId, calls } = harness({ settings: settings({ aiPreferences: guide }) });
+    await service.proposeSelection(runId);
+    expect(calls).toHaveLength(1);
+    const messages = calls[0]?.body.messages as { role: string; content: string }[];
+    expect(messages[1]?.content).toContain(guide);
+  });
+
+  it("sends the saved preferences to the titling model call", async () => {
+    const { service, runId, runDir, calls } = harness({
+      settings: settings({ aiPreferences: guide }),
+      result: reply(JSON.stringify({
+        titles: ["The Run"],
+        reelThumbnailLines: ["Big finish"],
+        vodThumbnailLines: ["Full VOD"],
+      })),
+    });
+    fs.writeFileSync(path.join(runDir, "selection.json"), JSON.stringify({ version: 1, picks: [{ startSec: 62, endSec: 95 }], updatedAt: 1 }));
+    await service.draftTitles(runId);
+    expect(calls).toHaveLength(1);
+    const messages = calls[0]?.body.messages as { role: string; content: string }[];
+    expect(messages[1]?.content).toContain(guide);
+  });
+});
+
 describe("ask connection reader", () => {
   it("reads only enabled builtin profiles and their saved keys", () => {
     const dir = tempDir();
