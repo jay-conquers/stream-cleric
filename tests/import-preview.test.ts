@@ -27,6 +27,47 @@ const nightbot = {
   ],
 };
 
+// Shapes mirror the Nightbot API reference (api-docs.nightbot.tv): regulars
+// and spam_protection return the documented fields only.
+const nightbotRegulars = {
+  _total: 2,
+  status: 200,
+  regulars: [
+    { _id: "r1", name: "test_user", displayName: "Test_User", provider: "twitch", providerId: "96837452" },
+    { _id: "r2", name: "ACE", displayName: "Ace", provider: "twitch", providerId: "123" },
+  ],
+};
+
+const nightbotSpam = {
+  status: 200,
+  filters: [
+    { enabled: true, length: 600, blacklist: "badword\nbad phrase", message: "", silent: false, exemptUserLevel: "subscriber", _type: "blacklist", _name: "Blacklist Words/Phrases" },
+    { enabled: true, length: 300, limit: 2, message: "", silent: false, exemptUserLevel: "everyone", _type: "links", _name: "Links" },
+    { enabled: true, length: 120, limit: 80, message: "", silent: false, exemptUserLevel: "everyone", _type: "caps", _name: "Excessive Caps" },
+    { enabled: true, length: 60, limit: 70, message: "", silent: false, exemptUserLevel: "everyone", _type: "symbols", _name: "Excessive Symbols" },
+    { enabled: false, length: 0, limit: 15, message: "", silent: false, exemptUserLevel: "everyone", _type: "emotes", _name: "Excessive Emotes" },
+    { enabled: false, length: 0, limit: 3, message: "", silent: false, exemptUserLevel: "everyone", _type: "repetition", _name: "Repetition" },
+  ],
+};
+
+// Mirrors the StreamElements bot filters response: botFilters carries one key
+// per filter with timeout.length and settings thresholds, and banned phrases
+// live in the top-level banphrases array of groups.
+const streamelementsFilters = {
+  botFilters: {
+    caps: { enabled: true, exclude: 300, timeout: { length: 30 }, settings: { limit: 30, min: 10, percent: 50 } },
+    links: { enabled: true, exclude: 250, timeout: { length: 120 }, whitelist: [], blacklist: [] },
+    banphrases: { enabled: true },
+    emotes: { enabled: false, exclude: 250, timeout: { length: 30 }, settings: { limit: 15 } },
+    symbols: { enabled: true, exclude: 300, timeout: { length: 15 }, settings: { limit: 25, min: 10, percent: 50 } },
+    paragraph: { enabled: false, exclude: 300, timeout: { length: 30 }, settings: { limit: 140 } },
+  },
+  banphrases: [
+    { name: "Group", timeoutLength: 300, enabled: true, phrases: [{ type: "text", phrase: "bannedword" }, { type: "text", phrase: "banned phrase" }] },
+    { name: "Delete group", timeoutLength: 0, enabled: true, phrases: [{ type: "text", phrase: "deleteme" }] },
+  ],
+};
+
 describe("import preview", () => {
   it("maps Nightbot commands and every-N-minute timers, and skips the rest", () => {
     const preview = previewImport(nightbot);
@@ -124,8 +165,11 @@ describe("import preview", () => {
       expect(init?.redirect).toBe("manual");
       if (url.endsWith("/commands")) return Response.json(nightbot);
       if (url.endsWith("/timers")) return Response.json({ timers: nightbot.timers });
+      if (url.endsWith("/regulars")) return Response.json({ regulars: [] });
+      if (url.endsWith("/spam_protection")) return Response.json({ filters: [] });
       if (url.endsWith(`/commands/${channel}`)) return Response.json(streamelements.commands);
       if (url.endsWith(`/timers/${channel}`)) return Response.json(streamelements.timers);
+      if (url.endsWith(`/filters/${channel}`)) return Response.json({});
       return new Response(null, { status: 302, headers: { location: "https://evil.example/steal" } });
     };
     const imported = await fetchAccountImport(token, fetchImpl);
@@ -141,6 +185,214 @@ describe("import preview", () => {
     expect(credentialKind(jwt)).toBe("jwt");
     expect(credentialKind(token)).toBe("token");
     expect(credentialKind("short")).toBe("no");
+  });
+
+  it("maps Nightbot regulars and spam protection, and names unmapped filters", async () => {
+    const token = "nightbot-token-not-real-value";
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/commands")) return Response.json(nightbot);
+      if (url.endsWith("/timers")) return Response.json({ timers: nightbot.timers });
+      if (url.endsWith("/regulars")) return Response.json(nightbotRegulars);
+      if (url.endsWith("/spam_protection")) return Response.json(nightbotSpam);
+      return new Response(null, { status: 404 });
+    };
+    const preview = await fetchAccountImport(token, fetchImpl);
+    expect(preview.source).toBe("nightbot");
+    expect(preview.regulars).toEqual(["test_user", "ace"]);
+    expect(preview.filters).not.toBeNull();
+    expect(preview.filters?.blacklist).toEqual([
+      { word: "badword", action: "timeout", timeoutSec: 600 },
+      { word: "bad phrase", action: "timeout", timeoutSec: 600 },
+    ]);
+    expect(preview.filters?.links).toMatchObject({ enabled: true, action: "timeout", timeoutSec: 300, exemptRegulars: true });
+    expect(preview.filters?.caps).toMatchObject({ enabled: true, maxPercent: 80, action: "timeout", timeoutSec: 120, exemptRegulars: true });
+    expect(preview.filters?.symbols).toMatchObject({ enabled: true, maxPercent: 70, action: "timeout", timeoutSec: 60, exemptRegulars: true });
+    expect(preview.skipped.some((line) => line.includes("Excessive Emotes"))).toBe(true);
+    expect(preview.skipped.some((line) => line.includes("Repetition"))).toBe(true);
+    expect(preview.notes.some((line) => line.includes("built-in commands"))).toBe(true);
+    expect(JSON.stringify(preview)).not.toContain(token);
+  });
+
+  it("degrades per-section when Nightbot scopes are missing", async () => {
+    const token = "nightbot-token-not-real-value";
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/commands")) return Response.json(nightbot);
+      if (url.endsWith("/timers")) return Response.json({ timers: nightbot.timers });
+      if (url.endsWith("/regulars")) return new Response(null, { status: 403 });
+      if (url.endsWith("/spam_protection")) return new Response(null, { status: 403 });
+      return new Response(null, { status: 404 });
+    };
+    const preview = await fetchAccountImport(token, fetchImpl);
+    expect(preview.commands.length).toBeGreaterThan(0);
+    expect(preview.regulars).toEqual([]);
+    expect(preview.filters).toBeNull();
+    expect(preview.notes.some((line) => line.includes("regulars scope"))).toBe(true);
+    expect(preview.notes.some((line) => line.includes("spam_protection scope"))).toBe(true);
+  });
+
+  it("never keeps the token even when the account echoes it in a regular or filter word", async () => {
+    const token = "nightbot-token-not-real-value";
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/commands")) return Response.json({ commands: [{ name: "!test", message: "hi", coolDown: 5, userLevel: "everyone" }] });
+      if (url.endsWith("/timers")) return Response.json({ timers: [] });
+      if (url.endsWith("/regulars")) return Response.json({ regulars: [{ name: token }, { name: "safe" }] });
+      if (url.endsWith("/spam_protection")) return Response.json({ filters: [{ enabled: true, length: 0, blacklist: token, _type: "blacklist", _name: "Blacklist" }] });
+      return new Response(null, { status: 404 });
+    };
+    const preview = await fetchAccountImport(token, fetchImpl);
+    expect(preview.regulars).toEqual(["safe"]);
+    expect(preview.filters?.blacklist).toEqual([]);
+    expect(JSON.stringify(preview)).not.toContain(token);
+  });
+
+  it("drops a mixed-case token echoed back as a Nightbot regular", async () => {
+    const token = "NightbotMixedCaseToken123";
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/commands")) return Response.json({ commands: [{ name: "!test", message: "hi", coolDown: 5, userLevel: "everyone" }] });
+      if (url.endsWith("/timers")) return Response.json({ timers: [] });
+      if (url.endsWith("/regulars")) return Response.json({ regulars: [{ name: token }, { name: "safe" }] });
+      if (url.endsWith("/spam_protection")) return Response.json({ filters: [] });
+      return new Response(null, { status: 404 });
+    };
+    const preview = await fetchAccountImport(token, fetchImpl);
+    expect(preview.regulars).toEqual(["safe"]);
+    expect(JSON.stringify(preview)).not.toContain(token.toLowerCase());
+  });
+
+  it("drops a timer whose name is the token", async () => {
+    const token = "nightbot-token-not-real-value";
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/commands")) return Response.json(nightbot);
+      if (url.endsWith("/timers")) return Response.json({ timers: [{ _id: "t1", name: token, message: "hi", interval: "*/5 * * * *", lines: 2, enabled: true }] });
+      if (url.endsWith("/regulars")) return Response.json({ regulars: [] });
+      if (url.endsWith("/spam_protection")) return Response.json({ filters: [] });
+      return new Response(null, { status: 404 });
+    };
+    const preview = await fetchAccountImport(token, fetchImpl);
+    expect(preview.timers).toEqual([]);
+    expect(JSON.stringify(preview)).not.toContain(token);
+  });
+
+  it("leaves filters null when Nightbot spam protection carries only unmappable types", async () => {
+    const token = "nightbot-token-not-real-value";
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/commands")) return Response.json(nightbot);
+      if (url.endsWith("/timers")) return Response.json({ timers: nightbot.timers });
+      if (url.endsWith("/regulars")) return Response.json({ regulars: [] });
+      if (url.endsWith("/spam_protection")) {
+        return Response.json({
+          filters: [
+            { enabled: false, length: 0, limit: 15, _type: "emotes", _name: "Excessive Emotes" },
+            { enabled: false, length: 0, limit: 3, _type: "repetition", _name: "Repetition" },
+          ],
+        });
+      }
+      return new Response(null, { status: 404 });
+    };
+    const preview = await fetchAccountImport(token, fetchImpl);
+    expect(preview.filters).toBeNull();
+    expect(preview.skipped.some((line) => line.includes("Excessive Emotes"))).toBe(true);
+    expect(preview.skipped.some((line) => line.includes("Repetition"))).toBe(true);
+  });
+
+  it("maps StreamElements filters and names unmapped filters", async () => {
+    const jwtSecret = "se-SECRET-not-real";
+    const channel = "a".repeat(24);
+    const payload = Buffer.from(JSON.stringify({ channel })).toString("base64url");
+    const jwt = `header.${payload}.${jwtSecret}`;
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith(`/commands/${channel}`)) return Response.json(streamelements.commands);
+      if (url.endsWith(`/timers/${channel}`)) return Response.json(streamelements.timers);
+      if (url.endsWith(`/filters/${channel}`)) return Response.json(streamelementsFilters);
+      return new Response(null, { status: 404 });
+    };
+    const preview = await fetchAccountImport(jwt, fetchImpl);
+    expect(preview.source).toBe("streamelements");
+    expect(preview.filters).not.toBeNull();
+    expect(preview.filters?.caps).toMatchObject({ enabled: true, minLength: 10, maxPercent: 50, action: "timeout", timeoutSec: 30 });
+    expect(preview.filters?.links).toMatchObject({ enabled: true, action: "timeout", timeoutSec: 120 });
+    expect(preview.filters?.symbols).toMatchObject({ enabled: true, minLength: 10, maxPercent: 50, action: "timeout", timeoutSec: 15 });
+    expect(preview.filters?.blacklist).toEqual([
+      { word: "bannedword", action: "timeout", timeoutSec: 300 },
+      { word: "banned phrase", action: "timeout", timeoutSec: 300 },
+      { word: "deleteme", action: "delete", timeoutSec: 60 },
+    ]);
+    expect(preview.skipped.some((line) => line.includes("emotes"))).toBe(true);
+    expect(preview.skipped.some((line) => line.includes("paragraph"))).toBe(true);
+    expect(JSON.stringify(preview)).not.toContain(jwtSecret);
+  });
+
+  it("degrades to a note when StreamElements filters are unavailable", async () => {
+    const jwtSecret = "se-SECRET-not-real";
+    const channel = "a".repeat(24);
+    const payload = Buffer.from(JSON.stringify({ channel })).toString("base64url");
+    const jwt = `header.${payload}.${jwtSecret}`;
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith(`/commands/${channel}`)) return Response.json(streamelements.commands);
+      if (url.endsWith(`/timers/${channel}`)) return Response.json(streamelements.timers);
+      if (url.endsWith(`/filters/${channel}`)) return new Response(null, { status: 500 });
+      return new Response(null, { status: 404 });
+    };
+    const preview = await fetchAccountImport(jwt, fetchImpl);
+    expect(preview.commands.length).toBeGreaterThan(0);
+    expect(preview.filters).toBeNull();
+    expect(preview.notes.some((line) => line.includes("filters"))).toBe(true);
+  });
+
+  it("leaves filters null when StreamElements filters carry only unmappable keys", async () => {
+    const jwtSecret = "se-SECRET-not-real";
+    const channel = "a".repeat(24);
+    const payload = Buffer.from(JSON.stringify({ channel })).toString("base64url");
+    const jwt = `header.${payload}.${jwtSecret}`;
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith(`/commands/${channel}`)) return Response.json(streamelements.commands);
+      if (url.endsWith(`/timers/${channel}`)) return Response.json(streamelements.timers);
+      if (url.endsWith(`/filters/${channel}`)) {
+        return Response.json({
+          botFilters: {
+            emotes: { enabled: false, timeout: { length: 30 }, settings: { limit: 15 } },
+            paragraph: { enabled: false, timeout: { length: 30 }, settings: { limit: 140 } },
+          },
+          banphrases: [],
+        });
+      }
+      return new Response(null, { status: 404 });
+    };
+    const preview = await fetchAccountImport(jwt, fetchImpl);
+    expect(preview.filters).toBeNull();
+    expect(preview.skipped.some((line) => line.includes("emotes"))).toBe(true);
+    expect(preview.skipped.some((line) => line.includes("paragraph"))).toBe(true);
+  });
+
+  it("drops a >40-char JWT echoed back as a blacklist phrase", async () => {
+    const jwtSecret = "se-SECRET-not-real-value-that-is-long-enough";
+    const channel = "a".repeat(24);
+    const payload = Buffer.from(JSON.stringify({ channel })).toString("base64url");
+    const jwt = `header.${payload}.${jwtSecret}`;
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith(`/commands/${channel}`)) return Response.json(streamelements.commands);
+      if (url.endsWith(`/timers/${channel}`)) return Response.json(streamelements.timers);
+      if (url.endsWith(`/filters/${channel}`)) {
+        return Response.json({
+          botFilters: {},
+          banphrases: [{ name: "Group", timeoutLength: 0, enabled: true, phrases: [{ type: "text", phrase: jwt }] }],
+        });
+      }
+      return new Response(null, { status: 404 });
+    };
+    const preview = await fetchAccountImport(jwt, fetchImpl);
+    expect(preview.filters?.blacklist).toEqual([]);
+    expect(JSON.stringify(preview)).not.toContain(jwt.toLowerCase().slice(0, 40));
   });
 
   it("does not call Twitch when both reward scopes are missing", async () => {
