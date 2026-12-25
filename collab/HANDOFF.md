@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — v0.41.0 released (adversarial-pass fix wave, FW-2 through FW-8)
+
+- **Bump 9cacbd1 on main, tag v0.41.0 on the bump commit.** Same six-file bump shape as v0.40.2 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.41.0). Cut from main @ 2722714, the fix wave's final tip (bookkeeping #652). Staged release per Jay's ruling: v0.40.2 carried FW-1 alone; v0.41.0 carries the rest of the fix wave. The fresh release clone was approved by Jay after the first release agent stopped at the runtime clone gate.
+- **Contents:** FW-2 through FW-8 of the adversarial-pass fix wave (#602) — confirmation fidelity (#613, #614, #609, #615, #625), Highlights integrity (#611), live-class reach (#612, #626 — ask_test behind the speech grant per Jay's ruling (a) — #610), audit completeness and gating (#617-#622, audit_recent behind the safety grant per Jay's ruling), overlay-socket desktop halves (#627, #629, #630 — those issues stay OPEN, annotated for the SA wave), consent copy and stragglers (#616, #623, #624, #631, #632), and the FW-8 closeout claims corrections. 22 of the pass's 26 findings are closed; the remaining four are the socket-auth items. Coordinator gates at the cut tip: typecheck x2 clean, lint 0 errors / 134 baseline warnings, suite 3,114/3,114 locally.
+- **Release run 51691344863: all five jobs success on the first attempt** (gate, appimage, windows, macos, publish) — no re-runs, no flakes to disclose. Release published, not a draft, marked latest: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.41.0
+- **Artifact-verified:** AppImage sha256 three-way match — CI artifact (run 51691344863, release-linux) = downloaded release asset = SHA256SUMS.txt: 361124daef17c6a2ac5503380c62f07dcd0a192af11be8b312ac920bde25a050. All assets present (AppImage, win exe, mac dmg, SHA256SUMS.txt, latest.yml, latest-linux.yml).
+- **Release body:** set by edit after publish to the CHANGELOG 0.41.0 prose.
+- **Flake note:** the character-voices timing failure did not occur in this release run. It remains under separate investigation (four consecutive sole-failure macOS runs on main earlier today; passes in isolation and in idle local runs).
+- **Next:** the SA wave (socket-auth Option C, hard break) owns the #627-#630 remainders and is the remaining precondition for the hosted delta pass; #633 (Highlights AI preferences) builds alongside SA planning.
+
+---
+
 ## 2026-12-24 — Muse — Fix wave FW-8: closeout — register sweep verified, claims re-read corrected (PR #651 merged). FIX WAVE COMPLETE.
 
 - **PR #651 merged (01c2fce).** Fix wave batch FW-8 (register #602), the final batch. No issues closed by this PR — the sweep certifies the register's end state.
