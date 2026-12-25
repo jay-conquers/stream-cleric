@@ -18,6 +18,9 @@ export interface PlatformSection {
   separateAccount: string | null;
   capabilities: PlatformCapabilities;
   quota: QuotaSnapshot | null;
+  /** True: the bot account moderates this channel (or posts as the broadcaster).
+   *  False: checked, and it does not. Null: cannot tell, not applicable, or not checked yet. */
+  moderator: boolean | null;
 }
 
 /** What the bot page shows. The window receives this over IPC. The bot builds it. */

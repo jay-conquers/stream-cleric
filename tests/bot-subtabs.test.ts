@@ -22,6 +22,7 @@ import { botAnchorFrom } from "../src/shared/desk-tabs";
 import { overlayEndpoint } from "../src/shared/overlay-address";
 import { defaultOptionalNotices } from "../src/shared/optional-counts";
 import { twitchLink, youtubeLink } from "../src/shared/send-targets";
+import type { BotSnapshot } from "../src/shared/api";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
 import type { TtsPanel } from "../src/shared/tts";
 import { emptyTwitchPinState } from "../src/shared/twitch-pins";
@@ -625,6 +626,84 @@ describe("the Bot page's mounted tab panels", () => {
     });
     expect(timers.hidden).toBe(false);
     expect(draft()?.value).toBe("an unsaved timer message");
+  });
+});
+
+describe("the status header's moderator chip", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  const CAPABILITIES = { send: true, deleteMessage: true, timeout: true, ban: true, unban: true };
+
+  function section(moderator: boolean | null, patch: Partial<BotSnapshot["platforms"][number]> = {}): BotSnapshot["platforms"][number] {
+    return {
+      id: "twitch",
+      label: "Twitch",
+      connected: true,
+      status: "Listening as clericbot.",
+      account: "clericbot",
+      accountMode: "bot",
+      separateAccount: null,
+      capabilities: CAPABILITIES,
+      quota: null,
+      moderator,
+      ...patch,
+    };
+  }
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    delete window.streamCleric;
+  });
+
+  async function mountBot(snapshot: BotSnapshot): Promise<HTMLDivElement> {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    window.streamCleric = {
+      getSnapshot: async () => ({} as never),
+      onEvent: () => () => undefined,
+      botState: async () => snapshot,
+      botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
+    } as unknown as StreamClericApi;
+    await act(async () => {
+      root?.render(createElement(BotView, { enabledIds: ["twitch"] }));
+    });
+    // The bot's first answer is one IPC round-trip away.
+    for (let i = 0; i < 5; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    return host;
+  }
+
+  it("names a moderator bot", async () => {
+    const page = await mountBot({ ...IDLE_BOT, botLogin: "clericbot", platforms: [section(true)] });
+    expect(page.querySelector('[data-testid="bot-mod-state"]')?.textContent).toBe("Bot is a moderator");
+    expect(page.querySelector('[data-testid="bot-mod-fix"]')).toBeNull();
+  });
+
+  it("names a non-moderator bot and says how to fix it", async () => {
+    const page = await mountBot({ ...IDLE_BOT, botLogin: "clericbot", platforms: [section(false)] });
+    expect(page.querySelector('[data-testid="bot-mod-state"]')?.textContent).toBe("Bot is NOT a moderator");
+    expect(page.querySelector('[data-testid="bot-mod-fix"]')?.textContent).toBe("Type /mod clericbot in your Twitch chat to make the bot a moderator.");
+  });
+
+  it("shows no chip at all when the check cannot tell", async () => {
+    const page = await mountBot({ ...IDLE_BOT, botLogin: "clericbot", platforms: [section(null)] });
+    expect(page.querySelector('[data-testid="bot-mod-state"]')).toBeNull();
+    expect(page.querySelector('[data-testid="bot-mod-fix"]')).toBeNull();
+  });
+
+  it("keeps the connection and status lines while the rows are shown", async () => {
+    const page = await mountBot({ ...IDLE_BOT, connected: true, botLogin: "clericbot", platforms: [section(true)] });
+    expect(page.querySelector('[data-testid="bot-connection"]')?.textContent).toContain("Connected as clericbot");
+    expect(page.querySelector('[data-testid="bot-status"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="bot-platform-twitch"]')).not.toBeNull();
   });
 });
 

@@ -106,6 +106,7 @@ export class YoutubeChatPlatform implements BotPlatform {
       accountMode: this.deps.accountMode?.() ?? "bot",
       separateAccount: separate ? separate.title || separate.channelId : null,
       quota: this.quotaView(),
+      moderator: null,
     };
   }
 

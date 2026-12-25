@@ -223,6 +223,8 @@ export class BotState {
     if (!json.access_token || !json.refresh_token) throw new DomainError("Twitch did not refresh the bot session.", 502);
     const next = { ...tokens, accessToken: json.access_token, refreshToken: json.refresh_token, expiresAt: Date.now() + (json.expires_in ?? 3600) * 1000 };
     await this.saveActiveTwitch(next);
+    // A refreshed session is a fresh chance to learn the bot's standing.
+    if (this.file.accounts.twitch === "bot") void this.registry.get("twitch")?.refreshModerator?.();
     return next.accessToken;
   }
 

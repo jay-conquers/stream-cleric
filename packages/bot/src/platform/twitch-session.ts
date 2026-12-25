@@ -40,6 +40,8 @@ export class TwitchSession {
   private followCache = new Map<string, { at: number; text: string }>();
   private prompt: DevicePrompt | null = null;
   private loginAbort: AbortController | null = null;
+  /** The bot's own standing in this channel. Computed on session establish/refresh; read synchronously by the snapshot. */
+  private moderator: boolean | null = null;
 
   constructor(private readonly deps: TwitchSessionDeps) {}
 
@@ -53,7 +55,55 @@ export class TwitchSession {
       accountMode: this.deps.accountMode(),
       separateAccount: separate?.login ?? null,
       quota: null,
+      moderator: this.moderatorStatus(),
     };
+  }
+
+  /**
+   * The bot's own moderator standing, read synchronously. Posting as the
+   * broadcaster's own account is always a moderator; a separate bot account
+   * reports what the last check left, or null when it could not tell.
+   */
+  moderatorStatus(): boolean | null {
+    if (this.deps.accountMode() === "channel") return true;
+    return this.moderator;
+  }
+
+  /**
+   * Recompute whether the bot account moderates this channel. A channel
+   * account is always a moderator with no request. A bot account with no
+   * `moderation:read` scope, no broadcaster id, or no session cannot tell and
+   * makes no request. Any failed request leaves null — never a false "no".
+   */
+  async refreshModerator(): Promise<void> {
+    if (this.deps.accountMode() === "channel") {
+      this.moderator = true;
+      return;
+    }
+    const session = this.deps.session();
+    if (!session) {
+      this.moderator = null;
+      return;
+    }
+    const scopes = session.scopes ?? [];
+    if (!scopes.includes("moderation:read")) {
+      this.moderator = null;
+      return;
+    }
+    const broadcasterId = this.deps.broadcasterId();
+    if (!broadcasterId) {
+      this.moderator = null;
+      return;
+    }
+    try {
+      const rows = await this.deps.helix.moderatedChannels(session.userId);
+      const channelLogin = this.deps.channelLogin().toLowerCase();
+      this.moderator = rows.some(
+        (row) => row.broadcasterId === broadcasterId || row.broadcasterLogin.toLowerCase() === channelLogin,
+      );
+    } catch {
+      this.moderator = null;
+    }
   }
 
   acceptsTimers(): boolean {
@@ -177,6 +227,7 @@ export class TwitchSession {
 
   logout(): void {
     this.cancelLogin();
+    this.moderator = null;
     this.deps.clearBotTokens();
     this.deps.setStatus("Bot logged out.");
     if (this.deps.accountMode() === "channel" && this.deps.session()) {
@@ -217,6 +268,7 @@ export class TwitchSession {
         this.deps.setStatus(`Logged in as ${identity.login}. Mod that account in your channel so it can timeout and delete.`);
         this.deps.log("info", "bot login succeeded", { login: identity.login });
         await this.deps.open();
+        await this.refreshModerator();
         return;
       }
     } catch (err) {

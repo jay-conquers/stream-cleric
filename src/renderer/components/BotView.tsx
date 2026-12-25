@@ -67,6 +67,22 @@ const BOT_TAB_PURPOSE: Record<BotTab, string> = {
   "import-export": "Your whole bot configuration in one file — download it any time.",
 };
 
+type BotSection = BotSnapshot["platforms"][number];
+
+/** The connection word a platform row shows, from the section the bot sent. */
+function platformConnectionWord(section: BotSection): "Connected" | "Reconnecting" | "Not connected" {
+  if (section.connected) return "Connected";
+  if (/reconnect/i.test(section.status)) return "Reconnecting";
+  return "Not connected";
+}
+
+/** Who the bot posts as on one platform, in the status header's words. */
+function postingIdentity(section: BotSection): string {
+  if (section.accountMode === "channel") return "posting as your channel account";
+  const account = section.separateAccount ?? section.account;
+  return account ? `posting as ${account}` : "posting as your bot account";
+}
+
 /**
  * The tab that holds the section a link names. An old link to one of Bot's
  * panes is turned into an anchor by `botAnchorFrom`, so the anchor names below
@@ -300,6 +316,27 @@ export function BotView({
       </header>
       <p className="form-note" data-testid="bot-status">{state.status}</p>
       {error ? <p className="form-error">{error}</p> : null}
+      <div className="bot-platforms">
+        {state.platforms.map((section) => (
+          <div className="bot-platform-row" data-testid={`bot-platform-${section.id}`} key={section.id}>
+            <span className="bot-platform-label">{section.label}</span>
+            <span className={botConnectionTone(section.connected, false, section.status)}>
+              {postingIdentity(section)} · {platformConnectionWord(section)}
+              {section.status ? ` — ${section.status}` : ""}
+            </span>
+            {section.id === "twitch" && section.moderator !== null ? (
+              <span className="bot-mod-state" data-testid="bot-mod-state">
+                {section.moderator ? "Bot is a moderator" : "Bot is NOT a moderator"}
+              </span>
+            ) : null}
+            {section.id === "twitch" && section.moderator === false ? (
+              <span className="bot-mod-fix" data-testid="bot-mod-fix">
+                Type /mod {state.botLogin} in your Twitch chat to make the bot a moderator.
+              </span>
+            ) : null}
+          </div>
+        ))}
+      </div>
 
       <SubNav
         label="Bot"

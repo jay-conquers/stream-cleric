@@ -87,6 +87,7 @@ export const BOT_SCOPES = [
   "moderator:manage:chat_messages",
   "moderator:manage:banned_users",
   "moderator:read:followers",
+  "moderation:read",
 ] as const;
 
 export const PORTAL_SCOPES = ["user:read:moderated_channels"] as const;
