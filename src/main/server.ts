@@ -5,7 +5,7 @@ import type { Duplex } from "node:stream";
 import { isAlertPing, isTtsPing } from "../shared/alert-overlay";
 import { brand } from "../shared/brand";
 import { redactChat, redactChatLine } from "../shared/mcp-tools";
-import { redactUrl } from "../shared/redact";
+import { redactProse } from "../shared/redact";
 import type { ChatMessage } from "../shared/types";
 import type { Logger } from "./logger";
 import { isAllowedOverlayOrigin, isLoopbackHost } from "./loopback-guard";
@@ -361,7 +361,7 @@ export class OverlayServer {
       }
       sendJson(res, 404, { error: "Not found" });
     } catch (err) {
-      this.log.error("overlay request failed", { message: redactUrl(err instanceof Error ? err.message : String(err)) });
+      this.log.error("overlay request failed", { message: redactProse(err instanceof Error ? err.message : String(err)) });
       if (!res.writableEnded) sendJson(res, 500, { error: "Overlay request failed." });
     }
   }
@@ -396,7 +396,7 @@ export class OverlayServer {
     } catch (err) {
       // A malformed upgrade request must never escape the listener: the
       // socket is destroyed and the HTTP server keeps serving.
-      this.log.error("overlay upgrade failed", { message: redactUrl(err instanceof Error ? err.message : String(err)) });
+      this.log.error("overlay upgrade failed", { message: redactProse(err instanceof Error ? err.message : String(err)) });
       socket.destroy();
     }
   }
@@ -431,16 +431,8 @@ export class OverlayServer {
       return;
     }
     const url = new URL(req.url ?? "/", `http://${this.host}`);
-    if (
-      url.pathname !== "/ws" &&
-      url.pathname !== "/ws/chat" &&
-      url.pathname !== "/ws/alerts" &&
-      url.pathname !== "/ws/overlay-chat" &&
-      url.pathname !== "/ws/tts" &&
-      url.pathname !== "/ws/events" &&
-      url.pathname !== "/ws/layout" &&
-      url.pathname !== "/ws/polls"
-    ) {
+    const scope = PATH_SCOPE.get(url.pathname) ?? null;
+    if (!scope) {
       socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
@@ -451,7 +443,6 @@ export class OverlayServer {
       socket.destroy();
       return;
     }
-    const scope = PATH_SCOPE.get(url.pathname) ?? null;
     let claims: TicketClaims | null = null;
     if (this.enforce) {
       claims = this.readTicket(url, scope);
@@ -514,7 +505,7 @@ export class OverlayServer {
       // Identity comes from the verified claims; the query params are not read.
       client.preset = claims.preset ?? "";
       client.editor = claims.ed === 1;
-      client.layoutId = claims.layout ?? "";
+      client.layoutId = (claims.layout ?? "").trim();
     } else {
       client.preset = url.searchParams.get("preset") ?? "";
       client.editor = url.searchParams.get("editor") === "1";

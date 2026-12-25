@@ -235,7 +235,7 @@ export class RuntimeCore {
       },
       log: (level, message) => this.log[level](message),
     });
-    this.overlayAuth = new OverlayAuthStore(deps.dir);
+    this.overlayAuth = new OverlayAuthStore(deps.dir, this.log);
     this.server = new OverlayServer(
       () => filterEnabled(this.bus.messages, (message) => message.platform, this.settings.load().platforms),
       this.log,

@@ -93,6 +93,21 @@ export function redactText(value: string): string {
   });
 }
 
+/** A ticket token in free text: `v1.<base64url payload>.<base64url signature>`. */
+const TICKET_TOKEN = /v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/g;
+/** A `ticket=`, `key=`, or `doc=` query parameter whose value is a secret shape. */
+const OVERLAY_PARAM = /([?&](?:ticket|key|doc)=)[A-Za-z0-9_.-]+/gi;
+
+/**
+ * A prose scrub for the overlay-auth secrets (audit F7). `redactUrl` strips the
+ * query only when the whole value is a URL; a sentence carrying a keyed overlay
+ * URL falls back to `redact()`, which leaves `ticket=`/`key=`/`doc=` values and
+ * bare `v1.…` ticket strings intact. This removes those shapes wherever they sit.
+ */
+export function redactProse(value: string): string {
+  return redactUrl(value).replace(TICKET_TOKEN, "[redacted]").replace(OVERLAY_PARAM, "$1[redacted]");
+}
+
 /** A URL run inside a sentence: conservative, http(s) only, stopping at whitespace or a quote. */
 const URL_IN_TEXT = /https?:\/\/[^\s<>"'`]+/gi;
 /** Punctuation a sentence leaves after a URL. */
