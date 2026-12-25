@@ -835,4 +835,98 @@ describe("Highlights view", () => {
     expect(page.querySelector('[data-testid="highlights-proposal-source"]')).toBeNull();
     expect(page.querySelector('[data-testid="highlights-propose-error"]')).toBeNull();
   });
+
+  it("shows the transcription setup state and runs setup from the row", async () => {
+    let ready = false;
+    let stateCalls = 0;
+    window.streamCleric = bridge({
+      highlightsTranscriptionState: async () => {
+        stateCalls += 1;
+        return { envInstalled: ready, model: "small" as const, modelPresent: ready, hasToken: false };
+      },
+      highlightsTranscriptionSetup: async () => {
+        ready = true;
+        return { ok: true as const };
+      },
+      highlightsTranscriptionProgress: async () => ({ running: false, message: "" }),
+    });
+    const page = await mount();
+    const status = () => page.querySelector('[data-testid="highlights-transcription-state"]')?.textContent;
+    expect(status()).toBe("Not set up");
+    expect(page.querySelector<HTMLButtonElement>('[data-testid="highlights-transcription-run"]')?.textContent).toContain("Set up transcription");
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-transcription-run"]')?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(status()).toBe("Ready");
+    expect(stateCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it("shows a failed setup reason without marking the row ready", async () => {
+    window.streamCleric = bridge({
+      highlightsTranscriptionState: async () => ({ envInstalled: true, model: "small" as const, modelPresent: false, hasToken: false }),
+      highlightsTranscriptionSetup: async () => ({
+        ok: false as const,
+        code: "model" as const,
+        message: "The transcription model could not be downloaded. Check the connection and try again.",
+      }),
+      highlightsTranscriptionProgress: async () => ({ running: false, message: "" }),
+    });
+    const page = await mount();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-transcription-run"]')?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    const status = page.querySelector('[data-testid="highlights-transcription-state"]')?.textContent ?? "";
+    expect(status).toContain("Failed:");
+    expect(status).toContain("could not be downloaded");
+  });
+
+  it("saves and clears the HF token without ever rendering the value back", async () => {
+    const TOKEN = "hf_SCREEN_SENTINEL_0123456789";
+    const saved: string[] = [];
+    let hasToken = false;
+    window.streamCleric = bridge({
+      highlightsTranscriptionState: async () => ({ envInstalled: true, model: "small" as const, modelPresent: true, hasToken }),
+      highlightsTranscriptionToken: async (token: string) => {
+        saved.push(token);
+        hasToken = token !== "";
+        return { envInstalled: true, model: "small" as const, modelPresent: true, hasToken };
+      },
+      highlightsTranscriptionProgress: async () => ({ running: false, message: "" }),
+    });
+    const page = await mount();
+    const field = page.querySelector<HTMLInputElement>('[data-testid="highlights-hf-token"]');
+    expect(field?.type).toBe("password");
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      if (!field) return;
+      setValue?.call(field, TOKEN);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-hf-token-save"]')?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(saved.at(-1)).toBe(TOKEN);
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlights-hf-token"]')?.value).toBe("");
+    expect(page.textContent).not.toContain(TOKEN);
+    expect(page.querySelector('[data-testid="highlights-hf-token-note"]')?.textContent).toContain("Token saved.");
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-hf-token-clear"]')?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(saved.at(-1)).toBe("");
+    expect(page.querySelector('[data-testid="highlights-hf-token-note"]')?.textContent).toContain("Token cleared.");
+  });
 });

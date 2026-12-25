@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HighlightsAgentStep, HighlightsBrain, HighlightsConnectionSummary, HighlightsExportResult, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing } from "../../shared/highlights";
+import type { HighlightsAgentStep, HighlightsBrain, HighlightsConnectionSummary, HighlightsExportResult, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing, TranscriptionSetupState } from "../../shared/highlights";
 import { HIGHLIGHTS_BRAIN_LABELS, HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsBrainFor, highlightsObsNotice } from "../../shared/highlights";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
 import {
@@ -854,6 +854,13 @@ export function HighlightsView({
   const [saveNote, setSaveNote] = useState("");
   const [connections, setConnections] = useState<HighlightsConnectionSummary[] | null>(null);
   const [connectionsError, setConnectionsError] = useState("");
+  const [setup, setSetup] = useState<TranscriptionSetupState | null>(null);
+  const [setupBusy, setSetupBusy] = useState(false);
+  const [setupMessage, setSetupMessage] = useState("");
+  const [setupFailure, setSetupFailure] = useState("");
+  const [tokenDraft, setTokenDraft] = useState("");
+  const [tokenNote, setTokenNote] = useState("");
+  const [tokenBusy, setTokenBusy] = useState(false);
   const [proposal, setProposal] = useState<HighlightsProposal | null>(null);
   const [proposeError, setProposeError] = useState("");
   const [obs, setObs] = useState<ObsConnectionPublic | null>(null);
@@ -915,6 +922,20 @@ export function HighlightsView({
     };
   }, []);
 
+  // The transcription setup row (#655): local state read from main. Re-read
+  // when the picker's model changes, because presence is per model.
+  const readSetupState = useCallback(() => {
+    const bridge = api();
+    if (!bridge) return;
+    // Optional chain: a test bridge may predate this channel, and the row just
+    // stays empty rather than failing the page.
+    void bridge.highlightsTranscriptionState?.().then(setSetup).catch(() => setSetup(null));
+  }, []);
+
+  useEffect(() => {
+    readSetupState();
+  }, [readSetupState, highlights.whisperModel]);
+
   /** The user's choice while it is still in the list; otherwise the newest run. */
   const selectedRunId = chosenRunId && runs?.some((run) => run.runId === chosenRunId)
     ? chosenRunId
@@ -929,6 +950,84 @@ export function HighlightsView({
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  // The setup invoke cannot stream, so the row reads the latest progress line
+  // while it runs. The line is a plain sentence; nothing sensitive is here.
+  useEffect(() => {
+    if (!setupBusy) return;
+    const bridge = api();
+    if (!bridge) return;
+    let cancelled = false;
+    const tick = () => {
+      void bridge.highlightsTranscriptionProgress?.().then((progress) => {
+        if (!cancelled && progress.running && progress.message) setSetupMessage(progress.message);
+      }).catch(() => undefined);
+    };
+    tick();
+    const timer = window.setInterval(tick, 500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [setupBusy]);
+
+  /** Install the environment and fetch the selected model now, before any run. */
+  const runSetup = useCallback(() => {
+    const bridge = api();
+    if (!bridge || setupBusy) return;
+    setSetupBusy(true);
+    setSetupFailure("");
+    setSetupMessage("Setting up transcription…");
+    const call = bridge.highlightsTranscriptionSetup?.();
+    if (!call) {
+      setSetupBusy(false);
+      setSetupFailure("Transcription setup is not available in this build.");
+      return;
+    }
+    void call.then((result) => {
+      setSetupBusy(false);
+      if (!result.ok) {
+        setSetupFailure(result.message);
+        return;
+      }
+      setSetupMessage("");
+      readSetupState();
+    }).catch((err: unknown) => {
+      setSetupBusy(false);
+      setSetupFailure(plainIpcError(err, "Transcription setup failed."));
+    });
+  }, [readSetupState, setupBusy]);
+
+  /** Save the token, or clear it when the field is submitted empty. */
+  const saveToken = useCallback((value: string) => {
+    const bridge = api();
+    if (!bridge || tokenBusy) return;
+    setTokenBusy(true);
+    setTokenNote("");
+    const call = bridge.highlightsTranscriptionToken?.(value);
+    if (!call) {
+      setTokenBusy(false);
+      setTokenNote("Saving a token is not available in this build.");
+      return;
+    }
+    void call.then((next) => {
+      setTokenBusy(false);
+      setSetup(next);
+      setTokenDraft("");
+      setTokenNote(next.hasToken ? "Token saved." : "Token cleared.");
+    }).catch((err: unknown) => {
+      setTokenBusy(false);
+      setTokenNote(plainIpcError(err, "The token could not be saved."));
+    });
+  }, [tokenBusy]);
+
+  const transcriptionStatus = setupBusy
+    ? (setupMessage || "Setting up transcription…")
+    : setupFailure
+      ? `Failed: ${setupFailure}`
+      : setup?.envInstalled && setup.modelPresent
+        ? "Ready"
+        : "Not set up";
 
   useEffect(() => {
     const bridge = api();
@@ -1320,6 +1419,9 @@ export function HighlightsView({
               value={highlights.whisperModel}
               onChange={(event) => {
                 const next = event.target.value === "base" ? "base" : "small";
+                // A failure belonged to the model that was selected; the new
+                // selection re-checks its own presence.
+                setSetupFailure("");
                 void onSaveHighlights({ whisperModel: next }).catch((err: unknown) => {
                   setError(plainIpcError(err, "The model could not be saved."));
                 });
@@ -1329,6 +1431,39 @@ export function HighlightsView({
               <option value="base">Base (faster)</option>
             </select>
           </label>
+          <div data-testid="highlights-transcription-setup">
+            <p className="form-note" data-testid="highlights-transcription-state">{transcriptionStatus}</p>
+            <p className="form-note">
+              Setup downloads the offline transcription environment and the selected model now, so a run never needs the network.
+            </p>
+            <button type="button" className="ghost" data-testid="highlights-transcription-run" disabled={setupBusy} onClick={runSetup}>
+              {setupBusy ? "Setting up…" : "Set up transcription"}
+            </button>
+            <label className="stacked-field">
+              Hugging Face token (optional)
+              <input
+                type="password"
+                data-testid="highlights-hf-token"
+                value={tokenDraft}
+                autoComplete="off"
+                placeholder={setup?.hasToken ? "Token saved" : "Only needed for a gated or rate-limited download"}
+                onChange={(event) => setTokenDraft(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    saveToken(event.currentTarget.value);
+                  }
+                }}
+              />
+            </label>
+            <button type="button" className="ghost" data-testid="highlights-hf-token-save" disabled={tokenBusy} onClick={() => saveToken(tokenDraft)}>
+              Save token
+            </button>
+            <button type="button" className="ghost" data-testid="highlights-hf-token-clear" disabled={tokenBusy || !setup?.hasToken} onClick={() => saveToken("")}>
+              Clear token
+            </button>
+            {tokenNote ? <span className="count" data-testid="highlights-hf-token-note">{tokenNote}</span> : null}
+          </div>
         </details>
         <details className="more-disclosure">
           <summary>Advanced — Automation</summary>
