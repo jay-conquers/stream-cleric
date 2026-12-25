@@ -178,7 +178,7 @@ describe("the Bot page", () => {
       shoutouts: "Shout out another streamer with !so and play a clip from their channel.",
       timers: "Messages the bot posts on a timer while you stream. These are chat timers — sound timers live in Alerts & Rewards.",
       moderation: "Keep chat clean: word filters, link and caps rules, shield mode, and the mod log.",
-      "import-export": "Your whole bot configuration in one file — download it any time.",
+      "import-export": "Bring your setup from another bot, or take yours with you in one file.",
     };
     for (const [id, text] of Object.entries(purposes)) {
       expect(html).toMatch(new RegExp(`class="form-note" data-testid="bot-tab-purpose-${id}"`));

@@ -7,6 +7,7 @@ import type { AskProfile } from "../../shared/ask-ai";
 import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
 import { defaultShoutout, defaultThanks, type ShoutoutAudience, type ShoutoutSettings } from "../../shared/bot-model";
 import type { EventsPane } from "../../shared/desk-tabs";
+import type { ImportPreview } from "../../shared/import-preview";
 import type { BuiltinTtsSettings } from "../../shared/tts-builtin";
 import type { TtsPanel } from "../../shared/tts";
 import { CheckRow } from "./CheckRow";
@@ -30,6 +31,7 @@ import { youtubeModLogConnected } from "../../shared/moderation";
 import { PROTECTION_LEVELS, protectionPatch, protectionPresetOf } from "../../shared/protection";
 import { BlockedTermsPanel } from "./BlockedTermsPanel";
 import { ChatSettingsPanel } from "./ChatSettingsPanel";
+import { ImportPreviewPanel } from "./ImportPreviewPanel";
 import { ModLogPanel } from "./ModLogPanel";
 import { ShieldModePanel } from "./ShieldModePanel";
 import { UnbanQueuePanel } from "./UnbanQueuePanel";
@@ -89,7 +91,7 @@ const BOT_TAB_PURPOSE: Record<BotTab, string> = {
   shoutouts: "Shout out another streamer with !so and play a clip from their channel.",
   timers: "Messages the bot posts on a timer while you stream. These are chat timers — sound timers live in Alerts & Rewards.",
   moderation: "Keep chat clean: word filters, link and caps rules, shield mode, and the mod log.",
-  "import-export": "Your whole bot configuration in one file — download it any time.",
+  "import-export": "Bring your setup from another bot, or take yours with you in one file.",
 };
 
 type BotSection = BotSnapshot["platforms"][number];
@@ -436,6 +438,13 @@ export function BotView({
   // from disabling each other.
   const [actionBusy, setActionBusy] = useState(false);
   const [quoteImport, setQuoteImport] = useState("");
+  // The Import / Export tab's own read state. Nothing here is saved until the
+  // shared preview's Confirm button runs the apply call.
+  const [importToken, setImportToken] = useState("");
+  const [importJsonText, setImportJsonText] = useState("");
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const [hookName, setHookName] = useState("");
   const [hookTrigger, setHookTrigger] = useState("ask");
   const [hookKeywords, setHookKeywords] = useState("");
@@ -718,6 +727,39 @@ export function BotView({
       return false;
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** Read a paste or an account into the import preview. Nothing is written. */
+  async function readImport(work: () => Promise<ImportPreview>): Promise<void> {
+    setImportBusy(true);
+    setImportError(null);
+    setImportPreview(null);
+    try {
+      setImportPreview(await work());
+    } catch (err) {
+      setImportPreview(null);
+      setImportError(err instanceof Error ? err.message : "That import could not be read.");
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  /** A chosen file goes through the same preview call as the paste box. */
+  async function readImportFile(file: File | undefined): Promise<void> {
+    if (!file) return;
+    setImportBusy(true);
+    setImportError(null);
+    setImportPreview(null);
+    try {
+      const text = await file.text();
+      setImportJsonText(text);
+      setImportPreview(await api()!.importPreview(text));
+    } catch (err) {
+      setImportPreview(null);
+      setImportError(err instanceof Error ? err.message : "That file could not be read.");
+    } finally {
+      setImportBusy(false);
     }
   }
 
@@ -1449,6 +1491,98 @@ export function BotView({
 
       <div className="bot-tab-panel" data-testid="bot-tab-panel-import-export" hidden={activeTab !== "import-export"}>
         <p className="form-note" data-testid="bot-tab-purpose-import-export">{BOT_TAB_PURPOSE["import-export"]}</p>
+        <section className="bot-card" data-testid="bot-import-card">
+          <h3 title="Bring commands, timers, and settings from another bot, or read a JSON export.">Import</h3>
+          <p className="count">Nothing is saved until you confirm.</p>
+          <div className="bot-import-source" data-testid="bot-import-source-nightbot">
+            <h4>Nightbot</h4>
+            <p className="count">Commands, timers, regulars, and spam protection.</p>
+          </div>
+          <div className="bot-import-source" data-testid="bot-import-source-streamelements">
+            <h4>StreamElements</h4>
+            <p className="count">Commands, timers, and spam protection.</p>
+          </div>
+          <label>
+            One-time token
+            <input
+              type="password"
+              value={importToken}
+              autoComplete="off"
+              spellCheck={false}
+              data-testid="bot-import-token"
+              onChange={(event) => setImportToken(event.target.value)}
+            />
+          </label>
+          <p className="form-note">
+            Used once to read commands, timers, regulars, and spam protection. It is not saved and is not shown again. Stream Cleric only reads — it never posts, edits, or deletes anything in Nightbot or StreamElements. Nightbot does not offer a read-only permission, so its token can do more than Stream Cleric uses.
+          </p>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="ghost"
+              data-testid="bot-import-read-account"
+              disabled={importBusy || !importToken.trim()}
+              onClick={() => {
+                const secret = importToken;
+                setImportToken("");
+                void readImport(() => api()!.importAccount(secret));
+              }}
+            >
+              Read from account
+            </button>
+          </div>
+          <div className="bot-import-source" data-testid="bot-import-source-json">
+            <h4>JSON file</h4>
+            <p className="count">Everything the file holds: commands, timers, spam protection, regulars, and quotes.</p>
+            <label>
+              JSON file
+              <input
+                type="file"
+                accept=".json"
+                data-testid="bot-import-file"
+                disabled={importBusy}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  void readImportFile(file);
+                }}
+              />
+            </label>
+            <label>
+              Or paste JSON
+              <textarea
+                value={importJsonText}
+                spellCheck={false}
+                data-testid="bot-import-json"
+                onChange={(event) => setImportJsonText(event.target.value)}
+                placeholder='{"commands":[{"name":"so","response":"Go see {user}"}]}'
+              />
+            </label>
+            <div className="form-actions">
+              <button
+                type="button"
+                className="ghost"
+                data-testid="bot-import-preview-json"
+                disabled={importBusy || !importJsonText.trim()}
+                onClick={() => {
+                  const text = importJsonText;
+                  void readImport(() => api()!.importPreview(text));
+                }}
+              >
+                Preview JSON
+              </button>
+            </div>
+          </div>
+          {importError ? <p className="form-error" data-testid="bot-import-error">{importError}</p> : null}
+          {importPreview ? (
+            <ImportPreviewPanel
+              preview={importPreview}
+              onApplied={() => {
+                setImportJsonText("");
+              }}
+            />
+          ) : null}
+        </section>
         <section className="bot-card">
           <h3 title="Download the bot's saved configuration as one JSON file.">Import / Export</h3>
           <div className="tts-actions">
