@@ -124,6 +124,56 @@ listeners), log-discipline canary, and staging-flag-off.
    request path never reaches these messages today — the change is defensive
    and minimal, as the brief asked, with no logger refactor.
 
+## Send-back 1
+
+Coordinator audit of `63c638a` flagged one defect in §4 push-refresh; everything
+else in the batch passed audit. `OverlayServer.pushRefresh()` set
+`client.refreshSentForExp = verified.exp` after every send, so from the first
+refresh on, `refreshSentForExp === client.ticketExp` held forever and the guard
+`if (client.refreshSentForExp === client.ticketExp) continue;` blocked every
+subsequent refresh — a connection received exactly **one** refresh in its life,
+and ~20 minutes into a stream the page's stored ticket goes stale, defeating the
+point of §4.
+
+### Fix
+
+`src/main/server.ts` records the expiry the refresh is sent **for** (the
+`ticketExp` current at send time) before minting, then assigns that to
+`refreshSentForExp` after the send:
+
+```ts
+const forExp = client.ticketExp;
+… mint + send …
+client.ticketExp = verified.exp;
+client.refreshSentForExp = forExp;
+```
+
+Walk-through: at E2−60, `refreshSentForExp` (E1) !== `ticketExp` (E2), so the
+second refresh fires; after it `refreshSentForExp` = E2 = `ticketExp`, so the
+30 s liveness tick does not spam duplicates inside the same window.
+
+### Regression test
+
+Extended the `SA-1 push-refresh` coverage in
+`tests/overlay-socket-auth.test.ts` (same fake-clock pattern): after the first
+refresh, advance the clock to within 60 s of the *refreshed* ticket's expiry
+and assert a **second** `ticket-refresh` frame arrives with a later `exp`; then
+advance past the first refresh's expiry and assert a reconnect presenting the
+second refreshed ticket is admitted. Verified both directions via `git stash`
+of the `server.ts` fix alone (test kept): the test times out waiting for the
+second frame on the pre-fix tree (15 passed / 1 failed), and passes with the
+fix (16 passed / 16).
+
+### Gate numbers (fresh)
+
+- `npm run typecheck` — clean.
+- `npm run typecheck:packages` — clean.
+- `npm run lint` — **0 errors / 135 warnings**, exit 0 (baseline unchanged; no
+  new warnings in the touched files).
+- `npm test` — **3194 passed / 1 failed (3195 total)**. The single failure is
+  the standing waived `tests/widget-registry.test.ts` browser-timeout flake.
+  Nothing else failed.
+
 ## Next
 
 - Ember audit of the SA-1 ticket core (the commissioned audit point).
