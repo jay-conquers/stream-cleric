@@ -120,7 +120,8 @@
       "timeoutSec": 30
     },
     "permitSec": 5,
-    "platforms": "twitch"
+    "platforms": "twitch",
+    "presetDecided": false
   },
   "quotes": [
     {

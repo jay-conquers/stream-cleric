@@ -21,6 +21,7 @@ function snapshot(patch: Record<string, unknown> = {}): Record<string, unknown> 
       symbols: { enabled: false, minLength: 20, maxPercent: 70, action: "delete", timeoutSec: 30 },
       permitSec: 60,
       platforms: "twitch",
+      presetDecided: false,
     },
     quotes: [],
     thanks: {},

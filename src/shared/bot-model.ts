@@ -105,6 +105,11 @@ export interface BotFilters {
   symbols: { enabled: boolean; minLength: number; maxPercent: number; action: "delete" | "timeout"; timeoutSec: number };
   permitSec: number;
   platforms: PlatformTarget;
+  /**
+   * True once the streamer has picked a protection level. Batch D's setup
+   * checklist reads it; the filter rules always stay editable either way.
+   */
+  presetDecided: boolean;
 }
 
 export interface ModLogEntry {

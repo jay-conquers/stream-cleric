@@ -31,7 +31,7 @@ import {
 import { YOUTUBE_AUTH_IDENTITY } from "../src/shared/platform/youtube-oauth";
 import { FOLLOW_SCOPE_MESSAGE } from "../src/shared/shoutout-play";
 import { expectPrivateMode } from "./expect-mode";
-import { normalizeBotFile } from "../packages/bot/src/model";
+import { defaultFilters, normalizeBotFile, normalizeFilters } from "../packages/bot/src/model";
 
 const fixtures: BotFixture[] = [];
 
@@ -782,6 +782,21 @@ describe("bot state and editing", () => {
     expect(reloaded.commands[0]?.counter).toBe(true);
     await service.saveCommand({ name: "deaths", response: "still {count}", counter: true });
     expect(readJson(dir, "bot.json").commands[0]).toMatchObject({ counter: true, response: "still {count}" });
+  });
+
+  it("keeps the presetDecided flag through a save that never mentions it", async () => {
+    const { service, dir } = bot({ twitch: false });
+    expect(defaultFilters().presetDecided).toBe(false);
+    await service.saveFilters({ presetDecided: true });
+    expect(readJson(dir, "bot.json").filters.presetDecided).toBe(true);
+    // An ordinary filter edit sends no flag. The merge has to carry it, and
+    // normalizeFilters has to rebuild it, or the next save silently clears it.
+    await service.saveFilters({ caps: { maxPercent: 45 } });
+    expect(readJson(dir, "bot.json").filters.presetDecided).toBe(true);
+    expect(normalizeFilters(readJson(dir, "bot.json").filters).presetDecided).toBe(true);
+    // Setting it back is explicit, the same way the preset click sets it.
+    await service.saveFilters({ presetDecided: false });
+    expect(readJson(dir, "bot.json").filters.presetDecided).toBe(false);
   });
 
   it("imports and exports the bot config, including StreamElements JSON", async () => {
