@@ -75,6 +75,7 @@ export class OverlayServer {
   private layoutTextListeners = new Set<(clientId: string, text: string) => void>();
   private openListeners = new Set<(pathname: string, info: SocketOpenInfo) => void>();
   private closeListeners = new Set<(pathname: string, info: SocketOpenInfo) => void>();
+  private layoutSentListeners = new Set<(clientId: string) => void>();
   private chatRecentGuard: ((req: IncomingMessage) => boolean) | null = null;
   /** Proofs for the current health challenge, one per stored token digest. Set by the MCP service. */
   private healthProof: ((challenge: string) => string[]) | null = null;
@@ -133,6 +134,17 @@ export class OverlayServer {
   onSocketClose(listener: (pathname: string, info: SocketOpenInfo) => void): () => void {
     this.closeListeners.add(listener);
     return () => this.closeListeners.delete(listener);
+  }
+
+  /** Fired for each layout client a *layout* frame (with a `layout` body) is delivered to. */
+  onLayoutSent(listener: (clientId: string) => void): () => void {
+    this.layoutSentListeners.add(listener);
+    return () => this.layoutSentListeners.delete(listener);
+  }
+
+  /** The ticket auth wiring the runtime passed in, for stages that mint or verify tickets (SA-2). */
+  get overlayAuth(): OverlayServerAuth | undefined {
+    return this.auth;
   }
 
   sendTo(id: string, event: unknown): void {
@@ -306,6 +318,9 @@ export class OverlayServer {
       if (audience === "stream" && client.editor) continue;
       if (client.layoutId && frameId && client.layoutId !== frameId) continue;
       client.send(payload);
+      // A layout frame (one carrying a `layout` body) is the pre-mint trigger
+      // for widget instance tickets (design §6 / SA-2).
+      if (frameId) for (const listener of this.layoutSentListeners) listener(client.id);
     }
   }
 

@@ -25,6 +25,7 @@ import { fontMime, FontLibrary } from "./font-library";
 import { readOverlayLayout } from "./overlay-layout";
 import { readInstalledPackageIds } from "./widget-packages";
 import { assetMime, buildWidgetDocument, readPackageBytes, readPackageBytesAsync, widgetDocumentHeaders } from "./widget-document";
+import type { TicketSigner } from "./overlay-tickets";
 
 const ASSET_PATH = /^\/overlay\/widget\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/asset\/(.+)$/i;
 const AUDIO = /\.(mp3|ogg|wav)$/i;
@@ -47,6 +48,15 @@ interface Session {
   seen: Set<string>;
   /** Last `live` data posted to this frame. A repeat of the same data is not sent. */
   liveSent?: string;
+}
+
+/**
+ * Ticket mint/verify wiring (design §13). Off, the host never parses a ticket
+ * and behaves as before. `signer` is rotation-aware, matching the server's auth.
+ */
+export interface WidgetAuth {
+  signer: () => TicketSigner;
+  enforce: boolean;
 }
 
 interface Located {
@@ -81,6 +91,8 @@ export class WidgetHost {
   private readonly lines = new Map<string, Set<string>>();
   private readonly hits = new Map<string, number[]>();
   private readonly logLines: WidgetLogLine[] = [];
+  /** Held widget ticket per (client, instance), set when minted/delivered (SA-2). Keyed by session key. */
+  private readonly delivered = new Map<string, string>();
 
   constructor(private readonly deps: {
     dir: string;
@@ -93,6 +105,8 @@ export class WidgetHost {
     live: (clientId: string) => Partial<Record<LiveValueKey, string>>;
     /** A package wrote a log line the editor can show. */
     onLog?: () => void;
+    /** Ticket mint/verify wiring (SA-2). Absent means not enforcing. */
+    auth?: WidgetAuth;
   }) {
     this.file = path.join(deps.dir, "widget-store.json");
     this.memory = readStore(readJson(this.file));
@@ -111,8 +125,89 @@ export class WidgetHost {
       if (key.startsWith(`${clientId}\n`)) {
         this.sessions.delete(key);
         this.lines.delete(key);
+        this.delivered.delete(key);
       }
     }
+  }
+
+  private get enforce(): boolean {
+    return this.deps.auth?.enforce === true;
+  }
+
+  /**
+   * The package widget instances a layout client's resolved layout contains.
+   * Built-ins (no `packageId`) and placeholders are excluded — only installed
+   * package instances reach `WidgetHost` (design §6 / §1's built-in note).
+   */
+  packageInstances(clientId: string): string[] {
+    const loaded = readOverlayLayout(this.deps.dir, this.deps.guard);
+    if (loaded.status !== "ready") return [];
+    const client = this.deps.client(clientId);
+    if (!client) return [];
+    const installed = readInstalledPackageIds(this.deps.dir);
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const layoutId of layoutIds(loaded.file, client)) {
+      const layout = resolveLayout(loaded.file, layoutId, { installedPackageIds: installed });
+      for (const widget of layout?.widgets ?? []) {
+        if (!widget?.packageId || widget.placeholder) continue;
+        if (seen.has(widget.id)) continue;
+        seen.add(widget.id);
+        ids.push(widget.id);
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * Pre-mint (design §6 / SA-2 deliverable 1): for each package instance in the
+   * client's resolved layout, mint a `widget`-scope ticket bound to `(inst, conn)`
+   * and deliver it in a `widget-tickets` frame. The host holds the delivered
+   * ticket so `handleText` can require it (and a later refresh replaces it).
+   */
+  mintTicketsFor(clientId: string): void {
+    if (!this.enforce || !this.deps.auth) return;
+    const instances = this.packageInstances(clientId);
+    if (instances.length === 0) return;
+    const signer = this.deps.auth.signer();
+    const tickets = instances.map((instanceId) => {
+      const ticket = signer.mintWidgetTicket(instanceId, clientId);
+      this.delivered.set(sessionKey(clientId, instanceId), ticket);
+      return { instanceId, ticket, exp: signer.verify(ticket)?.exp ?? 0 };
+    });
+    this.deps.send(clientId, { type: "widget-tickets", tickets });
+  }
+
+  /**
+   * Verify a widget-up frame's stamp before locate/dispatch (design §6 / SA-2
+   * deliverable 2): the presented ticket must be the host's currently-held
+   * ticket for `(clientId, id)` — valid, `widget` scope, `inst` == the stamped
+   * instance, `conn` == this connection — and not expired. Any failure → drop.
+   */
+  private verifyStamp(clientId: string, id: string, ticket: unknown, inst: unknown): boolean {
+    if (!this.enforce || !this.deps.auth) return true;
+    if (typeof ticket !== "string") return false;
+    const held = this.delivered.get(sessionKey(clientId, id));
+    if (!held || held !== ticket) return false;
+    const claims = this.deps.auth.signer().verify(ticket);
+    if (!claims || claims.scp !== "widget" || claims.inst !== id || claims.conn !== clientId) return false;
+    return inst === id;
+  }
+
+  /**
+   * No-data verification (SA-2 deliverable 5): while enforcing, a package
+   * document is served only with a valid `widget` ticket for that instance or a
+   * valid `doc` ticket. The doc ticket's audience binding is SA-3; this is the
+   * check seam only. Off, it is bypassed and documents serve as today.
+   */
+  private documentAuthorized(instanceId: string, credential: string | undefined): boolean {
+    if (!this.enforce || !this.deps.auth) return true;
+    if (typeof credential !== "string") return false;
+    const claims = this.deps.auth.signer().verify(credential);
+    if (!claims) return false;
+    if (claims.scp === "widget" && claims.inst === instanceId) return true;
+    if (claims.scp === "doc") return true;
+    return false;
   }
 
   handleText(clientId: string, text: string): void {
@@ -124,13 +219,14 @@ export class WidgetHost {
       return;
     }
     if (!parsed || typeof parsed !== "object") return;
-    const row = parsed as { type?: unknown; id?: unknown; message?: unknown };
+    const row = parsed as { type?: unknown; id?: unknown; message?: unknown; ticket?: unknown; inst?: unknown; refresh?: unknown };
     if (row.type !== "widget-up" || typeof row.id !== "string") return;
+    if (!this.verifyStamp(clientId, row.id, row.ticket, row.inst)) return;
     const command = parseWidgetCommand(row.message);
     const located = this.locate(row.id, clientId);
     if (!command || !located) return;
     try {
-      this.dispatch(clientId, located, command);
+      this.dispatch(clientId, located, command, row.refresh === true);
     } catch {
       return;
     }
@@ -204,11 +300,11 @@ export class WidgetHost {
     }
   }
 
-  serve(pathname: string, fetchDest?: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+  serve(pathname: string, fetchDest?: string, credential?: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
     const documentId = widgetInstanceFromPath(pathname);
     if (documentId) {
       if (fetchDest === "document") return Promise.resolve(empty(404));
-      return this.document(documentId);
+      return this.document(documentId, credential);
     }
     const asset = ASSET_PATH.exec(pathname);
     if (!asset?.[1] || !asset[2]) return Promise.resolve(empty(404));
@@ -221,10 +317,18 @@ export class WidgetHost {
     return this.asset(asset[1].toLowerCase(), name);
   }
 
-  private dispatch(clientId: string, located: Located, command: WidgetCommand): void {
+  private dispatch(clientId: string, located: Located, command: WidgetCommand, refresh = false): void {
     const allowed = located.manifest.permissions;
     if (command.type === "ready") {
       if (!this.allow(`${located.id}:ready`, 8)) return;
+      // Refresh-ready (design §6 / SA-2 deliverable 3): a synthetic `ready` from
+      // the shell re-mints the ticket without the session/payload side effects —
+      // unless no session exists for (connection, instance), in which case it is
+      // a real ready.
+      if (refresh && this.sessions.has(sessionKey(clientId, located.id))) {
+        this.mintTicketsFor(clientId);
+        return;
+      }
       const recents = allowed.includes("events") ? this.deps.recents().slice(-25) : [];
       const session: Session = { clientId, instanceId: located.id, seen: new Set(recents.map((event) => event.id)) };
       this.sessions.set(sessionKey(clientId, located.id), session);
@@ -341,7 +445,8 @@ export class WidgetHost {
     return null;
   }
 
-  private async document(instanceId: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+  private async document(instanceId: string, credential?: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+    if (!this.documentAuthorized(instanceId, credential)) return empty(401);
     const located = this.locate(instanceId, null);
     if (!located) return empty(404);
     const html = await readPackageBytesAsync(this.deps.dir, located.packageId, located.version, located.manifest.entry.html);

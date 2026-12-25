@@ -2,6 +2,7 @@ import { ACTION_KIND_LABELS } from "../../shared/actions-form";
 import { DEFAULT_FONT } from "../../shared/chat-overlay";
 import { overlayAsset } from "../../shared/overlay-address";
 import type { LayoutMessage, ResolvedLayout, ResolvedWidget } from "../../shared/overlay-layout";
+import { SOCKET_AUTH_ENFORCED } from "../overlay-tickets";
 import { renderOverlay } from "../overlay-script";
 
 export type OverlayLayer = "both" | "chat" | "alerts" | "tts";
@@ -78,6 +79,7 @@ export function layoutShellScript(socketPath: string, message: LayoutMessage): s
     scTokenSocketPath: JSON.stringify(socketPath),
     scTokenKindLabels: JSON.stringify(ACTION_KIND_LABELS),
     scTokenInitialLayout: initial,
+    scTokenEnforce: JSON.stringify(SOCKET_AUTH_ENFORCED),
   });
 }
 
