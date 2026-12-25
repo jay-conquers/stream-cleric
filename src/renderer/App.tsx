@@ -639,7 +639,7 @@ export function App() {
   }
 
   /**
-   * Bot is one page. A link that still names one of its old panes lands on the
+   * Bot is a tabbed workspace. A link that still names one of its old panes lands on the
    * part of the page that pane held: `botAnchorFrom` says which section, the
    * page scrolls there and hands the anchor back (`clearBotAnchor`), and the
    * next link fires again.
