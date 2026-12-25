@@ -325,6 +325,7 @@ export const SETTINGS_BUCKETS = {
   optionalCounts: "full",
   dashboardLayout: "full",
   highlights: "excluded",
+  overlayNotice: "excluded",
   nav: "excluded",
   windowBounds: "excluded",
 } as const satisfies Record<keyof Settings, SettingsBucket>;

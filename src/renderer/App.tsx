@@ -43,10 +43,12 @@ import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, typ
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
 import { kickLink, twitchLink, youtubeLink, type SendTargets } from "../shared/send-targets";
 import { chatSetupBanner } from "../shared/setup-copy";
+import { overlayNoticeVisible } from "../shared/overlay-notice";
 import { defaultChatAlert } from "../shared/chat-alert";
 import { playChatChime } from "./chat-sound";
 import { playSoundTimerClip, stopSoundTimerClip } from "./sound-timer-audio";
 import { DashboardView } from "./components/DashboardView";
+import { OverlayKeyNotice } from "./components/OverlayKeyNotice";
 import { HighlightsView } from "./components/HighlightsView";
 import { BrandMark, Wordmark, GearIcon, PinIcon } from "./components/icons";
 import { StatusPill } from "./components/StatusPill";
@@ -407,6 +409,16 @@ export function App() {
       patch: { sendTargets: next },
       apply: (current) => ({ ...current, sendTargets: next }),
       errorText: "Could not save where chat is sent.",
+    });
+  }
+
+  /** Dismissing the keyed-URL migration notice is permanent (SA-4). */
+  function dismissOverlayNotice(): void {
+    const next = { dismissed: true };
+    void saveSettingsSlice({
+      patch: { overlayNotice: next },
+      apply: (current) => ({ ...current, overlayNotice: next }),
+      errorText: "Could not save the overlay notice.",
     });
   }
 
@@ -925,6 +937,13 @@ export function App() {
           </button>
         </div>
       )}
+
+      {overlayNoticeVisible(settings) ? (
+        <OverlayKeyNotice
+          onOpenSettings={() => openSettingsField("integrations", "settings-overlay-key")}
+          onDismiss={dismissOverlayNotice}
+        />
+      ) : null}
 
       {shownView === "highlights" ? (
         <HighlightsView highlights={settings.highlights} onSaveHighlights={saveHighlightsSettings} />

@@ -57,7 +57,7 @@ export function OverlayKeySettings() {
   }
 
   return (
-    <div data-testid="settings-overlay-key">
+    <div data-testid="settings-overlay-key" id="settings-overlay-key">
       <h4>Overlay key</h4>
       <p className="count">
         The overlay URL carries the key. Keep it private; anyone with it can load the overlay. Copy it into the overlay source in OBS.

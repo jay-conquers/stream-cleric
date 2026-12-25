@@ -34,12 +34,13 @@ describe("IPC argument parsers", () => {
       platforms: { confirmed: true, enabled: ["twitch"], kickAcknowledged: true },
       dashboardLayout: {},
       highlights: defaultHighlights(),
+      overlayNotice: { dismissed: true },
       nav: {},
       appearance: "dark",
       optionalCounts: {},
     } satisfies Record<keyof SettingsPatch, unknown>;
     const keys = Object.keys(samples) as (keyof SettingsPatch)[];
-    expect(keys).toHaveLength(16);
+    expect(keys).toHaveLength(17);
     for (const key of keys) {
       expect(asSettingsPatch({ [key]: samples[key] }), key).toHaveProperty(key);
     }
