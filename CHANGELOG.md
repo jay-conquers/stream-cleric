@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.41.0
+
+Dec 24, 2026. The rest of the post-build adversarial pass fix wave (#602), completing the staged follow-up to 0.40.2: 22 of the pass's 26 findings are now closed. Confirmations on the assistant (MCP) surface now say exactly what will happen: a bot post names the account it will post as, a save names the change it makes, and a filter refusal is reported as a refusal rather than a success (#613, #614, #609, #615, #625). Highlights approval now binds what ships: the title and thumbnail approved in review are the ones exported, with no substitution in between (#611). A pooled webhook URL can no longer become an Ask profile endpoint and receive its API key (#612); the Ask test action now sits behind the speech grant, like the speech it produces (#626); and the panic stop now also stops action triggers (#610). The audit log is complete and properly gated: recent-audit reads require the safety grant, and recorded arguments are redacted when they are written (#617-#622). The overlay sockets gain their desktop hardening, but the full socket-auth redesign is its own wave, so #627-#630 remain open. Settings and consent copy now match shipped behavior (#616, #623, #624), media ids no longer derive from file paths (#631), and the stdio shim no longer hands its token to a look-alike local service (#632).
+
 ## 0.40.2
 
 Dec 24, 2026. A security patch for the assistant (MCP) surface, carrying the two High findings of the post-build adversarial pass (#602). A session now follows its token's stored state: category-gated reads served inside a session re-check the token's current grants on every call, so narrowing a token's grants takes effect immediately instead of at the next session (#607); and an Ask session is torn down the moment its token is revoked, expires, or is disabled, instead of continuing to receive pushes over an already-open stream (#608). Nothing else changes.
