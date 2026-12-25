@@ -9,6 +9,7 @@ export default defineConfig({
     environment: "node",
     testTimeout: 20_000,
     setupFiles: ["tests/setup-durable-writes.ts"],
+    globalSetup: ["tests/global-setup-temp-reaper.ts"],
     coverage: {
       provider: "v8",
       reporter: ["text", "json-summary"],
