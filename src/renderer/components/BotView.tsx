@@ -384,6 +384,8 @@ export function BotView({
   const [hookNote, setHookNote] = useState("");
   const extrasReady = useRef(false);
   const root = useRef<HTMLElement>(null);
+  // The checklist's first two jumps bring the platform rows back into view.
+  const statusHeader = useRef<HTMLDivElement>(null);
   // The Variables helper writes into the response at the cursor. A textarea
   // nobody has been in has no cursor to honor, so it appends instead.
   const responseField = useRef<HTMLTextAreaElement | null>(null);
@@ -707,6 +709,24 @@ export function BotView({
   // highlight without a second piece of state to keep in step.
   const protectionPreset = protectionPresetOf(state.filters);
 
+  // The first-run checklist is derived from state the page already shows, and
+  // is recomputed on every render — no new state, no effects, no persistence.
+  // A platform counts as connected the same way the status header's rows do:
+  // `section.connected`. `moderator` is boolean | null, where null means
+  // "cannot tell" (YouTube and Kick always; Twitch without the read scope).
+  // Cannot-tell counts as done so a YouTube-only streamer is not nagged
+  // forever, but a definite "not a moderator" keeps the step open.
+  const connectedSections = state.platforms.filter((section) => section.connected);
+  const setupHasConnection = connectedSections.length > 0;
+  const setupIsModerator =
+    setupHasConnection &&
+    !connectedSections.some((section) => section.moderator === false) &&
+    (connectedSections.some((section) => section.moderator === true) ||
+      connectedSections.every((section) => section.moderator === null));
+  const setupPresetDecided = state.filters.presetDecided === true;
+  const setupTriedCommand = state.commands.some((command) => command.count > 0);
+  const setupComplete = setupHasConnection && setupIsModerator && setupPresetDecided && setupTriedCommand;
+
   return (
     <section className="bot-page" ref={root}>
       <header className="redeem-bar">
@@ -724,7 +744,7 @@ export function BotView({
       </header>
       <p className="form-note" data-testid="bot-status">{state.status}</p>
       {error ? <p className="form-error">{error}</p> : null}
-      <div className="bot-platforms">
+      <div className="bot-platforms" data-testid="bot-status-header" ref={statusHeader}>
         {state.platforms.map((section) => (
           <div className="bot-platform-row" data-testid={`bot-platform-${section.id}`} key={section.id}>
             <span className="bot-platform-label">{section.label}</span>
@@ -762,6 +782,58 @@ export function BotView({
           which would otherwise outrank the browser's own [hidden] rule. */}
       <div className="bot-tab-panel" data-testid="bot-tab-panel-commands" hidden={activeTab !== "commands"}>
         <p className="form-note" data-testid="bot-tab-purpose-commands">{BOT_TAB_PURPOSE.commands}</p>
+        {setupComplete ? null : (
+          <section className="bot-card" data-testid="bot-setup-checklist">
+            <h3>Set up your bot</h3>
+            <p className="form-note">Four quick steps and the bot is ready for your stream.</p>
+            <ol className="bot-setup-steps">
+              {setupHasConnection ? (
+                <li className="bot-setup-step is-done" data-testid="bot-setup-step-connect" data-done="true">
+                  ✓ Connect the bot
+                </li>
+              ) : (
+                <li className="bot-setup-step">
+                  <button type="button" data-testid="bot-setup-step-connect" data-done="false" onClick={() => statusHeader.current?.scrollIntoView({ block: "start" })}>
+                    Connect the bot
+                  </button>
+                </li>
+              )}
+              {setupIsModerator ? (
+                <li className="bot-setup-step is-done" data-testid="bot-setup-step-moderator" data-done="true">
+                  ✓ Make the bot a moderator
+                </li>
+              ) : (
+                <li className="bot-setup-step">
+                  <button type="button" data-testid="bot-setup-step-moderator" data-done="false" onClick={() => statusHeader.current?.scrollIntoView({ block: "start" })}>
+                    Make the bot a moderator
+                  </button>
+                </li>
+              )}
+              {setupPresetDecided ? (
+                <li className="bot-setup-step is-done" data-testid="bot-setup-step-protection" data-done="true">
+                  ✓ Pick a protection level
+                </li>
+              ) : (
+                <li className="bot-setup-step">
+                  <button type="button" data-testid="bot-setup-step-protection" data-done="false" onClick={() => setTab("moderation")}>
+                    Pick a protection level
+                  </button>
+                </li>
+              )}
+              {setupTriedCommand ? (
+                <li className="bot-setup-step is-done" data-testid="bot-setup-step-try" data-done="true">
+                  ✓ Try a command
+                </li>
+              ) : (
+                <li className="bot-setup-step">
+                  <button type="button" data-testid="bot-setup-step-try" data-done="false" onClick={() => setCommandView("custom")}>
+                    Try a command
+                  </button>
+                </li>
+              )}
+            </ol>
+          </section>
+        )}
         <section className="bot-card" data-testid="bot-commands">
         <h3 title="Your commands, the built-in commands, chat hooks, and the quote library.">Commands</h3>
         <SubNav
