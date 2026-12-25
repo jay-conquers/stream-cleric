@@ -173,7 +173,7 @@ describe("the Bot page", () => {
     const purposes: Record<string, string> = {
       commands: "Commands the bot answers in chat — yours, the built-ins, hooks, and quotes.",
       shoutouts: "Shout out another streamer with !so and play a clip from their channel.",
-      timers: "Messages the bot posts on a timer while you stream. These are chat timers — sound timers live in Alerts & sounds.",
+      timers: "Messages the bot posts on a timer while you stream. These are chat timers — sound timers live in Alerts & Rewards.",
       moderation: "Chat filters and moderation tools live in Chat → Safety.",
       "import-export": "Your whole bot configuration in one file — download it any time.",
     };
@@ -194,7 +194,7 @@ describe("the Bot page", () => {
     const shown = plain(bot());
     expect(shown).toContain('title="Your commands, the built-in commands, chat hooks, and the quote library."');
     expect(shown).toContain('title="The !so line, who can use it, and the clip that plays on the overlay."');
-    expect(shown).toContain('title="Messages the bot posts on an interval while you stream. Sound timers are on Alerts & sounds."');
+    expect(shown).toContain('title="Messages the bot posts on an interval while you stream. Sound timers are on Alerts & Rewards."');
     expect(shown).toContain('title="Moderation lives in Chat → Safety; this tab points there."');
     expect(shown).toContain('title="Download the bot\'s saved configuration as one JSON file."');
   });

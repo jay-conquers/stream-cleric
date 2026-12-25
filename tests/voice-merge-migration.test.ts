@@ -695,7 +695,7 @@ describe("the old pages in the desk", () => {
     const page = await openDesk(store);
 
     await click(page, "desk-group-on-stream");
-    // On stream's row is Alerts & sounds, Overlay, and Voice. Speech and Ask are not on it.
+    // On stream's row is Alerts & Rewards, Overlay, and Voice. Speech and Ask are not on it.
     expect(current(page, "desk-tab-overlay")).toBe(true);
     for (const testId of ["desk-tab-events", "desk-tab-overlay", "desk-tab-voice"]) {
       expect(page.querySelector(`[data-testid="${testId}"]`), testId).not.toBeNull();

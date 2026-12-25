@@ -15,9 +15,10 @@ export type PersonaVoiceUse = (voice: TtsVoiceChoice, modelPath: string) => void
 
 /**
  * The Voice area. Speech and Ask are two tabs of one page over one voice
- * layer, so the things both use sit above the tabs, once: the voice catalogue
- * and the character-voice setup. Each tab then keeps its own body and live
- * surface: the Speech queue and approvals, and the Ask characters and answers.
+ * layer, so the tab row sits at the top like every other page, and the things
+ * both tabs use sit below it, once: the voice catalogue and the character-voice
+ * setup. Each tab then keeps its own body and live surface: the Speech queue
+ * and approvals, and the Ask characters and answers.
  *
  * The catalogue keeps what each tab meant by a row before the merge. On the
  * Speech tab, Download saves the voice as the Speech voice. On the Ask tab it
@@ -122,6 +123,18 @@ export function VoiceView({
 
   return (
     <section className="voice-page" data-testid="voice-page">
+      <SubNav
+        label="Voice"
+        className="voice-sub"
+        testId="voice-tabs"
+        items={VOICE_TABS}
+        value={tab}
+        itemTestId={(id) => `voice-tab-${id}`}
+        onChange={(next) => {
+          if (next === tab) return;
+          allowAskLeave(() => onTab(next));
+        }}
+      />
       {shared ? (
         <section className="voice-shared" data-testid="voice-shared">
           <p className="count">The catalogue and the character voices are shared by the Speech and Ask tabs.</p>
@@ -167,18 +180,6 @@ export function VoiceView({
           ) : null}
         </section>
       ) : null}
-      <SubNav
-        label="Voice"
-        className="voice-sub"
-        testId="voice-tabs"
-        items={VOICE_TABS}
-        value={tab}
-        itemTestId={(id) => `voice-tab-${id}`}
-        onChange={(next) => {
-          if (next === tab) return;
-          allowAskLeave(() => onTab(next));
-        }}
-      />
       {tab === "speech" ? (
         <TtsView
           enabledIds={enabledIds}

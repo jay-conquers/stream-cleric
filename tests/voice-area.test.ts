@@ -497,22 +497,24 @@ describe("the Voice area from a saved tts.json", () => {
     expect(selectShowing(html, "rocm")).toBe("ROCm");
   });
 
-  it("has the shared setup once on each tab, above the tab row", () => {
+  it("has the shared setup once on each tab, below the tab row", () => {
     for (const tab of ["speech", "ask"] as const) {
       const html = staticArea(tab, savedPanel);
       expect(html.match(/data-testid="character-voices"/g), tab).toHaveLength(1);
       expect(html.match(/data-testid="character-engine-enabled"/g), tab).toHaveLength(1);
       expect(html.match(/data-testid="voice-catalog"/g), tab).toHaveLength(1);
       expect(html.match(/>Show voices</g), tab).toHaveLength(1);
-      // The switch is the shared block's, above the tabs, not inside either tab's body.
-      expect(html.indexOf('data-testid="character-engine-enabled"')).toBeLessThan(html.indexOf('data-testid="voice-tabs"'));
+      // The tab row is at the top; the switch is in the shared block below it,
+      // not inside either tab's body.
+      expect(html.indexOf('data-testid="voice-tabs"')).toBeLessThan(html.indexOf('data-testid="voice-shared"'));
+      expect(html.indexOf('data-testid="voice-shared"')).toBeLessThan(html.indexOf('data-testid="character-engine-enabled"'));
     }
     // One output setting: the Speech tab has the one control, and the Ask tab has none of its own.
     expect(staticArea("speech", savedPanel).match(/data-testid="alert-output-device"/g)).toHaveLength(1);
     expect(staticArea("ask", savedPanel)).not.toContain("alert-output-device");
     // A character's own settings are the Ask sheet's. None of them is in the shared block.
     const ask = staticArea("ask", savedPanel);
-    const block = ask.slice(ask.indexOf('data-testid="voice-shared"'), ask.indexOf('data-testid="voice-tabs"'));
+    const block = ask.slice(ask.indexOf('data-testid="voice-shared"'), ask.indexOf('data-testid="ask-page"'));
     expect(block).not.toContain("ask-character-voice");
   });
 

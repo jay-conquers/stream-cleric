@@ -12,7 +12,7 @@
  * it hides nothing, and the next save leaves the key out.
  *
  * Channel points, Alerts, and Actions used to be separate panels. They are one
- * Alerts & sounds panel now. For that migration, a legacy hidden list that names
+ * Alerts & Rewards panel now. For that migration, a legacy hidden list that names
  * all three of those old ids hid Events, and one that names only some of them
  * did not. Channel points inside Events stays off while Twitch is off. That is
  * the page's own check, not a saved list.
@@ -24,8 +24,8 @@
  * now, so that tab is gone the same way.
  *
  * Sound timers used to be a tab of its own as well. It is one group of the
- * Alerts & sounds page (the Events tab) now, so that tab is gone the same way,
- * and an old link to that page opens Alerts & sounds on its Sound timers group.
+ * Alerts & Rewards page (the Events tab) now, so that tab is gone the same way,
+ * and an old link to that page opens Alerts & Rewards on its Sound timers group.
  *
  * Speech and Ask used to be two tabs of their own. They are two tabs of one
  * Voice panel now, so neither is a tab or a view any more. An old link to either
@@ -47,15 +47,15 @@ export const VOICE_TABS: readonly { id: VoiceTab; label: string }[] = [
   { id: "ask", label: "Ask" },
 ];
 
-/** Three groups of the Alerts & sounds page, the ones a link from the Bot panel can open. */
+/** Three groups of the Alerts & Rewards page, the ones a link from the Bot panel can open. */
 export type EventsPane = "alerts" | "channel-points" | "actions";
 
 /**
- * The filter chips of the Alerts & sounds page (the `events` view). `all`
- * shows every group; each other chip shows one group. Sound timers is a group
+ * The filter chips of the Alerts & Rewards page (the `events` view). Each chip
+ * shows one group, and Alerts is the page's default. Sound timers is a group
  * here; it used to be a page of its own.
  */
-export type EventsFilter = "all" | EventsPane | "sound-timers";
+export type EventsFilter = EventsPane | "sound-timers";
 
 /**
  * The pages the Bot panel used to switch between. Bot is one page now: the
@@ -87,7 +87,6 @@ export function botAnchorFrom(pane: string, anchor?: string | null): string | nu
 }
 
 export const EVENTS_FILTERS: readonly { id: EventsFilter; label: string }[] = [
-  { id: "all", label: "All" },
   { id: "alerts", label: "Alerts" },
   { id: "channel-points", label: "Channel points" },
   { id: "actions", label: "Custom actions" },
@@ -98,9 +97,11 @@ export const EVENTS_FILTERS: readonly { id: EventsFilter; label: string }[] = [
  * Older links and saved view names. `alerts` and `channel-points` are the
  * ids a hand-written panel list may use. `redeems` and `event-alerts` are
  * the ids this app saved before Events. `sound-timers` and
- * `background-sounds` are the old Sound timers page.
+ * `background-sounds` are the old Sound timers page. `all` was the page's
+ * "show every group" chip; it opens the Alerts group now.
  */
 const LEGACY_EVENT_FILTERS: Record<string, EventsFilter> = {
+  all: "alerts",
   alerts: "alerts",
   "event-alerts": "alerts",
   "channel-points": "channel-points",
@@ -111,7 +112,7 @@ const LEGACY_EVENT_FILTERS: Record<string, EventsFilter> = {
   "background-sounds": "sound-timers",
 };
 
-/** A deep link to one group of the Alerts & sounds page. Null when `view` is not one of those old names. */
+/** A deep link to one group of the Alerts & Rewards page. Null when `view` is not one of those old names. */
 export function eventsPaneFromView(view: string): EventsFilter | null {
   return LEGACY_EVENT_FILTERS[view] ?? null;
 }
@@ -149,7 +150,7 @@ export interface DeskTab {
 export const DESK_TABS: readonly DeskTab[] = [
   { id: "chat", label: "Chat", view: "desk", locked: true },
   { id: "dashboard", label: "Dashboard", view: "dashboard", locked: false },
-  { id: "events", label: "Alerts & sounds", view: "events", locked: false },
+  { id: "events", label: "Alerts & Rewards", view: "events", locked: false },
   { id: "overlay", label: "Overlay", view: "chat", locked: false },
   { id: "voice", label: "Voice", view: "voice", locked: false },
   { id: "bot", label: "Bot", view: "bot", locked: false },

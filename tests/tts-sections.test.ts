@@ -152,7 +152,8 @@ describe("Speech page sections", () => {
     expect(voice).not.toBeNull();
     expect(strip!.compareDocumentPosition(voice!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Every section of the Speech page comes after the strip. The one block above
-    // it is the Voice area's shared setup, which is above the tabs and belongs to neither tab.
+    // the strip is the Voice area's shared setup, which sits below the tab row
+    // and belongs to neither tab.
     for (const id of ["tts-sec-voice", "tts-sec-output", "tts-sec-overlay", "tts-sec-pronunciations", "tts-sec-filters", "tts-sec-events", "tts-sec-audience"]) {
       const section = page.querySelector(`#${id}`);
       expect(section, id).not.toBeNull();
@@ -162,8 +163,10 @@ describe("Speech page sections", () => {
     const tabs = page.querySelector("[data-testid='voice-tabs']");
     expect(shared).not.toBeNull();
     expect(tabs).not.toBeNull();
-    expect(shared!.compareDocumentPosition(tabs!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(tabs!.compareDocumentPosition(strip!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The tab row is at the top of the page, like every other page; the shared
+    // catalogue and character setup render below it, once.
+    expect(tabs!.compareDocumentPosition(shared!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(shared!.compareDocumentPosition(strip!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(page.querySelector("#tts-sec-character")!.closest('[data-testid="voice-shared"]')).not.toBeNull();
     expect(strip?.querySelector(".tts-now")?.textContent).toContain("Now playing");
     expect(strip?.querySelector(".tts-actions")).not.toBeNull();

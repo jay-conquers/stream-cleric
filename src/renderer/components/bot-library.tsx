@@ -488,7 +488,7 @@ export function BotLibrary(props: {
       {props.part === "timers" ? (
       <>
       <section className="bot-card">
-        <h3 title="Messages the bot posts on an interval while you stream. Sound timers are on Alerts & sounds.">Chat timers</h3>
+        <h3 title="Messages the bot posts on an interval while you stream. Sound timers are on Alerts & Rewards.">Chat timers</h3>
         {state.timers.map((timer) => (
           <TimerEditor
             key={timer.id}

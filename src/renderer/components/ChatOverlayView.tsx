@@ -102,6 +102,35 @@ const SAMPLES: ChatMessage[] = [
     timestamp: Date.now(),
     kind: "chat",
   },
+  {
+    id: "sample-long",
+    platform: "youtube",
+    channel: "examplechannel",
+    username: "moderator",
+    displayName: "Moderator",
+    color: "#fbbf24",
+    badges: [],
+    segments: [{ type: "text", text: "That last clip was perfect — the timing on the drop and the reaction right after it made the whole moment." }],
+    plainText: "That last clip was perfect — the timing on the drop and the reaction right after it made the whole moment.",
+    timestamp: Date.now(),
+    kind: "chat",
+  },
+  {
+    id: "sample-emote",
+    platform: "twitch",
+    channel: "examplechannel",
+    username: "pixel",
+    displayName: "Pixel",
+    color: "#f472b6",
+    badges: [],
+    segments: [
+      { type: "text", text: "nice " },
+      { type: "emote", text: "Kappa", url: "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/1.0", source: "twitch" },
+    ],
+    plainText: "nice Kappa",
+    timestamp: Date.now(),
+    kind: "chat",
+  },
 ];
 
 export function ChatOverlayView({
@@ -904,7 +933,7 @@ export function ChatOverlayView({
             onFont={(fontId) => edit({ fontId })}
             onSmoothing={(smoothing) => edit({ smoothing })}
           />
-          <SliderField label={`Font size (${draft.fontSize}px)`} min={12} max={72} value={String(draft.fontSize)} showValue={false} onDraft={(next) => edit({ fontSize: Number(next) })} />
+          <SliderField label={`Font size (${draft.fontSize}px)`} min={12} max={72} testId="chat-look-font-size" value={String(draft.fontSize)} showValue={false} onDraft={(next) => edit({ fontSize: Number(next) })} />
           <div className="color-row">
             <ColorField label="Text" value={draft.textColor} onChange={(textColor) => edit({ textColor })} />
             <ColorField label="Name" value={draft.nameColor} onChange={(nameColor) => edit({ nameColor })} />
@@ -996,10 +1025,11 @@ export function ChatOverlayView({
             <p className="form-note">The canvas on Layout sets this preset's box.</p>
           ) : (
         <div className="overlay-preview-wrap">
-          <p className="form-note" title={messages.length > 0 ? undefined : "Nightbot and !play are in the sample so you can see them drop out."}>{messages.length > 0 ? "Live chat, with this preset's filters." : "Sample lines until chat arrives."}</p>
+          <p className="form-note" data-testid="chat-look-preview-caption" title={messages.length > 0 ? undefined : "Nightbot and !play are in the sample so you can see them drop out."}>Preview. {messages.length > 0 ? "Your live chat, with this preset's filters." : "Sample lines until chat arrives."}</p>
           <div
             ref={previewRef}
             className="overlay-preview"
+            data-testid="chat-look-preview"
             aria-label="Chat overlay preview"
             style={{ ["--preview-scale" as string]: String(previewScale) }}
           >

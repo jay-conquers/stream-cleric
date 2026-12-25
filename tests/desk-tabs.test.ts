@@ -54,7 +54,7 @@ describe("desk tab rules", () => {
     expect(tabInBar(BOTH, "events")).toBe(true);
     expect(DESK_TABS[0]).toMatchObject({ label: "Chat", view: "desk", locked: true });
     // The Events tab is the merged page. Its id and view keep the saved names.
-    expect(DESK_TABS.find((tab) => tab.id === "events")).toMatchObject({ label: "Alerts & sounds", view: "events", locked: false });
+    expect(DESK_TABS.find((tab) => tab.id === "events")).toMatchObject({ label: "Alerts & Rewards", view: "events", locked: false });
     // Speech and Ask are the two tabs of Voice now: neither is a tab or a view of its own.
     expect(DESK_TABS.find((tab) => tab.id === "voice")).toMatchObject({ label: "Voice", view: "voice", locked: false });
     expect(DESK_TABS.some((tab) => tab.id === "tts" || tab.id === "ask")).toBe(false);
@@ -62,11 +62,13 @@ describe("desk tab rules", () => {
     expect(DESK_TABS.map((tab) => tab.view)).not.toContain("ask");
     expect(VOICE_TABS.map((tab) => tab.id)).toEqual(["speech", "ask"]);
     expect(VOICE_TABS.map((tab) => tab.label)).toEqual(["Speech", "Ask"]);
-    // Sound timers is a group of Alerts & sounds now: it has no tab of its own.
+    // Sound timers is a group of Alerts & Rewards now: it has no tab of its own.
     expect(DESK_TABS.some((tab) => tab.id === "sound-timers")).toBe(false);
     expect(DESK_TABS.map((tab) => tab.view)).not.toContain("sound-timers");
-    expect(EVENTS_FILTERS.map((item) => item.id)).toEqual(["all", "alerts", "channel-points", "actions", "sound-timers"]);
+    // The chips are the four groups, Alerts first. The old "All" chip is gone.
+    expect(EVENTS_FILTERS.map((item) => item.id)).toEqual(["alerts", "channel-points", "actions", "sound-timers"]);
     expect(EVENTS_FILTERS.find((item) => item.id === "sound-timers")).toMatchObject({ label: "Sound timers" });
+    expect(EVENTS_FILTERS.map((item) => item.id as string)).not.toContain("all");
     // Stream info is the dashboard's panel now: it has no tab of its own.
     expect(DESK_TABS.some((tab) => tab.id === "stream")).toBe(false);
     expect(DESK_TABS.map((tab) => tab.view)).not.toContain("stream");
@@ -83,7 +85,8 @@ describe("desk tab rules", () => {
     expect(eventsPaneFromView("sound-timers")).toBe("sound-timers");
     expect(eventsPaneFromView("background-sounds")).toBe("sound-timers");
     expect(eventsPaneFromView("events")).toBeNull();
-    expect(eventsPaneFromView("all")).toBeNull();
+    // The retired "All" view lands on Alerts, the page's default group.
+    expect(eventsPaneFromView("all")).toBe("alerts");
   });
 
   it("has a button for every panel, and none for a name that is not one", () => {
@@ -197,10 +200,20 @@ describe("desk tab rules", () => {
   });
 
   it("opens Events for the old Sound timers page name", () => {
-    // Sound timers is a group of Alerts & sounds now, so a stale link to its page lands there.
+    // Sound timers is a group of Alerts & Rewards now, so a stale link to its page lands there.
     expect(resolveDeskView("sound-timers", BOTH)).toBe("events");
     expect(resolveDeskView("sound-timers", YOUTUBE_ONLY)).toBe("events");
     expect(resolveDeskView("background-sounds", BOTH)).toBe("events");
+  });
+
+  it("lands a saved or linked \"all\" view on Events, on the Alerts group", () => {
+    // A saved view name (or an old link) that asked for every group resolves to
+    // the page's default group now: Alerts. Nothing errors or goes blank.
+    for (const platforms of [BOTH, YOUTUBE_ONLY, TWITCH_ONLY, undefined]) {
+      expect(resolveDeskView("all", platforms), platforms?.enabled.join("+") ?? "new install").toBe("events");
+    }
+    expect(eventsPaneFromView("all")).toBe("alerts");
+    expect(eventsPaneFromView("events")).toBeNull();
   });
 
   it("opens Voice for the old Speech and Ask page names, on the tab each one was", () => {
@@ -327,8 +340,8 @@ describe("desk tab window", () => {
     expect(open.indexOf('data-testid="desk-group-on-stream"')).toBeLessThan(open.indexOf('data-testid="desk-sub"'));
     expect(open.indexOf('data-testid="desk-sub"')).toBeLessThan(open.indexOf('data-testid="desk-tab-events"'));
     expect(open).toContain('data-testid="desk-tab-events"');
-    // The Events tab is the merged Alerts & sounds page, first on the On stream row.
-    expect(open).toContain("Alerts &amp; sounds");
+    // The Events tab is the merged Alerts & Rewards page, first on the On stream row.
+    expect(open).toContain("Alerts &amp; Rewards");
     expect(open).not.toContain(">Events<");
     expect(open).not.toContain('data-testid="desk-tab-redeems"');
     expect(open).not.toContain('data-testid="desk-tab-event-alerts"');
@@ -423,7 +436,7 @@ describe("desk tab window", () => {
     expect(onStream?.ids).not.toContain("redeems");
     expect(onStream?.ids).not.toContain("event-alerts");
     expect(onStream?.ids).not.toContain("actions");
-    // Sound timers is a group of Alerts & sounds now, so it left the row with its tab.
+    // Sound timers is a group of Alerts & Rewards now, so it left the row with its tab.
     expect(onStream?.ids).not.toContain("sound-timers");
     expect(onStream?.ids).not.toContain("polls");
     // Speech and Ask are tabs of Voice, so neither is on the row as a tab of its own.
