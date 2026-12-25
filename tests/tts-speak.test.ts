@@ -8,7 +8,7 @@ import { Logger } from "../src/shared/logger";
 import { BuiltinSpeech, type CharacterVoiceBridge } from "../src/main/tts/builtin";
 import type { PiperPool } from "../src/main/tts/piper-pool";
 import { toCharacterOutcome } from "../src/main/tts/character-voice-service";
-import { setSpeechProcessRunner, sweepLeftoverSpeechWavs, synthesizeLine, type ProcessRun } from "../src/main/tts/speak";
+import { resetSpeechSweepClockForTests, setSpeechProcessRunner, sweepLeftoverSpeechWavs, synthesizeLine, type ProcessRun } from "../src/main/tts/speak";
 import { saveTtsSettings, ttsSettingsPath } from "../src/main/tts/settings-file";
 import { CHARACTER_CPU_SWITCH_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_STARTING_NOTE } from "../src/shared/character-voice";
 import { PresentationLock } from "../src/shared/presentation-lock";
@@ -113,6 +113,55 @@ describe("piper playback", () => {
     expect(fs.existsSync(fresh)).toBe(true);
     expect(fs.readFileSync(other, "utf8")).toBe("keep");
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("does not wait for the leftover-wav sweep before synthesizing a line", async () => {
+    const previousTmp = {
+      TMPDIR: process.env.TMPDIR,
+      TMP: process.env.TMP,
+      TEMP: process.env.TEMP,
+    };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-tts-sweep-"));
+    process.env.TMPDIR = dir;
+    process.env.TMP = dir;
+    process.env.TEMP = dir;
+    const base = Date.now();
+    const stale = new Set(Array.from({ length: 64 }, (_, index) =>
+      `stream-cleric-tts-${process.pid}-${base + index}.wav`,
+    ));
+    const staleIn = async (): Promise<number> => {
+      const names = await fs.promises.readdir(os.tmpdir());
+      return names.filter((name) => stale.has(name)).length;
+    };
+    const past = new Date(Date.now() - 120_000);
+    try {
+      for (const name of stale) {
+        const file = path.join(os.tmpdir(), name);
+        fs.writeFileSync(file, "stale");
+        fs.utimesSync(file, past, past);
+      }
+      resetSpeechSweepClockForTests();
+      let staleAtRunner: number | null = null;
+      setSpeechProcessRunner(async (_bin, args) => {
+        if (staleAtRunner === null) {
+          staleAtRunner = fs.readdirSync(os.tmpdir()).filter((name) => stale.has(name)).length;
+        }
+        const output = outputOf(args);
+        if (output) fs.writeFileSync(output, espeakWav);
+        return { error: "" };
+      });
+      const result = await synthesizeLine("hello", { ...DEFAULT_BUILTIN_TTS, engine: "espeak" });
+      expect(result).toMatchObject({ engine: "espeak" });
+      expect(staleAtRunner).toBe(stale.size);
+      await until(async () => (await staleIn()) === 0, 10_000, 50);
+      expect(await staleIn()).toBe(0);
+    } finally {
+      for (const [key, value] of Object.entries(previousTmp)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("keeps each queued persona on its own voice and model", async () => {
@@ -939,10 +988,10 @@ async function openSpeech(
   return { speech, held, local, shown };
 }
 
-async function until(ready: () => boolean): Promise<void> {
+async function until(ready: () => boolean | Promise<boolean>, timeoutMs = 4_000, intervalMs = 15): Promise<void> {
   const start = Date.now();
-  while (!ready()) {
-    if (Date.now() - start > 4_000) throw new Error("timed out");
-    await new Promise((resolve) => setTimeout(resolve, 15));
+  while (!(await ready())) {
+    if (Date.now() - start > timeoutMs) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
 }
