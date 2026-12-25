@@ -54,6 +54,8 @@ interface ClipGraph {
 export function installShoutoutPlayer(options: {
   clipPrefix: string;
   donePath: string;
+  /** The current alerts ticket, for the DONE side door (design §8). */
+  ticket?: () => string;
   onIdle: () => void;
 }): { handle(message: PlayMessage): boolean; setVolume(volume: number): void } {
   const stage = document.createElement("div");
@@ -329,9 +331,12 @@ export function installShoutoutPlayer(options: {
 
   function postDone(id: string): void {
     if (!/^[a-f0-9]{32}$/.test(id)) return;
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const ticket = options.ticket ? options.ticket() : "";
+    if (ticket) headers["X-Overlay-Ticket"] = ticket;
     fetch(options.donePath, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ id }),
     }).catch(function () {});
   }

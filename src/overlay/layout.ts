@@ -5,6 +5,8 @@
 import { applyPollFallbackBox } from "../shared/poll-graph.ts";
 import { applySpeechFrame } from "../shared/tts-card-style.ts";
 import { createWidgetTicketHold, refreshDelayMs } from "../shared/widget-ticket-shell";
+import { applyTicketRefresh, socketStatusProbePath, withSocketTicket } from "../shared/page-tickets.ts";
+import { socketFailureAction } from "../shared/overlay-auth-recovery.ts";
 import { scLoadFaces, scPaint } from "./fonts.ts";
 import { paintPollCard, pollCardVisible, type PollCard } from "./poll-card.ts";
 
@@ -14,6 +16,7 @@ declare const scTokenSocketPath: string;
 declare const scTokenKindLabels: Record<string, string>;
 declare const scTokenInitialLayout: LayoutPayload;
 declare const scTokenEnforce: boolean;
+declare const scTokenTickets: Record<string, string>;
 
 declare global {
   interface Window {
@@ -57,6 +60,8 @@ window.__layoutSpeechFrame = true;
   var scFontList = scTokenFontList;
   var scFontPrefix = scTokenFontPrefix;
   var socketPath = scTokenSocketPath;
+  var scTickets: Record<string, string> = scTokenTickets;
+  var lastReloadAt = 0;
   var volume = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "volume");
   var requestedVolumes = typeof WeakMap === "function" ? new WeakMap() : null;
   var volumePatched = false;
@@ -661,6 +666,10 @@ window.__layoutSpeechFrame = true;
       }
     }
     for (var t = 0; t < list.length; t++) armRefresh(list[t]);
+    for (var d = 0; d < list.length; d++) {
+      var entry = list[d];
+      if (entry && typeof entry.instanceId === "string") applyWidgetDocument(entry.instanceId);
+    }
   }
   function flushWidgetQueue() {
     if (typeof socket === "undefined" || !socket || socket.readyState !== 1) return;
@@ -668,6 +677,29 @@ window.__layoutSpeechFrame = true;
     widgetQueue = [];
     for (var i = 0; i < queued.length; i++) {
       try { socket.send(queued[i]); } catch {}
+    }
+  }
+  /** The package document URL: while enforcing it carries only the per-instance doc credential. */
+  function widgetDocumentSrc(id: string): string {
+    var base = "/overlay/widget/" + encodeURIComponent(id);
+    if (!enforced) return base;
+    var doc = ticketHold.document(id);
+    return doc ? base + "?doc=" + encodeURIComponent(doc) : "about:blank";
+  }
+  function applyWidgetDocument(id: string) {
+    if (!enforced) return;
+    var frame = widgetFrames[id];
+    if (!frame) return;
+    var next = widgetDocumentSrc(id);
+    if (next && frame.getAttribute("src") !== next) frame.setAttribute("src", next);
+  }
+  /** A new connection must never stamp a previous connection's tickets (SA-2 audit F4). */
+  function clearWidgetTickets() {
+    ticketHold.clear();
+    for (var id in refreshTimers) {
+      if (!Object.prototype.hasOwnProperty.call(refreshTimers, id)) continue;
+      clearTimeout(refreshTimers[id]);
+      delete refreshTimers[id];
     }
   }
   function paintPackage(widget: any) {
@@ -704,7 +736,7 @@ window.__layoutSpeechFrame = true;
       frame = document.createElement("iframe");
       frame.setAttribute("sandbox", "allow-scripts");
       frame.setAttribute("referrerpolicy", "no-referrer");
-      frame.setAttribute("src", "/overlay/widget/" + encodeURIComponent(widget.id));
+      frame.setAttribute("src", widgetDocumentSrc(widget.id));
       frame.style.width = "100%";
       frame.style.height = "100%";
       frame.style.border = "0";
@@ -817,13 +849,44 @@ window.__layoutSpeechFrame = true;
     if (pin) layoutQuery = (editorQuery ? "&" : "?") + "layout=" + encodeURIComponent(pin);
   } catch {}
   scLoadFaces(scFontList, scFontPrefix, function () { paintBuiltins(shownLayout); });
-  var socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + socketPath + editorQuery + layoutQuery);
-  socket.onopen = function () {
-    try { flushWidgetQueue(); } catch {}
-  };
-  socket.onmessage = function (event) {
+  var socket: WebSocket | null = null;
+  var layoutAttempt = 0;
+  var layoutRetryTimer = 0;
+  function scheduleLayoutReconnect() {
+    if (layoutRetryTimer) return;
+    layoutAttempt += 1;
+    var wait = Math.min(15_000, 500 * 2 ** (Math.max(1, Math.min(8, layoutAttempt)) - 1));
+    layoutRetryTimer = setTimeout(function () {
+      layoutRetryTimer = 0;
+      connectLayout();
+    }, wait) as unknown as number;
+  }
+  async function refuseLayoutSocket(): Promise<void> {
+    var status: number | null = null;
+    try {
+      var pathname = new URL(socketPath, location.href).pathname;
+      var probe = await fetch(socketStatusProbePath(pathname, "layout", scTickets), { cache: "no-store" });
+      status = probe.status;
+    } catch {
+      status = null;
+    }
+    var framed = window.parent !== window;
+    var plan = socketFailureAction({ framed: framed, status: status, now: Date.now(), lastReloadAt: lastReloadAt });
+    if (plan.action === "reload") {
+      lastReloadAt = plan.reloadAt ?? Date.now();
+      location.reload();
+      return;
+    }
+    if (plan.action === "bubble") {
+      try { if (framed) window.parent.postMessage({ type: "sc-auth-failed" }, "*"); } catch {}
+      return;
+    }
+    scheduleLayoutReconnect();
+  }
+  function handleLayoutMessage(event: MessageEvent) {
     var payload;
     try { payload = JSON.parse(event.data); } catch { return; }
+    if (applyTicketRefresh(scTickets, payload)) return;
     if (payload && payload.type === "fonts") {
       scLoadFaces(scFontList, scFontPrefix, function () { paintBuiltins(shownLayout); });
       return;
@@ -910,5 +973,40 @@ window.__layoutSpeechFrame = true;
       return;
     }
     applyLayout(payload);
-  };
+  }
+  function connectLayout() {
+    if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) return;
+    // Tickets belong to a connection. Never carry a previous one into this one.
+    clearWidgetTickets();
+    var next = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + withSocketTicket(socketPath + editorQuery + layoutQuery, "layout", scTickets));
+    socket = next;
+    var opened = false;
+    var failureHandled = false;
+    function failed() {
+      if (failureHandled) return;
+      failureHandled = true;
+      void refuseLayoutSocket();
+    }
+    next.onopen = function () {
+      opened = true;
+      layoutAttempt = 0;
+      try { flushWidgetQueue(); } catch {}
+    };
+    next.onmessage = handleLayoutMessage;
+    next.onerror = function () {
+      // Some OBS builds fire error and never close. Drop the socket if it is still not open.
+      setTimeout(function () {
+        if (socket !== next || opened) return;
+        if (next.readyState === WebSocket.OPEN) return;
+        try { next.close(); } catch {}
+        failed();
+      }, 400);
+    };
+    next.onclose = function () {
+      if (socket === next) socket = null;
+      if (opened) scheduleLayoutReconnect();
+      else failed();
+    };
+  }
+  connectLayout();
 })();

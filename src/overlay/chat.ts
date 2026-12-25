@@ -3,10 +3,13 @@
  * Paths are scToken* identifiers replaced when the page is served.
  */
 import { scLoadFaces, scPaint } from "./fonts.ts";
+import { applyTicketRefresh, socketStatusProbePath, withSocketTicket } from "../shared/page-tickets.ts";
+import { socketFailureAction } from "../shared/overlay-auth-recovery.ts";
 
 declare const scTokenFontList: string;
 declare const scTokenFontPrefix: string;
 declare const scTokenChatSocket: string;
+declare const scTokenTickets: Record<string, string>;
 
 declare global {
   interface Window {
@@ -21,7 +24,10 @@ const OVERLAY_HASH = "__HASH__";
     void OVERLAY_VERSION.slice(0);
     const PRESET = new URLSearchParams(location.search).get("preset") || "default";
     const FIT_WIDGET = new URLSearchParams(location.search).get("fit") === "widget";
+    const SOCKET_PATHNAME = new URL(scTokenChatSocket, location.href).pathname;
+    var scTickets: Record<string, string> = scTokenTickets;
     let reloading = false;
+    let lastReloadAt = 0;
 
     function hexToRgba(hex: any, opacity: any) {
       const color = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : "#000000";
@@ -195,16 +201,46 @@ const OVERLAY_HASH = "__HASH__";
       log.scrollTop = frame.style.direction === "down" ? log.scrollHeight : 0;
     }
 
+    async function refuseOrReconnect(): Promise<void> {
+      let status: number | null = null;
+      try {
+        const probe = await fetch(socketStatusProbePath(SOCKET_PATHNAME, "chat", scTickets), { cache: "no-store" });
+        status = probe.status;
+      } catch {
+        status = null;
+      }
+      const framed = window.parent !== window;
+      const plan = socketFailureAction({ framed, status, now: Date.now(), lastReloadAt });
+      if (plan.action === "reload") {
+        lastReloadAt = plan.reloadAt ?? Date.now();
+        reloading = true;
+        location.reload();
+        return;
+      }
+      if (plan.action === "bubble") {
+        try {
+          if (framed) window.parent.postMessage({ type: "sc-auth-failed" }, "*");
+        } catch {}
+        return;
+      }
+      setTimeout(connect, 1000);
+    }
+
     function connect() {
+      if (reloading) return;
       var editorBit = "";
       try {
         if (new URLSearchParams(location.search).get("editor") === "1") editorBit = "&editor=1";
       } catch {}
-      const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + scTokenChatSocket + encodeURIComponent(PRESET) + editorBit);
+      const socketPath = withSocketTicket(scTokenChatSocket + encodeURIComponent(PRESET) + editorBit, "chat", scTickets);
+      const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + socketPath);
+      let opened = false;
+      socket.onopen = function () { opened = true; };
       socket.onmessage = function (event) {
         if (reloading) return;
         let message;
         try { message = JSON.parse(event.data); } catch { return; }
+        if (applyTicketRefresh(scTickets, message)) return;
         if (message.type === "hello") {
           if (message.overlayHash && message.overlayHash !== OVERLAY_HASH) {
             reloading = true;
@@ -220,7 +256,14 @@ const OVERLAY_HASH = "__HASH__";
         }
         if (message.type === "chat-frame") render(message);
       };
-      socket.onclose = function () { if (!reloading) setTimeout(connect, 1000); };
+      socket.onclose = function () {
+        if (reloading) return;
+        if (!opened) {
+          void refuseOrReconnect();
+          return;
+        }
+        setTimeout(connect, 1000);
+      };
     }
     connect();
 })();
