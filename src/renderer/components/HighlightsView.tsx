@@ -34,6 +34,9 @@ const STATUS_LABELS: Record<HighlightsRunView["status"], string> = {
 
 const FINISHED = new Set<HighlightsRunView["status"]>(["success", "partial"]);
 
+/** The recordings list opens on the newest few files; the rest stay one click away. */
+const RECENT_RECORDINGS = 5;
+
 function baseName(filePath: string): string {
   const parts = filePath.split(/[\\/]/);
   return parts[parts.length - 1] || filePath;
@@ -256,8 +259,8 @@ function ModelHelp({
   }
 
   return (
-    <details className="more-disclosure" data-testid="highlights-model-help">
-      <summary>Advanced — Brains and model help</summary>
+    <div className="highlight-advanced-group" data-testid="highlights-model-help">
+      <h4>Brains and model help</h4>
       {connections.length === 0 ? (
         <p className="form-note" data-testid="highlights-model-note">
           No model connection is set up yet. Add one under Voice → Ask: open a character, then add a key under Try it. Everything on this page works without one.
@@ -271,7 +274,7 @@ function ModelHelp({
           <ModelLinkField key={`titling-${highlights.titlingModel.connectionId}-${highlights.titlingModel.model}`} feature="Titling" prefix="highlights-titling" which="titlingModel" link={highlights.titlingModel} connections={connections} onSave={onSave} onError={onError} />
         </>
       )}
-    </details>
+    </div>
   );
 }
 
@@ -844,6 +847,7 @@ export function HighlightsView({
 }) {
   const [now, setNow] = useState(() => Date.now());
   const [sources, setSources] = useState<HighlightsSourceListing | null>(null);
+  const [showAllSources, setShowAllSources] = useState(false);
   const [runs, setRuns] = useState<HighlightsRunView[] | null>(null);
   const [selectedSource, setSelectedSource] = useState("");
   const [chosenRunId, setChosenRunId] = useState<string | null>(null);
@@ -1133,6 +1137,7 @@ export function HighlightsView({
   async function saveFolder(nextFolder: string): Promise<void> {
     const trimmed = nextFolder.trim();
     if (trimmed === highlights.sourceFolder) return;
+    setShowAllSources(false);
     setSaveNote("Saving…");
     try {
       await onSaveHighlights({ sourceFolder: trimmed });
@@ -1338,6 +1343,12 @@ export function HighlightsView({
     savePicks(selectedRunId, picks.map((pick, at) => (at === index ? nudgePick(pick, edge, deltaSec, durationSec) : pick)));
   }
 
+  // The source listing arrives newest first. The list opens on the newest few
+  // files; "Show all" reveals the rest without touching the selection, which
+  // is kept by path whether or not its row is currently drawn.
+  const sourceFiles = sources?.files ?? [];
+  const visibleSources = showAllSources ? sourceFiles : sourceFiles.slice(0, RECENT_RECORDINGS);
+
   return (
     <section className="panel tts-page" data-testid="highlights">
       <header className="panel-head">
@@ -1417,91 +1428,95 @@ export function HighlightsView({
         <p className="form-note" data-testid="highlights-export-folder-note">
           A rendered reel is exported here as a bundle with its thumbnails and title options. The run's own files are copied, never moved.
         </p>
-        <details className="more-disclosure">
-          <summary>Advanced — Transcription</summary>
-          <label>
-            Whisper model
-            <select
-              data-testid="highlights-model"
-              value={highlights.whisperModel}
-              onChange={(event) => {
-                const next = event.target.value === "base" ? "base" : "small";
-                // A failure belonged to the model that was selected; the new
-                // selection re-checks its own presence.
-                setSetupFailure("");
-                void onSaveHighlights({ whisperModel: next }).catch((err: unknown) => {
-                  setError(plainIpcError(err, "The model could not be saved."));
-                });
-              }}
-            >
-              <option value="small">Small (better accuracy)</option>
-              <option value="base">Base (faster)</option>
-            </select>
-          </label>
-          <div data-testid="highlights-transcription-setup">
-            <p className="form-note" data-testid="highlights-transcription-state">{transcriptionStatus}</p>
-            <p className="form-note">
-              Setup downloads the offline transcription environment and the selected model now, so a run never needs the network.
-            </p>
-            <button type="button" className="ghost" data-testid="highlights-transcription-run" disabled={setupBusy} onClick={runSetup}>
-              {setupBusy ? "Setting up…" : "Set up transcription"}
-            </button>
-            <label className="stacked-field">
-              Hugging Face token (optional)
+        <details className="more-disclosure" data-testid="highlights-advanced">
+          <summary>Advanced options</summary>
+          <div className="highlight-advanced-group" data-testid="highlights-advanced-transcription">
+            <h4>Transcription</h4>
+            <label>
+              Whisper model
+              <select
+                data-testid="highlights-model"
+                value={highlights.whisperModel}
+                onChange={(event) => {
+                  const next = event.target.value === "base" ? "base" : "small";
+                  // A failure belonged to the model that was selected; the new
+                  // selection re-checks its own presence.
+                  setSetupFailure("");
+                  void onSaveHighlights({ whisperModel: next }).catch((err: unknown) => {
+                    setError(plainIpcError(err, "The model could not be saved."));
+                  });
+                }}
+              >
+                <option value="small">Small (better accuracy)</option>
+                <option value="base">Base (faster)</option>
+              </select>
+            </label>
+            <div data-testid="highlights-transcription-setup">
+              <p className="form-note" data-testid="highlights-transcription-state">{transcriptionStatus}</p>
+              <p className="form-note">
+                Setup downloads the offline transcription environment and the selected model now, so a run never needs the network.
+              </p>
+              <button type="button" className="ghost" data-testid="highlights-transcription-run" disabled={setupBusy} onClick={runSetup}>
+                {setupBusy ? "Setting up…" : "Set up transcription"}
+              </button>
+              <label className="stacked-field">
+                Hugging Face token (optional)
+                <input
+                  type="password"
+                  data-testid="highlights-hf-token"
+                  value={tokenDraft}
+                  autoComplete="off"
+                  placeholder={setup?.hasToken ? "Token saved" : "Only needed for a gated or rate-limited download"}
+                  onChange={(event) => setTokenDraft(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      saveToken(event.currentTarget.value);
+                    }
+                  }}
+                />
+              </label>
+              <button type="button" className="ghost" data-testid="highlights-hf-token-save" disabled={tokenBusy} onClick={() => saveToken(tokenDraft)}>
+                Save token
+              </button>
+              <button type="button" className="ghost" data-testid="highlights-hf-token-clear" disabled={tokenBusy || !setup?.hasToken} onClick={() => saveToken("")}>
+                Clear token
+              </button>
+              {tokenNote ? <span className="count" data-testid="highlights-hf-token-note">{tokenNote}</span> : null}
+            </div>
+          </div>
+          <div className="highlight-advanced-group" data-testid="highlights-advanced-automation">
+            <h4>Automation</h4>
+            <label className="check-row">
               <input
-                type="password"
-                data-testid="highlights-hf-token"
-                value={tokenDraft}
-                autoComplete="off"
-                placeholder={setup?.hasToken ? "Token saved" : "Only needed for a gated or rate-limited download"}
-                onChange={(event) => setTokenDraft(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    saveToken(event.currentTarget.value);
-                  }
+                type="checkbox"
+                data-testid="highlights-auto-prepare"
+                checked={highlights.autoPrepare}
+                onChange={(event) => {
+                  const next = event.currentTarget.checked;
+                  void onSaveHighlights({ autoPrepare: next }).catch((err: unknown) => {
+                    setError(plainIpcError(err, "The auto-prepare setting could not be saved."));
+                  });
                 }}
               />
+              Prepare highlights automatically when a recording stops
             </label>
-            <button type="button" className="ghost" data-testid="highlights-hf-token-save" disabled={tokenBusy} onClick={() => saveToken(tokenDraft)}>
-              Save token
-            </button>
-            <button type="button" className="ghost" data-testid="highlights-hf-token-clear" disabled={tokenBusy || !setup?.hasToken} onClick={() => saveToken("")}>
-              Clear token
-            </button>
-            {tokenNote ? <span className="count" data-testid="highlights-hf-token-note">{tokenNote}</span> : null}
           </div>
-        </details>
-        <details className="more-disclosure">
-          <summary>Advanced — Automation</summary>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              data-testid="highlights-auto-prepare"
-              checked={highlights.autoPrepare}
-              onChange={(event) => {
-                const next = event.currentTarget.checked;
-                void onSaveHighlights({ autoPrepare: next }).catch((err: unknown) => {
-                  setError(plainIpcError(err, "The auto-prepare setting could not be saved."));
-                });
-              }}
+          {connections === null || connectionsError ? null : (
+            <ModelHelp
+              connections={connections}
+              highlights={highlights}
+              brains={brains}
+              onSave={onSaveHighlights}
+              onError={setError}
             />
-            Prepare highlights automatically when a recording stops
-          </label>
+          )}
         </details>
         {connections === null ? (
           <p className="count" data-testid="highlights-model-loading">Reading the model connections…</p>
         ) : connectionsError ? (
           <p className="form-error" data-testid="highlights-model-error">{connectionsError}</p>
-        ) : (
-          <ModelHelp
-            connections={connections}
-            highlights={highlights}
-            brains={brains}
-            onSave={onSaveHighlights}
-            onError={setError}
-          />
-        )}
+        ) : null}
         {saveNote ? <span className="count" data-testid="highlights-save-note">{saveNote}</span> : null}
       </div>
 
@@ -1527,12 +1542,23 @@ export function HighlightsView({
         ) : (
           <>
             <ul className="hits">
-              {sources.files.map((file) => (
+              {visibleSources.map((file) => (
                 <li key={file.path}>
                   <SourceRow file={file} selected={selectedSource === file.path} onSelect={() => setSelectedSource(file.path)} />
                 </li>
               ))}
             </ul>
+            {sourceFiles.length > RECENT_RECORDINGS ? (
+              <button
+                type="button"
+                className="ghost"
+                data-testid="highlights-sources-toggle"
+                aria-expanded={showAllSources}
+                onClick={() => setShowAllSources((shown) => !shown)}
+              >
+                {showAllSources ? "Show fewer" : `Show all ${sourceFiles.length} recordings`}
+              </button>
+            ) : null}
             <button
               type="button"
               className="primary"
