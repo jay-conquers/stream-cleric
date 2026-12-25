@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { HighlightsJobStore, HEARTBEAT_STALE_MS, parseManifest } from "../src/main/highlights/job-store";
 import { HighlightsRunner } from "../src/main/highlights/runner";
+import { HighlightsRunIndex } from "../src/main/highlights/run-index";
 import type { MediaRunner } from "../src/main/highlights/media";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
 import { defaultHighlights, type HighlightStepId, type JobManifest, type StepRecord } from "../src/shared/highlights";
@@ -708,5 +709,123 @@ describe("highlights runner chunked transcription and logging", () => {
     expect(logs.some((line) => line.includes("step started: source"))).toBe(true);
     expect(logs.some((line) => line.includes("step failed: transcribe"))).toBe(true);
     expect(logs.some((line) => line.includes("run finished: failed"))).toBe(true);
+  });
+});
+
+describe("highlights run record across a restart", () => {
+  const DURATION_MS = 3 * 300 * 1000;
+
+  it("keeps a failed run's stage, step detail, reason, and timestamps for a fresh store", async () => {
+    const root = tempDir();
+    let clock = 1_000;
+    const store = new HighlightsJobStore({ root, now: () => (clock += 1) });
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: {
+        transcribe: async () => ({ ok: false as const, code: "internal" as const, message: "Transcription failed." }),
+      } as unknown as WhisperHelper,
+      settings: () => defaultHighlights(),
+      now: () => (clock += 1),
+    });
+
+    const failed = await runner.startRun("/tmp/rec.mp4");
+    expect(failed.report?.status).toBe("failed");
+    expect(failed.report?.reason).toBe("Transcription failed.");
+
+    // A restart leaves the same files under the runs root and nothing else.
+    const restarted = makeStore(root, 50_000);
+    const read = restarted.read(failed.runId);
+    expect(read?.step).toBe("transcribe");
+    expect(read?.steps.transcribe.status).toBe("failed");
+    expect(read?.steps.transcribe.detail).toBe("Transcription failed.");
+    expect(read?.report?.status).toBe("failed");
+    expect(read?.report?.failedStep).toBe("transcribe");
+    expect(read?.report?.reason).toBe("Transcription failed.");
+    expect(read?.createdAt).toBeTypeOf("number");
+    expect(read?.heartbeat).toBeTypeOf("number");
+    expect(read?.steps.transcribe.startedAt).toBeTypeOf("number");
+    const startedAt = read?.steps.transcribe.startedAt ?? 0;
+    const endedAt = read?.steps.transcribe.endedAt ?? 0;
+    expect(endedAt).toBeGreaterThan(startedAt);
+    // The page reads the same detail from the same manifest.
+    expect(restarted.listRuns().runs[0]?.stepDetail).toBe("Transcription failed.");
+  });
+
+  it("interrupts a run abandoned mid-transcribe at the next launch and retries from its persisted chunks", async () => {
+    const base = tempDir();
+    const runs = path.join(base, "runs");
+    let chunkInFlight = -1;
+    const firstRunner = new HighlightsRunner({
+      store: new HighlightsJobStore({ root: runs, now: () => 1_000 }),
+      media: fakeMedia({ durationMs: DURATION_MS }),
+      whisper: {
+        transcribe: async ({ audio }: { audio: string }) => {
+          const chunk = Number(/chunk-(\d+)\.wav$/.exec(audio)?.[1] ?? 0);
+          chunkInFlight = chunk;
+          // The process dies on chunk 1: this never settles and is never retried.
+          if (chunk === 1) await new Promise<void>(() => undefined);
+          return { ok: true as const, segments: [{ start: 5, end: 6, text: `chunk${chunk}`, words: [] }] };
+        },
+      } as unknown as WhisperHelper,
+      settings: () => defaultHighlights(),
+      now: () => 1_000,
+      // No heartbeat or timeout timers: the abandoned run truly stops here.
+      schedule: () => () => undefined,
+    });
+    void firstRunner.startRun("/tmp/rec.mp4");
+    for (let i = 0; i < 400 && chunkInFlight !== 1; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(chunkInFlight).toBe(1);
+    const abandonedId = fs.readdirSync(runs)[0] ?? "";
+    expect(abandonedId).not.toBe("");
+    expect(fs.existsSync(path.join(runs, abandonedId, "transcript-chunk-0.json"))).toBe(true);
+    expect(fs.existsSync(path.join(runs, abandonedId, "transcript-chunk-1.json"))).toBe(false);
+
+    // The next launch: a fresh index, store, and runner over the same files.
+    const index = new HighlightsRunIndex({ dir: base });
+    const store = new HighlightsJobStore({ root: runs, now: () => 100_000, index });
+    expect(await store.reconcileInterruptedRuns({ force: true })).toBe(1);
+    const interrupted = store.read(abandonedId);
+    expect(interrupted?.report?.status).toBe("interrupted");
+    expect(interrupted?.report?.failedStep).toBe("transcribe");
+    expect(interrupted?.report?.reason).toMatch(/app stopped while the transcribe step was running/i);
+    expect(interrupted?.report?.lastHeartbeat).toBe(1_000);
+    expect(interrupted?.createdAt).toBe(1_000);
+    expect(interrupted?.steps.transcribe.startedAt).toBe(1_000);
+    expect(index.rows().map((row) => row.status)).toEqual(["interrupted"]);
+
+    const transcribed: string[] = [];
+    const runner = new HighlightsRunner({
+      store,
+      index,
+      media: fakeMedia({ durationMs: DURATION_MS }),
+      whisper: {
+        transcribe: async ({ audio }: { audio: string }) => {
+          transcribed.push(audio);
+          const chunk = Number(/chunk-(\d+)\.wav$/.exec(audio)?.[1] ?? 0);
+          return {
+            ok: true as const,
+            segments: [{ start: 5, end: 6, text: `chunk${chunk}`, words: [{ start: 5, end: 5.5, word: "w" }] }],
+          };
+        },
+      } as unknown as WhisperHelper,
+      settings: () => defaultHighlights(),
+      now: () => 100_000,
+    });
+
+    const resumed = await runner.retryStep(abandonedId);
+    expect(resumed.report?.status).toBe("success");
+    for (const step of ["source", "transcribe", "scan", "shortlist"] as const) {
+      expect(resumed.steps[step].status).toBe("done");
+    }
+    // The retry reuses chunk 0 and transcribes only the two missing chunks.
+    expect(transcribed).toEqual([
+      path.join(runs, abandonedId, "chunk-1.wav"),
+      path.join(runs, abandonedId, "chunk-2.wav"),
+    ]);
+    const transcript = JSON.parse(fs.readFileSync(path.join(runs, abandonedId, "transcript.json"), "utf8")) as {
+      segments: { start: number }[];
+    };
+    expect(transcript.segments.map((segment) => segment.start)).toEqual([5, 305, 605]);
   });
 });

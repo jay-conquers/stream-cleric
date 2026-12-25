@@ -339,7 +339,7 @@ export function HighlightRunCard({
             {stalled ? `Stalled · no heartbeat for ${ageSec}s` : `Heartbeat ${ageSec}s ago`}
           </span>
         ) : null}
-        {running && run.stepDetail ? <span className="form-note">{run.stepDetail}</span> : null}
+        {running && run.stepDetail ? <span className="form-note" data-testid={`highlight-detail-${run.runId}`}>{run.stepDetail}</span> : null}
         {run.report ? (
           <span className="form-note" data-testid={`highlight-report-${run.runId}`}>{run.report.summary}</span>
         ) : null}
@@ -1582,7 +1582,10 @@ export function HighlightsView({
           </p>
         ) : selectedRun.status === "interrupted" || selectedRun.status === "cancelled" ? (
           <p className="form-note" data-testid="highlights-stopped-note">
-            {selectedRun.status === "cancelled" ? "This run was cancelled." : "This run was interrupted before it finished."} {selectedRun.report?.reason || ""}
+            {selectedRun.status === "cancelled"
+              ? "This run was cancelled."
+              : `This run was interrupted before it finished. It stopped at the ${HIGHLIGHT_STEP_LABELS[selectedRun.report?.failedStep ?? selectedRun.step].toLowerCase()} step.`}{" "}
+            {selectedRun.report?.reason || ""}
             {selectedRun.status === "interrupted" ? " Retry is on the run above." : ""}
           </p>
         ) : activeCandidatesError ? (
