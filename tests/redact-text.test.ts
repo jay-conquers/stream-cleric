@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SECRET_PATTERN, redactText } from "../src/shared/redact";
+import { SECRET_PATTERN, redactProse, redactText } from "../src/shared/redact";
 
 /** Obviously fake values. None of these looks like a real credential. */
 const FAKE = {
@@ -65,5 +65,32 @@ describe("redactText", () => {
     const out = redactText(`bot down oauth:${FAKE.oauth}`);
     expect(out).toBe("bot down oauth:[redacted]");
     noSecretPattern(out);
+  });
+});
+
+describe("redactProse", () => {
+  const key = "K".repeat(43);
+  const ticket = `v1.eyJ2IjoxfQ.${"A".repeat(43)}`;
+
+  it("removes a ticket and a key from prose carrying an overlay URL", () => {
+    const out = redactProse(`failed https://h.example/overlay?key=${key}&ticket=${ticket} now`);
+    expect(out).not.toContain(key);
+    expect(out).not.toContain(ticket);
+    expect(out).toContain("h.example/overlay");
+  });
+
+  it("removes a bare v1 ticket token in prose", () => {
+    const out = redactProse(`refused ${ticket} here`);
+    expect(out).not.toContain(ticket);
+    expect(out).toContain("[redacted]");
+  });
+
+  it("removes a doc= ticket value", () => {
+    const out = redactProse(`bad doc=${ticket}`);
+    expect(out).not.toContain(ticket);
+  });
+
+  it("keeps a bare URL reduced to host and path", () => {
+    expect(redactProse(`https://h.example/overlay?key=${key}&ticket=${ticket}`)).toBe("h.example/overlay");
   });
 });

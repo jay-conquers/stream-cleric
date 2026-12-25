@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { DeskHost } from "../src/main/desk-host";
 import { RedeemEngine } from "../src/main/redeems/engine";
@@ -8,6 +9,8 @@ import { OverlayServer, type OverlayServerAuth } from "../src/main/server";
 import { OverlayAuthStore } from "../src/main/overlay-auth";
 import { createTicketSigner, type TicketSigner } from "../src/main/overlay-tickets";
 import { registerAlertOverlayConnection } from "../src/main/alert-overlay-log";
+import { ShoutoutClips } from "../src/main/shoutout-clips";
+import { setDurablePerformer, flushDurableWrites } from "../src/shared/durable-write";
 import { Logger } from "../src/shared/logger";
 import type { AppContext } from "../src/main/stages/types";
 import type { AppEvent, WithoutSeq } from "../src/shared/types";
@@ -34,6 +37,7 @@ const dirs: string[] = [];
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.stop()));
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  setDurablePerformer(null);
 });
 
 function tmpdir(): string {
@@ -44,6 +48,13 @@ function tmpdir(): string {
 
 function signer(key: Buffer = KEY, nowSeconds?: () => number): TicketSigner {
   return createTicketSigner(key, nowSeconds ? { nowSeconds } : {});
+}
+
+/** Sign a raw JSON payload text into a token, so tests can mint malformed claims. */
+function rawToken(payloadText: string, key: Buffer = KEY): string {
+  const payload = Buffer.from(payloadText, "utf8").toString("base64url");
+  const sig = createHmac("sha256", key).update(`v1.${payload}`).digest("base64url");
+  return `v1.${payload}.${sig}`;
 }
 
 function enforcingServer(auth: OverlayServerAuth, options?: { nowMs?: () => number; livenessMs?: number }): OverlayServer {
@@ -408,6 +419,340 @@ describe("SA-1 staging flag off", () => {
     ws.destroy();
   });
 });
+
+describe("SA-1 rotation write queue", () => {
+  it("fails closed on a write error, then the next rotate succeeds and persists", async () => {
+    const dir = tmpdir();
+    const store = new OverlayAuthStore(dir);
+    await store.rotate(); // settle the initial persist plus one clean rotation
+    const before = store.rootSecret();
+    const beforeKey = store.signingKey();
+
+    setDurablePerformer(() => Promise.reject(new Error("disk full")));
+    await expect(store.rotate()).rejects.toThrow("disk full");
+    // Fail-closed: the in-memory secret and signing key are unchanged.
+    expect(store.rootSecret()).toBe(before);
+    expect(store.signingKey().equals(beforeKey)).toBe(true);
+
+    setDurablePerformer(null);
+    await store.rotate();
+    const after = store.rootSecret();
+    expect(after).not.toBe(before);
+    // A fresh store over the same dir loads the rotated root.
+    expect(new OverlayAuthStore(dir).rootSecret()).toBe(after);
+  });
+
+  it("recovers a failed initial persist on the next rotation, with a secret-free warning", async () => {
+    const dir = tmpdir();
+    const log = new Logger(null);
+    setDurablePerformer(() => Promise.reject(new Error("no disk")));
+    const store = new OverlayAuthStore(dir, log);
+    const before = store.rootSecret();
+    await until(() => log.lines.some((line) => line.includes("could not be persisted")), "the initial-persist warning");
+    // The warning carries no secret material.
+    expect(log.lines.some((line) => line.includes(before))).toBe(false);
+
+    setDurablePerformer(null);
+    await store.rotate();
+    const after = store.rootSecret();
+    expect(after).not.toBe(before);
+    expect(new OverlayAuthStore(dir).rootSecret()).toBe(after);
+  });
+
+  it("serializes concurrent rotates so both resolve and the last writer wins", async () => {
+    const dir = tmpdir();
+    const store = new OverlayAuthStore(dir);
+    await store.rotate(); // settle the initial persist
+    const written: string[] = [];
+    setDurablePerformer(async (request) => {
+      written.push(request.data.toString("utf8"));
+    });
+    await Promise.all([store.rotate(), store.rotate()]);
+    const lastSecret = (JSON.parse(written[written.length - 1] ?? "{}") as { secret?: string }).secret;
+    expect(written.length).toBe(2);
+    expect(lastSecret).toBeDefined();
+    // Final root is the second (last-queued) rotation's secret.
+    expect(store.rootSecret()).toBe(lastSecret);
+  });
+});
+
+describe("SA-1 canonical ticket encoding", () => {
+  it("rejects padded, whitespace-bearing, and standard-alphabet signatures", async () => {
+    const s = signer();
+    const server = enforcingServer({ signer: () => s, enforce: true });
+    const port = await server.start(0);
+    const now = Math.floor(Date.now() / 1000);
+    const ticket = s.mint({ v: 1, scp: "chat", exp: now + 600 });
+    const [ver, payload, sig] = ticket.split(".");
+
+    const rejected = [
+      `${ver}.${payload}.${sig}=`,
+      `${ver}.${payload}.${sig}==`,
+      `${ver}.${payload}.${sig} `,
+      `${ver}.${payload}. ${sig}`,
+    ];
+    for (const bad of rejected) {
+      const result = await upgrade(port, `/ws/chat?ticket=${encodeURIComponent(bad)}`);
+      expect(result.status, bad).toBe(401);
+    }
+
+    // A standard-alphabet (base64) rendering of the same signature decodes to the
+    // same bytes but is not the canonical base64url form, so it is rejected.
+    let standard = "";
+    for (let i = 0; i < 40 && !standard; i += 1) {
+      const t = s.mint({ v: 1, scp: "chat", exp: now + 600 + i });
+      const candidate = (t.split(".")[2] ?? "").replace(/-/g, "+").replace(/_/g, "/");
+      if (candidate !== (t.split(".")[2] ?? "")) standard = `${t.split(".")[0]}.${t.split(".")[1]}.${candidate}`;
+    }
+    expect(standard).not.toBe("");
+    const stdResult = await upgrade(port, `/ws/chat?ticket=${encodeURIComponent(standard)}`);
+    expect(stdResult.status).toBe(401);
+  });
+
+  it("rejects a token longer than 1024 chars before any HMAC work", async () => {
+    const s = signer();
+    const server = enforcingServer({ signer: () => s, enforce: true });
+    const port = await server.start(0);
+    // Well-shaped segments (valid base64url payload + 43-char sig) but over the cap.
+    const over = `v1.${"A".repeat(1100)}.${"B".repeat(43)}`;
+    const result = await upgrade(port, `/ws/chat?ticket=${encodeURIComponent(over)}`);
+    expect(result.status).toBe(401);
+  });
+});
+
+describe("SA-1 claim validation", () => {
+  it("rejects every malformed-claim shape at upgrade with 401", async () => {
+    const s = signer();
+    const server = enforcingServer({ signer: () => s, enforce: true });
+    const port = await server.start(0);
+    const future = Math.floor(Date.now() / 1000) + 600;
+    const long = "p".repeat(129);
+    const cases: Array<[string, string]> = [
+      ["ed: 2", rawToken(`{"v":1,"scp":"chat","exp":${future},"ed":2}`)],
+      ['ed: "1"', rawToken(`{"v":1,"scp":"chat","exp":${future},"ed":"1"}`)],
+      ["129-char preset", rawToken(`{"v":1,"scp":"chat","exp":${future},"preset":"${long}"}`)],
+      ["129-char layout", rawToken(`{"v":1,"scp":"chat","exp":${future},"layout":"${long}"}`)],
+      ["unknown scp", rawToken(`{"v":1,"scp":"bogus","exp":${future}}`)],
+      ["v: 2", rawToken(`{"v":2,"scp":"chat","exp":${future}}`)],
+      ["string exp", rawToken(`{"v":1,"scp":"chat","exp":"${future}"}`)],
+      ["exp 1e999 (Infinity)", rawToken(`{"v":1,"scp":"chat","exp":1e999}`)],
+      ["missing exp", rawToken(`{"v":1,"scp":"chat"}`)],
+      ["non-object payload", rawToken(`"hello"`)],
+      ["extra unknown claim", rawToken(`{"v":1,"scp":"chat","exp":${future},"extra":"x"}`)],
+    ];
+    for (const [label, token] of cases) {
+      const result = await upgrade(port, `/ws/chat?ticket=${encodeURIComponent(token)}`);
+      expect(result.status, label).toBe(401);
+    }
+  });
+});
+
+describe("SA-1 side doors (scope matrix)", () => {
+  it("401s all four side doors with wrong-scope, expired, and bad-signature tickets", async () => {
+    const dir = tmpdir();
+    writeRedeemRig(dir);
+    const s = signer();
+    const server = enforcingServer({ signer: () => s, enforce: true });
+    const log = new Logger(null);
+    const engine = new RedeemEngine(engineContext(dir, server, log));
+    await engine.start();
+    registerAlertOverlayConnection(server, log);
+    makeShoutoutClips(dir, server, log);
+    const port = await server.start(0);
+    await engine.test("reward-1");
+    const before = engine.snapshot().queue.current?.id ?? "";
+
+    const now = Math.floor(Date.now() / 1000);
+    const tickets = {
+      "wrong-scope": s.mintSocketTicket("chat"),
+      expired: s.mint({ v: 1, scp: "alerts", exp: now - 10 }),
+      "bad-signature": signer(OTHER_KEY).mintSocketTicket("alerts"),
+    };
+
+    const posts: Array<[string, string, string]> = [
+      ["/overlay/alerts/done", JSON.stringify({ id: before }), "done"],
+      ["/overlay/alerts/log", JSON.stringify({ overlayHash: "x", jobId: "y" }), "log"],
+      ["/overlay/alerts/connection", JSON.stringify({ event: "open", attempt: 1, code: 1006, reason: "" }), "connection"],
+      ["/overlay/shoutout-clip/done", JSON.stringify({ id: "" }), "shoutout"],
+    ];
+
+    const logLineCount = log.lines.length;
+    for (const [route, body, label] of posts) {
+      for (const [kind, ticket] of Object.entries(tickets)) {
+        const res = await fetch(`http://127.0.0.1:${port}${route}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-overlay-ticket": ticket },
+          body,
+        });
+        expect(res.status, `${label} / ${kind}`).toBe(401);
+        expect(await res.json(), `${label} / ${kind}`).toEqual({ error: "Unauthorized" });
+      }
+    }
+    // No state change: queue unchanged, no stale latch, no log line added.
+    expect(engine.snapshot().queue.current?.id).toBe(before);
+    expect(engine.snapshot().staleOverlay).toBe(false);
+    expect(log.lines.length).toBe(logLineCount);
+    await engine.stop();
+  });
+
+  it("passes /log, /connection, and shoutout DONE with a valid alerts header (as today)", async () => {
+    const dir = tmpdir();
+    writeRedeemRig(dir);
+    const s = signer();
+    const server = enforcingServer({ signer: () => s, enforce: true });
+    const log = new Logger(null);
+    const engine = new RedeemEngine(engineContext(dir, server, log));
+    await engine.start();
+    registerAlertOverlayConnection(server, log);
+    makeShoutoutClips(dir, server, log);
+    const port = await server.start(0);
+    const header = { "content-type": "application/json", "x-overlay-ticket": s.mintSocketTicket("alerts") };
+
+    const logRes = await fetch(`http://127.0.0.1:${port}/overlay/alerts/log`, {
+      method: "POST",
+      headers: header,
+      body: JSON.stringify({ overlayHash: "x", jobId: "y" }),
+    });
+    expect(logRes.status).toBe(204);
+    expect(engine.snapshot().staleOverlay).toBe(true);
+    expect(log.lines.some((line) => line.includes("overlay missing placement box"))).toBe(true);
+
+    const connRes = await fetch(`http://127.0.0.1:${port}/overlay/alerts/connection`, {
+      method: "POST",
+      headers: header,
+      body: JSON.stringify({ event: "open", attempt: 1, code: 1006, reason: "" }),
+    });
+    expect(connRes.status).toBe(204);
+    expect(log.lines.some((line) => line.includes("alert overlay socket"))).toBe(true);
+
+    const shoutRes = await fetch(`http://127.0.0.1:${port}/overlay/shoutout-clip/done`, {
+      method: "POST",
+      headers: header,
+      body: JSON.stringify({ id: "" }),
+    });
+    expect(shoutRes.status).toBe(204);
+    await engine.stop();
+  });
+
+  it("admits a push-refreshed alerts ticket presented after the initial expiry", async () => {
+    const dir = tmpdir();
+    writeRedeemRig(dir);
+    let nowSec = 4_000_000;
+    const s = signer(KEY, () => nowSec);
+    const server = enforcingServer({ signer: () => s, enforce: true }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
+    const log = new Logger(null);
+    const engine = new RedeemEngine(engineContext(dir, server, log));
+    await engine.start();
+    const port = await server.start(0);
+
+    const shortTicket = s.mint({ v: 1, scp: "alerts", exp: nowSec + 5 });
+    const ws = await RawWs.connect(port, `/ws/alerts?ticket=${shortTicket}`);
+    const stopPings = answerPings(ws);
+    try {
+      await until(() => textFrames(ws).some((frame) => frame.type === "ticket-refresh"), "the alerts ticket-refresh frame");
+      const refresh = textFrames(ws).find((frame) => frame.type === "ticket-refresh");
+      const refreshed = typeof refresh?.ticket === "string" ? refresh.ticket : "";
+      expect(refreshed).not.toBe("");
+      // Advance past the original expiry; the refreshed ticket must still admit the side door.
+      nowSec += 100;
+      const res = await fetch(`http://127.0.0.1:${port}/overlay/alerts/done`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-overlay-ticket": refreshed },
+        body: JSON.stringify({ id: "" }),
+      });
+      expect(res.status).toBe(204);
+    } finally {
+      stopPings();
+      ws.destroy();
+      await engine.stop();
+    }
+  });
+});
+
+describe("SA-1 stronger pins", () => {
+  it("never logs a minted ticket or the root secret, in memory or on disk", async () => {
+    const dir = tmpdir();
+    const store = new OverlayAuthStore(dir);
+    const secret = store.rootSecret();
+    const ticket = store.signer().mintSocketTicket("chat");
+    const logFile = path.join(dir, "logs", "stream-cleric.log");
+    const log = new Logger(logFile);
+    const server = new OverlayServer(() => [], log, { auth: { signer: () => store.signer(), enforce: true } });
+    servers.push(server);
+    const port = await server.start(0);
+
+    // Auth success, then two failure shapes.
+    await RawWs.connect(port, `/ws/chat?ticket=${ticket}`).then((ws) => ws.destroy());
+    await upgrade(port, "/ws/chat?ticket=bad");
+    await upgrade(port, "/ws/chat");
+    // An error-log path carrying both secrets in prose.
+    server.registerRoute("POST", "/planted", async () => {
+      throw new Error(`overlay document fetch failed https://127.0.0.1:${port}/overlay?key=${secret}&ticket=${ticket}`);
+    });
+    await fetch(`http://127.0.0.1:${port}/planted`, { method: "POST" });
+    await log.flush();
+    await flushDurableWrites();
+
+    expect(log.lines.some((line) => line.includes(secret))).toBe(false);
+    expect(log.lines.some((line) => line.includes(ticket))).toBe(false);
+    const onDisk = fs.readFileSync(logFile, "utf8");
+    expect(onDisk.includes(secret)).toBe(false);
+    expect(onDisk.includes(ticket)).toBe(false);
+  });
+
+  it("401s an old-root ticket and admits a new-root ticket at upgrade after rotation", async () => {
+    const dir = tmpdir();
+    const store = new OverlayAuthStore(dir);
+    const server = enforcingServer({ signer: () => store.signer(), enforce: true });
+    const port = await server.start(0);
+    const oldTicket = store.signer().mintSocketTicket("chat");
+    await store.rotate();
+    const oldResult = await upgrade(port, `/ws/chat?ticket=${oldTicket}`);
+    expect(oldResult.status).toBe(401);
+    const ws = await RawWs.connect(port, `/ws/chat?ticket=${store.signer().mintSocketTicket("chat")}`);
+    expect(server.clientCount("/ws/chat")).toBe(1);
+    ws.destroy();
+  });
+
+  it("preserves bindings and the scope field in a push-refreshed ticket", async () => {
+    let nowSec = 5_000_000;
+    const s = signer(KEY, () => nowSec);
+    const server = enforcingServer({ signer: () => s, enforce: true }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
+    const port = await server.start(0);
+    const ticket = s.mint({ v: 1, scp: "chat", exp: nowSec + 5, preset: "p-1", layout: "l-1", ed: 1 });
+    const ws = await RawWs.connect(port, `/ws/chat?ticket=${ticket}`);
+    const stopPings = answerPings(ws);
+    try {
+      await until(() => textFrames(ws).some((frame) => frame.type === "ticket-refresh"), "the ticket-refresh frame");
+      const refresh = textFrames(ws).find((frame) => frame.type === "ticket-refresh");
+      expect(refresh?.scope).toBe("chat");
+      const refreshed = typeof refresh?.ticket === "string" ? s.verify(refresh.ticket) : null;
+      expect(refreshed?.preset).toBe("p-1");
+      expect(refreshed?.layout).toBe("l-1");
+      expect(refreshed?.ed).toBe(1);
+    } finally {
+      stopPings();
+      ws.destroy();
+    }
+  });
+});
+
+function makeShoutoutClips(dir: string, server: OverlayServer, log: Logger): ShoutoutClips {
+  return new ShoutoutClips({
+    dir: () => dir,
+    helix: {
+      getUser: async () => null,
+      listClips: async () => ({ data: [] }),
+    },
+    server,
+    log,
+    audience: () => ({ mods: true, vips: false, subscribers: false, followers: false, everyone: false }),
+    follows: async () => "yes",
+    raidDelaySec: () => 0,
+    expectRaidSpeech: () => false,
+    speechLock: () => null,
+  });
+}
 
 function writeRedeemRig(dir: string): void {
   fs.writeFileSync(path.join(dir, "tone.wav"), "RIFF....WAVE");

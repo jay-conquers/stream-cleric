@@ -80,6 +80,18 @@ const VERSION = "v1";
 /** The 128-char cap on string claims (design §3's pinned validation). */
 const STRING_CLAIM_MAX = 128;
 
+/** The only claim keys a ticket may carry (design §3). Anything else is malformed. */
+const ALLOWED_CLAIMS = new Set(["v", "scp", "exp", "preset", "layout", "ed", "aud", "inst", "conn"]);
+
+/** A ticket is at most this long; anything longer is refused before any HMAC work. */
+const TOKEN_MAX_LENGTH = 1024;
+
+/** The canonical signature: exactly 43 unpadded base64url characters (32 bytes). */
+const SIGNATURE_SHAPE = /^[A-Za-z0-9_-]{43}$/;
+
+/** The payload segment: base64url, no padding, no whitespace. */
+const PAYLOAD_SHAPE = /^[A-Za-z0-9_-]+$/;
+
 /**
  * Build a ticket signer for one signing key. `nowSeconds` is injectable so
  * tests control time; it defaults to the real clock.
@@ -134,10 +146,17 @@ function pickBindings(bindings: TicketBindings): Partial<TicketBindings> {
 function verifyToken(token: string, signingKey: Buffer, nowSeconds: number): TicketClaims | null {
   try {
     if (typeof token !== "string") return null;
+    if (token.length > TOKEN_MAX_LENGTH) return null;
     const parts = token.split(".");
     if (parts.length !== 3 || parts[0] !== VERSION) return null;
     const payload = parts[1] ?? "";
     const presentedSig = parts[2] ?? "";
+
+    // Canonical encoding (design §3 / audit F6): reject any non-base64url form —
+    // padding, whitespace, standard-alphabet substitution — before any HMAC work,
+    // so one credential does not have unboundedly many textual shapes.
+    if (!PAYLOAD_SHAPE.test(payload)) return null;
+    if (!SIGNATURE_SHAPE.test(presentedSig)) return null;
 
     let expectedSig: Buffer;
     let presented: Buffer;
@@ -169,6 +188,11 @@ function verifyToken(token: string, signingKey: Buffer, nowSeconds: number): Tic
 function validateClaims(input: unknown, nowSeconds: number): TicketClaims | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const row = input as Record<string, unknown>;
+  // A key outside the allowlist is a malformed ticket (design §3 "anything else"),
+  // not a dropped extra. Dropping can mask a minter bug that then silently vanishes.
+  for (const key of Object.keys(row)) {
+    if (!ALLOWED_CLAIMS.has(key)) return null;
+  }
   if (row.v !== 1) return null;
 
   const scp = row.scp;

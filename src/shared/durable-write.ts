@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { chmodPrivateAsync } from "./private-mode.ts";
 import { sleep } from "./sleep.ts";
 
@@ -188,10 +189,26 @@ async function performOnDisk(request: DurableRequest, ops: DiskOps): Promise<voi
   else await writeAtomically(request.file, request.data, ops);
 }
 
+let tmpSequence = 0;
+
+/**
+ * A unique temp name per write, not per process. `writeAtomically` is a shared
+ * export and its contract must hold under concurrency: two overlapping writes
+ * for the same target must never share a temp path, or one writer's rename
+ * removes the temp out from under the other and its `chmod` throws ENOENT.
+ * The counter plus a random suffix guarantees uniqueness; the `.tmp` extension
+ * and the target's directory are unchanged so sweepers and permissions behave
+ * exactly as before.
+ */
+function uniqueTmpName(file: string): string {
+  tmpSequence += 1;
+  return `${file}.${process.pid}.${tmpSequence}.${randomBytes(6).toString("hex")}.tmp`;
+}
+
 /** Temp file, fsync, then rename. A crash before the rename leaves the previous file in place. */
 export async function writeAtomically(file: string, data: Buffer, ops: DiskOps = nodeOps): Promise<void> {
   await ops.mkdir(path.dirname(file));
-  const tmp = `${file}.${process.pid}.tmp`;
+  const tmp = uniqueTmpName(file);
   const handle = await ops.open(tmp, "w", 0o600);
   try {
     await writeAll(handle, data);

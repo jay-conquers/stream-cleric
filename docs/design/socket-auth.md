@@ -228,8 +228,9 @@ the global cap before the whitelist; SA-1 reorders):
    **401 with an identical empty body** for missing / malformed /
    bad-signature / expired / wrong-scope (no oracle, no
    `WWW-Authenticate`), destroy, done. Failed-ticket attempts are
-   counted/debug-logged, never error-logged per attempt (a local
-   flood must not spam the rotated log).
+   never logged per attempt at any level (the Logger has no debug
+   level; a local flood must not spam the rotated log — silence here
+   is deliberate. Amended at SA-1F per the SA-1 Ember audit, F10.)
 5. Per-scope cap (§7), then global `MAX_CLIENTS` (both 503).
 6. 101. `preset` / `editor` / `layoutId` on the client and in
    `SocketOpenInfo` come **from the ticket claims**; the query

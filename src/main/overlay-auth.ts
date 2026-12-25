@@ -17,17 +17,32 @@ import { createTicketSigner, type TicketSigner } from "./overlay-tickets";
 /** The context the signing key is derived under (design §3). */
 const KEY_CONTEXT = "stream-cleric/overlay-ticket-key/v1";
 
+/** The minimal log surface the store needs. A Logger satisfies it. */
+export interface OverlayAuthLog {
+  warn(message: string, extra?: Record<string, unknown>): void;
+}
+
+/** A warning sink that drops everything, for callers without a logger. */
+const silentLog: OverlayAuthLog = { warn: () => undefined };
+
 export class OverlayAuthStore {
   readonly file: string;
   private secret: string;
   private key: Buffer;
   private currentSigner: TicketSigner;
-  /** The serialized write queue, mirroring McpStore's `writing` discipline. */
+  private readonly log: OverlayAuthLog;
+  /**
+   * The serialized write queue. Each unit is chained with `then(run, run)` so a
+   * rejected unit settles only its own caller while the queue keeps running.
+   */
   private writing: Promise<void> = Promise.resolve();
+  /** True once the current root secret is known to be on disk. */
+  private persisted = false;
 
-  constructor(dir: string) {
+  constructor(dir: string, log: OverlayAuthLog = silentLog) {
     ensurePrivateDir(dir);
     this.file = path.join(dir, "overlay-auth.json");
+    this.log = log;
     const loaded = readSecret(readJson(this.file));
     const generated = loaded === null;
     // A malformed stored JSON or a secret of the wrong shape reads as missing,
@@ -35,8 +50,17 @@ export class OverlayAuthStore {
     this.secret = loaded ?? randomBytes(32).toString("base64url");
     this.key = deriveKey(this.secret);
     this.currentSigner = createTicketSigner(this.key);
+    this.persisted = !generated;
     if (generated) {
-      this.writing = writePrivateJson(this.file, { version: 1, secret: this.secret }).catch(() => undefined);
+      // The first persist is a queued unit like any other. If it fails, the store
+      // still runs on the generated secret in memory and the next rotate() first
+      // writes the current root before churning to a new one.
+      void this.enqueue(async () => {
+        await writePrivateJson(this.file, { version: 1, secret: this.secret });
+        this.persisted = true;
+      }).catch(() => {
+        this.log.warn("overlay root secret could not be persisted; it will be retried on the next rotation");
+      });
     }
   }
 
@@ -47,7 +71,9 @@ export class OverlayAuthStore {
 
   /** The current ticket signing key, recomputed on rotation. Cached. */
   signingKey(): Buffer {
-    return this.key;
+    // A copy, not the live buffer: a caller zeroing the returned buffer as
+    // "cleanup" must not corrupt the key the signer holds.
+    return Buffer.from(this.key);
   }
 
   /** The current ticket signer, rebuilt on rotation. */
@@ -68,25 +94,39 @@ export class OverlayAuthStore {
   }
 
   /**
-   * Replace the root secret: **write-then-swap** (design §2). The new secret is
-   * persisted through the write queue and awaited *before* the in-memory secret
-   * and signing key are swapped. A crash between persist and swap leaves the new
-   * secret on disk — which is what a restart loads, and the correct outcome; a
-   * crash before persist leaves the old root everywhere. Rotation therefore
-   * never resurrects the old root on restart.
+   * Replace the root secret: **write-then-swap** (design §2). The whole rotation
+   * (generate → persist → swap) runs as one queued unit, so concurrent rotates
+   * serialize behind one another and cannot interleave persist and swap. A failed
+   * unit rejects only this `rotate()` call, leaves the in-memory secret and key
+   * unchanged (fail-closed for the attempt), and does not affect later calls.
+   *
+   * If the current root was never persisted (a failed initial write), the unit
+   * first writes the *current* secret to disk before writing its replacement, so
+   * a restart never silently churns to a different root once a persist succeeded.
    */
   async rotate(): Promise<void> {
-    const next = randomBytes(32).toString("base64url");
-    await this.persistSecret(next);
-    this.secret = next;
-    this.key = deriveKey(next);
-    this.currentSigner = createTicketSigner(this.key);
+    await this.enqueue(async () => {
+      if (!this.persisted) {
+        await writePrivateJson(this.file, { version: 1, secret: this.secret });
+        this.persisted = true;
+      }
+      const next = randomBytes(32).toString("base64url");
+      await writePrivateJson(this.file, { version: 1, secret: next });
+      this.secret = next;
+      this.key = deriveKey(next);
+      this.currentSigner = createTicketSigner(this.key);
+    });
   }
 
-  private persistSecret(secret: string): Promise<void> {
-    const file = { version: 1, secret };
-    this.writing = this.writing.then(() => writePrivateJson(this.file, file));
-    return this.writing;
+  /**
+   * Queue one serialized unit. The result rejects for that unit's caller only:
+   * `this.writing` is advanced to a promise that swallows the rejection, so a
+   * failed unit never poisons the queue and later units still run.
+   */
+  private enqueue(run: () => Promise<void>): Promise<void> {
+    const result = this.writing.then(run, run);
+    this.writing = result.then(() => undefined, () => undefined);
+    return result;
   }
 }
 
