@@ -283,7 +283,9 @@ tool argument.
   machinery) and mints a `widget`-scope ticket per instance —
   claims `inst` = instance id, `conn` = the connection's client id,
   `exp` = now + 3600 s. Tickets are delivered in a shell-only down
-  frame `{type:"widget-tickets", tickets:{<instanceId>:{ticket, exp}}}`.
+  frame `{type:"widget-tickets", tickets:[{instanceId, ticket, exp}]}`.
+  (The map form `{<id>:{ticket, exp}}` in the original text was superseded
+  at SA-2; `exp` rides because the shell cannot decode the opaque ticket.)
   The shell consumes this frame itself; it is never forwarded into
   any iframe.
 - The shell stores each instance's ticket. It **stamps** the stored

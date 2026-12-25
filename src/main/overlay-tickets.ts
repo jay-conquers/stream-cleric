@@ -65,6 +65,8 @@ export interface TicketBindings {
 }
 
 export interface TicketSigner {
+  /** The signer's current clock (Unix seconds), for expiry math the host needs (SA-2F). */
+  nowSeconds(): number;
   /** Serialize and sign claims into a ticket token. */
   mint(claims: TicketClaims): string;
   /** Verify a token and return its claims, or null for any failure. Never throws. */
@@ -102,6 +104,7 @@ export function createTicketSigner(signingKey: Buffer, options: { nowSeconds?: (
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
 
   const signer: TicketSigner = {
+    nowSeconds,
     mint(claims: TicketClaims): string {
       const payload = Buffer.from(JSON.stringify(claims), "utf8").toString("base64url");
       const sig = createHmac("sha256", signingKey).update(`${VERSION}.${payload}`).digest("base64url");

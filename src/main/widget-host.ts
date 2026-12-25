@@ -121,7 +121,10 @@ export class WidgetHost {
   }
 
   drop(clientId: string): void {
-    for (const key of [...this.sessions.keys()]) {
+    // Prune both sessions and held tickets: a pre-minted instance that never
+    // readied has a `delivered` entry but no session, and must not leak it (F6).
+    const keys = new Set([...this.sessions.keys(), ...this.delivered.keys()]);
+    for (const key of keys) {
       if (key.startsWith(`${clientId}\n`)) {
         this.sessions.delete(key);
         this.lines.delete(key);
@@ -164,17 +167,34 @@ export class WidgetHost {
    * client's resolved layout, mint a `widget`-scope ticket bound to `(inst, conn)`
    * and deliver it in a `widget-tickets` frame. The host holds the delivered
    * ticket so `handleText` can require it (and a later refresh replaces it).
+   *
+   * A re-mint (layout re-send) does NOT replace a held ticket that is still
+   * comfortably valid — only missing or ≤120 s instances are (re)minted, so an
+   * in-flight frame stamped just before the re-send is not invalidated (SA-2F F3).
+   * The shell's refresh timer fires at exp − 60 s, so a timer-driven refresh
+   * always lands inside that ≤120 s window and still gets a fresh ticket.
    */
   mintTicketsFor(clientId: string): void {
     if (!this.enforce || !this.deps.auth) return;
     const instances = this.packageInstances(clientId);
     if (instances.length === 0) return;
     const signer = this.deps.auth.signer();
-    const tickets = instances.map((instanceId) => {
+    const nowSeconds = signer.nowSeconds();
+    const tickets: { instanceId: string; ticket: string; exp: number }[] = [];
+    for (const instanceId of instances) {
+      const key = sessionKey(clientId, instanceId);
+      const held = this.delivered.get(key);
+      if (held) {
+        const claims = signer.verify(held);
+        if (claims && claims.scp === "widget" && claims.inst === instanceId && claims.conn === clientId && claims.exp - nowSeconds > 120) {
+          continue; // still comfortably valid — keep it so in-flight frames survive the re-send
+        }
+      }
       const ticket = signer.mintWidgetTicket(instanceId, clientId);
-      this.delivered.set(sessionKey(clientId, instanceId), ticket);
-      return { instanceId, ticket, exp: signer.verify(ticket)?.exp ?? 0 };
-    });
+      this.delivered.set(key, ticket);
+      tickets.push({ instanceId, ticket, exp: signer.verify(ticket)?.exp ?? 0 });
+    }
+    if (tickets.length === 0) return;
     this.deps.send(clientId, { type: "widget-tickets", tickets });
   }
 
@@ -192,6 +212,23 @@ export class WidgetHost {
     const claims = this.deps.auth.signer().verify(ticket);
     if (!claims || claims.scp !== "widget" || claims.inst !== id || claims.conn !== clientId) return false;
     return inst === id;
+  }
+
+  /**
+   * Lapse bootstrap (design §6): an unstamped `ready` is accepted only as a
+   * recovery path for an instance the server itself bound to this connection at
+   * layout-send time. It mints fresh tickets for the connection and the ready is
+   * then processed as a first ready. No other command may use the bootstrap, and
+   * a stamped-but-invalid frame is never a bootstrap (SA-2F F3).
+   */
+  private bootstrapReady(clientId: string, id: string, ticket: unknown, message: unknown): boolean {
+    if (!this.enforce || !this.deps.auth) return false;
+    if (typeof ticket === "string") return false;
+    const command = parseWidgetCommand(message);
+    if (!command || command.type !== "ready") return false;
+    if (!this.packageInstances(clientId).includes(id)) return false;
+    this.mintTicketsFor(clientId);
+    return true;
   }
 
   /**
@@ -221,7 +258,9 @@ export class WidgetHost {
     if (!parsed || typeof parsed !== "object") return;
     const row = parsed as { type?: unknown; id?: unknown; message?: unknown; ticket?: unknown; inst?: unknown; refresh?: unknown };
     if (row.type !== "widget-up" || typeof row.id !== "string") return;
-    if (!this.verifyStamp(clientId, row.id, row.ticket, row.inst)) return;
+    if (!this.verifyStamp(clientId, row.id, row.ticket, row.inst)) {
+      if (!this.bootstrapReady(clientId, row.id, row.ticket, row.message)) return;
+    }
     const command = parseWidgetCommand(row.message);
     const located = this.locate(row.id, clientId);
     if (!command || !located) return;
@@ -324,8 +363,9 @@ export class WidgetHost {
       // Refresh-ready (design §6 / SA-2 deliverable 3): a synthetic `ready` from
       // the shell re-mints the ticket without the session/payload side effects —
       // unless no session exists for (connection, instance), in which case it is
-      // a real ready.
-      if (refresh && this.sessions.has(sessionKey(clientId, located.id))) {
+      // a real ready. Gated on `enforce` so a flag-off `refresh:true` ready
+      // behaves exactly as pre-SA-2 (F8).
+      if (this.enforce && refresh && this.sessions.has(sessionKey(clientId, located.id))) {
         this.mintTicketsFor(clientId);
         return;
       }

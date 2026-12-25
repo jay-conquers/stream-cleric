@@ -16,17 +16,22 @@ export interface WidgetTicketEntry {
   exp?: number;
 }
 
-export type StampResult = { kind: "frame"; text: string } | { kind: "queued" };
+export type StampResult = { kind: "frame"; text: string } | { kind: "queued" } | { kind: "dropped" };
+
+/** Per-instance cap on queued (unstamped) frames — the shell's socket-down queue discipline (32). */
+const PENDING_CAP = 32;
 
 export interface WidgetTicketHold {
   /** Replace held tickets from a `widget-tickets` frame; returns instance ids that had queued frames. */
   hold(list: readonly WidgetTicketEntry[]): string[];
-  /** Stamp a message with the instance's ticket, or queue it while none is held. */
+  /** Stamp a message with the instance's ticket, or queue it while none is held (or drop it at the cap). */
   stamp(instanceId: string, message: unknown, refresh?: boolean): StampResult;
-  /** The held ticket for an instance, or undefined. */
+  /** A copy of the held ticket for an instance, or undefined. */
   current(instanceId: string): HeldWidgetTicket | undefined;
   /** Take and clear the queued (unstamped) messages for an instance. */
   drain(instanceId: string): unknown[];
+  /** Drop the held ticket and queued messages for an instance (widget removed). */
+  forget(instanceId: string): void;
 }
 
 export function createWidgetTicketHold(): WidgetTicketHold {
@@ -47,6 +52,7 @@ export function createWidgetTicketHold(): WidgetTicketHold {
     const held = tickets.get(instanceId);
     if (!held) {
       const queue = pending.get(instanceId) ?? [];
+      if (queue.length >= PENDING_CAP) return { kind: "dropped" };
       queue.push(message);
       pending.set(instanceId, queue);
       return { kind: "queued" };
@@ -63,7 +69,8 @@ export function createWidgetTicketHold(): WidgetTicketHold {
   }
 
   function current(instanceId: string): HeldWidgetTicket | undefined {
-    return tickets.get(instanceId);
+    const held = tickets.get(instanceId);
+    return held ? { ticket: held.ticket, exp: held.exp } : undefined;
   }
 
   function drain(instanceId: string): unknown[] {
@@ -72,7 +79,12 @@ export function createWidgetTicketHold(): WidgetTicketHold {
     return queue;
   }
 
-  return { hold, stamp, current, drain };
+  function forget(instanceId: string): void {
+    tickets.delete(instanceId);
+    pending.delete(instanceId);
+  }
+
+  return { hold, stamp, current, drain, forget };
 }
 
 /** Milliseconds until a ticket should be refreshed (exp − 60 s), floored to 1 s. */

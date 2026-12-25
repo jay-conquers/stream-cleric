@@ -13,7 +13,7 @@ declare const scTokenFontPrefix: string;
 declare const scTokenSocketPath: string;
 declare const scTokenKindLabels: Record<string, string>;
 declare const scTokenInitialLayout: LayoutPayload;
-declare const scTokenEnforce: string;
+declare const scTokenEnforce: boolean;
 
 declare global {
   interface Window {
@@ -603,7 +603,7 @@ window.__layoutSpeechFrame = true;
   var widgetHidden: Record<string, boolean> = {};
   var widgetQueue: any = [];
   var previewSounds = false;
-  var enforced = scTokenEnforce === "true";
+  var enforced = scTokenEnforce === true;
   var ticketHold = createWidgetTicketHold();
   var refreshTimers: Record<string, number> = {};
   function sendWidgetText(text: string) {
@@ -622,7 +622,7 @@ window.__layoutSpeechFrame = true;
       return;
     }
     var stamped = ticketHold.stamp(id, message);
-    if (stamped.kind === "queued") return;
+    if (stamped.kind !== "frame") return;
     sendWidgetText(stamped.text);
   }
   function armRefresh(entry: any) {
@@ -636,6 +636,16 @@ window.__layoutSpeechFrame = true;
       delete refreshTimers[id];
       var held = ticketHold.current(id);
       if (!held) return;
+      // Lapse recovery (design §6 bootstrap): if the held ticket is already
+      // expired (machine slept past `exp`), send the synthetic ready unstamped so
+      // the host's bootstrap re-mints — a held ticket that is merely near expiry
+      // keeps the stamped refresh path.
+      if (held.exp <= Date.now() / 1000) {
+        var plain = "";
+        try { plain = JSON.stringify({ type: "widget-up", id: id, message: { v: 1, type: "ready" }, refresh: true }); } catch { return; }
+        sendWidgetText(plain);
+        return;
+      }
       var ready = ticketHold.stamp(id, { v: 1, type: "ready" }, true);
       if (ready.kind === "frame") sendWidgetText(ready.text);
     }, refreshDelayMs(entry.exp, Date.now())) as unknown as number;
@@ -713,6 +723,11 @@ window.__layoutSpeechFrame = true;
   function forgetWidget(id: any) {
     delete widgetFrames[id];
     delete widgetHidden[id];
+    ticketHold.forget(id);
+    if (refreshTimers[id]) {
+      clearTimeout(refreshTimers[id]);
+      delete refreshTimers[id];
+    }
   }
   function playWidgetSound(payload: any) {
     var allowed = editorPreview ? previewSounds : audioOwner;
