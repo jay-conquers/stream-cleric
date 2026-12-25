@@ -116,3 +116,139 @@ to reach the held ticket.
    not wired here. The widget document route now reads `?ticket=`/`?doc=`, but the
    page does not present one yet — the check is exercised directly in tests and is
    bypassed while the flag is off.
+
+---
+
+# SA-2F — Ember audit fixes
+
+Branch `sa/2f-audit-fixes`, created from `main` @ `568a816` (SA-2 merged). Not
+pushed, no PR. Audit of record: `docs/design/socket-auth-ember-audit-sa2.md`
+(copied from the checkout-root `SA2-EMBER-AUDIT.md`, which stays untracked).
+`SOCKET_AUTH_ENFORCED` stays **false** throughout. This batch lands audit §5
+items 1–4 and 6–7; item 5 (document presentation) is SA-3's and is present here
+only as the seam test cases named below.
+
+## Per-item what landed
+
+### Item 1 — F1 (Major): `enforced` can never be true
+- `src/overlay/layout.ts`: `scTokenEnforce` is now `declare const …: boolean`
+  and the comparison is `scTokenEnforce === true`. The baking side
+  (`combined-overlay.ts` already baked `JSON.stringify(SOCKET_AUTH_ENFORCED)`,
+  a bare boolean literal) was left as-is, so the two sides now agree end to end.
+- Regression test: `tests/overlay-widget-binding.test.ts` ("renders the layout
+  shell so the baked enforce literal is type-consistent…") renders
+  `layoutShellScript`, extracts the `var enforced = …` expression, evaluates it
+  with `new Function`, asserts it equals `SOCKET_AUTH_ENFORCED`, and regex-pins
+  the shape `/^(true|false) === true$/` so a drift back to `=== "true"` goes red.
+
+### Item 2 — F2 (Major, test): pin the refresh-ready path
+- Host tests (three): a valid stamped `refresh:true` ready delivers a fresh
+  `widget-tickets` frame and does **not** change the `widget-load` count; an
+  invalid-stamp **and** an expired-stamp refresh are dropped with no mint; a
+  refresh-ready for an instance with no session behaves as a real ready
+  (exactly one load).
+- Shell unit-pin: `refreshDelayMs` normal value (3540 s) and the 1 s floor.
+- Not pinned (stated plainly): the timer arming in `layout.ts` (`armRefresh`)
+  is **not** unit-tested — the existing `new Function(script)` pattern runs the
+  whole shell IIFE, which needs DOM + WebSocket, so the internal timer closure
+  is unreachable. Only the pure `refreshDelayMs` is pinned.
+
+### Item 3 — F3 (Major): re-mint invalidation + lapse recovery
+- (a) `mintTicketsFor` no longer replaces a still-valid held ticket: it verifies
+  the held ticket and skips instances with more than 120 s of life remaining,
+  minting only missing or ≤120 s instances. The frame then carries only the
+  (re)minted entries; an empty result sends nothing. `signer.nowSeconds()` was
+  added to the `TicketSigner` interface so the expiry math uses the injected
+  clock (the fake-clock tests must agree with the signer).
+- (b) Lapse bootstrap: host `bootstrapReady` accepts an **unstamped** `ready`
+  only when the instance is in `packageInstances(clientId)`, mints fresh
+  tickets, and the ready is processed as a first ready. No other command
+  bootstraps; a stamped-but-invalid frame never bootstraps. Shell side, the
+  refresh timer sends the synthetic ready **unstamped** (with `refresh:true`)
+  when the held ticket is already expired, and keeps the stamped path otherwise.
+- Tests: host re-mint (still-valid not replaced; near-expiry replaced) + the
+  two real-socket tests below ("re-send over a socket", "lapse recovery over a
+  socket"). The existing "replaces the held ticket" test was updated (clock
+  advance 60 s → 3540 s) because replacement now requires the ≤120 s window.
+
+### Item 4 — F4 (Major): bound + forget in the shell holder
+- `src/shared/widget-ticket-shell.ts`: per-instance pending queue capped at 32
+  (`stamp` returns a new `dropped` result at the cap); `forget(instanceId)`
+  clears the held ticket and pending queue; `current()` returns a copy, not the
+  live entry.
+- Wired into `layout.ts` `forgetWidget` (clears the held ticket/pending queue
+  **and** the armed refresh timer). `relayWidgetUp` now treats any non-`frame`
+  result as "not sent now".
+- Tests: queue stops growing at 32; `forget` clears both maps (a later stamp
+  queues as if new); `current()` mutation does not leak into the held ticket.
+
+### Item 5 — F6 + F7 + F8 cheap items
+- **F6:** `drop()` prunes `delivered` over the union of session and delivered
+  keys. Test: mint-then-disconnect without a ready leaves no held state (a frame
+  stamped with the pruned ticket no longer dispatches).
+- **F7:** at the WS level, the connect-time `widget-tickets` ticket is decoded
+  and its claims asserted — `scp === "widget"`, `inst === WIDGET_ID`, `conn` is a
+  36-char UUID string (the server-assigned per-connection id), `exp` sane.
+- **F8:** the refresh branch is gated on `enforce` (a flag-off `refresh:true`
+  ready re-loads exactly as pre-SA-2 — test pins it); `onLayoutSent` listener
+  invocations and the socket-open mint call are wrapped in try/catch so a
+  minting throw can't abort layout delivery or kill a just-admitted socket.
+- **Document seam cases (from F5):** `serve()` with an expired widget credential
+  and a wrong-scope (chat) credential → 401 while enforcing. Route-level
+  extraction and presentation wiring remain SA-3's.
+- **Design doc:** §6's `widget-tickets` frame shape is amended to the shipped
+  array form `{type:"widget-tickets", tickets:[{instanceId, ticket, exp}]}` with
+  a one-line note.
+
+## Red/green evidence (verified by executed mutation)
+
+- **Item 1 rendered-script test.** Reverting the comparison to
+  `scTokenEnforce === "true"` (and `declare …: string`) makes the test fail:
+  `expected 'false === "true"' to match /^(true|false) === true$/` — the
+  type-consistency guard goes red, exactly as the audit predicted (the plain
+  `evaluate → equals const` leg passes both ways because `false === "true"` is
+  coincidentally false today). Restored to `=== true`, the test is green.
+- **Item 2 mutation (c).** Applying the audit's mutation — `handleText` skips
+  `verifyStamp` when `refresh` is present (`if (row.refresh !== true && !…)`) —
+  makes **three** tests fail: "drops an invalid-stamp or expired-stamp refresh
+  without minting", "accepts an unstamped ready only for a bound instance, mints
+  fresh tickets, and loads", and "recovers a lapsed ticket…" (socket). The first
+  is the direct refresh-verification pin; the latter two fail because skipping
+  the verify+bootstrap gate for a `refresh:true` frame also suppresses the
+  bootstrap's re-mint. Reverted, all 31 pass.
+
+## Gates
+
+- `npm run typecheck` — clean.
+- `npm run typecheck:packages` — clean.
+- `npm run lint` — 0 errors, **134 warnings** (baseline unchanged; the Item 1
+  test adds one `no-implied-eval` for `new Function`, offset by the `drop()`
+  rewrite removing the pre-existing `widget-host.ts` `no-useless-spread`).
+- `npm test` — full suite **3242 passed / 3243**; the sole failure is the
+  standing waived `widget-registry` browser timeout (`TimeoutError: Waiting
+  failed: 30000ms exceeded`).
+- Targeted `tests/overlay-widget-binding.test.ts` — 31/31 (was 13/13).
+
+## Stated plainly
+
+- **Two existing tests changed, not just added.** "drops a frame with no stamp"
+  became "drops an unstamped non-ready frame": an unstamped `ready` for a bound
+  instance is now a legitimate bootstrap (F3's intent), so the "no stamp →
+  dropped" pin moved to a non-ready command. The "replaces the held ticket" test
+  now advances the clock into the ≤120 s window, since replacement is no longer
+  unconditional. Both are deliberate consequences of F3, not regressions.
+- **Not pinned:** the shell timer arming (`armRefresh`) and the shell-side
+  expired-ticket→unstamped-ready branch, both in `layout.ts`. No DOM/fake-timer
+  harness exists in the suite; the `new Function(script)` pattern can't reach
+  the IIFE-internal timer. The host-side bootstrap and the real-socket lapse
+  test (which sends the shell's unstamped ready) cover the behaviour the shell
+  triggers; the shell's own timer code is exercised only through
+  `refreshDelayMs`.
+- **Not landed (not in this batch):** the audit's two remaining F8 nits — the
+  "stamped-size edge" (the 65536 cap now applies to the stamped text) and the
+  "timing" note (held-ticket equality is a plain `!==` before the constant-time
+  compare) — are not in §5's required list and were left as-is.
+- **Nothing in the audit I could not reproduce or disagree with.** F1's
+  `true === "true"` divergence reproduced exactly (executed probe); F3(a)'s
+  in-flight invalidation and F3(b)'s missing bootstrap are the code paths shown;
+  F4's unbounded queue and F6's session-keyed `drop` leak were both as described.
