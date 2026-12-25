@@ -12,6 +12,19 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-25 — Muse — v0.43.0 released (socket-auth hard break; #627–#630)
+
+- **Bump 963868b on main, tag v0.43.0 on the bump commit.** Same six-file bump shape as v0.42.0 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.43.0). Cut from main @ d6cc701, the SA wave's final tip (bookkeeping #685 over the code-complete tip de94810). This is the hard-break release Jay ruled for the socket-auth migration — no grace period — timed for his Fri–Sun Dec 25–27 OBS redo window.
+- **Contents:** the complete socket-auth wave (Option C capability tickets): SA-1 #673 (ticket core; the four unauthenticated HTTP side doors gated), SA-1F #675 (Ember audit fixes plus the writeAtomically tmp-name race product fix), SA-2 #677 / SA-2F #679 (widget instance binding: pre-minted per-(connection, instance) tickets, verify-before-dispatch), SA-3 #681 (page plumbing, document-route auth, and the enforcement flip), SA-4 #683 (staging flag deleted, first-run migration notice, release notes). Issues #627, #628, #629, #630 are CLOSED. Final tree: 3,264 tests.
+- **The break, plainly:** unkeyed overlay URLs now return a 401 explanation page — OBS browser sources must use the keyed URL, copied from Settings → Integrations → Overlay key; Rotate key there drops every connected overlay source and invalidates every old URL. Custom /ws/events sources are refused (the scope is reserved; nothing in this release mints an events ticket). Tickets are v1.<claims>.<HMAC> with TTLs of 600s (socket) and 3600s (doc/widget) and per-scope connection caps; the root secret lives in its own overlay-auth.json, separate from the MCP install secret.
+- **Release run 51776774001: all five jobs success on the first attempt** (gate, appimage, windows, macos, publish) — no re-runs, no flakes to disclose. The gate job ran the full suite on the tagged commit green. Release published, not a draft, marked latest: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.43.0
+- **Artifact-verified:** AppImage sha256 three-way match — CI artifact (run 51776774001, release-linux) = downloaded release asset = SHA256SUMS.txt: 1c3d50a9cb455effd7630e21def685733f7f80953eeef1f3363c1107ffdf1a37. All assets present (AppImage, win exe, mac dmg, SHA256SUMS.txt, latest.yml, latest-linux.yml).
+- **Release body:** set by edit after publish to the socket-auth prose from docs/socket-auth-release-notes.md (the same prose as the CHANGELOG 0.43.0 entry).
+- **SA wave cost:** $3.0503 at the binding Ollama meter, no GLM (Flash default, V4 Pro ceiling for the ticket core, Ember audits).
+- **Next / residuals:** Jay's OBS redo (keyed URL into every source) happens on this build during his Dec 25–27 window. documentAuthorized still accepts a widget-scope ticket for the same instance alongside the per-instance doc credential (flagged in the SA closeout, undecided). The hosted delta pass remains a separate pre-launch gate.
+
+---
+
 ## 2026-12-25 — Muse — SA WAVE COMPLETE: SA-4 merged (PR #683, de94810); #627–#630 CLOSED
 
 - **The socket-auth (Option C) wave is complete.** SA-4 merged as PR #683 (de94810) — staging flag removed, first-run migration notice, release-notes text (`docs/socket-auth-release-notes.md`, mirrored into CHANGELOG's Unreleased), and the closeout evidence (`docs/socket-auth-closeout.md`). The builder's own SA-4 entry sits directly below this one; its "(NOT merged)" wording is superseded by this entry. The SA-4 WIP claim is released by the same bookkeeping PR as this entry.
