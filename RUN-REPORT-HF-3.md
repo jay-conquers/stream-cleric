@@ -80,7 +80,7 @@ This report commit changes only this markdown file.
 ## Coordinator addendum (post-build)
 
 After this report was written, investigation of an unrelated CI failure
-(issue #665) found a real defect in the batch's substrate: 
+(issue #665) found a real defect in the batch substrate: writeAtomically
 had zero tolerance for a transient rename failure, so one transient ENOENT
 could silently lose a manifest write. The fix (PR #666, merge c69acd9)
 retries the rename on transient codes only. This branch was rebased onto
