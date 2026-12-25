@@ -67,7 +67,9 @@
       "events",
       "quick-poll"
     ],
-    "hidden": []
+    "hidden": [],
+    "sizes": {},
+    "chatSide": "right"
   },
   "highlights": {
     "sourceFolder": "",
