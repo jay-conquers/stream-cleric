@@ -1,6 +1,7 @@
 import { brand } from "../../shared/brand";
 import { DEFAULT_FONT } from "../../shared/chat-overlay";
 import { overlayAsset } from "../../shared/overlay-address";
+import { PAGE_TICKETS_SENTINEL } from "../overlay-tickets";
 import { renderOverlay } from "../overlay-script";
 import { bakeOverlayPage } from "../redeems/overlay-page";
 
@@ -19,6 +20,7 @@ function pageTemplate(prefix: string): string {
     scTokenFontList: JSON.stringify(fontList),
     scTokenFontPrefix: JSON.stringify(fontPrefix),
     scTokenChatSocket: JSON.stringify(`${socketPath}?preset=`),
+    scTokenTickets: PAGE_TICKETS_SENTINEL,
   });
   return `<!doctype html>
 <html lang="en">

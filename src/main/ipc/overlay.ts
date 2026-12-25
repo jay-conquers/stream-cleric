@@ -186,6 +186,8 @@ export function registerOverlayIpc(deps: WindowIpc): void {
     return runtime.showOverlayLayout(layoutId);
   });
   on("app:overlay-layout-copy", () => runtime.copyOverlayLayout());
+  on("app:overlay-keyed-urls", () => runtime.overlayKeyedUrls());
+  on("app:overlay-auth-rotate", () => runtime.rotateOverlayAuth());
   on("app:overlay-layout-scenes", (patch) => runtime.saveOverlayScenes(asScenes(patch)));
   on("app:overlay-layout-primary", (layoutId, platform) => {
     if (typeof layoutId !== "string" || !layoutId.trim()) throw new Error("That layout is not in this file.");

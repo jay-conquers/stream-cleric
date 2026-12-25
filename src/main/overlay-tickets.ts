@@ -13,7 +13,16 @@ import { createHmac, timingSafeEqual } from "node:crypto";
  */
 
 /** Staging flag (§13). SA-3 flips it on; SA-4 removes it. Not a setting, not persisted. */
-export const SOCKET_AUTH_ENFORCED = false;
+export const SOCKET_AUTH_ENFORCED = true;
+
+/**
+ * The builder token value every document route replaces (design §4's pinned
+ * seam). Bare, not JSON-quoted, so the bundle reads
+ * `var scTickets = __SC_TICKETS__;` and `renderOverlay`'s leftover-token check
+ * does not see an `scToken` name. Main-only: it must never be bundled into a
+ * page (the replacement would rewrite the literal).
+ */
+export const PAGE_TICKETS_SENTINEL = "__SC_TICKETS__";
 
 /** Socket tickets live 600 s; doc and widget tickets 3600 s (design §3). */
 export const SOCKET_TICKET_TTL_S = 600;
@@ -77,6 +86,13 @@ export interface TicketSigner {
   mintDocTicket(aud: string, bindings?: TicketBindings): string;
   /** A widget instance ticket for `(inst, conn)`, expiring WIDGET_TICKET_TTL_S from now (design §6). */
   mintWidgetTicket(inst: string, conn: string): string;
+  /** A per-instance document credential (design §6/SA-3): `doc`, aud bound to that widget document. */
+  mintWidgetDocTicket(inst: string): string;
+}
+
+/** The audience a package widget's document credential is bound to. */
+export function widgetDocumentAudience(instanceId: string): string {
+  return `widget:${instanceId}`;
 }
 
 const VERSION = "v1";
@@ -141,6 +157,16 @@ export function createTicketSigner(signingKey: Buffer, options: { nowSeconds?: (
         exp: nowSeconds() + WIDGET_TICKET_TTL_S,
         inst,
         conn,
+      });
+    },
+
+    mintWidgetDocTicket(inst: string): string {
+      return signer.mint({
+        v: 1,
+        scp: "doc",
+        exp: nowSeconds() + DOC_TICKET_TTL_S,
+        aud: widgetDocumentAudience(inst),
+        inst,
       });
     },
   };

@@ -9,11 +9,14 @@ import {
   ttsSocketShouldDrop,
   type TtsSocketPhase,
 } from "./tts-socket.ts";
+import { applyTicketRefresh, socketStatusProbePath, withSocketTicket } from "../shared/page-tickets.ts";
+import { socketFailureAction } from "../shared/overlay-auth-recovery.ts";
 
 declare const scTokenFontList: string;
 declare const scTokenFontPrefix: string;
 declare const scTokenCardQuery: string;
 declare const scTokenSocketPath: string;
+declare const scTokenTickets: Record<string, string>;
 
 declare global {
   interface Window {
@@ -28,6 +31,8 @@ declare global {
 
 (function () {
 scLoadFaces(scTokenFontList, scTokenFontPrefix);
+  var scTickets: Record<string, string> = scTokenTickets;
+  let lastReloadAt = 0;
   const ttsCard = document.getElementById("tts-card") as HTMLElement;
   const ttsAudio = document.createElement("audio");
   const ttsClip = document.getElementById("tts-clip") as HTMLVideoElement;
@@ -449,13 +454,36 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
     }, wait) as unknown as number;
   }
 
+  async function refuseTtsSocket(): Promise<void> {
+    let status: number | null = null;
+    try {
+      const probe = await fetch(socketStatusProbePath(scTokenSocketPath, "tts", scTickets), { cache: "no-store" });
+      status = probe.status;
+    } catch {
+      status = null;
+    }
+    const framed = window.parent !== window;
+    const plan = socketFailureAction({ framed, status, now: Date.now(), lastReloadAt });
+    if (plan.action === "reload") {
+      lastReloadAt = plan.reloadAt ?? Date.now();
+      location.reload();
+      return;
+    }
+    if (plan.action === "bubble") {
+      try { if (framed) window.parent.postMessage({ type: "sc-auth-failed" }, "*"); } catch {}
+      return;
+    }
+    scheduleTtsReconnect();
+  }
+
   function connectTts(): void {
     if (ttsSocket && (ttsSocket.readyState === WebSocket.CONNECTING || ttsSocket.readyState === WebSocket.OPEN)) return;
     ttsGeneration += 1;
     const mine = ttsGeneration;
+    let opened = false;
     let next: WebSocket;
     try {
-      next = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + scTokenSocketPath);
+      next = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + withSocketTicket(scTokenSocketPath, "tts", scTickets));
     } catch {
       scheduleTtsReconnect();
       return;
@@ -466,6 +494,7 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
     ttsLastRx = ttsOpenedAt;
     next.onopen = function () {
       if (mine !== ttsGeneration) return;
+      opened = true;
       ttsPhase = "open";
       ttsRetryAttempt = 0;
       ttsLastRx = Date.now();
@@ -474,6 +503,9 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
     next.onmessage = function (event) {
       if (mine !== ttsGeneration) return;
       ttsLastRx = Date.now();
+      let message: unknown;
+      try { message = JSON.parse(String(event.data)); } catch { message = null; }
+      if (applyTicketRefresh(scTickets, message)) return;
       handleTtsMessage(event.data);
     };
     next.onerror = function () {
@@ -483,13 +515,18 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
         if (mine !== ttsGeneration || ttsPhase !== "connecting") return;
         if (next.readyState === WebSocket.OPEN) return;
         retireTtsSocket();
-        scheduleTtsReconnect();
+        void refuseTtsSocket();
       }, 400);
     };
     next.onclose = function () {
       if (mine !== ttsGeneration) return;
+      const wasConnecting = ttsPhase === "connecting";
       ttsPhase = "idle";
       if (ttsSocket === next) ttsSocket = null;
+      if (wasConnecting && !opened) {
+        void refuseTtsSocket();
+        return;
+      }
       scheduleTtsReconnect();
     };
   }

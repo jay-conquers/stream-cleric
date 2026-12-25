@@ -29,7 +29,7 @@ import { OverlayAuthStore } from "./overlay-auth";
 import { SOCKET_AUTH_ENFORCED } from "./overlay-tickets";
 import { SettingsStore } from "./settings";
 import type { RedeemSnapshot } from "../shared/redeems";
-import { overlayEndpoint } from "../shared/overlay-address";
+import { keyedOverlayPages, overlayEndpoint, overlayPages, type OverlayKeyedPages } from "../shared/overlay-address";
 import type { StreamLiveFlags } from "../shared/app-update";
 import { deskLiveSignals, soundTimersShouldRun } from "../shared/sound-timers";
 import { DeskHost } from "./desk-host";
@@ -239,7 +239,7 @@ export class RuntimeCore {
     this.server = new OverlayServer(
       () => filterEnabled(this.bus.messages, (message) => message.platform, this.settings.load().platforms),
       this.log,
-      { auth: { signer: () => this.overlayAuth.signer(), enforce: SOCKET_AUTH_ENFORCED } },
+      { auth: { signer: () => this.overlayAuth.signer(), enforce: SOCKET_AUTH_ENFORCED, verifyRootKey: (presented) => this.overlayAuth.verifyRootKey(presented) } },
     );
     this.auth = new TwitchAuth({
       clientId: () => this.settings.load().twitchClientId,
@@ -488,9 +488,18 @@ export class RuntimeCore {
   }
 
   /**
+   * The keyed overlay URLs, composed on demand for a transient desk surface
+   * (copy button, preview iframe, Settings display). Never written into a
+   * snapshot, setting, or diagnostic (design §4/F9).
+   */
+  overlayKeyedUrls(): OverlayKeyedPages {
+    const port = this.server.port || this.settings.load().overlayPort;
+    return keyedOverlayPages(overlayPages(this.server.host, port), this.overlayAuth.rootSecret());
+  }
+
+  /**
    * Rotate the overlay root and drop every connected overlay client (design
-   * §2). The desk trigger is SA-3; SA-1 only needs the seam reachable from the
-   * runtime, not IPC or UI for it.
+   * §2). The desk control calls this over IPC.
    */
   async rotateOverlayAuth(): Promise<void> {
     await this.overlayAuth.rotate();

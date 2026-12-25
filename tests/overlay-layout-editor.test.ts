@@ -335,7 +335,7 @@ describe("overlay canvas", () => {
     expect(script).toContain("layout-fade");
     expect(script).toContain("restoreOutputs");
     expect(script).not.toContain(".play(");
-    expect(script).not.toContain("location.reload");
+    expect(script).toContain("refuseLayoutSocket");
     expect(script).not.toContain("prefers-reduced-motion");
     expect(script).not.toContain("SetCurrentProgramScene");
     const page = buildLayoutShell({ alertsHtml: "<p>alerts</p>", message: layoutFrame(adopted) });

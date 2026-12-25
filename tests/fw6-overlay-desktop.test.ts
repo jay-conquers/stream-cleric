@@ -8,6 +8,7 @@ import { RuntimeCore } from "../src/main/runtime-core";
 import { BuiltinSpeech } from "../src/main/tts/builtin";
 import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
+import type { Scope } from "../src/main/overlay-tickets";
 import type { AppContext } from "../src/main/stages/types";
 import { PresentationLock } from "../src/shared/presentation-lock";
 import type { AppEvent, ChatMessage, Platform, WithoutSeq } from "../src/shared/types";
@@ -123,6 +124,10 @@ class ChatProbe extends RuntimeCore {
   clear(platform: Platform, username: string): void {
     this.bus.clearUser(platform, username);
   }
+
+  ticket(scope: Scope): string {
+    return this.overlayAuth.signer().mintSocketTicket(scope);
+  }
 }
 
 describe("#627 live chat redaction and audience", () => {
@@ -136,9 +141,9 @@ describe("#627 live chat redaction and audience", () => {
     const events: AppEvent[] = [];
     runtime.attachSender((event) => events.push(event));
 
-    const ws = await RawWs.connect(port, "/ws");
-    const alias = await RawWs.connect(port, "/ws/chat");
-    const polls = await RawWs.connect(port, "/ws/polls");
+    const ws = await RawWs.connect(port, `/ws?ticket=${encodeURIComponent(runtime.ticket("chat"))}`);
+    const alias = await RawWs.connect(port, `/ws/chat?ticket=${encodeURIComponent(runtime.ticket("chat"))}`);
+    const polls = await RawWs.connect(port, `/ws/polls?ticket=${encodeURIComponent(runtime.ticket("polls"))}`);
     try {
       runtime.feed(chatMessage(1));
       runtime.feed(chatMessage(2, { id: "m2", username: "bob-login", displayName: "Bob", authorId: "author-bob", plainText: "line 2" }));

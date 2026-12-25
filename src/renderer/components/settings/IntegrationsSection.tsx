@@ -1,6 +1,7 @@
 import { donationWebhookUrls } from "../../../shared/kick/protocol";
 import { ImportPanel } from "../ImportPanel";
 import { McpSettings } from "../McpSettings";
+import { OverlayKeySettings } from "./OverlayKeySettings";
 import { useSettingsView } from "./settings-context";
 import { SettingsSection } from "./fields";
 
@@ -10,6 +11,9 @@ export function IntegrationsSection() {
   const overlayPort = status.overlay.listening ? status.overlay.port : settings.overlayPort;
   return (
     <SettingsSection id="integrations">
+              <div data-testid="settings-block-overlay-key">
+                <OverlayKeySettings />
+              </div>
               <div data-testid="settings-block-assistants">
                 <h4>Assistants</h4>
                 <McpSettings overlayPort={overlayPort} />

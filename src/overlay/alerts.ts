@@ -10,6 +10,8 @@ import {
 } from "./alert-socket.ts";
 import { scLoadFaces, scPaint } from "./fonts.ts";
 import { installShoutoutPlayer } from "./shoutout.ts";
+import { applyTicketRefresh, socketStatusProbePath, ticketFor, withSocketTicket } from "../shared/page-tickets.ts";
+import { socketFailureAction } from "../shared/overlay-auth-recovery.ts";
 
 declare const scTokenFontList: string;
 declare const scTokenFontPrefix: string;
@@ -23,6 +25,7 @@ declare const scTokenTimerSoundPath: string;
 declare const scTokenSocketPath: string;
 declare const scTokenShoutoutPrefix: string;
 declare const scTokenShoutoutDone: string;
+declare const scTokenTickets: Record<string, string>;
 
 interface AlertBox {
   left: number;
@@ -67,6 +70,14 @@ interface AlertMessage {
 
 (function () {
 scLoadFaces(scTokenFontList, scTokenFontPrefix, function () { paintAlertCaption(); });
+var scTickets: Record<string, string> = scTokenTickets;
+
+function alertHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...extra };
+  const ticket = ticketFor(scTickets, "alerts");
+  if (ticket) headers["X-Overlay-Ticket"] = ticket;
+  return headers;
+}
 const OVERLAY_HASH = "__HASH__";
 const OVERLAY_VERSION = "__VERSION__";
 const video = document.createElement("video");
@@ -167,7 +178,7 @@ function finish(): void {
   if (!id) return;
   fetch(scTokenDonePath, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: alertHeaders(),
     body: JSON.stringify({ id: id })
   }).catch(function () {});
 }
@@ -196,7 +207,7 @@ function place(el: HTMLElement, box: AlertBox | null | undefined): void {
 function reportMissingBox(job: AlertJob): void {
   fetch(scTokenLogPath, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: alertHeaders(),
     body: JSON.stringify({
       message: "alert played with no placement box",
       overlayHash: OVERLAY_HASH,
@@ -465,6 +476,7 @@ function nextTimerAudio(): void {
 const shoutout = installShoutoutPlayer({
   clipPrefix: scTokenShoutoutPrefix,
   donePath: scTokenShoutoutDone,
+  ticket: function () { return ticketFor(scTickets, "alerts"); },
   onIdle: function () {
     const held = window.__scAlertHeld;
     window.__scAlertHeld = undefined;
@@ -482,11 +494,12 @@ let openedAt = 0;
 let lastRx = 0;
 let lastPing = 0;
 let reloadArmed = false;
+let lastReloadAt = 0;
 
 function reportSocket(event: string, extra: { code?: number; reason?: string }): void {
   fetch(scTokenConnectionPath, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: alertHeaders(),
     body: JSON.stringify({
       event: event,
       attempt: retryAttempt,
@@ -545,14 +558,56 @@ window.addEventListener("pagehide", function () {
   if (reloadArmed) reloading = true;
 });
 
+function postAuthFailed(): void {
+  try {
+    if (window.parent !== window) window.parent.postMessage({ type: "sc-auth-failed" }, "*");
+  } catch {}
+}
+
+/** A framed chat iframe could not renew its own doc ticket: reload the top page. */
+window.addEventListener("message", function (event) {
+  var data = event.data;
+  if (!data || data.type !== "sc-auth-failed") return;
+  if (window.parent !== window) {
+    postAuthFailed();
+    return;
+  }
+  if (Date.now() - lastReloadAt < 10000) return;
+  lastReloadAt = Date.now();
+  hardReload();
+});
+
+async function refuseSocket(): Promise<void> {
+  let status: number | null = null;
+  try {
+    const probe = await fetch(socketStatusProbePath(scTokenSocketPath, "alerts", scTickets), { cache: "no-store" });
+    status = probe.status;
+  } catch {
+    status = null;
+  }
+  const plan = socketFailureAction({ framed: window.parent !== window, status, now: Date.now(), lastReloadAt });
+  if (plan.action === "reload") {
+    lastReloadAt = plan.reloadAt ?? Date.now();
+    hardReload();
+    return;
+  }
+  if (plan.action === "bubble") {
+    postAuthFailed();
+    return;
+  }
+  scheduleReconnect("refused");
+}
+
+
 function connectWithClips(): void {
   if (reloading) return;
   if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) return;
   generation += 1;
   const mine = generation;
   let next: WebSocket;
+  let opened = false;
   try {
-    next = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + scTokenSocketPath);
+    next = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + withSocketTicket(scTokenSocketPath, "alerts", scTickets));
   } catch {
     scheduleReconnect("error");
     return;
@@ -563,6 +618,7 @@ function connectWithClips(): void {
   lastRx = openedAt;
   next.onopen = function () {
     if (mine !== generation) return;
+    opened = true;
     phase = "open";
     retryAttempt = 0;
     lastRx = Date.now();
@@ -574,6 +630,7 @@ function connectWithClips(): void {
     let message: AlertMessage;
     try { message = JSON.parse(event.data) as AlertMessage; } catch { return; }
     lastRx = Date.now();
+    if (applyTicketRefresh(scTickets, message)) return;
     if (message.type === "alert-pong") return;
     if (shoutout.handle(message)) return;
     if (message.type === "hello") {
@@ -619,14 +676,19 @@ function connectWithClips(): void {
       if (mine !== generation || phase !== "connecting") return;
       if (next.readyState === WebSocket.OPEN) return;
       retireSocket();
-      scheduleReconnect("error");
+      void refuseSocket();
     }, 400);
   };
   next.onclose = function (event) {
     if (mine !== generation) return;
+    const wasConnecting = phase === "connecting";
     phase = "idle";
     if (socket === next) socket = null;
     reportSocket("close", { code: typeof event.code === "number" ? event.code : 0, reason: "closed" });
+    if (wasConnecting && !opened) {
+      void refuseSocket();
+      return;
+    }
     scheduleReconnect("closed");
   };
 }

@@ -25,7 +25,7 @@ import { fontMime, FontLibrary } from "./font-library";
 import { readOverlayLayout } from "./overlay-layout";
 import { readInstalledPackageIds } from "./widget-packages";
 import { assetMime, buildWidgetDocument, readPackageBytes, readPackageBytesAsync, widgetDocumentHeaders } from "./widget-document";
-import type { TicketSigner } from "./overlay-tickets";
+import { widgetDocumentAudience, type TicketSigner } from "./overlay-tickets";
 
 const ASSET_PATH = /^\/overlay\/widget\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/asset\/(.+)$/i;
 const AUDIO = /\.(mp3|ogg|wav)$/i;
@@ -93,6 +93,8 @@ export class WidgetHost {
   private readonly logLines: WidgetLogLine[] = [];
   /** Held widget ticket per (client, instance), set when minted/delivered (SA-2). Keyed by session key. */
   private readonly delivered = new Map<string, string>();
+  /** Held per-instance document credential (SA-3), same key shape. */
+  private readonly deliveredDocs = new Map<string, string>();
 
   constructor(private readonly deps: {
     dir: string;
@@ -123,12 +125,13 @@ export class WidgetHost {
   drop(clientId: string): void {
     // Prune both sessions and held tickets: a pre-minted instance that never
     // readied has a `delivered` entry but no session, and must not leak it (F6).
-    const keys = new Set([...this.sessions.keys(), ...this.delivered.keys()]);
+    const keys = new Set([...this.sessions.keys(), ...this.delivered.keys(), ...this.deliveredDocs.keys()]);
     for (const key of keys) {
       if (key.startsWith(`${clientId}\n`)) {
         this.sessions.delete(key);
         this.lines.delete(key);
         this.delivered.delete(key);
+        this.deliveredDocs.delete(key);
       }
     }
   }
@@ -180,7 +183,7 @@ export class WidgetHost {
     if (instances.length === 0) return;
     const signer = this.deps.auth.signer();
     const nowSeconds = signer.nowSeconds();
-    const tickets: { instanceId: string; ticket: string; exp: number }[] = [];
+    const tickets: { instanceId: string; ticket: string; exp: number; doc: string }[] = [];
     for (const instanceId of instances) {
       const key = sessionKey(clientId, instanceId);
       const held = this.delivered.get(key);
@@ -192,7 +195,16 @@ export class WidgetHost {
       }
       const ticket = signer.mintWidgetTicket(instanceId, clientId);
       this.delivered.set(key, ticket);
-      tickets.push({ instanceId, ticket, exp: signer.verify(ticket)?.exp ?? 0 });
+      const heldDoc = this.deliveredDocs.get(key);
+      const docClaims = heldDoc ? signer.verify(heldDoc) : null;
+      const reusableDoc = !!docClaims
+        && docClaims.scp === "doc"
+        && docClaims.inst === instanceId
+        && docClaims.aud === widgetDocumentAudience(instanceId)
+        && docClaims.exp - nowSeconds > 120;
+      const doc = reusableDoc ? heldDoc ?? "" : signer.mintWidgetDocTicket(instanceId);
+      if (!reusableDoc) this.deliveredDocs.set(key, doc);
+      tickets.push({ instanceId, ticket, exp: signer.verify(ticket)?.exp ?? 0, doc });
     }
     if (tickets.length === 0) return;
     this.deps.send(clientId, { type: "widget-tickets", tickets });
@@ -243,7 +255,12 @@ export class WidgetHost {
     const claims = this.deps.auth.signer().verify(credential);
     if (!claims) return false;
     if (claims.scp === "widget" && claims.inst === instanceId) return true;
-    if (claims.scp === "doc") return true;
+    // A `doc` credential is presentation-only: it must be bound to exactly this
+    // widget's document, and it can never authorize a different instance (SA-3,
+    // Ember SA-2 audit F5).
+    if (claims.scp === "doc") {
+      return claims.inst === instanceId && claims.aud === widgetDocumentAudience(instanceId);
+    }
     return false;
   }
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { api } from "../api";
 import { formatRelativeTime, recentEvents } from "../../shared/dashboard";
 import type { DeskView } from "../../shared/desk-tabs";
 import { platformLabel } from "../../shared/platform/selection";
@@ -42,8 +43,10 @@ export function EventsPanel({
 
   function copyOverlayLink(): void {
     if (!navigator.clipboard) return;
-    void navigator.clipboard
-      .writeText(overlayUrl)
+    const bridge = api();
+    const keyed = bridge ? bridge.overlayKeyedUrls().then((urls) => urls.combined).catch(() => overlayUrl) : Promise.resolve(overlayUrl);
+    void keyed
+      .then((url) => navigator.clipboard.writeText(url))
       .then(() => setCopied(true))
       .catch(() => undefined);
   }

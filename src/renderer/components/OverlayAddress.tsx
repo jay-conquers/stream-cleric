@@ -1,15 +1,18 @@
 import { useState } from "react";
-import { overlayLinks, overlayPortError } from "../../shared/overlay-address";
+import { overlayLinks, overlayPageUrl, overlayPortError, type OverlayKeyedPages } from "../../shared/overlay-address";
 import { plainIpcError } from "../../shared/ipc-error";
 
 /** The one OBS browser source. Older addresses stay under Other addresses. */
 export function OverlayAddress({
   url,
+  keyed,
   connected,
   listening,
   onPort,
 }: {
   url: string;
+  /** Keyed URLs fetched from main on demand. Absent in tests that have no bridge. */
+  keyed?: OverlayKeyedPages | null;
   /** Undefined hides the status word. */
   connected?: boolean;
   /** Undefined hides the listening line. The port field still shows. */
@@ -17,6 +20,10 @@ export function OverlayAddress({
   onPort?: (port: number) => Promise<void>;
 }) {
   const links = overlayLinks(url);
+  const combinedUrl = keyed?.combined ?? links.combined;
+  const alertsUrl = keyed?.alerts ?? links.alerts;
+  const chatUrl = keyed?.chat ?? links.chat;
+  const ttsUrl = keyed?.tts ?? overlayPageUrl(links.combined, "/overlay/tts");
   const parsed = endpointFrom(url);
   const [copied, setCopied] = useState(false);
   const [draft, setDraft] = useState(parsed.port);
@@ -49,12 +56,12 @@ export function OverlayAddress({
     <div data-testid="overlay-address">
       <div className="overlay-source">
         <p>
-          OBS browser source <code>{links.combined}</code>{" "}
+          OBS browser source <code>{combinedUrl}</code>{" "}
           <button
             type="button"
             className="ghost"
             onClick={() => {
-              void navigator.clipboard.writeText(links.combined).then(() => {
+              void navigator.clipboard.writeText(combinedUrl).then(() => {
                 setCopied(true);
                 window.setTimeout(() => setCopied(false), 1500);
               });
@@ -92,9 +99,9 @@ export function OverlayAddress({
       {connected === false ? <p className="form-note">Not on stream yet. Add this in OBS as a browser source. Turn transparency on.</p> : null}
       <details className="more-disclosure">
         <summary>Other addresses</summary>
-        <p>Chat only: <code>{links.chat}</code></p>
-        <p>Alerts only: <code data-testid="overlay-alerts-url">{links.alerts}</code></p>
-        <p>Speech only: <code>{links.combined.replace(/\/overlay$/, "/overlay/tts")}</code></p>
+        <p>Chat only: <code>{chatUrl}</code></p>
+        <p>Alerts only: <code data-testid="overlay-alerts-url">{alertsUrl}</code></p>
+        <p>Speech only: <code>{ttsUrl}</code></p>
         <p>Add ?layer=chat, ?layer=alerts, or ?preset=vertical on the main address.</p>
       </details>
     </div>
