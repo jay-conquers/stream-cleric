@@ -2440,3 +2440,26 @@ is entitled to assume it didn't happen.
   of, add an entry here.
 - Next up (Jay's roadmap): Cantrip Labs LLC filing, then hosted-tier
   provisioning work. No code action implied by this entry.
+
+## Highlights AI preferences (#633)
+
+One shared free-text **AI preferences** field for Highlights, with Jay's three ruled defaults: one shared field, a 10,000-character cap, and full MCP read/write under the existing highlights grant. The preferences are content, not a security control — they shape drafts the user still approves at the Highlights gate.
+
+### What changed
+- **Settings**: `HighlightsSettings.aiPreferences` (default `""`) in `src/shared/highlights.ts`, merged field-by-field in `highlightsFromPatch` and capped there at `HIGHLIGHTS_AI_PREFERENCES_MAX = 10,000`. The merge is every write path's one enforcement point (UI save, MCP write, file load). Stored verbatim, never trimmed. It rides the existing `highlights` key through `app:update-settings`; the sanitizer obligation is met by the merge rebuild and proven by a round-trip test.
+- **Prompts**: `buildSelectionPrompt` and `buildTitlingPrompt` (`src/shared/highlights-proposal.ts`) take an optional `aiPreferences`. A non-blank value adds one section after the built-in `Rules:` block and before the reply instruction — "The channel's own conventions — follow these as well:" — in both builders. Absent, empty, or whitespace-only leaves both prompts byte-identical to before (the unmodified pre-existing builder tests are the proof). `HighlightsService` passes the saved value at both call sites.
+- **UI**: an "AI preferences" textarea in Highlights → Advanced options (its own group, before Brains and model help), with a character counter, `maxLength`, a style-guide placeholder, and blur-save through `onSaveHighlights`, following the folder-field remount idiom — so an agent's MCP write while the page is open re-renders the field.
+- **MCP read**: `highlights_settings_read` returns the preferences text in full, deliberately and commented as such: unlike the folder values (local filesystem paths, still never crossing), the preferences are content the owner's agent maintains.
+- **MCP write**: new guarded tool `highlights_preferences_save` under the highlights grant (no new category; 120 tools total, 47 guarded). The planner takes exactly one `aiPreferences` string and refuses over-cap text with a sentence naming the 10,000 limit rather than truncating; the planner runs before the flat URL/path screen, as the other free-text highlights planners do. The confirmation sentence names set-vs-clear and the character count. Execution writes through the desk's own settings save (`desk.saveSettings({ highlights: { aiPreferences } })`) — the same path the UI's patch lands in. Audit before/after carry the text through the audit layer's existing `scrubPublicText` scrubber.
+- **Docs**: `docs/design/mcp-server.md` catalog, counts, and a decision row for #633 updated.
+
+### Tests
+15 new tests (suite 3,433 → 3,448): builder section placement and byte-identical-when-blank; a settings round-trip through `asSettingsPatch` + `SettingsStore` with a disk reload (verbatim storage, an unrelated highlights patch afterwards leaves the text intact, an unknown key inside `highlights` is still dropped, an over-cap value stores at exactly 10,000); service threading for both model calls; UI render/counter/blur-save; MCP end-to-end (read returns the text in full; the write is hidden from `tools/list` and refused without the highlights grant; a confirmed set calls `saveSettings` with the exact confirmation sentence asserted and audit before/after recorded; an empty value clears; an over-limit write refuses before the dialog). Red-checked on base `bce3c03`: 5 new tests fail there.
+
+### Gates
+- typecheck ×2 clean; lint 0 errors (133 warnings).
+- Builder run: 3,447/3,448 with the sole failure the rvc-helper test under the Mac's system Python 3.9 (the helper's `str | None` syntax — the documented environment artifact from the v0.44.0 cut). Coordinator re-run with Python 3.12 first in PATH: **3,448/3,448**.
+- PR #724 CI: ubuntu + windows fully green; the macOS job's sole failure was the waived widget-registry browser timeout (30000 ms), job-log verified; merged under the standing flake rule.
+
+### Provenance
+Built by DeepSeek V4 Flash via OpenCode under coordinator brief BRIEF-633.md; one run, no send-backs, $0.1948 at the binding meter. Coordinator audited the full diff and re-ran all gates independently. Run report: RUN-REPORT-633.md.
