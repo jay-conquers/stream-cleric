@@ -1508,6 +1508,13 @@ label.stacked-field textarea { resize: vertical; }
 .quota-meter { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; }
 .quota-meter > span { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
 .bot-card { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+/* The unified Activity view: the Mod log panel's own row styling (`.mod-entry`,
+   `.mod-platform`) with this page's card frame, plus a source tag on every row
+   so the three histories stay tellable apart in one list. */
+.bot-log header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.bot-log .private-tag { color: var(--private); font-size: 11px; font-weight: 800; }
+.bot-log ol { list-style: none; margin: 0; padding: 0; }
+.bot-log .bot-log-source { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; margin-right: 8px; text-transform: uppercase; }
 /* Bot's automation sections sit in one group, which keeps the page's row gap
    and is where a link to that group lands. */
 .bot-group { display: grid; grid-auto-rows: max-content; gap: 12px; }

@@ -558,6 +558,8 @@ export function BotLibrary(props: {
   onShared?: (next: { words: BlockedWord[]; bot: boolean; speech: boolean; ask: boolean }) => void;
   /** The regulars list. Only the Bot tab passes it; the Safety rail leaves it out. */
   regulars?: readonly string[];
+  /** The Bot Moderation tab shows its own unified Activity view, so this card's copy stays out there. */
+  hideActivity?: boolean;
 }) {
   const { state, busy, run, setError, shoutout, setShoutout, quoteImport, setQuoteImport, blockedWords, filtersReady, onOpenOverlay } = props;
   const enabled = props.enabledIds ?? visiblePlatforms().map((entry) => entry.id);
@@ -776,6 +778,7 @@ export function BotLibrary(props: {
         />
       </section>
 
+      {props.hideActivity ? null : (
       <section className="bot-card" data-testid="bot-activity">
         <h3>Bot activity</h3>
         <p className="form-note">What this bot just did. Timeouts, bans, and deletes from chat are in the mod log.</p>
@@ -790,6 +793,7 @@ export function BotLibrary(props: {
           ))}
         </ul>
       </section>
+      )}
       </>
       ) : null}
 </>

@@ -32,7 +32,7 @@ import { PROTECTION_LEVELS, protectionPatch, protectionPresetOf } from "../../sh
 import { BlockedTermsPanel } from "./BlockedTermsPanel";
 import { ChatSettingsPanel } from "./ChatSettingsPanel";
 import { ImportPreviewPanel } from "./ImportPreviewPanel";
-import { ModLogPanel } from "./ModLogPanel";
+import { BotLogView } from "./BotLogView";
 import { ShieldModePanel } from "./ShieldModePanel";
 import { UnbanQueuePanel } from "./UnbanQueuePanel";
 
@@ -60,6 +60,7 @@ export const IDLE_BOT: BotSnapshot = {
     presetDecided: false,
   },
   log: [],
+  changes: [],
   seJwtSet: false,
   platforms: [],
   youtubeLogin: null,
@@ -1477,14 +1478,17 @@ export function BotView({
           shared={shared}
           onShared={(next) => void saveShared({ ...next, migrated: true })}
           regulars={state.regulars}
+          hideActivity
         />
         {showTwitch ? <ShieldModePanel shield={shieldMode} canManage={modCanManageShield} /> : null}
         {showTwitch ? <ChatSettingsPanel settings={chatSettings} canManage={modCanManageSettings} /> : null}
         {showTwitch ? <BlockedTermsPanel terms={blockedTerms} canManage={modCanManageBlockedTerms} /> : null}
         {showTwitch ? <UnbanQueuePanel requests={unbanRequests} canResolve={modCanManageUnban} /> : null}
-        <ModLogPanel
+        <BotLogView
+          botLog={state.log}
+          changes={state.changes}
           actions={modLog}
-          enabled={feedModLog}
+          modLogEnabled={feedModLog}
           enabledIds={enabled}
           twitchMissingReadScopes={modTwitchMissingReadScopes}
           youtubeConnected={modYoutubeConnected}

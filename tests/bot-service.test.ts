@@ -627,6 +627,7 @@ describe("bot state and editing", () => {
         "botLogin",
         "broadcasterId",
         "channelLogin",
+        "changes",
         "commands",
         "connected",
         "filters",
