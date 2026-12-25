@@ -177,3 +177,93 @@ failure and concurrent-rotate tests. The `1e999` claim is produced via the
 `rawToken` helper (raw `{"exp":1e999}` payload text), because
 `JSON.stringify` of `Infinity` would emit `null` and not exercise the finite
 check.
+
+---
+
+## CI finding (run 51731708000) — send-back 1
+
+The #674 merge CI (ubuntu Coverage gates) failed
+`tests/fw6-overlay-desktop.test.ts > "redacts chat and keeps chat/delete/clear
+on the /ws aliases only"` with `ENOENT: no such file or directory, chmod
+'<dir>/overlay-auth.json.<pid>.tmp'`. Typecheck, lint, the regular Test step,
+and the other platform jobs were green; this was not a documented flake.
+
+### Mechanism (in my words)
+
+`writeAtomically` named its temp file `` `${file}.${process.pid}.tmp` `` —
+unique per **process**, not per **write**. Two overlapping writes to the same
+target therefore share one temp path. The first call's `rename` removes the
+temp out from under the second, whose `chmod(tmp)` then throws ENOENT — the
+exact CI signature — and worse interleavings let one writer truncate or rename
+the other's fsynced bytes. The durable-write lane serializes same-file writes
+that go *through* it, but `writeAtomically` is a shared export and its own
+contract has to be safe under concurrency.
+
+The CI trigger in fw6 was the companion race: the test's `afterEach` stops the
+servers and `fs.rmSync`s the runtime dir while `OverlayAuthStore`'s
+fire-and-forget initial persist (from the `RuntimeCore` constructor) can still
+be in flight — coverage slows the fs chain — so the dir deletion removes the
+temp mid-write and the rejection surfaces as the failure. In production the
+data dir is never deleted under a running app and the store swallows its
+constructor rejection, but the write must not corrupt a sibling write, and the
+harness must not delete dirs under in-flight writes.
+
+### Verdict
+
+Product defect in `writeAtomically`'s tmp naming, triggered in CI by the
+teardown race. Two fixes: a unique tmp per write (product), and a
+flush-before-rm in the fw6 teardown (harness).
+
+### Fix 1 — unique tmp per write
+
+`src/shared/durable-write.ts`: `writeAtomically` now names its temp
+`` `${file}.${process.pid}.${counter}.${randomBytes(6)}.tmp` `` — a per-process
+counter plus a random suffix, same directory, same `.tmp` extension. No other
+behavior change: write → fsync → close → chmod → rename-with-retry → chmod
+order is unchanged, and the rename retry lane is untouched.
+
+### Fix 2 — deterministic regression test (red/green verified)
+
+`tests/durable-write.test.ts` adds `describe("concurrent atomic writes to one
+target")` with a fake `DiskOps` over a virtual file set whose `chmod` throws
+ENOENT for an unknown path and whose `rename` moves bytes between paths. The
+first `chmod` parks until released, so two `writeAtomically` calls for the SAME
+target interleave deterministically: writer A pauses after close, writer B runs
+to completion (its rename removes B's temp), A resumes.
+
+- **Red (pre-fix):** with the pid-only name temporarily restored, the test
+  fails exactly as CI did — writer A's `chmod` throws `ENOENT: no such file or
+  directory` (B's rename removed the shared temp). Verified by running the
+  suite against the reverted line, then restoring it.
+- **Green (fixed):** with the unique name, both calls resolve, no ENOENT, and
+  the final file content is exactly one writer's complete payload (A renames
+  last, so A's full payload wins deterministically — never a truncated or
+  interleaved mix).
+
+### Fix 3 — fw6 teardown ordering
+
+`tests/fw6-overlay-desktop.test.ts`'s `afterEach` now `await
+flushDurableWrites()` after stopping engines/servers and before the `fs.rmSync`
+loop, so no persist is in flight when the dirs are deleted. The rejection is
+not caught — at that point the dirs still exist, so a rejection is a real write
+failure and fails loudly.
+
+**Files touched for Fix 3:** `tests/fw6-overlay-desktop.test.ts` only.
+
+**Near-miss deliberately left:** `tests/overlay-socket-auth.test.ts` constructs
+`OverlayAuthStore` directly (not `RuntimeCore`) over mkdtemp dirs and `rmSync`s
+them in teardown without a flush, so it does not match the exact
+"mkdtemp + RuntimeCore + rmSync" pattern and was left as-is. No other test file
+imports `RuntimeCore`.
+
+### Verification (this send-back)
+
+- `npm run typecheck` — clean.
+- `npm run typecheck:packages` — clean.
+- `npm run lint` — 0 errors, 134 warnings (baseline unchanged).
+- Targeted: `durable-write` + `fw6-overlay-desktop` + `overlay-socket-auth`
+  47/47.
+- `npm test` — **3210 passed / 3212** across 296 files. The two failures are
+  both standing waived flakes: `widget-registry` browser timeout
+  (`TimeoutError: Waiting failed: 30000ms exceeded`) and `rvc-runtime`
+  download-progress timeout (`Test timed out in 20000ms`). Nothing else failed.
