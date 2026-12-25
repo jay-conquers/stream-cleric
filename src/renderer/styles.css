@@ -1460,9 +1460,14 @@ label.stacked-field textarea { resize: vertical; }
 .quota-meter { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; }
 .quota-meter > span { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
 .bot-card { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
-/* Bot is one page. Its automation sections sit in one group, which keeps the
-   page's row gap and is where a link to that group lands. */
+/* Bot's automation sections sit in one group, which keeps the page's row gap
+   and is where a link to that group lands. */
 .bot-group { display: grid; grid-auto-rows: max-content; gap: 12px; }
+/* Every Bot tab panel stays mounted so unsaved editor drafts survive a tab
+   switch; the inactive panel is hidden. `.bot-card` sets display: grid, which
+   outranks the browser's own [hidden] rule, so the panel states it here. */
+.bot-tab-panel { display: grid; grid-auto-rows: max-content; gap: 12px; }
+.bot-tab-panel[hidden] { display: none; }
 .shoutout-presets { display: flex; flex-wrap: wrap; gap: 8px; }
 .shoutout-box { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .chat-link { text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
