@@ -53,6 +53,7 @@ import { tempDir } from "./helpers/tmp";
  */
 
 const servers: OverlayServer[] = [];
+const runtimes: Runtime[] = [];
 const dirs: string[] = [];
 const RUN = "run-1";
 const TOKEN_LABEL = "Cursor";
@@ -61,6 +62,8 @@ const ENDPOINT = "https://example.test/v1/chat/completions";
 const SOURCE_PATH = "/Users/alice/Recordings/Secret Folder/stream.mp4";
 
 afterEach(async () => {
+  // Runtime.stop() flushes its durable writes and its log, so it goes first; the folders cannot go while either is still writing.
+  await Promise.all(runtimes.splice(0).map((runtime) => runtime.stop()));
   await Promise.all(servers.splice(0).map((server) => server.stop()));
   // The token store's last-used write is fire-and-forget; drain it before the folders go, as the other MCP suites do.
   await flushDurableWrites();
@@ -1389,6 +1392,7 @@ describe("the app's own save un-parks", () => {
     const dir = tempDir("cleric-highlights-agent-runtime-");
     dirs.push(dir);
     const runtime = new Runtime({ dir, version: "0.0.0" });
+    runtimes.push(runtime);
     await runtime.updateSettings({ highlights: { selectionBrain: "agent", titlingBrain: "agent" } });
     const runDir = path.join(dir, "highlights", "runs", RUN);
     writeRun(runDir);
@@ -1412,6 +1416,7 @@ describe("the app's own save un-parks", () => {
     const dir = tempDir("cleric-highlights-agent-runtime-");
     dirs.push(dir);
     const runtime = new Runtime({ dir, version: "0.0.0" });
+    runtimes.push(runtime);
     await runtime.updateSettings({ highlights: { titlingBrain: "agent" } });
     await flushDurableWrites();
     const saved = JSON.parse(fs.readFileSync(runtime.settings.file, "utf8") as string) as { highlights: Record<string, unknown> };
