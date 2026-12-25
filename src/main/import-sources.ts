@@ -165,6 +165,9 @@ function mapNightbotFilters(body: unknown): { filters: BotFilters | null; unmapp
   let links = base.links;
   let caps = base.caps;
   let symbols = base.symbols;
+  let sawLinks = false;
+  let sawCaps = false;
+  let sawSymbols = false;
   for (const value of list) {
     const row = jsonObject(value);
     if (!row) continue;
@@ -178,14 +181,20 @@ function mapNightbotFilters(body: unknown): { filters: BotFilters | null; unmapp
         if (parsed) blacklist.push(parsed);
       }
     } else if (type === "links") {
+      sawLinks = true;
       links = mapNightbotLinks(row, base.links);
     } else if (type === "caps") {
+      sawCaps = true;
       caps = mapNightbotRatio(row, base.caps);
     } else if (type === "symbols") {
+      sawSymbols = true;
       symbols = mapNightbotRatio(row, base.symbols);
     } else {
       unmapped.push(`Nightbot spam protection ${name} has no Stream Cleric counterpart and was not imported.`);
     }
+  }
+  if (blacklist.length === 0 && !sawLinks && !sawCaps && !sawSymbols) {
+    return { filters: null, unmapped };
   }
   return { filters: { ...base, blacklist, links, caps, symbols }, unmapped };
 }
@@ -262,14 +271,20 @@ function mapStreamElementsFilters(body: unknown): { filters: BotFilters | null; 
   let links = base.links;
   let caps = base.caps;
   let symbols = base.symbols;
+  let sawLinks = false;
+  let sawCaps = false;
+  let sawSymbols = false;
   for (const [key, value] of Object.entries(botFilters)) {
     const filter = jsonObject(value);
     if (!filter) continue;
     if (key === "caps") {
+      sawCaps = true;
       caps = mapSeRatio(filter, base.caps);
     } else if (key === "links") {
+      sawLinks = true;
       links = mapSeLinks(filter, base.links);
     } else if (key === "symbols") {
+      sawSymbols = true;
       symbols = mapSeRatio(filter, base.symbols);
     } else if (key === "banphrases") {
       // The toggle only; the phrases themselves live in the top-level array.
@@ -287,6 +302,9 @@ function mapStreamElementsFilters(body: unknown): { filters: BotFilters | null; 
       const parsed = parseBlockedWord({ word: phrase, action, timeoutSec: timeout > 0 ? timeout : 60 });
       if (parsed) blacklist.push(parsed);
     }
+  }
+  if (blacklist.length === 0 && !sawLinks && !sawCaps && !sawSymbols) {
+    return { filters: null, unmapped };
   }
   return { filters: { ...base, blacklist, links, caps, symbols }, unmapped };
 }
@@ -401,24 +419,52 @@ function emptyPreview(source: ImportSource, notes: string[]): ImportPreview {
 
 function stripSecret(preview: ImportPreview, secret: string): ImportPreview {
   const hide = (value: string): string => (secret ? value.split(secret).join("[redacted]") : value);
+  // Regulars, blocked words, timer names, and command aliases/keywords are
+  // stored lowercased and/or truncated on the way in, so an echo that the
+  // case-sensitive exact match cannot see is still credential material when it
+  // is long enough to be distinctive and sits inside the lowercased secret.
+  const secretLower = secret.toLowerCase();
+  const isFragment = (value: string): boolean => {
+    const lower = value.toLowerCase();
+    return lower.length >= 20 && secretLower.includes(lower);
+  };
   const filters = preview.filters
     ? {
         ...preview.filters,
         blacklist: preview.filters.blacklist
-          .filter((word) => !word.word.includes(secret))
+          .filter((word) => !word.word.includes(secret) && !isFragment(word.word))
           .map((word) => ({ ...word, word: hide(word.word) })),
-        whitelist: preview.filters.whitelist.filter((word) => !word.includes(secret)).map(hide),
+        whitelist: preview.filters.whitelist.filter((word) => !word.includes(secret) && !isFragment(word)).map(hide),
       }
     : null;
   return {
     ...preview,
     commands: preview.commands
-      .filter((command) => !command.response.includes(secret) && !command.name.includes(secret))
-      .map((command) => ({ ...command, response: hide(command.response) })),
+      .filter(
+        (command) =>
+          !command.response.includes(secret) &&
+          !command.name.includes(secret) &&
+          !command.id.includes(secret) &&
+          !command.aliases.some((alias) => alias.includes(secret)) &&
+          !(command.keywords ?? []).some((keyword) => keyword.includes(secret)),
+      )
+      .map((command) => ({
+        ...command,
+        response: hide(command.response),
+        aliases: command.aliases.filter((alias) => !isFragment(alias)),
+        keywords: command.keywords?.filter((keyword) => !isFragment(keyword)),
+      })),
     timers: preview.timers
-      .filter((timer) => !timer.message.includes(secret) && !timer.messages.some((line) => line.includes(secret)))
+      .filter(
+        (timer) =>
+          !timer.message.includes(secret) &&
+          !timer.messages.some((line) => line.includes(secret)) &&
+          !timer.name.includes(secret) &&
+          !timer.id.includes(secret) &&
+          !isFragment(timer.name),
+      )
       .map((timer) => ({ ...timer, message: hide(timer.message), messages: timer.messages.map(hide) })),
-    regulars: preview.regulars.filter((login) => !login.includes(secret)).map(hide),
+    regulars: preview.regulars.filter((login) => !login.includes(secret) && !isFragment(login)).map(hide),
     filters,
     skipped: preview.skipped.map(hide),
     notes: preview.notes.map(hide),
