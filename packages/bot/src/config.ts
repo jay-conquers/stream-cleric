@@ -190,6 +190,9 @@ export function normalizeCommand(value: unknown): BotCommand | null {
     aliases,
     keywords: normalizeKeywords(row.keywords),
     count: clampInt(row.count, 0, 1_000_000_000, 0),
+    // `counter` is only written when it is on, so a text command keeps the
+    // same shape older files had. Missing reads the same as false.
+    ...(row.counter === true ? { counter: true } : {}),
     platforms: normalizePlatformTarget(row.platforms),
   };
 }

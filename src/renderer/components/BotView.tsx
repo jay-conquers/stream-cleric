@@ -267,6 +267,7 @@ export function BotView({
   // the per-user limit off.
   const [userCooldown, setUserCooldown] = useState("15");
   const [aliases, setAliases] = useState("");
+  const [counter, setCounter] = useState(false);
   const [shoutout, setShoutout] = useState<ShoutoutSettings>(defaultShoutout());
   const [quoteImport, setQuoteImport] = useState("");
   const [hookName, setHookName] = useState("");
@@ -408,6 +409,7 @@ export function BotView({
     setKeywords("");
     setUserCooldown("15");
     setAliases("");
+    setCounter(false);
     setLevel("everyone");
     setCooldown("5");
     // A fresh draft has no cursor in it yet, so the Variables helper appends
@@ -429,6 +431,7 @@ export function BotView({
     setKeywords((command.keywords ?? []).join(", "));
     setUserCooldown(String(command.userCooldownSec ?? 15));
     setAliases((command.aliases ?? []).join(", "));
+    setCounter(command.counter === true);
     // The command's response is a new draft, not the text the last cursor was in.
     responseTouched.current = false;
     setCommandTwitch(checks.twitch);
@@ -589,7 +592,7 @@ export function BotView({
                       {[
                         commandAudienceLabel(command.level),
                         platformLabel(command.platforms),
-                        `${command.count} uses`,
+                        command.counter === true ? `${command.count} count` : `${command.count} uses`,
                         `${command.cooldownSec}s`,
                         ...(command.userCooldownSec > 0 ? [`${command.userCooldownSec}s per user`] : []),
                       ].join(" · ")}
@@ -628,6 +631,17 @@ export function BotView({
             placeholder="Hello {user}"
           />
         </label>
+        <label className="bot-counter-toggle">
+          <input
+            type="checkbox"
+            data-testid="bot-command-counter"
+            checked={counter}
+            disabled={busy}
+            onChange={(event) => setCounter(event.target.checked)}
+          />
+          Counter
+        </label>
+        <p className="form-note">The reply shows a number. Viewers type the command to see it; moderators change it with +, -, or = 5 after the command name.</p>
         <section className="bot-variables" data-testid="bot-variables">
           <h4>Variables</h4>
           <p className="form-note">Click a variable to put it in the response at the cursor.</p>
@@ -701,6 +715,7 @@ export function BotView({
                   aliases: splitList(aliases),
                   cooldownSec: Number(cooldown) || 0,
                   userCooldownSec: Number(userCooldown) || 0,
+                  counter,
                   enabled: existing ? existing.enabled : true,
                   platforms: targetFromChecks(commandTwitch, commandYoutube, commandKick),
                 }),

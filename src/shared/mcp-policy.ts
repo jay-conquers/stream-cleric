@@ -382,6 +382,8 @@ export interface McpCommandSaveCall {
   level?: UserLevel;
   aliases?: string[];
   keywords?: string[];
+  /** When true this command is a counter, not a text command. An edit that omits it keeps the saved flag. */
+  counter?: boolean;
   platforms?: PlatformTarget;
 }
 
@@ -2774,6 +2776,7 @@ const COMMAND_SAVE_KEYS = [
   "level",
   "aliases",
   "keywords",
+  "counter",
   "platforms",
 ] as const;
 
@@ -2812,6 +2815,10 @@ function planCommandSave(row: Record<string, unknown>): ActionPlan {
   if (row.enabled !== undefined) {
     if (typeof row.enabled !== "boolean") return refusedAction();
     fields.enabled = row.enabled;
+  }
+  if (row.counter !== undefined) {
+    if (typeof row.counter !== "boolean") return refusedAction();
+    fields.counter = row.counter;
   }
   for (const key of ["cooldownSec", "userCooldownSec"] as const) {
     if (row[key] === undefined) continue;

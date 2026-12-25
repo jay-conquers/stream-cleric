@@ -181,6 +181,9 @@ export function commandRecord(row: BotCommand): Record<string, unknown> {
     aliases: [...row.aliases],
     keywords: [...(row.keywords ?? [])],
     platforms: row.platforms,
+    // A counter is an editor-set flag worth recording when it is on; a text
+    // command leaves it out, the way the use counter is always left out.
+    ...(row.counter === true ? { counter: true } : {}),
   };
 }
 
