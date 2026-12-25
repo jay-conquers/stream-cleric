@@ -242,6 +242,13 @@ export function SettingsView({
         if (!node) continue;
         if (node.getBoundingClientRect().top - rootTop <= 96) current = section.id;
       }
+      // Sections size to their content now, so a short final section may never
+      // cross the 96px line before the page runs out of scroll. At the bottom,
+      // the last section is what the reader is looking at.
+      const atBottom = root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
+      if (atBottom && root.scrollHeight > root.clientHeight + 2) {
+        current = SETTINGS_SECTIONS[SETTINGS_SECTIONS.length - 1].id;
+      }
       setActiveSection((prev) => (prev === current ? prev : current));
     };
     onScroll();

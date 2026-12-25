@@ -681,168 +681,172 @@ export function OverlayCanvas({
         <button type="button" className="ghost" data-testid="export-widget" disabled={!onExportWidget || !selected?.packageId} onClick={() => selected && void onExportWidget?.(selected.id)}>Export widget</button>
         </details>
       </div>
-      <div className={zoom === "fit" ? "layout-stage layout-stage-fit" : "layout-stage"} ref={stageRef}>
-        <div className="layout-scaled" style={{ width: Math.floor(layout.width * shownScale), height: Math.floor(layout.height * shownScale) }}>
-          <iframe
-            title="Overlay preview"
-            src={previewUrl}
-            style={{
-              width: layout.width,
-              height: layout.height,
-              transform: `scale(${shownScale})`,
-              transformOrigin: "0 0",
-            }}
-          />
-          <div
-            ref={canvasRef}
-            role="application"
-            aria-label="Overlay canvas"
-            tabIndex={0}
-            className="layout-canvas"
-            onPointerDown={(event) => {
-              if (event.target === event.currentTarget) setSelectedId(null);
-            }}
-          >
-            {layout.widgets.map((widget) => {
-              const box = widget.id === selectedId && draft ? draft : widget.transform;
-              const active = widget.id === selectedId;
-              return (
-                <div
-                  key={widget.id}
-                  className={active ? "layout-widget selected" : "layout-widget"}
-                  aria-label={widgetLabel(widget)}
-                  style={{
-                    left: box.x * shownScale,
-                    top: box.y * shownScale,
-                    width: box.width * shownScale,
-                    height: box.height * shownScale,
-                    zIndex: active ? 1000 : widget.z,
-                    transform: `rotate(${box.rotation}deg)`,
-                    transformOrigin: "center center",
-                    pointerEvents: widget.locked ? "none" : "auto",
-                    opacity: widget.hidden ? 0.35 : 1,
-                  }}
-                  onPointerDown={(event) => beginDrag(event, widget, "move")}
-                >
-                  <span className="layout-widget-name">{widget.name}</span>
-                  {active && canMoveWidget(widget) ? HANDLES.map((handle) => (
-                    <button
-                      key={handle.id}
-                      type="button"
-                      className={`layout-handle layout-handle-${handle.id}`}
-                      data-testid={`resize-${handle.id}`}
-                      aria-label={handle.label}
-                      onPointerDown={(event) => beginDrag(event, widget, handle.id)}
-                    />
-                  )) : null}
-                </div>
-              );
-            })}
-            {guides.map((guide) => (
+      <div className="layout-main">
+        <div className="layout-canvas-column">
+          <div className={zoom === "fit" ? "layout-stage layout-stage-fit" : "layout-stage"} ref={stageRef}>
+            <div className="layout-scaled" style={{ width: Math.floor(layout.width * shownScale), height: Math.floor(layout.height * shownScale) }}>
+              <iframe
+                title="Overlay preview"
+                src={previewUrl}
+                style={{
+                  width: layout.width,
+                  height: layout.height,
+                  transform: `scale(${shownScale})`,
+                  transformOrigin: "0 0",
+                }}
+              />
               <div
-                key={`${guide.axis}-${guide.at}`}
-                className={guide.axis === "x" ? "layout-guide layout-guide-x" : "layout-guide layout-guide-y"}
-                data-testid="guide"
-                style={guide.axis === "x" ? { left: guide.at * shownScale } : { top: guide.at * shownScale }}
-              />
-            ))}
+                ref={canvasRef}
+                role="application"
+                aria-label="Overlay canvas"
+                tabIndex={0}
+                className="layout-canvas"
+                onPointerDown={(event) => {
+                  if (event.target === event.currentTarget) setSelectedId(null);
+                }}
+              >
+                {layout.widgets.map((widget) => {
+                  const box = widget.id === selectedId && draft ? draft : widget.transform;
+                  const active = widget.id === selectedId;
+                  return (
+                    <div
+                      key={widget.id}
+                      className={active ? "layout-widget selected" : "layout-widget"}
+                      aria-label={widgetLabel(widget)}
+                      style={{
+                        left: box.x * shownScale,
+                        top: box.y * shownScale,
+                        width: box.width * shownScale,
+                        height: box.height * shownScale,
+                        zIndex: active ? 1000 : widget.z,
+                        transform: `rotate(${box.rotation}deg)`,
+                        transformOrigin: "center center",
+                        pointerEvents: widget.locked ? "none" : "auto",
+                        opacity: widget.hidden ? 0.35 : 1,
+                      }}
+                      onPointerDown={(event) => beginDrag(event, widget, "move")}
+                    >
+                      <span className="layout-widget-name">{widget.name}</span>
+                      {active && canMoveWidget(widget) ? HANDLES.map((handle) => (
+                        <button
+                          key={handle.id}
+                          type="button"
+                          className={`layout-handle layout-handle-${handle.id}`}
+                          data-testid={`resize-${handle.id}`}
+                          aria-label={handle.label}
+                          onPointerDown={(event) => beginDrag(event, widget, handle.id)}
+                        />
+                      )) : null}
+                    </div>
+                  );
+                })}
+                {guides.map((guide) => (
+                  <div
+                    key={`${guide.axis}-${guide.at}`}
+                    className={guide.axis === "x" ? "layout-guide layout-guide-x" : "layout-guide layout-guide-y"}
+                    data-testid="guide"
+                    style={guide.axis === "x" ? { left: guide.at * shownScale } : { top: guide.at * shownScale }}
+                  />
+                ))}
+              </div>
+            </div>
           </div>
+          {selected && shown ? (
+            <div className="layout-fields">
+              {(["x", "y", "width", "height", "rotation"] as const).map((field) => (
+                <label key={field}>
+                  {fieldLabel[field]}
+                  <input
+                    type="number"
+                    data-testid={`inspector-${field}`}
+                    ref={(node) => { fieldNodes.current[field] = node; }}
+                    value={fields[field]}
+                    readOnly={!movable}
+                    onChange={(event) => changeField(field, event)}
+                    onBlur={(event) => commitField(field, event.currentTarget.value)}
+                    onKeyDown={(event) => keyField(field, event)}
+                  />
+                </label>
+              ))}
+            </div>
+          ) : (
+            <p className="form-note">Select a widget on the canvas or in the layer list.</p>
+          )}
+          {selected && (isLibraryWidget(selected.type) || selected.type === "builtin.alerts" || selected.type === "builtin.speech") ? (
+            <OverlayWidgetSettings
+              widget={selected}
+              liveValues={liveValues}
+              fonts={fonts}
+              onOpenAlerts={onOpenAlerts}
+              onSettings={(patch) => commitSettings(selected, patch)}
+              onGoalReset={async () => {
+                if (!onGoalReset) return;
+                const before = selected.settings;
+                await onGoalReset(selected.id);
+                remember(recordEdit(historyRef.current, {
+                  kind: "settings",
+                  widgetId: selected.id,
+                  before,
+                  after: { ...before, current: 0 },
+                }));
+              }}
+              onTimer={async (command) => {
+                if (onTimer) await onTimer(selected.id, command);
+              }}
+              onPickMedia={(kind) => onPickMedia ? onPickMedia(kind) : Promise.resolve(null)}
+            />
+          ) : null}
+          {selected?.packageId ? (
+            <OverlayPackageSettings
+              widget={selected}
+              packages={packages}
+              onSettings={(patch) => commitSettings(selected, patch)}
+              onPickMedia={(kind) => onPickMedia ? onPickMedia(kind) : Promise.resolve(null)}
+              onButton={onWidgetButton ? (fieldId) => onWidgetButton(selected.id, fieldId) : undefined}
+              logs={widgetLogs.filter((line) => line.id === selected.id)}
+            />
+          ) : null}
         </div>
-      </div>
-      {selected && shown ? (
-        <div className="layout-fields">
-          {(["x", "y", "width", "height", "rotation"] as const).map((field) => (
-            <label key={field}>
-              {fieldLabel[field]}
-              <input
-                type="number"
-                data-testid={`inspector-${field}`}
-                ref={(node) => { fieldNodes.current[field] = node; }}
-                value={fields[field]}
-                readOnly={!movable}
-                onChange={(event) => changeField(field, event)}
-                onBlur={(event) => commitField(field, event.currentTarget.value)}
-                onKeyDown={(event) => keyField(field, event)}
-              />
-            </label>
-          ))}
-        </div>
-      ) : (
-        <p className="form-note">Select a widget on the canvas or in the layer list.</p>
-      )}
-      {selected && (isLibraryWidget(selected.type) || selected.type === "builtin.alerts" || selected.type === "builtin.speech") ? (
-        <OverlayWidgetSettings
-          widget={selected}
-          liveValues={liveValues}
-          fonts={fonts}
-          onOpenAlerts={onOpenAlerts}
-          onSettings={(patch) => commitSettings(selected, patch)}
-          onGoalReset={async () => {
-            if (!onGoalReset) return;
-            const before = selected.settings;
-            await onGoalReset(selected.id);
-            remember(recordEdit(historyRef.current, {
-              kind: "settings",
-              widgetId: selected.id,
-              before,
-              after: { ...before, current: 0 },
-            }));
-          }}
-          onTimer={async (command) => {
-            if (onTimer) await onTimer(selected.id, command);
-          }}
-          onPickMedia={(kind) => onPickMedia ? onPickMedia(kind) : Promise.resolve(null)}
-        />
-      ) : null}
-      {selected?.packageId ? (
-        <OverlayPackageSettings
-          widget={selected}
-          packages={packages}
-          onSettings={(patch) => commitSettings(selected, patch)}
-          onPickMedia={(kind) => onPickMedia ? onPickMedia(kind) : Promise.resolve(null)}
-          onButton={onWidgetButton ? (fieldId) => onWidgetButton(selected.id, fieldId) : undefined}
-          logs={widgetLogs.filter((line) => line.id === selected.id)}
-        />
-      ) : null}
-      <div className="layout-layers" role="listbox" aria-label="Layers">
-        {layerOrder(layout.widgets).map((widget) => (
-          <div
-            key={widget.id}
-            role="option"
-            aria-selected={widget.id === selectedId}
-            aria-label={widgetLabel(widget)}
-            className={widget.id === selectedId ? "layout-row on" : "layout-row"}
-          >
-            <button type="button" className="text-button" onClick={() => setSelectedId(widget.id)}>{widget.name}</button>
-            <button
-              type="button"
-              className="ghost"
-              data-testid={`lock-${widget.type}`}
-              disabled={widget.type === "builtin.alerts"}
-              onClick={() => void changePresence(widget, { locked: !widget.locked })}
+        <div className="layout-layers" role="listbox" aria-label="Layers">
+          {layerOrder(layout.widgets).map((widget) => (
+            <div
+              key={widget.id}
+              role="option"
+              aria-selected={widget.id === selectedId}
+              aria-label={widgetLabel(widget)}
+              className={widget.id === selectedId ? "layout-row on" : "layout-row"}
             >
-              {widget.locked ? "Unlock" : "Lock"}
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              data-testid={`hide-${widget.type}`}
-              onClick={() => void changePresence(widget, { hidden: !widget.hidden })}
-            >
-              {widget.hidden ? "Show" : "Hide"}
-            </button>
-            {isLibraryWidget(widget.type) || widget.packageId ? (
+              <button type="button" className="text-button" onClick={() => setSelectedId(widget.id)}>{widget.name}</button>
               <button
                 type="button"
                 className="ghost"
-                data-testid={`remove-${widget.type}`}
-                onClick={() => void removeLibraryWidget(widget)}
+                data-testid={`lock-${widget.type}`}
+                disabled={widget.type === "builtin.alerts"}
+                onClick={() => void changePresence(widget, { locked: !widget.locked })}
               >
-                Delete
+                {widget.locked ? "Unlock" : "Lock"}
               </button>
-            ) : null}
-          </div>
-        ))}
+              <button
+                type="button"
+                className="ghost"
+                data-testid={`hide-${widget.type}`}
+                onClick={() => void changePresence(widget, { hidden: !widget.hidden })}
+              >
+                {widget.hidden ? "Show" : "Hide"}
+              </button>
+              {isLibraryWidget(widget.type) || widget.packageId ? (
+                <button
+                  type="button"
+                  className="ghost"
+                  data-testid={`remove-${widget.type}`}
+                  onClick={() => void removeLibraryWidget(widget)}
+                >
+                  Delete
+                </button>
+              ) : null}
+            </div>
+          ))}
+        </div>
       </div>
       <p className="form-note">{NUDGE_HINT} {ROTATE_HINT} Undo keeps the last 20 edits on this layout.</p>
     </div>
