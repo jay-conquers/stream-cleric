@@ -43,6 +43,10 @@ export class RemoteBot {
     return this.send("POST", "/api/filters", body);
   }
 
+  saveRegulars(body: unknown): Promise<BotSnapshot> {
+    return this.send("POST", "/api/regulars", { regulars: body });
+  }
+
   saveExtras(body: unknown): Promise<BotSnapshot> {
     return this.send("POST", "/api/extras", body);
   }

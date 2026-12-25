@@ -278,6 +278,12 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sendJson(res, 200, service.snapshot(port));
       return;
     }
+    if (method === "POST" && apiPath(url, "regulars")) {
+      if (authorOnly()) return;
+      await service.saveRegulars(body, via);
+      sendJson(res, 200, service.snapshot(port));
+      return;
+    }
     if (method === "POST" && url.pathname === "/api/import/streamelements") {
       // The JWT is used for this read only. It is not written to bot-secrets.json.
       await service.importSe(text(body.jwt).trim(), via);

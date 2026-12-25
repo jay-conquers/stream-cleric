@@ -1090,6 +1090,13 @@ describe("mcp bot config authoring policy", () => {
     }
   });
 
+  it("accepts the regular level for a command", () => {
+    expect(planMcpCall("command_save", { name: "hi", response: "Hello", level: "regular" })).toEqual({
+      ok: true,
+      call: { tool: "command_save", name: "hi", response: "Hello", level: "regular" },
+    });
+  });
+
   it("validates aliases and keywords by the bot's own rules", () => {
     // normalizeCommand has no alias-count cap, so neither does this planner.
     const aliases = planMcpCall("command_save", { name: "hi", response: "Hello", aliases: Array.from({ length: 21 }, (_, index) => `alias${index}`) });

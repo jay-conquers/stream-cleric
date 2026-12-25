@@ -290,6 +290,10 @@ export class AccountDeskService {
     return this.botOps().saveFilters(input);
   }
 
+  botSaveRegulars(input: unknown): Promise<BotSnapshot> {
+    return this.botOps().saveRegulars(input);
+  }
+
   botSaveExtras(input: unknown): Promise<BotSnapshot> {
     return this.botOps().saveExtras(input);
   }
@@ -356,6 +360,7 @@ export class AccountDeskService {
         saveTimer: (input: unknown) => remote.saveTimer(input),
         deleteTimer: (id: string) => remote.deleteTimer(id),
         saveFilters: (input: unknown) => remote.saveFilters(input),
+        saveRegulars: (input: unknown) => remote.saveRegulars(input),
         saveExtras: (input: unknown) => remote.saveExtras(input),
         saveHook: (input: unknown) => remote.saveHook(input),
         deleteHook: (id: string) => remote.deleteHook(id),
@@ -403,6 +408,10 @@ export class AccountDeskService {
       },
       saveFilters: async (input: unknown) => {
         await bot.service.saveFilters(input);
+        return snap();
+      },
+      saveRegulars: async (input: unknown) => {
+        await bot.service.saveRegulars(input);
         return snap();
       },
       saveExtras: async (input: unknown) => {

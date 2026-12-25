@@ -1,5 +1,5 @@
 import { commandRecord, hookRecord, listRecord, timerRecord, VIA_DESK, VIA_IMPORT, type BotChange, type BotChangeVia } from "./change-log.ts";
-import { COMMAND_CAP, normalizeCommand, normalizeFilters, normalizeShoutout, normalizeTimer, type BotCommand, type BotFile, type BotTimer } from "./model.ts";
+import { COMMAND_CAP, normalizeCommand, normalizeFilters, normalizeRegulars, normalizeShoutout, normalizeTimer, type BotCommand, type BotFile, type BotTimer } from "./model.ts";
 import { importQuoteList, normalizeQuotes } from "./quotes.ts";
 import { normalizeHook, normalizeHooks, redactHookUrl, sampleHookPayload } from "./chat-hook.ts";
 import { callChatHook } from "./chat-hook-send.ts";
@@ -41,6 +41,7 @@ export class BotEditing extends BotState {
       thanks: this.file.thanks,
       shoutout: this.file.shoutout,
       hooks: this.file.hooks,
+      regulars: this.file.regulars,
     };
   }
 
@@ -63,7 +64,8 @@ export class BotEditing extends BotState {
     const thanks = row.thanks ? normalizeThanks(row.thanks) : this.file.thanks;
     const shoutout = row.shoutout ? normalizeShoutout(row.shoutout) : this.file.shoutout;
     const hooks = Array.isArray(row.hooks) ? normalizeHooks(row.hooks) : this.file.hooks;
-    const next = { ...this.file, commands, timers, filters, channelLogin, broadcasterId, quotes, thanks, shoutout, hooks };
+    const regulars = Array.isArray(row.regulars) ? normalizeRegulars(row.regulars) : this.file.regulars;
+    const next = { ...this.file, commands, timers, filters, channelLogin, broadcasterId, quotes, thanks, shoutout, hooks, regulars };
     return this.rememberConfig(next, importedConfigChanges(row, before, next, via));
   }
 
@@ -328,6 +330,26 @@ export class BotEditing extends BotState {
   }
 
 
+  /**
+   * Save the regulars list. The list is normalized on the way in (the same
+   * normalization the file loader applies), and one change entry records it
+   * when it actually changed. A save that lands on the same list records
+   * nothing, the way a delete that matches nothing records nothing.
+   */
+  saveRegulars(input: unknown, via: BotChangeVia = VIA_DESK): Promise<void> {
+    // The desk passes the list straight through; the HTTP route wraps it in an
+    // object because a JSON body has to be an object. Both land on the same
+    // list and normalize the same way.
+    const list = Array.isArray(input) ? input : asRecord(input)?.regulars;
+    const next = normalizeRegulars(list);
+    const before = this.file.regulars;
+    const same = before.length === next.length && before.every((login, index) => login === next[index]);
+    if (same) return Promise.resolve();
+    const change: BotChange = { area: "regulars", op: "update", name: "Regulars", before: [...before], after: [...next], via };
+    return this.rememberConfig({ ...this.file, regulars: next }, [change]);
+  }
+
+
   /** Import from StreamElements. The JWT is used for this read and never saved, so it is never in the record either. */
   async importSe(jwt?: string, via: BotChangeVia = VIA_IMPORT): Promise<void> {
     const token = typeof jwt === "string" ? jwt.trim() : "";
@@ -461,6 +483,7 @@ function filterRecord(filters: BotFile["filters"], lists: { blocked: unknown[]; 
     symbols: filters.symbols,
     permitSec: filters.permitSec,
     platforms: filters.platforms,
+    blacklistExemptRegulars: filters.blacklistExemptRegulars,
     presetDecided: filters.presetDecided,
     blacklist: lists.blocked,
     whitelist: lists.allowed,
@@ -481,6 +504,7 @@ function importedConfigChanges(row: Record<string, unknown>, before: BotFile, ne
   if (Array.isArray(row.commands)) list("commands", before.commands, next.commands);
   if (Array.isArray(row.timers)) list("timers", before.timers, next.timers);
   if (Array.isArray(row.hooks)) list("hooks", before.hooks, next.hooks);
+  if (Array.isArray(row.regulars)) list("regulars", before.regulars, next.regulars);
   if (Array.isArray(row.quotes)) list("extras", before.quotes, next.quotes, row.replaceQuotes === true ? "replace" : "add");
   if (row.filters) {
     changes.push({

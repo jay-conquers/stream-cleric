@@ -77,7 +77,7 @@ export interface BotInvokeInput {
 const OUTCOMES = new Set<string>(BOT_INVOKE_OUTCOMES);
 const REFUSALS = new Set<string>(BOT_INVOKE_REFUSALS);
 const FILTERS = new Set<string>(BOT_INVOKE_FILTERS);
-const LEVELS = new Set<string>(["everyone", "sub", "vip", "mod", "broadcaster"]);
+const LEVELS = new Set<string>(["everyone", "regular", "sub", "vip", "mod", "broadcaster"]);
 
 /**
  * Whether a value is one bot answer in the shape this desk reads. A bot with

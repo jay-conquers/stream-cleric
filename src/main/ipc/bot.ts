@@ -19,6 +19,7 @@ export function registerBotIpc(deps: WindowIpc): void {
     return runtime.botDeleteTimer(id);
   });
   on("app:bot-filters", (filters) => runtime.botSaveFilters(filters));
+  on("app:bot-regulars", (logins) => runtime.botSaveRegulars(logins));
   on("app:blocked-words", () => runtime.syncBlockedWords());
   on("app:blocked-words-save", (input) => runtime.saveBlockedWords(input));
   on("app:bot-extras", (patch) => runtime.botSaveExtras(patch));

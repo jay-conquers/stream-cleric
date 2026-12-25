@@ -15,6 +15,7 @@ export {
   normalizeBotFile,
   normalizeCommand,
   normalizeFilters,
+  normalizeRegulars,
   normalizeShoutout,
   normalizeTimer,
   portalBase,
@@ -62,6 +63,7 @@ export {
   moderates,
   timerIsDue,
   timerMessage,
+  withRegularRole,
 } from "./engine.ts";
 export type { BuiltInEligibility, CommandReport, CommandReporter, DecideExtra, RuntimeMemory } from "./engine.ts";
 export type { BotChangeArea, BotChangeEntry, BotChangeOp, BotChangeVia } from "./change-log.ts";

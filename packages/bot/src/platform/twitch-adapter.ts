@@ -1,7 +1,7 @@
 import { brand } from "../../../../src/shared/brand.ts";
 import type { BotPlatform, HookSubject, LoginPromptView, PlatformAccountCard, PlatformFacts } from "../../../../src/shared/platform/bot-platform.ts";
 import { normalizeTwitchChatFields } from "../../../../src/shared/platform/normalize.ts";
-import type { NormalizedChatMessage, PlatformCapabilities, PlatformLiveStatus } from "../../../../src/shared/platform/types.ts";
+import type { NormalizedChatMessage, PlatformCapabilities, PlatformLiveStatus, ChatRole } from "../../../../src/shared/platform/types.ts";
 import { safeError } from "../errors.ts";
 import { defaultShoutout, type ChatLine, type ShoutoutSettings } from "../model.ts";
 import type { BotTokens } from "../store.ts";
@@ -347,7 +347,10 @@ function fromLine(line: ChatLine, channelId: string): NormalizedChatMessage {
     userId: line.userId,
     login: line.login,
     displayName: line.displayName,
-    roles: line.roles,
+    // A chat frame only ever carries platform roles; the engine's synthetic
+    // "regular" role never appears in a parsed frame, so it is dropped here
+    // rather than leaking into a platform message.
+    roles: line.roles.filter((role): role is ChatRole => role !== "regular"),
     ...(line.replyLogin ? { replyLogin: line.replyLogin } : {}),
   });
 }

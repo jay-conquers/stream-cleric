@@ -192,6 +192,7 @@ const api: StreamClericApi = {
   botSaveTimer: (timer) => invoke("app:bot-timer", timer),
   botDeleteTimer: (id) => invoke("app:bot-timer-delete", id),
   botSaveFilters: (filters) => invoke("app:bot-filters", filters),
+  botSaveRegulars: (logins) => invoke("app:bot-regulars", logins),
   blockedWords: () => invoke("app:blocked-words"),
   saveBlockedWords: (shared) => invoke("app:blocked-words-save", shared),
   botSaveExtras: (patch) => invoke("app:bot-extras", patch),

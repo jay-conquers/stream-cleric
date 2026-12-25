@@ -2761,7 +2761,7 @@ const BOT_TIMER_INTERVAL_MIN = 15;
 const BOT_TIMER_INTERVAL_MAX = 86_400;
 const BOT_TIMER_LINES_MAX = 500;
 
-const BOT_LEVELS: readonly UserLevel[] = ["everyone", "sub", "vip", "mod", "broadcaster"];
+const BOT_LEVELS: readonly UserLevel[] = ["everyone", "regular", "sub", "vip", "mod", "broadcaster"];
 const BOT_TIMER_MODES: readonly TimerMode[] = ["live", "offline", "both"];
 /** The platform targets the bot's normalizePlatformTarget accepts. */
 const BOT_PLATFORMS: readonly PlatformTarget[] = ["twitch", "youtube", "kick", "all", "twitch+youtube", "twitch+kick", "youtube+kick"];
@@ -2828,7 +2828,7 @@ function planCommandSave(row: Record<string, unknown>): ActionPlan {
   }
   if (row.level !== undefined) {
     if (typeof row.level !== "string" || !(BOT_LEVELS as readonly string[]).includes(row.level)) {
-      return incompleteAction("Choose a level: everyone, sub, vip, mod, or broadcaster.");
+      return incompleteAction("Choose a level: everyone, regular, sub, vip, mod, or broadcaster.");
     }
     fields.level = row.level as UserLevel;
   }

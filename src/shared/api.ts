@@ -334,6 +334,7 @@ export interface StreamClericApi {
   botSaveTimer(timer: unknown): Promise<BotSnapshot>;
   botDeleteTimer(id: string): Promise<BotSnapshot>;
   botSaveFilters(filters: unknown): Promise<BotSnapshot>;
+  botSaveRegulars(logins: unknown): Promise<BotSnapshot>;
   /** The shared blocked-word list. Loading folds in any older Bot, Speech, and Ask lists. */
   blockedWords(): Promise<SharedBlockedWords>;
   saveBlockedWords(shared: SharedBlockedWords): Promise<SharedBlockedWords>;

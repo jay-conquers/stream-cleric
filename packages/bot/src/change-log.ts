@@ -9,7 +9,7 @@ import { asRecord } from "./values.ts";
  * shoutout, and quotes settings: the desk and the API edit them through the
  * same routes as commands and timers, so they are recorded the same way.
  */
-export type BotChangeArea = "commands" | "timers" | "filters" | "hooks" | "accounts" | "platforms" | "import" | "extras";
+export type BotChangeArea = "commands" | "timers" | "filters" | "hooks" | "accounts" | "platforms" | "import" | "extras" | "regulars";
 
 /**
  * What happened. `add`, `update`, and `delete` are one row or one setting.
@@ -76,7 +76,7 @@ export const BOT_CHANGE_CAP = 1_000;
 /** The shape bot-changes.json is saved in. */
 export const BOT_CHANGE_FILE = { version: 1 };
 
-const AREAS: readonly string[] = ["commands", "timers", "filters", "hooks", "accounts", "platforms", "import", "extras"];
+const AREAS: readonly string[] = ["commands", "timers", "filters", "hooks", "accounts", "platforms", "import", "extras", "regulars"];
 const OPS: readonly string[] = ["add", "update", "delete", "replace"];
 const VIAS: readonly string[] = ["api", "portal", "desk", "import"];
 

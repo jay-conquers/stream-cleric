@@ -103,24 +103,28 @@
     "links": {
       "enabled": false,
       "action": "delete",
-      "timeoutSec": 1209600
+      "timeoutSec": 1209600,
+      "exemptRegulars": true
     },
     "caps": {
       "enabled": true,
       "minLength": 5,
       "maxPercent": 100,
       "action": "delete",
-      "timeoutSec": 30
+      "timeoutSec": 30,
+      "exemptRegulars": true
     },
     "symbols": {
       "enabled": false,
       "minLength": 20,
       "maxPercent": 70,
       "action": "delete",
-      "timeoutSec": 30
+      "timeoutSec": 30,
+      "exemptRegulars": true
     },
     "permitSec": 5,
     "platforms": "twitch",
+    "blacklistExemptRegulars": true,
     "presetDecided": false
   },
   "quotes": [
@@ -213,5 +217,6 @@
       "allowBroadcaster": false,
       "platforms": "twitch"
     }
-  ]
+  ],
+  "regulars": []
 }

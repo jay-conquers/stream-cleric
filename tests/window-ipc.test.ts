@@ -174,6 +174,7 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:bot-timer",
     "app:bot-timer-delete",
     "app:bot-filters",
+    "app:bot-regulars",
     "app:blocked-words",
     "app:blocked-words-save",
     "app:bot-extras",
@@ -293,7 +294,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(223);
+    expect(seen.size).toBe(224);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

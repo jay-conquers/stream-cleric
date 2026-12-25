@@ -243,6 +243,7 @@ function hookLevel(value: unknown): UserLevel {
   const text = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (text === "mod" || text === "mods" || text === "moderator") return "mod";
   if (text === "sub" || text === "subs" || text === "subscriber") return "sub";
+  if (text === "regular" || text === "regulars") return "regular";
   if (text === "vip") return "vip";
   if (text === "broadcaster") return "broadcaster";
   return "everyone";
