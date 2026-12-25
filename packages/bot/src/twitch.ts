@@ -165,7 +165,7 @@ export class HelixBot {
 
   /** Helix Get Moderated Channels for the bot account. Needs moderation:read. */
   async moderatedChannels(userId: string): Promise<{ broadcasterId: string; broadcasterLogin: string }[]> {
-    const json = await this.requestJson("GET", `/moderation/channels?user_id=${encodeURIComponent(userId)}`);
+    const json = await this.requestJson("GET", `/moderation/channels?user_id=${encodeURIComponent(userId)}&first=100`);
     return (json.data ?? []).map((row) => ({ broadcasterId: text(row.broadcaster_id), broadcasterLogin: text(row.broadcaster_login) }));
   }
 

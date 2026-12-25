@@ -1569,6 +1569,7 @@ label.stacked-field textarea { resize: vertical; }
 .bot-platform-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; border-top: 1px solid var(--line); padding-top: 6px; }
 .bot-platform-row .bot-platform-label { font-weight: 700; }
 .bot-platform-row .bot-mod-state { margin: 0; font-weight: 700; border-radius: 999px; padding: 2px 10px; background: var(--ok); color: var(--on-ok); }
+.bot-platform-row .bot-mod-state.bad { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger-ink); border: 1px solid var(--danger-dot); }
 .bot-platform-row .bot-mod-fix { color: var(--muted); flex-basis: 100%; margin: 0; }
 .tts-wait { color: var(--muted); margin: 8px 0; }
 .tts-status, .tts-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 0; }

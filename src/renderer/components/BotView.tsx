@@ -325,7 +325,7 @@ export function BotView({
               {section.status ? ` — ${section.status}` : ""}
             </span>
             {section.id === "twitch" && section.moderator !== null ? (
-              <span className="bot-mod-state" data-testid="bot-mod-state">
+              <span className={section.moderator ? "bot-mod-state" : "bot-mod-state bad"} data-testid="bot-mod-state">
                 {section.moderator ? "Bot is a moderator" : "Bot is NOT a moderator"}
               </span>
             ) : null}
