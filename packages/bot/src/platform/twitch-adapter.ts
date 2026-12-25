@@ -133,6 +133,11 @@ export class TwitchChatPlatform implements BotPlatform {
     this.stopped = false;
     this.deps.setStatus?.(null);
     await this.connect();
+    await this.refreshModerator();
+  }
+
+  async refreshModerator(): Promise<void> {
+    await this.session.refreshModerator();
   }
 
   async reconnect(): Promise<void> {

@@ -8,6 +8,9 @@ export interface PlatformAccountCard {
   accountMode: "bot" | "channel";
   separateAccount: string | null;
   quota: QuotaSnapshot | null;
+  /** True: the bot account moderates this channel (or posts as the broadcaster).
+   *  False: checked, and it does not. Null: cannot tell, not applicable, or not checked yet. */
+  moderator: boolean | null;
 }
 
 export interface PlatformFacts {
@@ -53,6 +56,8 @@ export interface BotPlatform extends ChatPlatform {
   builtinLookup(kind: "followage" | "accountage" | "shoutout", login: string, speakerName: string, by?: string): Promise<string>;
   /** Whether this viewer follows the channel. Only Twitch implements it. */
   speakerFollows?(userId: string): Promise<"yes" | "no" | "scope" | "unknown">;
+  /** Recompute the bot's own moderator standing. Only Twitch implements it. */
+  refreshModerator?(): Promise<void>;
   hookSubject(): HookSubject;
   echoIds(): HookSubject;
   open(): Promise<void>;

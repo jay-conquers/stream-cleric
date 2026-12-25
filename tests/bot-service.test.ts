@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HOOK_SIGNATURE_HEADER } from "../packages/bot/src/chat-hook";
 import { FakeSocket } from "./helpers/fake-socket";
-import { bodyOf, json, settle, until } from "./helpers/fetch-router";
+import { bodyOf, json, settle, until, type FetchHandler } from "./helpers/fetch-router";
 import {
   BOT_LOGIN,
   BOT_USER_ID,
@@ -350,6 +350,83 @@ describe("twitch chat through the bot", () => {
   });
 });
 
+describe("the bot's moderator standing", () => {
+  const MODERATION_READ = ["user:read:chat", "user:write:chat", "user:bot", "moderation:read"];
+  const CHANNELS = "api.twitch.tv/helix/moderation/channels";
+  const moderated = (rows: { broadcaster_id: string; broadcaster_login: string }[]): FetchHandler =>
+    (request) => (request.where === CHANNELS ? json({ data: rows }) : undefined);
+
+  it("is a moderator when the moderated-channels list contains the broadcaster", async () => {
+    const fixture = bot({
+      files: { "bot-tokens.json": twitchBotTokens({ scopes: MODERATION_READ }) },
+      extra: moderated([{ broadcaster_id: BROADCASTER_ID, broadcaster_login: CHANNEL }]),
+    });
+    await connectTwitch(fixture);
+    expect(fixture.sent(CHANNELS)).toHaveLength(1);
+    expect(fixture.sent(CHANNELS)[0]?.query.get("user_id")).toBe(BOT_USER_ID);
+    expect(fixture.service.snapshot(0).platforms[0].moderator).toBe(true);
+  });
+
+  it("is not a moderator when the moderated-channels list does not contain the channel", async () => {
+    const fixture = bot({
+      files: { "bot-tokens.json": twitchBotTokens({ scopes: MODERATION_READ }) },
+      extra: moderated([]),
+    });
+    await connectTwitch(fixture);
+    expect(fixture.service.snapshot(0).platforms[0].moderator).toBe(false);
+  });
+
+  it("cannot tell without the moderation:read scope, and makes no request", async () => {
+    const fixture = bot();
+    await connectTwitch(fixture);
+    expect(fixture.sent(CHANNELS)).toHaveLength(0);
+    expect(fixture.service.snapshot(0).platforms[0].moderator).toBeNull();
+  });
+
+  it("cannot tell when Twitch refuses the check", async () => {
+    const fixture = bot({
+      files: { "bot-tokens.json": twitchBotTokens({ scopes: MODERATION_READ }) },
+      extra: (request) => (request.where === CHANNELS ? json({}, 403) : undefined),
+    });
+    await connectTwitch(fixture);
+    expect(fixture.service.snapshot(0).platforms[0].moderator).toBeNull();
+  });
+
+  it("cannot tell when the check throws", async () => {
+    const fixture = bot({
+      files: { "bot-tokens.json": twitchBotTokens({ scopes: MODERATION_READ }) },
+      extra: (request) => {
+        if (request.where === CHANNELS) throw new Error("network down");
+        return undefined;
+      },
+    });
+    await connectTwitch(fixture);
+    expect(fixture.service.snapshot(0).platforms[0].moderator).toBeNull();
+  });
+
+  it("is a moderator when posting as the channel account, with no check", () => {
+    const fixture = bot({ twitch: false, config: { accounts: { twitch: "channel", youtube: "bot" } } });
+    const desk = { ...twitchBotTokens({ accessToken: "desk-access-TESTTOKEN", userId: BROADCASTER_ID, login: CHANNEL }) } as never;
+    fixture.service.setChannelTokenBridge({ loadTwitch: () => desk, saveTwitch: () => undefined, loadYoutube: () => null, saveYoutube: () => undefined });
+    expect(fixture.service.snapshot(0).platforms[0].moderator).toBe(true);
+    expect(fixture.sent(CHANNELS)).toHaveLength(0);
+  });
+
+  it("holds the check once the session is established, without refetching", async () => {
+    const fixture = bot({
+      files: { "bot-tokens.json": twitchBotTokens({ scopes: MODERATION_READ }) },
+      extra: moderated([{ broadcaster_id: BROADCASTER_ID, broadcaster_login: CHANNEL }]),
+    });
+    await connectTwitch(fixture);
+    expect(fixture.sent(CHANNELS)).toHaveLength(1);
+    expect(fixture.service.snapshot(0).platforms[0].moderator).toBe(true);
+    fixture.service.snapshot(0);
+    fixture.service.snapshot(0);
+    await settle(60);
+    expect(fixture.sent(CHANNELS)).toHaveLength(1);
+  });
+});
+
 describe("youtube chat through the bot", () => {
   it("answers a YouTube command from the desk page reader with the Data API", async () => {
     const fixture = bot({ youtube: true, config: { commands: [command({ name: "yt", response: "hello {user} on yt", platforms: "youtube" })] } });
@@ -593,6 +670,7 @@ describe("bot state and editing", () => {
       separateAccount: null,
       capabilities,
       quota: null,
+      moderator: null,
     });
     expect(snap.platforms[1]).toMatchObject({
       id: "youtube",

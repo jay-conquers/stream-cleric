@@ -67,6 +67,7 @@ export class KickChatPlatform implements BotPlatform {
       accountMode: "channel",
       separateAccount: null,
       quota: null,
+      moderator: null,
     };
   }
 

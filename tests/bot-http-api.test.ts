@@ -237,7 +237,7 @@ describe("bot http api", () => {
     const started = await call(port, { method: "POST", path: "/api/login", headers: auth });
     expect(started.json.login).toMatchObject({ userCode: "ABCD1234", verificationUri: "https://www.twitch.tv/activate", expiresAt: expect.any(Number) });
     expect(new URLSearchParams(sent("id.twitch.tv/oauth2/device")[0]?.body).get("scopes")).toBe(
-      "user:read:chat user:write:chat user:bot moderator:manage:chat_messages moderator:manage:banned_users moderator:read:followers",
+      "user:read:chat user:write:chat user:bot moderator:manage:chat_messages moderator:manage:banned_users moderator:read:followers moderation:read",
     );
     await until(() => fs.existsSync(path.join(dir, "bot-tokens.json")), "bot tokens");
     let state = await call(port, { path: "/api/state", headers: auth });

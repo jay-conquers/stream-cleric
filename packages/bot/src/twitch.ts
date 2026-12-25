@@ -163,6 +163,12 @@ export class HelixBot {
     return this.request("POST", `/chat/shoutouts?${query.toString()}`);
   }
 
+  /** Helix Get Moderated Channels for the bot account. Needs moderation:read. */
+  async moderatedChannels(userId: string): Promise<{ broadcasterId: string; broadcasterLogin: string }[]> {
+    const json = await this.requestJson("GET", `/moderation/channels?user_id=${encodeURIComponent(userId)}&first=100`);
+    return (json.data ?? []).map((row) => ({ broadcasterId: text(row.broadcaster_id), broadcasterLogin: text(row.broadcaster_login) }));
+  }
+
   private async request(method: string, pathname: string, body?: unknown): Promise<void> {
     await this.requestJson(method, pathname, body);
   }
