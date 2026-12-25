@@ -86,6 +86,7 @@ export class ChatOverlayEngine {
   private removeClose: (() => void) | null = null;
   private removeText: (() => void) | null = null;
   private removeLayoutText: (() => void) | null = null;
+  private removeLayoutSent: (() => void) | null = null;
   private shortcutNote = "Global shortcuts are off.";
   private shortcutSupported = true;
   private readonly tts: TtsClient;
@@ -222,6 +223,7 @@ export class ChatOverlayEngine {
       lines: () => this.widgetChatLines(),
       live: (clientId) => this.liveValuesFor(clientId),
       onLog: () => this.publishWidgetLogs(),
+      auth: this.ctx.server.overlayAuth,
     });
     this.ctx.setLiveSink?.((fact) => {
       this.feed = applyLiveFact(this.feed, fact);
@@ -299,7 +301,8 @@ export class ChatOverlayEngine {
     server.registerPrefix("GET", "/overlay/widget/", async (req, res, url) => {
       const dest = req.headers["sec-fetch-dest"];
       const fetchDest = typeof dest === "string" ? dest : Array.isArray(dest) ? dest[0] : undefined;
-      const served = await this.widgets.serve(url.pathname, fetchDest);
+      const credential = url.searchParams.get("ticket") ?? url.searchParams.get("doc") ?? undefined;
+      const served = await this.widgets.serve(url.pathname, fetchDest, credential);
       res.writeHead(served.status, served.headers);
       res.end(served.body);
     });
@@ -328,6 +331,7 @@ export class ChatOverlayEngine {
           owner: false,
         });
         this.layouts.send(info.id, info.layoutId);
+        this.widgets.mintTicketsFor(info.id);
         this.pushWidgetState(info.id);
         this.syncAudioOwners();
         return;
@@ -372,6 +376,7 @@ export class ChatOverlayEngine {
       if (message.type === "tts-done") this.speech.done(typeof message.id === "string" ? message.id : "");
     });
     this.removeLayoutText = server.onLayoutText((clientId, text) => this.widgets.handleText(clientId, text));
+    this.removeLayoutSent = server.onLayoutSent((clientId) => this.widgets.mintTicketsFor(clientId));
     this.unsubscribe = this.ctx.chat.subscribe({
       onMessage: () => {
         this.pushAll();
@@ -461,10 +466,12 @@ export class ChatOverlayEngine {
     this.removeClose?.();
     this.removeText?.();
     this.removeLayoutText?.();
+    this.removeLayoutSent?.();
     this.removeOpen = null;
     this.removeClose = null;
     this.removeText = null;
     this.removeLayoutText = null;
+    this.removeLayoutSent = null;
     this.clients.clear();
     this.layoutSockets.clear();
     this.ctx.setLiveSink?.(null);

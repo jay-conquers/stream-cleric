@@ -4,6 +4,7 @@
  */
 import { applyPollFallbackBox } from "../shared/poll-graph.ts";
 import { applySpeechFrame } from "../shared/tts-card-style.ts";
+import { createWidgetTicketHold, refreshDelayMs } from "../shared/widget-ticket-shell";
 import { scLoadFaces, scPaint } from "./fonts.ts";
 import { paintPollCard, pollCardVisible, type PollCard } from "./poll-card.ts";
 
@@ -12,6 +13,7 @@ declare const scTokenFontPrefix: string;
 declare const scTokenSocketPath: string;
 declare const scTokenKindLabels: Record<string, string>;
 declare const scTokenInitialLayout: LayoutPayload;
+declare const scTokenEnforce: string;
 
 declare global {
   interface Window {
@@ -601,6 +603,55 @@ window.__layoutSpeechFrame = true;
   var widgetHidden: Record<string, boolean> = {};
   var widgetQueue: any = [];
   var previewSounds = false;
+  var enforced = scTokenEnforce === "true";
+  var ticketHold = createWidgetTicketHold();
+  var refreshTimers: Record<string, number> = {};
+  function sendWidgetText(text: string) {
+    if (!text || text.length > 65536) return;
+    if (typeof socket === "undefined" || !socket || socket.readyState !== 1) {
+      if (widgetQueue.length < 32) widgetQueue.push(text);
+      return;
+    }
+    try { socket.send(text); } catch {}
+  }
+  function relayWidgetUp(id: string, message: any) {
+    if (!enforced) {
+      var plain = "";
+      try { plain = JSON.stringify({ type: "widget-up", id: id, message: message }); } catch { return; }
+      sendWidgetText(plain);
+      return;
+    }
+    var stamped = ticketHold.stamp(id, message);
+    if (stamped.kind === "queued") return;
+    sendWidgetText(stamped.text);
+  }
+  function armRefresh(entry: any) {
+    if (!enforced || !entry || typeof entry.instanceId !== "string" || typeof entry.exp !== "number") return;
+    var id = entry.instanceId;
+    if (refreshTimers[id]) {
+      clearTimeout(refreshTimers[id]);
+      delete refreshTimers[id];
+    }
+    refreshTimers[id] = setTimeout(function () {
+      delete refreshTimers[id];
+      var held = ticketHold.current(id);
+      if (!held) return;
+      var ready = ticketHold.stamp(id, { v: 1, type: "ready" }, true);
+      if (ready.kind === "frame") sendWidgetText(ready.text);
+    }, refreshDelayMs(entry.exp, Date.now())) as unknown as number;
+  }
+  function handleWidgetTickets(tickets: any) {
+    var list = tickets || [];
+    var flushed = ticketHold.hold(list);
+    for (var i = 0; i < flushed.length; i++) {
+      var messages = ticketHold.drain(flushed[i]);
+      for (var m = 0; m < messages.length; m++) {
+        var stamped = ticketHold.stamp(flushed[i], messages[m]);
+        if (stamped.kind === "frame") sendWidgetText(stamped.text);
+      }
+    }
+    for (var t = 0; t < list.length; t++) armRefresh(list[t]);
+  }
   function flushWidgetQueue() {
     if (typeof socket === "undefined" || !socket || socket.readyState !== 1) return;
     var queued = widgetQueue;
@@ -738,14 +789,7 @@ window.__layoutSpeechFrame = true;
     if (!id) return;
     var message = event.data;
     if (!message || message.v !== 1 || typeof message.type !== "string") return;
-    var text = "";
-    try { text = JSON.stringify({ type: "widget-up", id: id, message: message }); } catch { return; }
-    if (!text || text.length > 65536) return;
-    if (typeof socket === "undefined" || !socket || socket.readyState !== 1) {
-      if (widgetQueue.length < 32) widgetQueue.push(text);
-      return;
-    }
-    try { socket.send(text); } catch {}
+    relayWidgetUp(id, message);
   });
 
   applyLayout(scTokenInitialLayout);
@@ -783,6 +827,10 @@ window.__layoutSpeechFrame = true;
     }
     if (payload && payload.type === "widget-down") {
       try { deliverWidget(payload); } catch {}
+      return;
+    }
+    if (payload && payload.type === "widget-tickets") {
+      try { handleWidgetTickets(payload.tickets); } catch {}
       return;
     }
     if (payload && payload.type === "audio-owner") {

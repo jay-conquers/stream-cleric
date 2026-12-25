@@ -73,6 +73,8 @@ export interface TicketSigner {
   mintSocketTicket(scope: Scope, bindings?: TicketBindings): string;
   /** A doc ticket for `aud` with the given bindings, expiring DOC_TICKET_TTL_S from now. */
   mintDocTicket(aud: string, bindings?: TicketBindings): string;
+  /** A widget instance ticket for `(inst, conn)`, expiring WIDGET_TICKET_TTL_S from now (design §6). */
+  mintWidgetTicket(inst: string, conn: string): string;
 }
 
 const VERSION = "v1";
@@ -126,6 +128,16 @@ export function createTicketSigner(signingKey: Buffer, options: { nowSeconds?: (
         exp: nowSeconds() + DOC_TICKET_TTL_S,
         aud,
         ...pickBindings(bindings),
+      });
+    },
+
+    mintWidgetTicket(inst: string, conn: string): string {
+      return signer.mint({
+        v: 1,
+        scp: "widget",
+        exp: nowSeconds() + WIDGET_TICKET_TTL_S,
+        inst,
+        conn,
       });
     },
   };
