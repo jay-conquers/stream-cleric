@@ -694,6 +694,175 @@ describe("the status header's moderator chip", () => {
   });
 });
 
+describe("the first-run setup checklist", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  const CAPABILITIES = { send: true, deleteMessage: true, timeout: true, ban: true, unban: true };
+
+  function section(patch: Partial<BotSnapshot["platforms"][number]> = {}): BotSnapshot["platforms"][number] {
+    return {
+      id: "twitch",
+      label: "Twitch",
+      connected: true,
+      status: "Listening as clericbot.",
+      account: "clericbot",
+      accountMode: "bot",
+      separateAccount: null,
+      capabilities: CAPABILITIES,
+      quota: null,
+      moderator: null,
+      ...patch,
+    };
+  }
+
+  function command(count: number): BotSnapshot["commands"][number] {
+    return {
+      id: "cmd-hi",
+      name: "hi",
+      response: "Hello",
+      enabled: true,
+      cooldownSec: 5,
+      userCooldownSec: 15,
+      level: "everyone",
+      aliases: [],
+      keywords: [],
+      count,
+      platforms: "twitch",
+    };
+  }
+
+  /** A brand-new bot: nothing connected, no preset picked, no command run. */
+  function fresh(patch: Partial<BotSnapshot> = {}): Partial<BotSnapshot> {
+    return {
+      platforms: [],
+      commands: [],
+      filters: { ...IDLE_BOT.filters, presetDecided: false },
+      ...patch,
+    };
+  }
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    delete window.streamCleric;
+  });
+
+  async function mount(patch: Partial<BotSnapshot>): Promise<HTMLDivElement> {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    window.streamCleric = {
+      getSnapshot: async () => ({} as never),
+      onEvent: () => () => undefined,
+      botState: async () => ({ ...IDLE_BOT, ...patch }),
+      botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
+    } as unknown as StreamClericApi;
+    await act(async () => {
+      root?.render(createElement(BotView, { enabledIds: ["twitch"] }));
+    });
+    // The bot's first answer is one IPC round-trip away.
+    for (let i = 0; i < 5; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    return host;
+  }
+
+  function row(page: HTMLElement, id: string): HTMLElement | null {
+    return page.querySelector<HTMLElement>(`[data-testid="bot-setup-step-${id}"]`);
+  }
+
+  it("walks a fresh install through all four steps and sits above the Commands card", async () => {
+    const page = await mount(fresh());
+    const card = page.querySelector<HTMLElement>('[data-testid="bot-setup-checklist"]');
+    expect(card).not.toBeNull();
+    expect(card!.querySelector("h3")?.textContent).toBe("Set up your bot");
+    const shown = plain(card!.textContent ?? "");
+    expect(shown).toContain("Four quick steps and the bot is ready for your stream.");
+    for (const [id, label] of [
+      ["connect", "Connect the bot"],
+      ["moderator", "Make the bot a moderator"],
+      ["protection", "Pick a protection level"],
+      ["try", "Try a command"],
+    ] as const) {
+      const step = row(page, id);
+      expect(step, id).not.toBeNull();
+      expect(step!.getAttribute("data-done")).toBe("false");
+      // An undone step is a button that jumps somewhere.
+      expect(step!.tagName).toBe("BUTTON");
+      expect(step!.textContent).toBe(label);
+    }
+    // The rows render in the brief's order.
+    const order = ["connect", "moderator", "protection", "try"].map((id) => card!.innerHTML.indexOf(`bot-setup-step-${id}`));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // The card is the first thing under the Commands purpose line, above the commands card.
+    const commandsPanel = panel(page, "commands");
+    const checklistAt = commandsPanel.innerHTML.indexOf('data-testid="bot-setup-checklist"');
+    expect(checklistAt).toBeGreaterThan(commandsPanel.innerHTML.indexOf('data-testid="bot-tab-purpose-commands"'));
+    expect(checklistAt).toBeLessThan(commandsPanel.innerHTML.indexOf('data-testid="bot-commands"'));
+  });
+
+  it("disappears once the bot is connected, a moderator, protected, and used", async () => {
+    const page = await mount({
+      platforms: [section({ moderator: true })],
+      commands: [command(3)],
+      filters: { ...IDLE_BOT.filters, presetDecided: true },
+    });
+    expect(page.querySelector('[data-testid="bot-setup-checklist"]')).toBeNull();
+    // Nothing takes its place.
+    expect(panel(page, "commands").querySelector('[data-testid="bot-setup-checklist"]')).toBeNull();
+  });
+
+  it("keeps step 2 open when a connected platform says the bot is not a moderator", async () => {
+    const page = await mount(fresh({ platforms: [section({ moderator: false })] }));
+    expect(row(page, "connect")?.getAttribute("data-done")).toBe("true");
+    expect(row(page, "connect")?.textContent).toBe("✓ Connect the bot");
+    expect(row(page, "moderator")?.getAttribute("data-done")).toBe("false");
+  });
+
+  it("counts step 2 done when every connected platform cannot tell", async () => {
+    const page = await mount(fresh({ platforms: [section({ moderator: null })] }));
+    expect(row(page, "connect")?.getAttribute("data-done")).toBe("true");
+    expect(row(page, "moderator")?.getAttribute("data-done")).toBe("true");
+    expect(row(page, "moderator")?.textContent).toBe("✓ Make the bot a moderator");
+  });
+
+  it("keeps steps 1 and 2 open when nothing is connected", async () => {
+    const page = await mount(fresh({ platforms: [section({ connected: false, moderator: null })] }));
+    expect(row(page, "connect")?.getAttribute("data-done")).toBe("false");
+    expect(row(page, "moderator")?.getAttribute("data-done")).toBe("false");
+  });
+
+  it("jumps step 3 to the Moderation tab", async () => {
+    const page = await mount(fresh());
+    expect(panel(page, "moderation").hidden).toBe(true);
+    await act(async () => {
+      row(page, "protection")?.click();
+    });
+    expect(panel(page, "moderation").hidden).toBe(false);
+    expect(tabOn(page, "moderation")).toBe(true);
+    expect(panel(page, "commands").hidden).toBe(true);
+  });
+
+  it("jumps step 4 to the Custom commands sub-view without leaving Commands", async () => {
+    const page = await mount(fresh());
+    // Start on Default so the jump is what selects Custom.
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="bot-command-view-default"]')?.click();
+    });
+    expect(page.querySelector('[data-testid="bot-command-view-default"]')?.getAttribute("aria-current")).toBe("page");
+    await act(async () => {
+      row(page, "try")?.click();
+    });
+    expect(page.querySelector('[data-testid="bot-command-view-custom"]')?.getAttribute("aria-current")).toBe("page");
+    expect(panel(page, "commands").hidden).toBe(false);
+  });
+});
+
 describe("command audience labels", () => {
   it("prints saved permission words instead of the stored codes", () => {
     expect(commandAudienceLabel("everyone")).toBe("Everyone");
