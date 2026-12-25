@@ -6,6 +6,7 @@ import {
   expandTemplate,
   portalBase,
   validateBotServerUrl,
+  type BotCommand,
   type BotFile,
   type ChatLine,
 } from "../packages/bot/src/model";
@@ -121,6 +122,97 @@ describe("bot commands, filters, and variables", () => {
 
   it("expands followage and uptime without printing secrets", () => {
     expect(expandTemplate("live {uptime} {followage}", { user: "Ace", touser: "", count: "1", randomPool: "", facts })).toBe("live 2h 400d");
+  });
+});
+
+describe("counter commands", () => {
+  function counterCommand(patch: Partial<BotCommand> = {}): BotCommand {
+    return {
+      id: "deaths",
+      name: "deaths",
+      response: "{count} deaths",
+      enabled: true,
+      cooldownSec: 30,
+      userCooldownSec: 0,
+      level: "everyone",
+      aliases: [],
+      count: 3,
+      counter: true,
+      platforms: "twitch",
+      ...patch,
+    };
+  }
+
+  function counterFile(patch: Partial<BotCommand> = {}): BotFile {
+    return file({ commands: [counterCommand(patch)] });
+  }
+
+  it("views the current count and changes nothing", () => {
+    const decision = decideChat(counterFile(), emptyMemory(), line("!deaths"), 1_000, facts, "bot");
+    expect(decision.say[0]).toBe("3 deaths");
+    expect(decision.countCommandId).toBeNull();
+    expect(decision.counterSet).toBeNull();
+  });
+
+  it("increments from a mod with +", () => {
+    const decision = decideChat(counterFile(), emptyMemory(), line("!deaths +", ["everyone", "mod"]), 1_000, facts, "bot");
+    expect(decision.say[0]).toBe("4 deaths");
+    expect(decision.counterSet).toEqual({ id: "deaths", value: 4 });
+    expect(decision.countCommandId).toBeNull();
+  });
+
+  it("decrements, and stays at 0", () => {
+    expect(decideChat(counterFile(), emptyMemory(), line("!deaths -", ["everyone", "mod"]), 1_000, facts, "bot").counterSet).toEqual({
+      id: "deaths",
+      value: 2,
+    });
+    expect(decideChat(counterFile({ count: 0 }), emptyMemory(), line("!deaths -", ["everyone", "mod"]), 1_000, facts, "bot").counterSet).toEqual({
+      id: "deaths",
+      value: 0,
+    });
+  });
+
+  it("sets with = 5 or =5, and clamps a negative to 0", () => {
+    expect(decideChat(counterFile(), emptyMemory(), line("!deaths = 5", ["everyone", "mod"]), 1_000, facts, "bot").counterSet).toEqual({
+      id: "deaths",
+      value: 5,
+    });
+    expect(decideChat(counterFile(), emptyMemory(), line("!deaths =5", ["everyone", "mod"]), 1_000, facts, "bot").counterSet).toEqual({
+      id: "deaths",
+      value: 5,
+    });
+    expect(decideChat(counterFile(), emptyMemory(), line("!deaths = -3", ["everyone", "mod"]), 1_000, facts, "bot").counterSet).toEqual({
+      id: "deaths",
+      value: 0,
+    });
+  });
+
+  it("refuses a non-mod adjustment with permission-refused and changes nothing", () => {
+    const reports: { outcome: string; command: string; kind?: string; needs?: string }[] = [];
+    const decision = decideChat(counterFile(), emptyMemory(), line("!deaths +"), 1_000, facts, "bot", "twitch", {
+      report: (report) => reports.push(report),
+    });
+    expect(decision.counterSet).toBeNull();
+    expect(decision.say).toEqual([]);
+    expect(reports).toEqual([expect.objectContaining({ outcome: "permission-refused", command: "deaths", kind: "custom", needs: "mod" })]);
+  });
+
+  it("applies an adjustment while on cooldown, and refuses a view during cooldown", () => {
+    const data = counterFile();
+    const memory = emptyMemory();
+    decideChat(data, memory, line("!deaths"), 1_000, facts, "bot");
+    const adjusted = decideChat(data, memory, line("!deaths +", ["everyone", "mod"]), 1_100, facts, "bot");
+    expect(adjusted.counterSet).toEqual({ id: "deaths", value: 4 });
+    const view = decideChat(data, memory, line("!deaths"), 1_100, facts, "bot");
+    expect(view.say).toEqual([]);
+    expect(view.counterSet).toBeNull();
+  });
+
+  it("does not adjust a keyword-fired + suffix", () => {
+    const data = file({ commands: [counterCommand({ keywords: ["deaths"] })] });
+    const decision = decideChat(data, emptyMemory(), line("deaths +"), 1_000, facts, "bot");
+    expect(decision.say[0]).toBe("3 deaths");
+    expect(decision.counterSet).toBeNull();
   });
 });
 

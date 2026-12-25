@@ -968,6 +968,20 @@ describe("the command editor", () => {
       count: 3,
       platforms: "twitch",
     },
+    {
+      id: "cmd-deaths",
+      name: "deaths",
+      response: "{count} deaths",
+      enabled: true,
+      cooldownSec: 0,
+      userCooldownSec: 0,
+      level: "everyone",
+      aliases: [],
+      keywords: [],
+      count: 7,
+      counter: true,
+      platforms: "twitch",
+    },
   ];
 
   const TOKENS = [
@@ -1233,6 +1247,38 @@ describe("the command editor", () => {
     // It sits under the Response, before the platform boxes.
     expect(place(markup, 'data-testid="bot-command-response"')).toBeLessThan(place(markup, 'data-testid="bot-variables"'));
     expect(place(markup, 'data-testid="bot-variables"')).toBeLessThan(place(markup, 'class="composer-targets"'));
+  });
+
+  it("renders the Counter checkbox and populates it from an edited counter command", async () => {
+    const { page } = await mount();
+    await openAdd(page);
+    const box = field(page, "bot-command-counter");
+    expect(box.type).toBe("checkbox");
+    expect(box.checked).toBe(false);
+    // A new command is a text command, not a counter.
+    const text = plain(page.textContent ?? "");
+    expect(text).toContain("The reply shows a number. Viewers type the command to see it; moderators change it with +, -, or = 5 after the command name.");
+
+    await click(button(page, "Cancel"));
+    await openEdit(page, "deaths");
+    expect(field(page, "bot-command-counter").checked).toBe(true);
+  });
+
+  it("saves the entered counter flag and reads a counter row as a count", async () => {
+    const { page, saves } = await mount();
+    // A counter command's row meta reads "7 count", not "7 uses".
+    expect(page.querySelector('[data-testid="bot-command-row-deaths"] .bot-cmd-meta')?.textContent).toContain("7 count");
+    expect(page.querySelector('[data-testid="bot-command-row-hi"] .bot-cmd-meta')?.textContent).toContain("12 uses");
+
+    await openEdit(page, "hi");
+    expect(field(page, "bot-command-counter").checked).toBe(false);
+    await click(field(page, "bot-command-counter"));
+    expect(field(page, "bot-command-counter").checked).toBe(true);
+    await click(button(page, "Save command"));
+
+    expect(saves.length).toBe(1);
+    const saved = saves[0] as BotSnapshot["commands"][number];
+    expect(saved.counter).toBe(true);
   });
 });
 

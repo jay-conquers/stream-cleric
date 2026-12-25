@@ -229,6 +229,39 @@ export function decideChat(
     reportStop(extra, { outcome: "permission-refused", command: command.name, kind: "custom", needs: command.level });
     return withGate({ ...none, chatLine: true, log: { action: "ignored", user: line.login, text: `!${command.name} needs ${command.level}`, by: "bot" } });
   }
+  // A counter command adjusts its value on a `+`, `-`, or `= N` after the name
+  // and otherwise just shows it. Only a name-fired line can adjust: a keyword
+  // match's trailing text is message text, not an instruction.
+  const viaKeyword = !splitCommand(line.text);
+  const counterArgs = commandArgs(line.text);
+  const counterValue = command.counter === true && !viaKeyword ? counterAdjustment(counterArgs, command.count) : null;
+  if (counterValue !== null) {
+    // Adjustments need a mod. A non-mod attempt changes nothing and is refused
+    // the way the command's own level refusal is. It never falls through to a view.
+    if (!levelAllows("mod", line.roles)) {
+      reportStop(extra, { outcome: "permission-refused", command: command.name, kind: "custom", needs: "mod" });
+      return withGate({ ...none, chatLine: true, log: { action: "ignored", user: line.login, text: `!${command.name} needs mod`, by: "bot" } });
+    }
+    const adjusted = expandTemplate(command.response, {
+      user: line.displayName,
+      touser: counterArgs,
+      count: String(counterValue),
+      randomPool: "",
+      facts,
+      args: counterArgs.split(/\s+/).filter(Boolean),
+      chatters: extra.chatters,
+      rng: extra.rng,
+    });
+    extra.report?.({ outcome: "fired", command: command.name, kind: "custom" });
+    // A mod fixing the count is never throttled, so no cooldown map is touched.
+    return withGate({
+      ...none,
+      say: adjusted ? [adjusted.slice(0, 450)] : [],
+      chatLine: true,
+      counterSet: { id: command.id, value: counterValue },
+      log: { action: "command", user: line.login, text: `!${command.name}`, by: "bot" },
+    });
+  }
   const globalKey = `${platform}:${command.id}`;
   const userKey = `${platform}:${command.id}:${line.userId}`;
   const globalLeft = (memory.globalCooldown.get(globalKey) ?? 0) - now;
@@ -248,23 +281,25 @@ export function decideChat(
   if (command.cooldownSec > 0) memory.globalCooldown.set(globalKey, now + command.cooldownSec * 1000);
   if (command.userCooldownSec > 0) memory.userCooldown.set(userKey, now + command.userCooldownSec * 1000);
   const args = commandArgs(line.text);
+  const isCounter = command.counter === true;
   const said = expandTemplate(command.response, {
     user: line.displayName,
     touser: args,
-    count: String(command.count + 1),
+    count: String(isCounter ? command.count : command.count + 1),
     randomPool: "",
     facts,
     args: args.split(/\s+/).filter(Boolean),
     chatters: extra.chatters,
     rng: extra.rng,
   });
-  const viaKeyword = !splitCommand(line.text);
   extra.report?.({ outcome: "fired", command: command.name, kind: "custom" });
   return withGate({
     ...none,
     say: said ? [said.slice(0, 450)] : [],
     chatLine: true,
-    countCommandId: command.id,
+    // A counter view shows the current value and changes nothing, so no
+    // auto-increment is ever applied to it. A text command still increments.
+    ...(isCounter ? {} : { countCommandId: command.id }),
     log: { action: "command", user: line.login, text: viaKeyword ? command.name : `!${command.name}`, by: "bot" },
   });
 }
@@ -479,6 +514,20 @@ function commandArgs(text: string): string {
   return splitCommand(text)?.args ?? "";
 }
 
+/**
+ * The value a counter command moves to for a trimmed adjustment, or null when
+ * the text is not one. `+` and `-` move by one (a `-` never goes below 0);
+ * `= N` sets the counter, clamped at 0 so a negative cannot be set.
+ */
+function counterAdjustment(args: string, current: number): number | null {
+  const trimmed = args.trim();
+  if (trimmed === "+") return current + 1;
+  if (trimmed === "-") return Math.max(0, current - 1);
+  const set = /^=\s*(-?\d+)$/.exec(trimmed);
+  if (set) return Math.max(0, parseInt(set[1], 10));
+  return null;
+}
+
 function hasLink(text: string): boolean {
   return /\b(?:https?:\/\/|www\.)\S+/i.test(text) || /\b[\w-]+\.(?:com|net|tv|gg|io|org|link|ly)\b/i.test(text);
 }
@@ -514,5 +563,6 @@ export function emptyDecision(line: ChatLine): BotDecision {
     chatLine: false,
     lookup: null,
     quotes: null,
+    counterSet: null,
   };
 }

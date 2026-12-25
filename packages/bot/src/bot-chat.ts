@@ -198,6 +198,15 @@ export class BotChat extends BotEditing {
       if (command) command.count += 1;
       await this.rememberConfig(this.file);
     }
+    // A moderator adjusted a counter: set it to the decided value and persist.
+    // The engine never sets both this and countCommandId; if it ever did, the
+    // explicit value wins.
+    if (decision.counterSet) {
+      const counterSet = decision.counterSet;
+      const command = this.file.commands.find((item) => item.id === counterSet.id);
+      if (command) command.count = counterSet.value;
+      await this.rememberConfig(this.file);
+    }
     // A moderation entry is written by execute, once its action has run. Any other entry changes nothing and is written now.
     if (decision.log && !moderates(decision)) row({ t: Date.now(), ...decision.log });
     // Written after the gate entry above so a shoutout reads gate, then lookup, then send.

@@ -30,6 +30,12 @@ export interface BotCommand {
    */
   keywords?: string[];
   count: number;
+  /**
+   * When true this command is a counter, not a text command: its `count` is a
+   * number viewers read and moderators adjust. Missing or false is a normal
+   * text command whose count auto-increments on every use.
+   */
+  counter?: boolean;
   /** Missing or unknown values stay on Twitch, which is how older files behave. */
   platforms: PlatformTarget;
 }
@@ -200,6 +206,8 @@ export interface BotDecision {
   lookup: HelixLookup | null;
   /** The quote list to save, when !quote add or !quote remove changed it. */
   quotes: Quote[] | null;
+  /** A counter command's new value, set when a moderator adjusted it. The service persists it. */
+  counterSet: { id: string; value: number } | null;
 }
 
 export interface ChannelFacts {

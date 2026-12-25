@@ -31,6 +31,7 @@ import {
 import { YOUTUBE_AUTH_IDENTITY } from "../src/shared/platform/youtube-oauth";
 import { FOLLOW_SCOPE_MESSAGE } from "../src/shared/shoutout-play";
 import { expectPrivateMode } from "./expect-mode";
+import { normalizeBotFile } from "../packages/bot/src/model";
 
 const fixtures: BotFixture[] = [];
 
@@ -102,6 +103,19 @@ describe("twitch chat through the bot", () => {
     await until(() => fixture.twitchSays().length === 1, "keyword reply");
     expect(fixture.twitchSays()).toEqual(["a lot*"]);
     expect(fixture.service.snapshot(0).log[0]).toMatchObject({ action: "command", text: "alot" });
+  });
+
+  it("persists a mod's counter adjustment to the bot file", async () => {
+    const fixture = bot({ config: { commands: [command({ name: "deaths", response: "{count} deaths", counter: true, count: 3 })] } });
+    const socket = await connectTwitch(fixture);
+    socket.receive(twitchChat({ ...coolmod, text: "!deaths +" }));
+    await until(() => fixture.twitchSays().length === 1, "counter reply");
+    expect(fixture.twitchSays()).toEqual(["4 deaths"]);
+    expect(readJson(fixture.dir, "bot.json").commands[0].count).toBe(4);
+    // A view does not change the count, and a text command elsewhere still auto-increments.
+    socket.receive(twitchChat({ ...ace, text: "!deaths" }));
+    await until(() => fixture.twitchSays().length === 2, "counter view");
+    expect(readJson(fixture.dir, "bot.json").commands[0].count).toBe(4);
   });
 
   it("deletes a link and times the sender out", async () => {
@@ -756,6 +770,18 @@ describe("bot state and editing", () => {
     expect(extras.thanks.raid).toEqual({ enabled: true, template: "raid {user}" });
     expect(extras.thanks.follow).toEqual({ enabled: false, template: "Thanks for the follow, {user}!" });
     expect(extras.shoutout).toEqual({ template: "SO {target}", helix: false, audience: { mods: true, vips: false, subscribers: false, followers: false, everyone: false } });
+  });
+
+  it("keeps the counter flag through a save and a bot-file reload", async () => {
+    const { service, dir } = bot({ twitch: false });
+    await service.saveCommand({ name: "deaths", response: "{count} deaths", counter: true });
+    expect(readJson(dir, "bot.json").commands[0]).toMatchObject({ counter: true });
+    // A reload through the normalizer keeps the flag intact, and an edit to
+    // another field does not drop it.
+    const reloaded = normalizeBotFile(readJson(dir, "bot.json"));
+    expect(reloaded.commands[0]?.counter).toBe(true);
+    await service.saveCommand({ name: "deaths", response: "still {count}", counter: true });
+    expect(readJson(dir, "bot.json").commands[0]).toMatchObject({ counter: true, response: "still {count}" });
   });
 
   it("imports and exports the bot config, including StreamElements JSON", async () => {
