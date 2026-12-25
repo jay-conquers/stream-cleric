@@ -1471,6 +1471,48 @@ export function BotView({
             </button>
           </div>
         </section>
+        <section className="bot-card" data-testid="bot-export-card">
+          <h3 title="Download a portable copy of the bot's commands, timers, spam protection, regulars, and quotes.">Export</h3>
+          <div className="tts-actions">
+            <button
+              type="button"
+              className="ghost"
+              data-testid="bot-download-export-json"
+              disabled={busy}
+              onClick={() => {
+                void api()?.botExportCanonical().then((result) => {
+                  const blob = new Blob([result.json], { type: "application/json" });
+                  const link = document.createElement("a");
+                  link.href = URL.createObjectURL(blob);
+                  link.download = "stream-cleric-bot-export.json";
+                  link.click();
+                });
+              }}
+            >
+              Download export (JSON)
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              data-testid="bot-download-summary"
+              disabled={busy}
+              onClick={() => {
+                void api()?.botExportCanonical().then((result) => {
+                  const blob = new Blob([result.summary], { type: "text/markdown" });
+                  const link = document.createElement("a");
+                  link.href = URL.createObjectURL(blob);
+                  link.download = "stream-cleric-bot-summary.md";
+                  link.click();
+                });
+              }}
+            >
+              Download summary
+            </button>
+          </div>
+          <p className="form-note">
+            The export carries commands, timers, spam protection, regulars, and quotes — no passwords or tokens. <strong>Yours. Take it anywhere.</strong>
+          </p>
+        </section>
       </div>
     </section>
   );

@@ -40,6 +40,7 @@ export function registerBotIpc(deps: WindowIpc): void {
   on("app:bot-link", () => runtime.botLink());
   on("app:bot-link-save", (patch) => runtime.saveBotLink(patch));
   on("app:bot-export", () => runtime.botExport());
+  on("app:bot-export-canonical", () => runtime.botExportCanonical());
   on("app:bot-youtube-login", () => runtime.botYoutubeLogin());
   on("app:bot-youtube-logout", () => runtime.botYoutubeLogout());
   on("app:bot-youtube-cancel", () => runtime.botYoutubeCancel());

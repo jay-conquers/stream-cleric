@@ -304,6 +304,11 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sendJson(res, 200, service.exportConfig());
       return;
     }
+    if (method === "GET" && url.pathname === "/api/export/canonical") {
+      if (ownerOnly()) return;
+      sendJson(res, 200, service.exportCanonical());
+      return;
+    }
     if (method === "POST" && url.pathname === "/api/import/config") {
       await service.importConfig(body, via);
       sendJson(res, 200, service.snapshot(port));

@@ -92,6 +92,16 @@ export class RemoteBot {
     return this.request("GET", "/api/export");
   }
 
+  /** The canonical export's JSON and Markdown summary, both serialized by the bot. */
+  async exportCanonical(): Promise<{ json: string; summary: string }> {
+    const json: unknown = await this.request("GET", "/api/export/canonical");
+    const row = json && typeof json === "object" ? (json as { json?: unknown; summary?: unknown }) : {};
+    if (typeof row.json !== "string" || typeof row.summary !== "string") {
+      throw new Error("The bot did not send back an export.");
+    }
+    return { json: row.json, summary: row.summary };
+  }
+
   youtubeLogin(): Promise<BotSnapshot> {
     return this.send("POST", "/api/youtube/login");
   }

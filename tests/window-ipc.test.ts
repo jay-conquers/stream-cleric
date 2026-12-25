@@ -186,6 +186,7 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:bot-link",
     "app:bot-link-save",
     "app:bot-export",
+    "app:bot-export-canonical",
     "app:bot-youtube-login",
     "app:bot-youtube-logout",
     "app:bot-youtube-cancel",
@@ -294,7 +295,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(224);
+    expect(seen.size).toBe(225);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

@@ -267,6 +267,10 @@ export class RuntimeBot extends RuntimeChat {
     return this.accounts.botExport();
   }
 
+  botExportCanonical(): Promise<{ json: string; summary: string }> {
+    return this.accounts.botExportCanonical();
+  }
+
   botYoutubeLogin(): Promise<BotSnapshot> {
     return this.accounts.botYoutubeLogin();
   }
