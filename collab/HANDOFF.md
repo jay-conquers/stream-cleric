@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — #654 investigated and fixed: the character-voices "flake" was a temp-dir sweep on the speech hot path (PR #656 merged)
+
+- **PR #656 merged (a30269d). Issue #654 CLOSED.** `synthesizeLine` (`src/main/tts/speak.ts`) no longer awaits `sweepLeftoverSpeechWavs()` on every line; the sweep now runs throttled (at most once per 5 minutes per process) and in the background, and the sweep function itself is unchanged. New proving test in `tests/tts-speak.test.ts` (64 stale wavs observed still present while synthesis runs; the background sweep still deletes them) plus a `resetSpeechSweepClockForTests` seam in the `setSpeechProcessRunner` style.
+- **Investigation verdict: the preview fallback was never broken.** Instrumented copy of the test on the Mac runner under load: the fallback completed at **58,698ms** with the awaited sweep in place, **100ms** with it disabled. Root cause pair: (1) the awaited full `readdir(os.tmpdir())` on the speech hot path — a real production latency bug on any machine with a bloated temp dir; (2) the runner temp dir held **565,197 entries, 557,451 of them leaked `cleric-*` test mkdtemp dirs** (one readdir measured 3.5s). One-time cleanup Dec 24: 565,197 → 24,950 entries, readdir ~20ms. A durable prune is tracked as **#657**. This closes the open investigation noted in the v0.41.0 entry below.
+- **Verification (coordinator re-run):** typecheck x2 clean; lint 0 errors / 134 warnings; targeted tts-speak + character-voices 62/62 three times; the preview test passed in **129ms** under 8 busy loops saturating all cores; the proving test verified red on base by assertion (`expected +0 to be 64`), and the character-voices test verified still red when the fallback note is deliberately broken (sabotage check, restored). Two post-cleanup local full suites: 3,114/3,115 each (documented widget-registry flake only). PR CI: all jobs green including macOS. Disclosure: the first CI attempt failed the proving test itself — the original 2,000-file version timed out at 20s on the loaded runner — and the same job also hit the documented rvc-runtime timeout; the test was cut to 64 files in a coordinator fixup, re-verified red/green, and CI passed on the repush.
+- **Model/cost:** Flash (ollama-cloud/deepseek-v4.1-flash) via OpenCode, two runs (build + fixup), **$0.29 total** at the Ollama binding meter. Sessions `ses_d55704690ffeonfT8987HFneog`, `ses_d554c6e00ffejD1Fs8oueQYF50`. Run report: `RUN-REPORT-CV-654.md`.
+- **Next:** this fix is a **v0.42.0** component per the Dec 24 queue ruling from Jay, alongside the Highlights reliability wave; the SA wave follows v0.42.0.
+
+---
+
 ## 2026-12-24 — Muse — v0.41.0 released (adversarial-pass fix wave, FW-2 through FW-8)
 
 - **Bump 9cacbd1 on main, tag v0.41.0 on the bump commit.** Same six-file bump shape as v0.40.2 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.41.0). Cut from main @ 2722714, the fix wave's final tip (bookkeeping #652). Staged release per Jay's ruling: v0.40.2 carried FW-1 alone; v0.41.0 carries the rest of the fix wave. The fresh release clone was approved by Jay after the first release agent stopped at the runtime clone gate.
