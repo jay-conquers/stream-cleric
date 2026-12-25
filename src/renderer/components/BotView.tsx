@@ -2,8 +2,13 @@ import { api } from "../api";
 import { useEffect, useRef, useState } from "react";
 import { brand } from "../../shared/brand";
 import type { BotSnapshot } from "../../shared/api";
+import type { AskProfile } from "../../shared/ask-ai";
+import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
 import { defaultShoutout, defaultThanks, type ShoutoutAudience, type ShoutoutSettings } from "../../shared/bot-model";
 import type { EventsPane } from "../../shared/desk-tabs";
+import type { BuiltinTtsSettings } from "../../shared/tts-builtin";
+import type { TtsPanel } from "../../shared/tts";
+import { CheckRow } from "./CheckRow";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { checksFromTarget, targetFromChecks } from "../../shared/platform/target";
 import { BotHooks } from "./bot-hooks";
@@ -213,6 +218,62 @@ function tabForAnchor(anchor: string, showTwitch: boolean): BotTab {
 }
 
 /**
+ * The name the Ask page shows first: the character that answers when a viewer
+ * leaves the name off. A profile with no character named yet falls back to its
+ * saved id so the row never says just "profile: ".
+ */
+function askProfileName(view: AskProfileView): string {
+  return view.profile.personas[0]?.name.trim() || view.profile.id;
+}
+
+/**
+ * A whole-seconds input for a millisecond setting. The box keeps the typed text
+ * while it has focus; blur or Enter saves, the same commit point the Voice
+ * page's form fields use, so a half-typed number never reaches the store.
+ */
+function SecondsField({
+  label,
+  testId,
+  ms,
+  disabled,
+  onSave,
+}: {
+  label: string;
+  testId: string;
+  ms: number;
+  disabled: boolean;
+  onSave: (ms: number) => void;
+}) {
+  const [text, setText] = useState(String(Math.round(ms / 1000)));
+  const editing = useRef(false);
+  useEffect(() => {
+    if (!editing.current) setText(String(Math.round(ms / 1000)));
+  }, [ms]);
+  return (
+    <label>
+      {label}
+      <input
+        data-testid={testId}
+        inputMode="numeric"
+        value={text}
+        disabled={disabled}
+        onFocus={() => {
+          editing.current = true;
+        }}
+        onChange={(event) => setText(event.target.value.replace(/[^\d]/g, ""))}
+        onBlur={() => {
+          editing.current = false;
+          onSave(Math.max(0, Math.round(Number(text) || 0)) * 1000);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+        }}
+      />
+    </label>
+  );
+}
+
+/**
  * Bot is a tabbed workspace under one header. The tabs, in order, are
  * Commands (the default), Shoutouts (only while Twitch is on), Timers,
  * Moderation, and Import / Export. Every panel stays mounted; the inactive ones
@@ -269,6 +330,15 @@ export function BotView({
   const [aliases, setAliases] = useState("");
   const [counter, setCounter] = useState(false);
   const [shoutout, setShoutout] = useState<ShoutoutSettings>(defaultShoutout());
+  // The Voice pages' settings, read through their own calls. The Bot page is a
+  // second view of the same stores, not a copy: a save here is the same save.
+  const [tts, setTts] = useState<TtsPanel | null>(null);
+  const [ask, setAsk] = useState<AskScreen | null>(null);
+  // A bridge without these calls cannot read the store at all. Saying so in the
+  // initial state keeps the effect free of a synchronous state write.
+  const [ttsLoadError, setTtsLoadError] = useState(() => (api()?.ttsState ? "" : "The speech settings are not available here."));
+  const [askLoadError, setAskLoadError] = useState(() => (api()?.askScreen ? "" : "The Ask settings are not available here."));
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const [quoteImport, setQuoteImport] = useState("");
   const [hookName, setHookName] = useState("");
   const [hookTrigger, setHookTrigger] = useState("ask");
@@ -353,6 +423,63 @@ export function BotView({
       if (timer) window.clearInterval(timer);
     };
   }, []);
+
+  // The Voice commands group reads the speech and Ask stores with the same
+  // calls their pages use. Loading is independent of the bot snapshot: if one
+  // store fails, only this group says so and the rest of the tab keeps working.
+  useEffect(() => {
+    let gone = false;
+    const bridge = api();
+    const loadTts = bridge?.ttsState;
+    const loadAsk = bridge?.askScreen;
+    if (loadTts) {
+      void loadTts().then((panel) => {
+        if (!gone) setTts(panel);
+      }).catch((err: unknown) => {
+        if (!gone) setTtsLoadError(err instanceof Error ? err.message : "The speech settings could not be loaded.");
+      });
+    }
+    if (loadAsk) {
+      void loadAsk().then((screen) => {
+        if (!gone) setAsk(screen);
+      }).catch((err: unknown) => {
+        if (!gone) setAskLoadError(err instanceof Error ? err.message : "The Ask settings could not be loaded.");
+      });
+    }
+    return () => {
+      gone = true;
+    };
+  }, []);
+
+  /** Save one !tts field through the Speech page's own call. The panel that comes back is the fresh stored state. */
+  async function saveTtsCommand(patch: Partial<Pick<BuiltinTtsSettings, "commandAudience" | "triggerPlatforms" | "cooldownMs" | "userCooldownMs">>): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setVoiceBusy(true);
+    setTtsLoadError("");
+    try {
+      setTts(await bridge.saveTtsSettings(patch));
+    } catch (err) {
+      setTtsLoadError(err instanceof Error ? err.message : "That speech setting did not save.");
+    } finally {
+      setVoiceBusy(false);
+    }
+  }
+
+  /** Save the active Ask profile through the Ask page's own call, whole, the way the character sheet does. */
+  async function saveAskProfile(profile: AskProfile): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setVoiceBusy(true);
+    setAskLoadError("");
+    try {
+      setAsk(await bridge.askSave(profile));
+    } catch (err) {
+      setAskLoadError(err instanceof Error ? err.message : "That Ask setting did not save.");
+    } finally {
+      setVoiceBusy(false);
+    }
+  }
 
   // A link that names a section of this page (the shoutouts section, an old
   // link to the Automation pane or to Moderation) first selected the tab that
@@ -470,6 +597,10 @@ export function BotView({
           command.response.toLowerCase().includes(searchNeedle),
       )
     : state.commands;
+  // The profile the Ask page treats as the one !ask runs: the profile whose
+  // command is ask, or the first saved profile if that command was renamed.
+  const activeAsk: AskProfileView | undefined =
+    ask?.profiles.find((row) => row.profile.command === "ask") ?? ask?.profiles[0];
 
   return (
     <section className="bot-page" ref={root}>
@@ -539,6 +670,130 @@ export function BotView({
         />
         {commandView === "default" ? (
         <div className="bot-builtin" data-testid="bot-builtin-commands">
+          {/*
+            Voice commands sits first because these are the only real controls in
+            this sub-view; the groups below are reference rows. Every control here
+            writes the same store the Voice page writes, so the two views can
+            never disagree about a saved value.
+          */}
+          <section className="bot-builtin-group bot-voice-commands" data-testid="bot-voice-commands">
+            <h4>Voice commands</h4>
+            <p className="form-note">These settings are shared with the Voice page. Changing one here changes it there too.</p>
+            <section className="bot-config-row" data-testid="bot-config-tts">
+              <h5><strong>!tts</strong></h5>
+              <p className="form-note">Lets viewers have a chat line read aloud.</p>
+              {!tts ? (
+                ttsLoadError ? <p className="form-error" data-testid="bot-config-tts-error">{ttsLoadError}</p> : <p className="form-note">Loading the speech settings…</p>
+              ) : (
+                <>
+                  {ttsLoadError ? <p className="form-error" data-testid="bot-config-tts-error">{ttsLoadError}</p> : null}
+                  <label>
+                    Who can use it
+                    <select
+                      data-testid="bot-tts-audience"
+                      disabled={voiceBusy}
+                      value={tts.builtin.commandAudience}
+                      onChange={(event) => {
+                        const commandAudience = event.target.value === "subs" || event.target.value === "vips" || event.target.value === "mods" ? event.target.value : "everyone";
+                        void saveTtsCommand({ commandAudience });
+                      }}
+                    >
+                      <option value="everyone">Everyone</option>
+                      <option value="subs">Subscribers</option>
+                      <option value="vips">VIPs</option>
+                      <option value="mods">Moderators</option>
+                    </select>
+                  </label>
+                  <div>
+                    <p className="form-note">Platforms</p>
+                    <div className="custom-offset">
+                      {(["twitch", "youtube", "kick"] as const).map((id) => (
+                        <CheckRow
+                          key={id}
+                          testId={`bot-tts-platform-${id}`}
+                          checked={tts.builtin.triggerPlatforms.command[id]}
+                          disabled={voiceBusy}
+                          onChange={(on) => void saveTtsCommand({
+                            triggerPlatforms: {
+                              ...tts.builtin.triggerPlatforms,
+                              command: { ...tts.builtin.triggerPlatforms.command, [id]: on },
+                            },
+                          })}
+                        >
+                          {id === "twitch" ? "Twitch" : id === "youtube" ? "YouTube" : "Kick"}
+                        </CheckRow>
+                      ))}
+                    </div>
+                    <p className="form-note">All three off turns !tts off.</p>
+                  </div>
+                  <div className="custom-offset">
+                    <SecondsField
+                      label="Cooldown between spoken lines (seconds)"
+                      testId="bot-tts-cooldown"
+                      ms={tts.builtin.cooldownMs}
+                      disabled={voiceBusy}
+                      onSave={(ms) => void saveTtsCommand({ cooldownMs: ms })}
+                    />
+                    <SecondsField
+                      label="Per-person cooldown between spoken lines (seconds)"
+                      testId="bot-tts-user-cooldown"
+                      ms={tts.builtin.userCooldownMs}
+                      disabled={voiceBusy}
+                      onSave={(ms) => void saveTtsCommand({ userCooldownMs: ms })}
+                    />
+                  </div>
+                  <p className="form-note">These pauses apply to every spoken line, not only !tts. 0 turns the matching pause off.</p>
+                </>
+              )}
+            </section>
+            <section className="bot-config-row" data-testid="bot-config-ask">
+              <h5><strong>!ask</strong></h5>
+              {!ask ? (
+                askLoadError ? <p className="form-error" data-testid="bot-config-ask-error">{askLoadError}</p> : <p className="form-note">Loading the Ask settings…</p>
+              ) : ask.message ? (
+                <p className="form-error" data-testid="bot-config-ask-error">{ask.message}</p>
+              ) : !activeAsk ? (
+                <p className="form-note" data-testid="bot-config-ask-empty">Ask is not set up yet — set it up on the Voice page.</p>
+              ) : (
+                <>
+                  {askLoadError ? <p className="form-error" data-testid="bot-config-ask-error">{askLoadError}</p> : null}
+                  <p className="form-note" data-testid="bot-ask-profile">Ask — profile: {askProfileName(activeAsk)}</p>
+                  <CheckRow
+                    testId="bot-ask-enabled"
+                    checked={activeAsk.profile.enabled}
+                    disabled={voiceBusy}
+                    onChange={(enabled) => void saveAskProfile({ ...activeAsk.profile, enabled })}
+                  >
+                    Enabled
+                  </CheckRow>
+                  <label>
+                    Who can use it
+                    <select
+                      data-testid="bot-ask-audience"
+                      disabled={voiceBusy}
+                      value={activeAsk.profile.audience}
+                      onChange={(event) => {
+                        const audience = event.target.value === "subs" || event.target.value === "mods" ? event.target.value : "everyone";
+                        void saveAskProfile({ ...activeAsk.profile, audience });
+                      }}
+                    >
+                      <option value="everyone">Everyone</option>
+                      <option value="subs">Subscribers</option>
+                      <option value="mods">Moderators</option>
+                    </select>
+                  </label>
+                  <SecondsField
+                    label="Cooldown (seconds)"
+                    testId="bot-ask-cooldown"
+                    ms={activeAsk.profile.cooldownMs}
+                    disabled={voiceBusy}
+                    onSave={(ms) => void saveAskProfile({ ...activeAsk.profile, cooldownMs: ms })}
+                  />
+                  <p className="form-note">Character editing and persona setup stay on the Voice page.</p>
+                </>
+              )}
+            </section>
+          </section>
           {builtInGroups(state.shoutout.audience).map((group) => (
             <section className="bot-builtin-group" key={group.title}>
               <h4>{group.title}</h4>

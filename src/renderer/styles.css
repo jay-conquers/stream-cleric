@@ -1554,12 +1554,20 @@ label.stacked-field textarea { resize: vertical; }
 }
 .bot-variable-token:hover { background: var(--bg-hot); }
 .bot-variable-what { min-width: 0; color: var(--muted); font-size: 12px; }
-/* The Default sub-view is reference only: built-in commands grouped by job,
-   with no controls that imply a setting the app does not have. */
+/* The Default sub-view opens with the Voice commands group (real controls for
+   !tts and !ask, writing the Voice pages' stores); the groups below it are
+   reference rows for the built-ins the app runs on its own. */
 .bot-builtin { display: grid; gap: 12px; }
 .bot-builtin-group { display: grid; gap: 4px; }
 .bot-builtin-group h4 { margin: 0; font-size: 13px; }
 .bot-builtin-group .form-note { margin: 0; }
+/* The Voice commands group is the one editable group: a line under it, then one
+   card per command, each field stacked so the control's label is never clipped. */
+.bot-voice-commands { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.bot-config-row { display: grid; gap: 8px; padding-left: 10px; border-left: 2px solid var(--line); }
+.bot-config-row h5 { margin: 0; font-size: 13px; }
+.bot-config-row > label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.bot-config-row .form-note { margin: 0; }
 .bot-builtin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .bot-builtin-list li { padding-left: 10px; border-left: 2px solid var(--line); }
 .bot-builtin-also, .bot-builtin-what { color: var(--muted); font-size: 13px; }
