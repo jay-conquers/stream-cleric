@@ -1476,7 +1476,7 @@ label.check-row {
 .voice-page .ask-page { padding: 0; overflow: visible; min-height: auto; }
 /* The tab row, in the place the Bot page's sub-navigation had. */
 .voice-sub { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; }
-/* The shared block above the tabs: one catalogue, one character-voice setup. */
+/* The shared block below the tab row: one catalogue, one character-voice setup. */
 .voice-shared { display: grid; grid-auto-rows: max-content; gap: 12px; align-content: start; }
 .voice-shared > .count { margin: 0; }
 /* A label and its box stack. An inline textarea sits on the same line as its
