@@ -36,7 +36,7 @@ import type { McpAllow, McpAuditView, McpGrants, McpOptOut, McpPublicState } fro
 import type { AskProfile } from "./ask-ai";
 import type { AskImportView, AskScreen } from "./ask-desk";
 import type { PollDraft, PollScreen } from "./polls";
-import type { HighlightsConnectionSummary, HighlightsExportResult, HighlightsPatch, HighlightsRunView, HighlightsSourceListing } from "./highlights";
+import type { HighlightsConnectionSummary, HighlightsExportResult, HighlightsPatch, HighlightsRunView, HighlightsSourceListing, TranscriptionSetupProgressView, TranscriptionSetupResult, TranscriptionSetupState } from "./highlights";
 import type { HighlightsCandidatesView } from "./highlights-candidates";
 import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
 import type { DraftTitlesOutcome, HighlightsProposal, ProposeSelectionOutcome } from "./highlights-proposal";
@@ -408,6 +408,14 @@ export interface StreamClericApi {
   pollsRerun(id: string): Promise<PollScreen>;
   /** Start a highlights run on a recording. Returns the run's view (its report). */
   highlightsStartRun(sourcePath: string): Promise<HighlightsRunView>;
+  /** The transcription setup row's live state. `hasToken` only; the token never comes back. */
+  highlightsTranscriptionState(): Promise<TranscriptionSetupState>;
+  /** The latest setup progress line while `highlightsTranscriptionSetup` is in flight. */
+  highlightsTranscriptionProgress(): Promise<TranscriptionSetupProgressView>;
+  /** Install the pinned environment and fetch the selected model, now. Idempotent. */
+  highlightsTranscriptionSetup(): Promise<TranscriptionSetupResult>;
+  /** Save the optional Hugging Face token. Empty clears it. The value is never returned. */
+  highlightsTranscriptionToken(token: string): Promise<TranscriptionSetupState>;
   highlightsListRuns(): Promise<HighlightsRunView[]>;
   highlightsGetRun(runId: string): Promise<HighlightsRunView>;
   highlightsCancelRun(runId: string): Promise<HighlightsRunView>;

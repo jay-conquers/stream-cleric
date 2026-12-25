@@ -259,6 +259,8 @@ function label(file: string): string {
       return "the Ask keys (ask-keys.json)";
     case "ask-hooks.json":
       return "the Ask webhook secrets (ask-hooks.json)";
+    case "whisper-keys.json":
+      return "the transcription token (whisper-keys.json)";
     case "kick-tokens.json":
       return "the Kick login (kick-tokens.json)";
     case "kick-client.json":

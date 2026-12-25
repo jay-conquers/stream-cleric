@@ -43,6 +43,7 @@ export const SECRET_FILE_NAMES = [
   "rumble-api.json",
   "ask-keys.json",
   "ask-hooks.json",
+  "whisper-keys.json",
   "obs-websocket.json",
   "bot-link.json",
 ] as const;

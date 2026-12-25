@@ -7,6 +7,7 @@
  */
 
 import type { HighlightsAwaiting } from "./highlights-awaiting";
+import type { WhisperModelName } from "./whisper-release";
 
 /**
  * One feature's model choice. The connection is an Ask profile (see
@@ -87,6 +88,41 @@ export function highlightsAgentRefusal(kind: HighlightsAgentRefusal, step: Highl
         : "Titling is set to none, so no model or agent drafts titles. Write the titles by hand, or change the brain for this step in the Highlights settings.";
   }
 }
+
+/**
+ * The transcription setup row's live state (#655). It never carries the HF
+ * token: `hasToken` is all the window learns about it.
+ */
+export interface TranscriptionSetupState {
+  /** The pinned Python environment and wheels are installed. */
+  envInstalled: boolean;
+  /** The model the settings page has selected. */
+  model: WhisperModelName;
+  /** That model's weights are already on this computer. */
+  modelPresent: boolean;
+  /** An optional Hugging Face token is saved. The value itself never leaves main. */
+  hasToken: boolean;
+}
+
+/** The phases setup reports while it runs. */
+export type TranscriptionSetupProgressPhase = "env" | "model" | "done";
+
+export interface TranscriptionSetupProgress {
+  phase: TranscriptionSetupProgressPhase;
+  /** The sentence the settings row shows while setup runs. Never a path or a token. */
+  message: string;
+}
+
+/** What the settings row reads while setup is in flight (the invoke cannot stream). */
+export interface TranscriptionSetupProgressView {
+  running: boolean;
+  message: string;
+}
+
+export type TranscriptionSetupFailureCode = "unsupported" | "offline" | "checksum" | "install" | "model";
+
+/** Setup either finished with everything present or failed with a plain sentence. */
+export type TranscriptionSetupResult = { ok: true } | { ok: false; code: TranscriptionSetupFailureCode; message: string };
 
 /** Settings block. Additive: absent keys fill in from the defaults. */
 export interface HighlightsSettings {

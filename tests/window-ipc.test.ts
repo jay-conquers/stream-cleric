@@ -231,6 +231,10 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:highlights-sources",
     "app:highlights-pick-folder",
     "app:highlights-start",
+    "app:highlights-transcription-state",
+    "app:highlights-transcription-progress",
+    "app:highlights-transcription-setup",
+    "app:highlights-transcription-token",
     "app:highlights-list",
     "app:highlights-get",
     "app:highlights-cancel",
@@ -287,7 +291,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(217);
+    expect(seen.size).toBe(221);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {
