@@ -166,14 +166,14 @@ export interface Settings {
    */
   highlights: HighlightsSettings;
   /**
-   * Last page opened from a top-bar group. Missing opens Overlay for On stream.
-   * Older files omit this. A saved Channel points name is read as Events.
-   */
-  /**
    * The first-run migration notice for keyed overlay URLs (SA-4). Missing on
    * every pre-SA install, which is what makes the notice show once for them.
    */
   overlayNotice: OverlayNoticeSettings;
+  /**
+   * Last page opened from a top-bar group. Missing opens Overlay for On stream.
+   * Older files omit this. A saved Channel points name is read as Events.
+   */
   nav?: DeskNav;
   windowBounds?: { x: number; y: number; width: number; height: number };
 }
