@@ -4,7 +4,7 @@
  * clamp changes there, this table must change with it.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   LENGTH_SCALE_MAX,
@@ -245,8 +245,8 @@ function expectWithinRange(actual: unknown, min: number, max: number, label: str
 }
 
 describe("normalizeBuiltinTts property tests", () => {
-  it("normalizeBuiltinTts is idempotent", () => {
-    fc.assert(
+  it("normalizeBuiltinTts is idempotent", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(
           fc.anything(),
@@ -261,8 +261,8 @@ describe("normalizeBuiltinTts property tests", () => {
     );
   });
 
-  it("normalizeBuiltinTts never throws on arbitrary input", () => {
-    fc.assert(
+  it("normalizeBuiltinTts never throws on arbitrary input", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(
           fc.anything(),
@@ -287,8 +287,8 @@ describe("normalizeBuiltinTts property tests", () => {
     );
   });
 
-  it("round-trips characterVoicePrecision without disturbing other fields", () => {
-    fc.assert(
+  it("round-trips characterVoicePrecision without disturbing other fields", async () => {
+    await fc.assert(
       fc.property(ttsRecord, fc.constantFrom("fp16" as const, "fp32" as const), (record, chosen) => {
         const loaded = normalizeBuiltinTts(record);
         const patch = ttsSavePatch({ ...loaded, characterVoicePrecision: chosen }, ["characterVoicePrecision"]);
@@ -300,9 +300,9 @@ describe("normalizeBuiltinTts property tests", () => {
     );
   });
 
-  it("normalizeBuiltinTts clamps numeric fields into their documented ranges", () => {
+  it("normalizeBuiltinTts clamps numeric fields into their documented ranges", async () => {
     for (const { field, min, max, nullable } of CLAMPED_NUMERIC_FIELDS) {
-      fc.assert(
+      await fc.assert(
         fc.property(boundaryNumber(min, max), (value) => {
           const settings = normalizeBuiltinTts({ [field]: value });
           expectWithinRange(settings[field], min, max, `${field} for input ${String(value)}`, nullable);
