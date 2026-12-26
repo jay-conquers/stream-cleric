@@ -8,6 +8,8 @@
  * the thumbnail title is generic text over the frame.
  */
 
+import { normalizeSourceKey } from "./highlights-source-key";
+
 /** The reel's two-pass loudnorm target: ≈ −14 LUFS integrated, TP −1. */
 export const REEL_LOUDNORM_I = -14;
 export const REEL_LOUDNORM_TP = -1;
@@ -352,6 +354,49 @@ export function thumbnailOptionMidpoints(picks: readonly { startSec: number; end
   }
   const chosen = bestIndex >= 0 ? picks[bestIndex] : picks[picks.length - 1] ?? first;
   const b = chosen ? midpoint(chosen.startSec, chosen.endSec) : a;
+  return { a, b };
+}
+
+/** A thumbnail midpoint together with the source key of the pick that produced it (#753 MS-7). */
+export interface SourcedThumbnailMidpoint {
+  midSec: number;
+  sourceKey: string;
+}
+
+/**
+ * The source-aware midpoint pair for a multi-source run's shared reel options
+ * (#753 MS-7). Option A is the first pick's midpoint; option B is the midpoint
+ * of the pick whose overlapping candidate scored highest. Each midpoint carries
+ * the source key of the pick that won it, and a pick is scored only against
+ * candidates from its OWN source, so one stream's strong candidate can never
+ * select another stream's pick. Null means there was no pick to resolve.
+ */
+export function thumbnailOptionMidpointsBySource(
+  picks: readonly { startSec: number; endSec: number; sourceKey?: string }[],
+  candidates: readonly { startSec: number; endSec: number; score: number; sourceKey?: string }[],
+): { a: SourcedThumbnailMidpoint | null; b: SourcedThumbnailMidpoint | null } {
+  const midpoint = (start: number, end: number): number => (start + end) / 2;
+  const first = picks[0];
+  const a = first ? { midSec: midpoint(first.startSec, first.endSec), sourceKey: normalizeSourceKey(first.sourceKey) } : null;
+  let bestIndex = -1;
+  let bestScore = Number.NEGATIVE_INFINITY;
+  for (let index = 0; index < picks.length; index += 1) {
+    const pick = picks[index];
+    if (!pick) continue;
+    const sourceKey = normalizeSourceKey(pick.sourceKey);
+    const overlap = candidates.filter(
+      (candidate) => normalizeSourceKey(candidate.sourceKey) === sourceKey
+        && candidate.endSec > pick.startSec
+        && candidate.startSec < pick.endSec,
+    );
+    const score = overlap.reduce((best, candidate) => Math.max(best, candidate.score), Number.NEGATIVE_INFINITY);
+    if (score > bestScore) {
+      bestScore = score;
+      bestIndex = index;
+    }
+  }
+  const chosen = bestIndex >= 0 ? picks[bestIndex] : picks[picks.length - 1] ?? first;
+  const b = chosen ? { midSec: midpoint(chosen.startSec, chosen.endSec), sourceKey: normalizeSourceKey(chosen.sourceKey) } : null;
   return { a, b };
 }
 

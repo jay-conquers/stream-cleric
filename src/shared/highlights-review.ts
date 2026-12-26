@@ -43,6 +43,13 @@ export interface VodThumbnailResult {
   outcome: VodThumbnailOutcome;
   /** The surfaced reason when the outcome was skipped or failed. */
   note?: string;
+  /**
+   * The identified YouTube video this outcome was for (#753 MS-7 fix round).
+   * A `set` row records the video it set, so a later re-entry can honor it only
+   * when that is still the source's identified video. Absent on rows written
+   * before this field existed, which are never honored as set.
+   */
+  videoId?: string;
 }
 
 /** The per-source VOD option filename, beside today's shared reel options (#753 MS-7). */
@@ -226,6 +233,7 @@ export function parseReview(value: unknown): HighlightsReview | null {
         sourceKey: outcome.sourceKey,
         outcome: outcome.outcome,
         ...(typeof outcome.note === "string" ? { note: outcome.note } : {}),
+        ...(outcome.outcome === "set" && typeof outcome.videoId === "string" && outcome.videoId ? { videoId: outcome.videoId } : {}),
       });
     }
     if (outcomes.length > 0) review.vodThumbnails = outcomes;

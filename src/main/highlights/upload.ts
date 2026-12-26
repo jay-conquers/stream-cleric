@@ -141,7 +141,9 @@ interface DescriptionSection {
  * The grouped description (design §8.2): each source's label line, its pick
  * lines, then its full-VOD line. Reasons resolve by (source key, range).
  * Truncation keeps every heading and VOD line: it drops reason text first,
- * then whole pick lines from the longest sections (never the links).
+ * then whole pick lines from the longest sections (never the links). If the
+ * headings and links alone exceed the cap, assembly throws rather than return
+ * metadata YouTube would reject.
  */
 function buildGroupedDescription(sources: readonly UploadMetadataSource[], proposal: HighlightsProposal): string {
   const proposed = proposal.selection?.picks ?? [];
@@ -169,6 +171,11 @@ function buildGroupedDescription(sources: readonly UploadMetadataSource[], propo
     if (!longest) break;
     longest.picks.pop();
     text = renderDescriptionSections(sections, false);
+  }
+  // Headings and VOD link lines are never dropped. If the skeleton alone is
+  // over the cap, metadata that YouTube would reject must not ship silently.
+  if (text.length > YOUTUBE_DESCRIPTION_MAX) {
+    throw new Error("The source list alone exceeds YouTube's 5,000-character description limit, so this run cannot be published as-is.");
   }
   return text;
 }

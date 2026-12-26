@@ -37,7 +37,7 @@ import { parsePicks, previewNameForPick, type HighlightsSelection, type Highligh
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import type { PoolAvailability, PoolCollection, PoolEntry, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
 import { foldTitleLine, transitionReview, vodThumbnailOptionFileName, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView, type VodThumbnailOutcome, type VodThumbnailResult } from "../../shared/highlights-review";
-import { intermediateArgs, thumbnailOptionMidpoints, type ThumbnailRecipe } from "../../shared/highlights-render";
+import { intermediateArgs, thumbnailOptionMidpoints, thumbnailOptionMidpointsBySource, type ThumbnailRecipe } from "../../shared/highlights-render";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
 import {
   buildSelectionPrompt,
@@ -2078,10 +2078,16 @@ export class HighlightsService {
       else outcomes.push(row);
     };
     // A shared video that a prior attempt already set must not be set again.
+    // The prior `set` is honored only when it recorded the video the source
+    // identifies NOW; a changed identification leaves the new video unset.
     const targetOutcomes = new Map<string, { outcome: VodThumbnailOutcome; note?: string }>();
     for (const state of sources) {
       const prior = seeded.get(state.key);
-      if (prior?.outcome === "set" && state.identification.kind === "identified") {
+      if (
+        prior?.outcome === "set"
+        && state.identification.kind === "identified"
+        && prior.videoId === state.identification.videoId
+      ) {
         targetOutcomes.set(state.identification.videoId, { outcome: "set" });
       }
     }
@@ -2090,11 +2096,13 @@ export class HighlightsService {
       const stream = `Stream ${state.index + 1}'s VOD`;
       const chosen = review.chosenVodThumbnails?.[state.key];
       const prior = seeded.get(state.key);
+      const identifiedId = state.identification.kind === "identified" ? state.identification.videoId : undefined;
       let outcome: VodThumbnailResult;
       if (!chosen) {
         // Precedence #1: no pick is surfaced per source before identification.
         outcome = { sourceKey: state.key, outcome: "skipped-no-pick", note: `${stream}: no thumbnail pick — left as-is` };
-      } else if (prior?.outcome === "set") {
+      } else if (prior && prior.outcome === "set" && identifiedId !== undefined && prior.videoId === identifiedId) {
+        // The prior set was for exactly this source's current video: honor it.
         outcome = prior;
       } else if (state.identification.kind !== "identified") {
         outcome = { sourceKey: state.key, outcome: "skipped-not-identified", note: `${stream}: ${state.identification.reason}` };
@@ -2103,14 +2111,14 @@ export class HighlightsService {
         const shared = targetOutcomes.get(target);
         if (shared) {
           outcome = shared.outcome === "set"
-            ? { sourceKey: state.key, outcome: "set" }
+            ? { sourceKey: state.key, outcome: "set", videoId: target }
             : { sourceKey: state.key, outcome: "failed", ...(shared.note ? { note: `${stream}: ${shared.note}` } : {}) };
         } else {
           const imagePath = path.join(dir, "thumbnails", vodThumbnailOptionFileName(state.key, chosen));
           if (fs.existsSync(imagePath)) {
             try {
               await provider.setThumbnail({ videoId: target, imagePath });
-              outcome = { sourceKey: state.key, outcome: "set" };
+              outcome = { sourceKey: state.key, outcome: "set", videoId: target };
               targetOutcomes.set(target, { outcome: "set" });
             } catch (err) {
               const message = err instanceof Error ? err.message : "The VOD thumbnail could not be set.";
@@ -2119,10 +2127,12 @@ export class HighlightsService {
               targetOutcomes.set(target, { outcome: "failed", note: message });
             }
           } else {
+            // No set was attempted, so this failure stays with THIS source. A
+            // later source on the same video tries its own file instead of
+            // inheriting a shared `failed` it never caused.
             const message = "The VOD thumbnail file was missing.";
             errors.push(message);
             outcome = { sourceKey: state.key, outcome: "failed", note: `${stream}: ${message}` };
-            targetOutcomes.set(target, { outcome: "failed", note: message });
           }
         }
       }
@@ -2245,14 +2255,16 @@ export class HighlightsService {
     vodTitleLine: string,
   ): Promise<void> {
     const thumbnailsDir = path.join(dir, "thumbnails");
-    // The reel's two shared outputs are today's pair, resolved against the
-    // source that owns each midpoint.
-    const { a, b } = thumbnailOptionMidpoints(picks, readCandidateList(dir));
-    const frameA = this.thumbnailFrameForMidpoint(manifest, dir, picks, a);
+    // The reel's two shared outputs are today's pair. Each midpoint carries the
+    // source of the pick that produced it, so the frame resolves against THAT
+    // pick's own media — never the first pick across all sources that happens to
+    // cover the same number (#753 MS-7 fix round).
+    const { a, b } = thumbnailOptionMidpointsBySource(picks, readCandidateList(dir));
+    const frameA = a ? this.thumbnailFrameForKey(manifest, dir, a.sourceKey, a.midSec) : null;
     if (!frameA) throw new Error("The frames for the reel thumbnail could not be found in this run.");
     const optionA = await renderThumbnail(this.media, frameA.source, frameA.offsetSec, path.join(thumbnailsDir, "option-a.jpg"), recipe(reelTitleLine, vodTitleLine));
     if (!optionA.ok) throw new Error(optionA.message);
-    const frameB = this.thumbnailFrameForMidpoint(manifest, dir, picks, b);
+    const frameB = b ? this.thumbnailFrameForKey(manifest, dir, b.sourceKey, b.midSec) : null;
     if (!frameB) throw new Error("The frames for the reel thumbnail could not be found in this run.");
     const optionB = await renderThumbnail(this.media, frameB.source, frameB.offsetSec, path.join(thumbnailsDir, "option-b.jpg"), recipe(vodTitleLine, reelTitleLine));
     if (!optionB.ok) throw new Error(optionB.message);
@@ -2284,11 +2296,9 @@ export class HighlightsService {
     }
   }
 
-  /** Resolve a reel midpoint against the source of the pick that covers it. */
-  private thumbnailFrameForMidpoint(manifest: JobManifest, dir: string, picks: readonly HighlightPick[], midSec: number): SourceFrame | null {
-    const pick = picks.find((item) => midSec >= item.startSec && midSec <= item.endSec) ?? picks[0];
-    if (!pick) return null;
-    const runSource = sourceForKey(manifest.sources, normalizeSourceKey(pick.sourceKey));
+  /** Resolve a midpoint against the media of the source key that produced it. */
+  private thumbnailFrameForKey(manifest: JobManifest, dir: string, sourceKey: string, midSec: number): SourceFrame | null {
+    const runSource = sourceForKey(manifest.sources, sourceKey);
     if (!runSource) return null;
     return this.thumbnailFrameForSource(manifest, dir, runSource, midSec);
   }
@@ -2323,6 +2333,14 @@ export class HighlightsService {
       const key = typeof sourceKey === "string" && sourceKey ? normalizeSourceKey(sourceKey) : "";
       if (!key || !manifest.sources.some((runSource) => runSource.key === key)) {
         throw new Error("Choose which stream's VOD this thumbnail is for.");
+      }
+      // The pick must name an option in THAT source's own generated pair. A
+      // missing file means the pair was never generated (or is gone); refuse
+      // before the pick is recorded rather than publish an image from nowhere.
+      const imagePath = path.join(dir, "thumbnails", vodThumbnailOptionFileName(key, option));
+      if (!fs.existsSync(imagePath)) {
+        const index = manifest.sources.findIndex((runSource) => runSource.key === key);
+        throw new Error(`Stream ${index + 1}'s thumbnail options have not been generated, so its VOD pick cannot be saved.`);
       }
       const picks: Record<string, "option-a" | "option-b"> = { ...review.chosenVodThumbnails, [key]: option };
       await writeReview(dir, { ...review, chosenVodThumbnails: picks });

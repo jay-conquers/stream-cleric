@@ -134,6 +134,21 @@ describe("MS-7 grouped upload metadata", () => {
     expect(meta.description).toBe("0:10–0:30 — the payoff\nFull VOD: https://www.twitch.tv/videos/123");
     expect(buildTags("Reel", ["A", "B"])).toEqual(["Reel", "A", "B"]);
   });
+
+  it("throws instead of returning over-cap metadata when headings and links alone exceed the description limit", () => {
+    const sources = Array.from({ length: 15 }, (_, index) => ({
+      key: `s${index + 1}`,
+      label: `Stream ${index + 1}: ${"a long stream label ".repeat(24)}`,
+      picks: [],
+    }));
+    expect(() => buildUploadMetadata({
+      sourceName: "first.mp4",
+      review: review("rendered"),
+      proposal: proposal([]),
+      picks: [],
+      sources,
+    })).toThrow(/source list alone exceeds YouTube's 5,000-character description limit/);
+  });
 });
 
 describe("MS-7 review model", () => {
@@ -247,8 +262,8 @@ describe("MS-7 per-source publish", () => {
     expect(setThumbnail).toHaveBeenCalledWith({ videoId: "shared-vod", imagePath: expect.stringContaining(vodThumbnailOptionFileName("s1", "option-a")) });
     expect(result.review.state).toBe("published");
     expect(result.review.vodThumbnails).toEqual([
-      { sourceKey: "s1", outcome: "set" },
-      { sourceKey: "s2", outcome: "set" },
+      { sourceKey: "s1", outcome: "set", videoId: "shared-vod" },
+      { sourceKey: "s2", outcome: "set", videoId: "shared-vod" },
     ]);
   });
 
@@ -299,7 +314,7 @@ describe("MS-7 per-source publish", () => {
     expect(result.review.publishedVideoId).toBe("video-1");
     expect(setThumbnail).toHaveBeenCalledTimes(1);
     expect(result.review.vodThumbnails).toEqual([
-      { sourceKey: "s1", outcome: "set" },
+      { sourceKey: "s1", outcome: "set", videoId: "vod-1000" },
       { sourceKey: "s2", outcome: "skipped-no-pick", note: "Stream 2's VOD: no thumbnail pick — left as-is" },
       { sourceKey: "s3", outcome: "skipped-not-identified", note: "Stream 3's VOD: No upload matches this stream." },
     ]);
@@ -326,6 +341,128 @@ describe("MS-7 per-source publish", () => {
     const service = makeService(configDir, provider({ identifyVod, setThumbnail }));
     await service.publishRun(runId);
     expect(seen).toEqual([[], ["s1"]]);
+  });
+
+  it("re-sets a prior `set` outcome when re-identification names a different video", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      probes: { s1: 600, s2: 600 },
+      picks: [{ startSec: 10, endSec: 30 }],
+      review: review("rendered", {
+        chosenVodThumbnails: { s1: "option-a" },
+        vodThumbnails: [{ sourceKey: "s1", outcome: "set", videoId: "video-X" }],
+      }),
+    });
+    writeVodOption(runDir, "s1", "option-a");
+    const identifyVod = vi.fn(async ({ startMs }: { startMs: number }): Promise<VodIdentification> => (
+      startMs === 1_000
+        ? { kind: "identified", videoId: "video-Y" }
+        : { kind: "not-identified", reason: "No upload matches this stream." }
+    ));
+    const setThumbnail = vi.fn(async () => undefined);
+    const service = makeService(configDir, provider({ identifyVod, setThumbnail }));
+    const result = await service.publishRun(runId);
+    // The recorded set was for X, but this source now identifies Y: set Y.
+    expect(setThumbnail).toHaveBeenCalledTimes(1);
+    expect(setThumbnail).toHaveBeenCalledWith({ videoId: "video-Y", imagePath: expect.stringContaining("vod-s1-option-a.jpg") });
+    expect(result.review.vodThumbnails?.[0]).toEqual({ sourceKey: "s1", outcome: "set", videoId: "video-Y" });
+  });
+
+  it("honors a prior `set` when its recorded video matches the re-identified video", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      probes: { s1: 600, s2: 600 },
+      picks: [{ startSec: 10, endSec: 30 }],
+      review: review("rendered", {
+        chosenVodThumbnails: { s1: "option-a" },
+        vodThumbnails: [{ sourceKey: "s1", outcome: "set", videoId: "video-Y" }],
+      }),
+    });
+    writeVodOption(runDir, "s1", "option-a");
+    const identifyVod = vi.fn(async ({ startMs }: { startMs: number }): Promise<VodIdentification> => (
+      startMs === 1_000
+        ? { kind: "identified", videoId: "video-Y" }
+        : { kind: "not-identified", reason: "No upload matches this stream." }
+    ));
+    const setThumbnail = vi.fn(async () => undefined);
+    const service = makeService(configDir, provider({ identifyVod, setThumbnail }));
+    const result = await service.publishRun(runId);
+    expect(setThumbnail).not.toHaveBeenCalled();
+    expect(result.review.vodThumbnails?.[0]).toEqual({ sourceKey: "s1", outcome: "set", videoId: "video-Y" });
+  });
+
+  it("does not honor a prior `set` row written without a videoId", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      probes: { s1: 600, s2: 600 },
+      picks: [{ startSec: 10, endSec: 30 }],
+      review: review("rendered", {
+        chosenVodThumbnails: { s1: "option-a" },
+        vodThumbnails: [{ sourceKey: "s1", outcome: "set" }],
+      }),
+    });
+    writeVodOption(runDir, "s1", "option-a");
+    const identifyVod = vi.fn(async ({ startMs }: { startMs: number }): Promise<VodIdentification> => (
+      startMs === 1_000
+        ? { kind: "identified", videoId: "video-Y" }
+        : { kind: "not-identified", reason: "No upload matches this stream." }
+    ));
+    const setThumbnail = vi.fn(async () => undefined);
+    const service = makeService(configDir, provider({ identifyVod, setThumbnail }));
+    const result = await service.publishRun(runId);
+    expect(setThumbnail).toHaveBeenCalledTimes(1);
+    expect(setThumbnail).toHaveBeenCalledWith({ videoId: "video-Y", imagePath: expect.stringContaining("vod-s1-option-a.jpg") });
+    expect(result.review.vodThumbnails?.[0]).toEqual({ sourceKey: "s1", outcome: "set", videoId: "video-Y" });
+  });
+
+  it("does not let one source's missing file poison a shared target's second source", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      probes: { s1: 600, s2: 600 },
+      picks: [{ startSec: 10, endSec: 30 }, { startSec: 100, endSec: 130, sourceKey: "s2" }],
+      review: review("rendered", { chosenVodThumbnails: { s1: "option-a", s2: "option-b" } }),
+    });
+    // The first source's chosen file is missing; the second source's exists.
+    writeVodOption(runDir, "s2", "option-b");
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "shared-vod" }));
+    const setThumbnail = vi.fn(async () => undefined);
+    const service = makeService(configDir, provider({ identifyVod, setThumbnail }));
+    const result = await service.publishRun(runId);
+    expect(setThumbnail).toHaveBeenCalledTimes(1);
+    expect(setThumbnail).toHaveBeenCalledWith({ videoId: "shared-vod", imagePath: expect.stringContaining("vod-s2-option-b.jpg") });
+    expect(result.review.vodThumbnails).toEqual([
+      { sourceKey: "s1", outcome: "failed", note: "Stream 1's VOD: The VOD thumbnail file was missing." },
+      { sourceKey: "s2", outcome: "set", videoId: "shared-vod" },
+    ]);
+  });
+
+  it("refuses a per-source VOD pick when that source's option pair was never generated", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      picks: [{ startSec: 10, endSec: 30 }],
+      review: review("draft"),
+    });
+    const service = makeService(configDir, provider());
+    await expect(service.chooseVodThumbnail(runId, "option-a", "s2")).rejects.toThrow(/thumbnail options have not been generated/);
+    // With the file present the pick records as before.
+    writeVodOption(runDir, "s2", "option-a");
+    const view = await service.chooseVodThumbnail(runId, "option-a", "s2");
+    expect(view.chosenVodThumbnails).toEqual({ s2: "option-a" });
   });
 });
 
@@ -383,5 +520,53 @@ describe("MS-7 per-source thumbnail generation", () => {
     expect(vodCall).toBeDefined();
     expect(vodCall).toContain(tileFile);
     expect(vodCall?.[vodCall.indexOf("-ss") + 1]).toBe("20.000");
+  });
+
+  it("resolves each reel option frame from the source of the pick that produced its midpoint", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      // Overlapping ranges: s1 is 10–30 (midpoint 20), s2 is 20–40 (midpoint 30).
+      picks: [{ startSec: 10, endSec: 30 }, { startSec: 20, endSec: 40, sourceKey: "s2" }],
+      review: review("draft"),
+    });
+    // s2's candidate scores highest and overlaps s1's range too, so a scoring
+    // pass that ignores sourceKey would pick s1's midpoint instead.
+    fs.writeFileSync(
+      path.join(runDir, "candidates.json"),
+      JSON.stringify({
+        candidates: [
+          { startSec: 12, endSec: 16, score: 0.1, reasons: { loudness: 1, chat: 0, events: 0, keywords: 0 }, seeds: ["loudness"] },
+          { startSec: 24, endSec: 28, score: 0.9, reasons: { loudness: 1, chat: 0, events: 0, keywords: 0 }, seeds: ["loudness"], sourceKey: "s2" },
+        ],
+      }),
+    );
+    const calls: string[][] = [];
+    const media = {
+      probe: async () => ({ ok: true as const, info: { durationMs: 60_000, width: 1920, height: 1080, fps: 30, hasAudio: true, hasVideo: true } }),
+      run: async (_binary: string, args: string[]) => {
+        calls.push(args);
+        const out = args[args.length - 1];
+        if (typeof out === "string" && out.endsWith(".jpg")) {
+          fs.mkdirSync(path.dirname(out), { recursive: true });
+          fs.writeFileSync(out, "fake");
+        }
+        return { ok: true as const, code: 0, stdout: "", stderr: "" };
+      },
+    } as unknown as MediaRunner;
+    const service = makeService(configDir, provider(), media);
+    await service.generateThumbnails(runId, { reelTitleLine: "Reel", vodTitleLine: "VOD" });
+
+    const optionACall = calls.find((args) => args[args.length - 1].endsWith(path.join("thumbnails", "option-a.jpg")));
+    expect(optionACall).toBeDefined();
+    expect(optionACall).toContain("/recordings/a.mp4");
+    expect(optionACall?.[optionACall.indexOf("-ss") + 1]).toBe("20.000");
+
+    const optionBCall = calls.find((args) => args[args.length - 1].endsWith(path.join("thumbnails", "option-b.jpg")));
+    expect(optionBCall).toBeDefined();
+    expect(optionBCall).toContain("/recordings/b.mp4");
+    expect(optionBCall?.[optionBCall.indexOf("-ss") + 1]).toBe("30.000");
   });
 });
