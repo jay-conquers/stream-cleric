@@ -2423,10 +2423,10 @@ export function HighlightsView({
   } else if (selectedRun) {
     selectedRun.sourceNames.forEach((name, index) => sourceLabelByKey.set(`s${index + 1}`, name));
   }
-  const multiPicks = (activeCandidates?.groups?.length ?? 0) > 1;
+  const multiPicks = (activeCandidates?.groups?.length ?? 0) > 1 || (selectedRun?.sourceCount ?? 1) > 1;
   const totalPickedSec = picks.reduce((total, pick) => total + Math.max(0, pick.endSec - pick.startSec), 0);
-  const dominantSource = multiPicks
-    ? activeCandidates!.groups!.reduce((best, group) => (group.pickedDurationSec > best.pickedDurationSec ? group : best), activeCandidates!.groups![0])
+  const dominantSource = multiPicks && activeCandidates?.groups && activeCandidates.groups.length > 0
+    ? activeCandidates.groups.reduce((best, group) => (group.pickedDurationSec > best.pickedDurationSec ? group : best), activeCandidates.groups[0])
     : null;
   const oneStreamDominant = Boolean(dominantSource && totalPickedSec > 0 && dominantSource.pickedDurationSec > totalPickedSec * 0.8);
 
