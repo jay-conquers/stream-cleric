@@ -17,6 +17,7 @@ import path from "node:path";
 import type { HighlightsExportResult, JobManifest } from "../../shared/highlights";
 import type { HighlightsProposal } from "../../shared/highlights-proposal";
 import type { HighlightsReview } from "../../shared/highlights-review";
+import { sourceNameOf } from "./source";
 
 /** The reel's name inside the bundle. The run directory's own name is kept. */
 export const HIGHLIGHTS_EXPORT_REEL = "reel.mp4";
@@ -40,9 +41,9 @@ const MAX_BUNDLE_SUFFIX = 50;
  * no usable stem still gets a name. `createdAt` is the run's own start time,
  * so the name follows the run rather than the moment of export.
  */
-export function exportBasename(manifest: Pick<JobManifest, "createdAt" | "sourcePath">): string {
+export function exportBasename(manifest: Pick<JobManifest, "createdAt" | "source">): string {
   const day = new Date(manifest.createdAt).toISOString().slice(0, 10);
-  const stem = path.parse(path.basename(manifest.sourcePath)).name;
+  const stem = path.parse(sourceNameOf(manifest.source)).name;
   return `${day}-${slug(stem)}`;
 }
 
@@ -84,7 +85,7 @@ export interface ExportBundleInput {
   runDir: string;
   /** The saved export destination. Must already be a directory. */
   destination: string;
-  manifest: Pick<JobManifest, "createdAt" | "sourcePath">;
+  manifest: Pick<JobManifest, "createdAt" | "source">;
   review: HighlightsReview;
   proposal: HighlightsProposal;
 }

@@ -29,7 +29,7 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
   });
   on("app:highlights-start", (sourcePath) => {
     if (typeof sourcePath !== "string" || !sourcePath.trim()) throw new Error("Choose a recording to analyze.");
-    return service.startRun(sourcePath.trim());
+    return service.startRunId(sourcePath.trim());
   });
   // Transcription setup (#655): resolve the environment and the model now, so a
   // job never reaches the network. The token goes in; only its presence comes back.

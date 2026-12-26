@@ -18,6 +18,7 @@ import type { CleanupDeleted, CleanupEvent, CleanupSkipped, HighlightsSettings, 
 import { parseReview, type HighlightsReview } from "../../shared/highlights-review";
 import { HighlightsJobStore } from "./job-store";
 import { readReview, reviewPath } from "./review";
+import { sourcePathOf } from "./source";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -130,7 +131,7 @@ function deleteIntermediates(runDir: string, deleted: CleanupDeleted[], skipped:
  * gone, the deletion is recorded with size 0 so the sweep never revisits it.
  */
 function deleteSource(options: SweepAutoDeleteOptions, manifest: JobManifest, deleted: CleanupDeleted[], skipped: CleanupSkipped[]): void {
-  const sourcePath = manifest.sourcePath;
+  const sourcePath = sourcePathOf(manifest.source);
   const blocker = sourceBlocked(options, manifest);
   if (blocker) {
     // A block is remembered once: the same path + reason is not appended again
@@ -177,7 +178,7 @@ function sourceBlocked(options: SweepAutoDeleteOptions, manifest: JobManifest): 
     if (otherId === manifest.runId) continue;
     const other = options.store.read(otherId);
     if (!other) continue;
-    if (other.sourcePath !== manifest.sourcePath) continue;
+    if (sourcePathOf(other.source) !== sourcePathOf(manifest.source)) continue;
     if (!other.report) {
       return `Another run for this recording is still going (${otherId}).`;
     }

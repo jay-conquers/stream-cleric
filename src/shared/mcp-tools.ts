@@ -2584,7 +2584,7 @@ function runRow(input: unknown): McpHighlightsRunRow | null {
   return {
     runId,
     status: runStatusOf(row.status),
-    sourceName: fileName(row.sourcePath),
+    sourceName: fileName(row.sourceName),
     createdAt: wholeNumberOr(row.createdAt, 0),
     step,
     stepLabel: HIGHLIGHT_STEP_LABELS[step],

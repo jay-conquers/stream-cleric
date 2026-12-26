@@ -14,13 +14,14 @@ import { mapSignalsToRecording, parseHighlightSignals, signalsOverlapRecording }
 import type { HighlightsSettings, JobManifest, RunReport } from "../../shared/highlights";
 import { concatList, intermediateArgs } from "../../shared/highlights-render";
 import { snapPicksForRender, type SnapRange } from "../../shared/highlights-snap";
-import { HEARTBEAT_MS, type HighlightsJobStore } from "./job-store";
+import { HEARTBEAT_MS, closeClipsForSource, type HighlightsJobStore } from "./job-store";
 import type { MediaRunner } from "./media";
 import { transcriptionChunkArgs, transcriptionPrepArgs } from "./media";
 import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
 import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
+import { sourcePathOf, sourceStartMsOf } from "./source";
 import type { WhisperCode, WhisperHelper, WhisperProgress } from "./whisper-helper";
 import type { WhisperModelName } from "../../shared/whisper-release";
 
@@ -127,12 +128,34 @@ export class HighlightsRunner {
   startRun(sourcePath: string): Promise<JobManifest> {
     const controller = new AbortController();
     const startMs = this.sourceStart(sourcePath);
-    return this.store.createRun(sourcePath, startMs).then((manifest) => {
+    return this.store.createRun({ kind: "file", path: sourcePath, startMs }).then((manifest) => {
       this.controllers.set(manifest.runId, controller);
       this.log(`highlights run started: ${manifest.runId} (${path.basename(sourcePath)})`);
       return this.execute(manifest, controller.signal).finally(() => {
         this.controllers.delete(manifest.runId);
       });
+    });
+  }
+
+  /**
+   * Start a run and resolve with its id as soon as the manifest is created,
+   * while execution continues in the background. The desk uses this so it can
+   * select the new run by id the moment it exists, without waiting for the
+   * (possibly minutes-long) prep to finish. The run's ending is still recorded
+   * in the manifest and read back through the list.
+   */
+  startRunId(sourcePath: string): Promise<string> {
+    const controller = new AbortController();
+    const startMs = this.sourceStart(sourcePath);
+    return this.store.createRun({ kind: "file", path: sourcePath, startMs }).then((manifest) => {
+      this.controllers.set(manifest.runId, controller);
+      this.log(`highlights run started: ${manifest.runId} (${path.basename(sourcePath)})`);
+      void this.execute(manifest, controller.signal)
+        .catch((err: unknown) => this.log(`highlights run failed while running: ${err instanceof Error ? err.message : String(err)}`))
+        .finally(() => {
+          this.controllers.delete(manifest.runId);
+        });
+      return manifest.runId;
     });
   }
 
@@ -354,7 +377,7 @@ export class HighlightsRunner {
 
   private async performStep(step: WorkStep, runId: string, signal: AbortSignal): Promise<StepOutcome> {
     const manifest = this.store.read(runId);
-    const sourcePath = manifest?.sourcePath ?? "";
+    const sourcePath = manifest ? sourcePathOf(manifest.source) : "";
     const dir = this.store.dirOf(runId);
     if (step === "review") {
       return { artifact: await this.renderPreviews(sourcePath, dir, signal) };
@@ -377,7 +400,7 @@ export class HighlightsRunner {
       } catch (err) {
         if (err instanceof StepError && err.code && TRANSCRIPTION_UNAVAILABLE_CODES.has(err.code)) {
           const durationMs = readDuration(path.join(dir, "probe.json"));
-          const usableSignals = readSignals(sourcePath, manifest?.sourceStartMs ?? 0, durationMs) !== undefined;
+          const usableSignals = readSignals(sourcePath, manifest ? sourceStartMsOf(manifest.source) : 0, durationMs) !== undefined;
           if (usableSignals) {
             // Transcription cannot run on this machine, but the run's own
             // activity signals can still seed an honest shortlist. The step
@@ -402,7 +425,7 @@ export class HighlightsRunner {
     const transcript = readSegments(path.join(dir, "transcript.json"));
     const scan = readScan(path.join(dir, "scan.json"));
     const durationMs = readDuration(path.join(dir, "probe.json"));
-    const signals = readSignals(sourcePath, manifest?.sourceStartMs ?? 0, durationMs);
+    const signals = readSignals(sourcePath, manifest ? sourceStartMsOf(manifest.source) : 0, durationMs);
     const candidates = buildShortlist({
       loudness: scan?.peaks ?? [],
       silence: scan?.silence ?? [],
@@ -607,7 +630,10 @@ export class HighlightsRunner {
       ...manifest,
       heartbeat: now,
       report,
-      ...(failedStep ? { steps: { ...manifest.steps, [failedStep]: { ...manifest.steps[failedStep], status: "failed" as const, endedAt: now, detail: reason } } } : {}),
+      steps: closeClipsForSource(manifest.source, {
+        ...manifest.steps,
+        ...(failedStep ? { [failedStep]: { ...manifest.steps[failedStep], status: "failed" as const, endedAt: now, detail: reason } } : {}),
+      }),
     };
     this.log(`highlights run finished: ${status} — ${summary}`);
     // The index row goes out before the manifest write is awaited, as the job

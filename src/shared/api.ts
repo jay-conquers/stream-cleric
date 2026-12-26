@@ -414,8 +414,8 @@ export interface StreamClericApi {
   pollsShowGraph(on: boolean): Promise<PollScreen>;
   pollsGraphStyle(style: string): Promise<PollScreen>;
   pollsRerun(id: string): Promise<PollScreen>;
-  /** Start a highlights run on a recording. Returns the run's view (its report). */
-  highlightsStartRun(sourcePath: string): Promise<HighlightsRunView>;
+  /** Start a highlights run on a recording. Resolves with the run's id once the run is created; the run keeps going and its state is read back through the list. */
+  highlightsStartRun(sourcePath: string): Promise<string>;
   /** The transcription setup row's live state. `hasToken` only; the token never comes back. */
   highlightsTranscriptionState(): Promise<TranscriptionSetupState>;
   /** The latest setup progress line while `highlightsTranscriptionSetup` is in flight. */
