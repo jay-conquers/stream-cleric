@@ -88,6 +88,12 @@ describe("overlay home", () => {
     expect(html.slice(audience)).toContain(">Twitch<");
     expect(html.slice(audience)).toContain(">YouTube<");
     expect(html.slice(audience)).toContain(">Kick<");
+    const audienceSection = html.slice(audience);
+    expect(audienceSection).toContain('data-testid="tts-cooldown"');
+    expect(audienceSection).toContain('data-testid="tts-user-cooldown"');
+    expect(audienceSection).toMatch(/data-testid="tts-cooldown"[^>]*value="4"/);
+    expect(audienceSection).toMatch(/data-testid="tts-user-cooldown"[^>]*value="25"/);
+    expect(audienceSection).toContain("These pauses apply to every spoken line, not only !tts. 0 turns the matching pause off.");
   });
 
   it("keeps the poll graph switch on Polls and links the look to Overlay", () => {
@@ -155,7 +161,7 @@ function speechPanel(): TtsPanel {
     state: null,
     shortcuts: { enabled: false, supported: true, detail: "" },
     mode: "builtin",
-    builtin: DEFAULT_BUILTIN_TTS,
+    builtin: { ...DEFAULT_BUILTIN_TTS, cooldownMs: 4_000, userCooldownMs: 25_000 },
     speakers: [],
     library: { phase: "idle", received: 0, total: 0, message: "", installed: [] },
     catalog: [],

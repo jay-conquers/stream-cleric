@@ -11,6 +11,7 @@ import type { ImportPreview } from "../../shared/import-preview";
 import type { BuiltinTtsSettings } from "../../shared/tts-builtin";
 import type { TtsPanel } from "../../shared/tts";
 import { CheckRow } from "./CheckRow";
+import { SecondsField } from "./SecondsField";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { checksFromTarget, targetFromChecks } from "../../shared/platform/target";
 import { BotHooks } from "./bot-hooks";
@@ -248,53 +249,6 @@ function tabForAnchor(anchor: string, showTwitch: boolean): BotTab {
  */
 function askProfileName(view: AskProfileView): string {
   return view.profile.personas[0]?.name.trim() || view.profile.id;
-}
-
-/**
- * A whole-seconds input for a millisecond setting. The box keeps the typed text
- * while it has focus; blur or Enter saves, the same commit point the Voice
- * page's form fields use, so a half-typed number never reaches the store.
- */
-function SecondsField({
-  label,
-  testId,
-  ms,
-  disabled,
-  onSave,
-}: {
-  label: string;
-  testId: string;
-  ms: number;
-  disabled: boolean;
-  onSave: (ms: number) => void;
-}) {
-  const [text, setText] = useState(String(Math.round(ms / 1000)));
-  const editing = useRef(false);
-  useEffect(() => {
-    if (!editing.current) setText(String(Math.round(ms / 1000)));
-  }, [ms]);
-  return (
-    <label>
-      {label}
-      <input
-        data-testid={testId}
-        inputMode="numeric"
-        value={text}
-        disabled={disabled}
-        onFocus={() => {
-          editing.current = true;
-        }}
-        onChange={(event) => setText(event.target.value.replace(/[^\d]/g, ""))}
-        onBlur={() => {
-          editing.current = false;
-          onSave(Math.max(0, Math.round(Number(text) || 0)) * 1000);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") event.currentTarget.blur();
-        }}
-      />
-    </label>
-  );
 }
 
 /**

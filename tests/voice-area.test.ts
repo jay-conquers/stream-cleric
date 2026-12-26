@@ -222,6 +222,34 @@ describe("the Voice area", () => {
   });
 });
 
+describe("the Speech cooldown editors", () => {
+  it("saves the two Voice cooldowns in milliseconds when their fields are left", async () => {
+    let panel = speechPanel({ cooldownMs: 4_000, userCooldownMs: 25_000 });
+    const api = bridge(() => panel, (patch) => {
+      panel = { ...panel, builtin: { ...panel.builtin, ...patch } as typeof DEFAULT_BUILTIN_TTS };
+      return panel;
+    });
+    const page = await mount(createElement(Area, { speech: () => panel }));
+
+    const cooldown = page.querySelector<HTMLInputElement>("[data-testid='tts-cooldown']");
+    const userCooldown = page.querySelector<HTMLInputElement>("[data-testid='tts-user-cooldown']");
+    expect(cooldown?.value).toBe("4");
+    expect(userCooldown?.value).toBe("25");
+
+    await act(async () => {
+      setControl(cooldown, "12");
+      cooldown?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(api.saves).toEqual([{ cooldownMs: 12_000 }]);
+
+    await act(async () => {
+      setControl(userCooldown, "30");
+      userCooldown?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(api.saves).toEqual([{ cooldownMs: 12_000 }, { userCooldownMs: 30_000 }]);
+  });
+});
+
 describe("the shared character setup saves itself", () => {
   async function openSetup() {
     let panel = speechPanel();

@@ -11,6 +11,7 @@ import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
 import type { BuiltinTtsSettings } from "../../shared/tts-builtin";
 import type { TtsPanel } from "../../shared/tts";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
+import { SecondsField } from "./SecondsField";
 import { SpeechOutputRouting } from "./SpeechOutputRouting";
 import { SPEECH_OVERLAY_ROUTE_NOTE } from "../../shared/audio-output";
 import { VoiceProviderPanel, type SpeechVoiceDraft, type SpeechVoiceDraftKey } from "./VoiceProviderPanel";
@@ -583,6 +584,23 @@ function BuiltinFields({
           disabled={busy}
           onChange={(flags) => void run(() => api()!.saveTtsSettings({ triggerPlatforms: { ...saved.triggerPlatforms, command: flags } }))}
         />
+        <div className="custom-offset">
+          <SecondsField
+            label="Cooldown between spoken lines (seconds)"
+            testId="tts-cooldown"
+            ms={saved.cooldownMs}
+            disabled={busy}
+            onSave={(ms) => void run(() => api()!.saveTtsSettings({ cooldownMs: ms }))}
+          />
+          <SecondsField
+            label="Per-person cooldown between spoken lines (seconds)"
+            testId="tts-user-cooldown"
+            ms={saved.userCooldownMs}
+            disabled={busy}
+            onSave={(ms) => void run(() => api()!.saveTtsSettings({ userCooldownMs: ms }))}
+          />
+        </div>
+        <p className="form-note">These pauses apply to every spoken line, not only !tts. 0 turns the matching pause off.</p>
         <p className="form-note">Mods can type !tts skip, !tts clear, or !tts followed by a line. The combined /overlay page plays the audio and shows the card. /overlay/tts is an extra page, not required. Save keeps a Piper path, voice file, speaker, or font you did not clear.</p>
       </details>
       <button type="submit" className="primary" disabled={busy}>Save voice</button>
