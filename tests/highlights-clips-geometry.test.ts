@@ -137,11 +137,23 @@ describe("clip duration tolerance and pick state", () => {
     const map: SegmentMap = {
       version: 1,
       segments: {
-        "t5000-35000": { state: "ready" },
+        "t5000-35000": { state: "ready", clipId: "clip-1", localFile: "/runs/x/clips/t5000-35000.mp4" },
       },
     };
     const ready = clipPickStates([{ startSec: 10, endSec: 30 }], DURATION, null, map);
     expect(ready).toEqual([{ startSec: 10, endSec: 30, ready: true, muted: false }]);
+
+    // A persisted `ready` missing either identity is not ready (SB2 nit).
+    const noFile = clipPickStates([{ startSec: 10, endSec: 30 }], DURATION, null, {
+      version: 1,
+      segments: { "t5000-35000": { state: "ready", clipId: "clip-1" } },
+    });
+    expect(noFile[0]?.ready).toBe(false);
+    const noClip = clipPickStates([{ startSec: 10, endSec: 30 }], DURATION, null, {
+      version: 1,
+      segments: { "t5000-35000": { state: "ready", localFile: "/runs/x/clips/t5000-35000.mp4" } },
+    });
+    expect(noClip[0]?.ready).toBe(false);
 
     const failed = clipPickStates([{ startSec: 10, endSec: 30 }], DURATION, null, {
       version: 1,

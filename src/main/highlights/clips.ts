@@ -206,7 +206,12 @@ export function clipPickStates(
   const tiles = planTiles(picks, vodDurationSec, "", "");
   return picks.map((pick, index) => {
     const covering = tiles.filter((tile) => tile.picks.includes(index));
-    const ready = covering.length > 0 && covering.every((tile) => map.segments[tile.id]?.state === "ready");
+    const ready = covering.length > 0 && covering.every((tile) => {
+      const record = map.segments[tile.id];
+      // A persisted `ready` is only trusted with both identities it needs to
+      // be usable media: a clip id and the downloaded local file.
+      return record?.state === "ready" && Boolean(record.clipId) && Boolean(record.localFile);
+    });
     const muted = (mutedSegments ?? []).some((segment) => segment.offsetSec < pick.endSec && segment.offsetSec + segment.durationSec > pick.startSec);
     return { startSec: pick.startSec, endSec: pick.endSec, ready, muted };
   });
@@ -277,14 +282,18 @@ export async function resolveClipEditor(provider: ClipsProvider | undefined, bro
 /**
  * Download one clip's signed URL to a file in the run dir. The URL is used
  * once, in memory, and never persisted. Only https is accepted; redirects are
- * followed manually (at most {@link MAX_DOWNLOAD_REDIRECTS} hops) with every
- * hop validated as an absolute https URL to a host that is not loopback,
- * link-local, or a private IP literal. Writes to a `.partial` then renames, so
- * a crash never leaves a half-written clip that looks valid.
+ * followed manually (at most {@link MAX_DOWNLOAD_REDIRECTS} hops) with the
+ * INITIAL url and every hop validated by the same rule: an absolute https URL
+ * to a host that is not loopback, link-local, private, or `*.localhost`.
+ * Writes to a `.partial` then renames, so a crash never leaves a half-written
+ * clip that looks valid.
  *
  * The transfer enforces the segment's window deadline and the step's abort
- * signal between every chunk: a transfer that overruns the deadline, or is
- * aborted, deletes its partial file and returns a named failure. A segment can
+ * signal at every point: the signal is passed into the fetch itself, a pending
+ * `reader.read()` is raced against the signal and a deadline timer (either
+ * cancels the reader), and the abort/deadline state is rechecked after the
+ * final read before the partial is renamed into place. An aborted or expired
+ * transfer deletes its partial file and returns a named failure. A segment can
  * only be marked ready by a transfer that completed inside its window while
  * not aborted.
  */
@@ -294,24 +303,82 @@ export async function downloadClipUrl(
   destFile: string,
   controls: ClipDownloadControls,
 ): Promise<ClipDownloadResult> {
-  if (!url.toLowerCase().startsWith("https://")) {
-    return { ok: false, reason: "The clip download URL is not https.", permanent: true };
-  }
   const now = controls.now ?? Date.now;
+  const initial = validateDownloadUrl(url, "initial");
+  if (!initial.ok) {
+    return { ok: false, reason: initial.reason, permanent: true };
+  }
   const partial = `${destFile}.partial`;
-  let currentUrl = url;
+  let currentUrl = initial.url;
+  const throwIfInterrupted = (): void => {
+    if (controls.signal.aborted) throw new ClipTransferAborted();
+    if (now() >= controls.deadlineMs) throw new ClipTransferTimedOut();
+  };
+  // Race one pending operation (a fetch, a body read) against the abort signal
+  // and the window deadline, so neither a pending fetch nor a stalled read can
+  // outlive either. Either interrupt also runs `onInterrupt` (abort the fetch
+  // controller / cancel the reader). The deadline timer derives from the
+  // controls' clock, so an injected fake clock's remaining window is honored.
+  const raceWithInterrupt = async <T>(operation: Promise<T>, onInterrupt: () => void): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let rejectInterrupt: (err: Error) => void = () => undefined;
+    const interrupt = new Promise<never>((_resolve, reject) => {
+      rejectInterrupt = reject;
+    });
+    interrupt.catch(() => undefined);
+    const fire = (err: Error): void => {
+      onInterrupt();
+      rejectInterrupt(err);
+    };
+    const onAbort = (): void => fire(new ClipTransferAborted());
+    if (controls.signal.aborted) {
+      fire(new ClipTransferAborted());
+    } else {
+      controls.signal.addEventListener("abort", onAbort, { once: true });
+    }
+    const remainingMs = controls.deadlineMs - now();
+    if (Number.isFinite(remainingMs)) {
+      if (remainingMs <= 0) {
+        fire(new ClipTransferTimedOut());
+      } else {
+        timer = setTimeout(() => fire(new ClipTransferTimedOut()), Math.min(remainingMs, 2_147_483_647));
+      }
+    }
+    try {
+      return await Promise.race([operation, interrupt]);
+    } catch (err) {
+      if (controls.signal.aborted) throw new ClipTransferAborted();
+      if (now() >= controls.deadlineMs) throw new ClipTransferTimedOut();
+      throw err;
+    } finally {
+      controls.signal.removeEventListener("abort", onAbort);
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
   try {
     for (let redirects = 0; ; redirects += 1) {
       if (redirects > MAX_DOWNLOAD_REDIRECTS) {
         return { ok: false, reason: "The clip download redirected too many times.", permanent: true };
       }
+      throwIfInterrupted();
+      const fetchController = new AbortController();
+      const forwardAbort = (): void => {
+        fetchController.abort();
+      };
       if (controls.signal.aborted) {
-        return { ok: false, reason: "The clip download was cancelled.", permanent: false };
+        fetchController.abort();
+      } else {
+        controls.signal.addEventListener("abort", forwardAbort, { once: true });
       }
-      if (now() >= controls.deadlineMs) {
-        return { ok: false, reason: "The clip download did not finish in time.", permanent: true };
+      let response: Response;
+      try {
+        response = await raceWithInterrupt(
+          fetchImpl(currentUrl, { redirect: "manual", signal: fetchController.signal }),
+          () => fetchController.abort(),
+        );
+      } finally {
+        controls.signal.removeEventListener("abort", forwardAbort);
       }
-      const response = await fetchImpl(currentUrl, { redirect: "manual" });
       if (response.status >= 300 && response.status < 400) {
         const next = validateDownloadRedirect(response.headers.get("location"));
         if (!next.ok) return { ok: false, reason: next.reason, permanent: true };
@@ -327,30 +394,30 @@ export async function downloadClipUrl(
       try {
         const reader = response.body.getReader();
         for (;;) {
-          if (controls.signal.aborted) {
-            await reader.cancel().catch(() => undefined);
-            throw new ClipTransferAborted();
-          }
-          if (now() >= controls.deadlineMs) {
-            await reader.cancel().catch(() => undefined);
-            throw new ClipTransferTimedOut();
-          }
-          const step = await reader.read();
+          throwIfInterrupted();
+          const step = await raceWithInterrupt(reader.read(), () => {
+            void reader.cancel().catch(() => undefined);
+          });
           if (step.done) break;
           await handle.write(step.value);
         }
+        // Rechecked after the final read, before the rename below: an abort
+        // or expiry landing at the end of the stream still fails the transfer
+        // and deletes the partial instead of renaming it into place.
+        throwIfInterrupted();
       } finally {
         await handle.close();
       }
+      throwIfInterrupted();
       await fs.promises.rename(partial, destFile);
       return { ok: true };
     }
   } catch (err) {
     await fs.promises.rm(partial, { force: true }).catch(() => undefined);
-    if (err instanceof ClipTransferAborted) {
+    if (err instanceof ClipTransferAborted || controls.signal.aborted) {
       return { ok: false, reason: "The clip download was cancelled.", permanent: false };
     }
-    if (err instanceof ClipTransferTimedOut) {
+    if (err instanceof ClipTransferTimedOut || now() >= controls.deadlineMs) {
       return { ok: false, reason: "The clip download did not finish in time.", permanent: true };
     }
     return { ok: false, reason: "The clip download failed.", permanent: false };
@@ -378,44 +445,129 @@ export interface ClipDownloadControls {
 class ClipTransferAborted extends Error {}
 class ClipTransferTimedOut extends Error {}
 
-/** Validate one redirect hop's `Location`: absolute https, to a non-local/non-private host. */
+/** Validate one redirect hop's `Location` with the same rule as the initial URL. */
 function validateDownloadRedirect(location: string | null): { ok: true; url: string } | { ok: false; reason: string } {
   if (!location) return { ok: false, reason: "The clip download redirected without a destination." };
+  return validateDownloadUrl(location, "redirect");
+}
+
+/**
+ * The one download-URL rule, applied to the initial URL and to every redirect
+ * hop alike: an absolute https URL whose host is not restricted (see
+ * {@link isRestrictedDownloadHost}). The returned `url` is the URL parser's
+ * canonical href, so what is validated is exactly what gets fetched.
+ */
+function validateDownloadUrl(rawUrl: string, kind: "initial" | "redirect"): { ok: true; url: string } | { ok: false; reason: string } {
   let parsed: URL;
   try {
-    parsed = new URL(location);
+    parsed = new URL(rawUrl);
   } catch {
-    return { ok: false, reason: "The clip download redirected to an invalid URL." };
+    return { ok: false, reason: kind === "initial" ? "The clip download URL is not https." : "The clip download redirected to an invalid URL." };
   }
-  if (parsed.protocol !== "https:") return { ok: false, reason: "The clip download redirected to a non-https URL." };
+  if (parsed.protocol !== "https:") {
+    return { ok: false, reason: kind === "initial" ? "The clip download URL is not https." : "The clip download redirected to a non-https URL." };
+  }
   if (isRestrictedDownloadHost(parsed.hostname)) {
-    return { ok: false, reason: "The clip download redirected to a private or local address." };
+    return { ok: false, reason: kind === "initial" ? "The clip download URL points to a private or local address." : "The clip download redirected to a private or local address." };
   }
   return { ok: true, url: parsed.href };
 }
 
-/** Loopback, link-local, or private-IP-literal hosts a clip download must not be redirected to. */
+/**
+ * Whether a download host is restricted: `localhost` or any `*.localhost`
+ * name, or an IP literal in 0.0.0.0/8, 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12,
+ * 192.168.0.0/16, 169.254.0.0/16, or the IPv6 ranges `::`, `::1`, fe80::/10,
+ * fc00::/7, and IPv4-mapped addresses whose embedded IPv4 is restricted. An
+ * IPv6 literal that cannot be parsed into hextets is refused, never allowed.
+ * Normalization (lowercase, all trailing dots stripped, IPv6 brackets
+ * unwrapped) happens before every check, so `127.0.0.1..` and `sub.localhost`
+ * are seen for what they are.
+ */
 function isRestrictedDownloadHost(hostname: string): boolean {
   let host = hostname.toLowerCase();
   if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
-  host = host.replace(/\.$/, "");
-  if (host === "localhost") return true;
+  host = host.replace(/\.+$/, "");
+  if (host === "") return true;
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
   const ipVersion = net.isIP(host);
   if (ipVersion === 4) {
     const parts = host.split(".").map((part) => Number(part));
-    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
-    const [a, b] = parts;
-    if (a === 127) return true; // loopback 127.0.0.0/8
-    if (a === 10) return true; // private 10/8
-    if (a === 172 && b >= 16 && b <= 31) return true; // private 172.16/12
-    if (a === 192 && b === 168) return true; // private 192.168/16
-    if (a === 169 && b === 254) return true; // link-local 169.254/16
-    return false;
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    return isRestrictedIpv4Parts(parts);
   }
-  if (ipVersion === 6) {
-    if (host === "::1") return true; // loopback
-    // link-local fe80::/10 (first hextet fe80–febf)
-    return host.startsWith("fe8") || host.startsWith("fe9") || host.startsWith("fea") || host.startsWith("feb");
+  if (ipVersion === 6 || host.includes(":")) {
+    const hextets = parseIpv6Hextets(host);
+    if (!hextets) return true;
+    return isRestrictedIpv6Hextets(hextets);
+  }
+  return false;
+}
+
+/** The restricted IPv4 ranges: 0/8, 127/8, 10/8, 172.16/12, 192.168/16, 169.254/16. */
+function isRestrictedIpv4Parts(parts: readonly number[]): boolean {
+  const [a, b] = parts;
+  if (a === 0) return true; // 0.0.0.0/8 ("this host")
+  if (a === 127) return true; // loopback 127.0.0.0/8
+  if (a === 10) return true; // private 10/8
+  if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true; // private 172.16/12
+  if (a === 192 && b === 168) return true; // private 192.168/16
+  if (a === 169 && b === 254) return true; // link-local 169.254/16
+  return false;
+}
+
+/**
+ * Parse an IPv6 literal into its eight hextets, or null when it cannot be
+ * parsed. Handles `::` compression and an embedded dotted IPv4 tail
+ * (`::ffff:127.0.0.1`), as well as the URL parser's canonical mapped form
+ * (`::ffff:7f00:1`).
+ */
+function parseIpv6Hextets(host: string): number[] | null {
+  let text = host;
+  if (host.includes(".")) {
+    const lastColon = host.lastIndexOf(":");
+    if (lastColon < 0) return null;
+    const v4Parts = host.slice(lastColon + 1).split(".");
+    if (v4Parts.length !== 4 || v4Parts.some((part) => !/^\d+$/.test(part))) return null;
+    const v4 = v4Parts.map((part) => Number(part));
+    if (v4.some((n) => n > 255)) return null;
+    text = `${host.slice(0, lastColon + 1)}${((v4[0] as number) << 8) | (v4[1] as number)}:${((v4[2] as number) << 8) | (v4[3] as number)}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const parsePart = (part: string): number[] | null => {
+    if (part === "") return [];
+    const out: number[] = [];
+    for (const piece of part.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/.test(piece)) return null;
+      out.push(Number.parseInt(piece, 16));
+    }
+    return out;
+  };
+  if (halves.length === 1) {
+    const groups = parsePart(halves[0] as string);
+    return groups !== null && groups.length === 8 ? groups : null;
+  }
+  const left = parsePart(halves[0] as string);
+  const right = parsePart(halves[1] as string);
+  if (left === null || right === null) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...Array.from({ length: missing }, () => 0), ...right];
+}
+
+/** The restricted IPv6 ranges, judged on the parsed hextets. */
+function isRestrictedIpv6Hextets(hextets: readonly number[]): boolean {
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets as [number, number, number, number, number, number, number, number];
+  if (hextets.every((h) => h === 0)) return true; // :: unspecified
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0 && h6 === 0 && h7 === 1) return true; // ::1 loopback
+  if ((h0 & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local (fe80–febf)
+  if ((h0 & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local (fc00–fdff)
+  // IPv4-mapped ::ffff:<ipv4>: judge the embedded address by the IPv4 rules.
+  // The URL parser canonicalizes the dotted form to hextets
+  // (::ffff:127.0.0.1 → ::ffff:7f00:1), and parseIpv6Hextets folds a dotted
+  // tail into the same two hextets, so this one check covers both forms.
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) {
+    return isRestrictedIpv4Parts([h6 >> 8, h6 & 0xff, h7 >> 8, h7 & 0xff]);
   }
   return false;
 }

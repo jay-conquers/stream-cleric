@@ -144,13 +144,14 @@ export class HighlightsRunner {
   private readonly delayMs: (ms: number, signal: AbortSignal) => Promise<void>;
   private readonly controllers = new Map<string, AbortController>();
   /**
-   * In-flight post-step sequences per run (#443 CP-5 Major 2). A second
-   * `startReview`/`renderFinal` for a run already running a sequence joins the
-   * in-flight sequence (resolving with its outcome) instead of starting a
-   * second one, so a segment can never be created twice by two overlapping
-   * clips phases.
+   * Scheduled post-step sequences per run (#443 CP-5 Major 2 + SB2): the tail
+   * sequence for the run, keyed by its step list. A concurrent call with the
+   * IDENTICAL sequence joins the tail's promise; a call with a different
+   * sequence chains after the tail settles and then runs its own steps, so two
+   * sequences for a run never execute concurrently (and no caller's work is
+   * silently dropped by joining the wrong sequence).
    */
-  private readonly inFlight = new Map<string, Promise<JobManifest>>();
+  private readonly inFlight = new Map<string, { key: string; promise: Promise<JobManifest> }>();
 
   constructor(deps: HighlightsRunnerDeps) {
     this.store = deps.store;
@@ -278,29 +279,41 @@ export class HighlightsRunner {
   }
 
   /**
-   * Run a post-step sequence under one controller, joining any sequence
-   * already in flight for the run (#443 CP-5 Major 2). The chosen shape is
-   * "join": the concurrent call resolves with the in-flight sequence's
-   * outcome rather than refusing, because the two entry points
-   * (`startReview`, `renderFinal`) are idempotent transitions the service
-   * already guards sequentially.
+   * Run a post-step sequence under one controller, serializing concurrent
+   * sequences for the same run (#443 CP-5 Major 2 + SB2). A call whose step
+   * sequence is identical to the scheduled tail joins it (the same promise,
+   * so a segment is still created exactly once); a call with a different
+   * sequence chains after the tail settles — success, failure, or abort —
+   * and then runs its own steps under a fresh controller and manifest. The
+   * bookkeeping entry is removed on every settle path, but only when it is
+   * still the tail, so a chained sequence is never deleted early and no
+   * entry leaks once the last sequence settles.
    */
   private runPostSequence(runId: string, stepsFor: (manifest: JobManifest) => Array<"clips" | "review" | "render">): Promise<JobManifest> {
-    const existing = this.inFlight.get(runId);
-    if (existing) return existing;
     const manifest = this.store.read(runId);
     if (!manifest) return Promise.reject(new Error("That run could not be found."));
-    const controller = new AbortController();
-    this.controllers.set(runId, controller);
     const steps = stepsFor(manifest);
-    const promise = this.runPostSteps(runId, manifest, steps, controller.signal).finally(() => {
-      this.controllers.delete(runId);
-    });
-    this.inFlight.set(runId, promise);
-    void promise.then(
-      () => this.inFlight.delete(runId),
-      () => this.inFlight.delete(runId),
-    );
+    const key = steps.join(",");
+    const existing = this.inFlight.get(runId);
+    if (existing && existing.key === key) return existing.promise;
+    const runOwn = async (): Promise<JobManifest> => {
+      const current = this.store.read(runId);
+      if (!current) throw new Error("That run could not be found.");
+      const controller = new AbortController();
+      this.controllers.set(runId, controller);
+      try {
+        return await this.runPostSteps(runId, current, steps, controller.signal);
+      } finally {
+        if (this.controllers.get(runId) === controller) this.controllers.delete(runId);
+      }
+    };
+    const promise = existing ? existing.promise.then(runOwn, runOwn) : runOwn();
+    const entry = { key, promise };
+    this.inFlight.set(runId, entry);
+    const cleanup = (): void => {
+      if (this.inFlight.get(runId) === entry) this.inFlight.delete(runId);
+    };
+    void promise.then(cleanup, cleanup);
     return promise;
   }
 
@@ -720,22 +733,46 @@ export class HighlightsRunner {
     const tiles = planTiles(picks, source.vodDurationSec, name, dateYmd);
 
     const map = readSegmentMap(dir);
+    // Tiles whose persisted `ready` record was demoted to `failed` below: the
+    // create phase must not silently resurrect one in the same ensure.
+    const resetFailedTiles = new Set<string>();
+    let resetAny = false;
     for (const tile of tiles) {
       const existing = map.segments[tile.id];
       if (!existing) {
         map.segments[tile.id] = { state: "pending" };
         continue;
       }
-      // A segment persisted `ready` whose local file is gone must be
-      // re-downloaded (it has a clip id — re-download only, never re-create).
-      if (existing.state === "ready" && existing.localFile !== undefined && !fs.existsSync(existing.localFile)) {
-        existing.state = "confirmed";
-        delete existing.localFile;
-        delete existing.durationSec;
+      // A persisted `ready` is only trusted whole: with a clip id, a local
+      // file, and the file still on disk. A ready record missing its local
+      // file (or whose file is gone) resets to `confirmed` when it has a clip
+      // id, so it re-downloads — never re-creates. A ready record with no
+      // clip id cannot be trusted at all: it resets to `failed` with a named
+      // reason and is left failed for this ensure (a later ensure retries it
+      // from scratch, like any other no-id failure).
+      if (existing.state === "ready") {
+        if (!existing.clipId) {
+          existing.state = "failed";
+          existing.reason = "The clip record is missing its clip reference or downloaded file.";
+          delete existing.localFile;
+          delete existing.durationSec;
+          resetFailedTiles.add(tile.id);
+          resetAny = true;
+        } else if (existing.localFile === undefined || !fs.existsSync(existing.localFile)) {
+          existing.state = "confirmed";
+          delete existing.localFile;
+          delete existing.durationSec;
+          delete existing.reason;
+          resetAny = true;
+        }
       }
     }
+    // Persist the resets now: a reset-to-`failed` segment may produce no
+    // downstream write in this ensure, and an unpersisted reset would leave
+    // the corrupt `ready` record on disk.
+    if (resetAny) await writeSegmentMap(dir, map);
 
-    await this.ensureClips(clips, editorId, source, tiles, map, dir, runId, signal);
+    await this.ensureClips(clips, editorId, source, tiles, map, dir, runId, signal, resetFailedTiles);
 
     let detail: string | undefined;
     let clearedNoTranscript = false;
@@ -768,15 +805,18 @@ export class HighlightsRunner {
     dir: string,
     runId: string,
     signal: AbortSignal,
+    resetFailedTiles: ReadonlySet<string>,
   ): Promise<void> {
     // Create: every segment without a clip id. A create that fails before an
     // id exists is a `failed` segment with no id and is retried on a later
-    // ensure; a segment with an id is never re-created.
+    // ensure; a segment with an id is never re-created. A segment reset to
+    // `failed` from an untrusted persisted `ready` (see performClipsStep) is
+    // skipped this ensure: its failure is the outcome, not a silent re-create.
     let index = 0;
     for (const tile of tiles) {
       if (signal.aborted) return;
       const record = map.segments[tile.id];
-      if (record.clipId) continue;
+      if (record.clipId || resetFailedTiles.has(tile.id)) continue;
       index += 1;
       await this.noteProgress(runId, "clips", `Creating clip ${index}…`);
       try {
@@ -790,6 +830,7 @@ export class HighlightsRunner {
         });
         record.clipId = created.id;
         record.state = "created";
+        delete record.reason;
       } catch (err) {
         record.state = "failed";
         record.reason = err instanceof Error ? err.message : "The clip could not be created.";
@@ -827,11 +868,14 @@ export class HighlightsRunner {
         clips = await provider.getClipsById(remaining.map((entry) => entry.record.clipId as string));
       } catch {
         // A poll error marks the affected segments failed and the step completes
-        // with the partial state recorded — never a whole-step failure.
-        for (const entry of remaining) {
-          entry.record.state = "failed";
-          entry.record.reason = "The clip could not be confirmed — Twitch returned an error.";
-          await writeSegmentMap(dir, map);
+        // with the partial state recorded — never a whole-step failure. On an
+        // aborted step the segments stay untouched, like the loop-exit stamp.
+        if (!signal.aborted) {
+          for (const entry of remaining) {
+            entry.record.state = "failed";
+            entry.record.reason = "The clip could not be confirmed — Twitch returned an error.";
+            await writeSegmentMap(dir, map);
+          }
         }
         return;
       }
@@ -893,11 +937,14 @@ export class HighlightsRunner {
         });
       } catch {
         // A poll error marks the affected segments failed and the step completes
-        // with the partial state recorded — never a whole-step failure.
-        for (const entry of remaining) {
-          entry.record.state = "failed";
-          entry.record.reason = "The clip could not be downloaded — Twitch returned an error.";
-          await writeSegmentMap(dir, map);
+        // with the partial state recorded — never a whole-step failure. On an
+        // aborted step the segments stay untouched, like the loop-exit stamp.
+        if (!signal.aborted) {
+          for (const entry of remaining) {
+            entry.record.state = "failed";
+            entry.record.reason = "The clip could not be downloaded — Twitch returned an error.";
+            await writeSegmentMap(dir, map);
+          }
         }
         return;
       }
@@ -935,8 +982,26 @@ export class HighlightsRunner {
           }
           continue;
         }
+        // Transfer-window enforcement extends past the transfer itself: an
+        // abort or window expiry is rechecked before probing and again after
+        // the probe await, so neither can be stamped `ready` afterwards. An
+        // abort leaves the segment untouched (still `confirmed`, resumable);
+        // an expiry fails it with the window reason.
         if (signal.aborted) break;
+        if (this.now() >= deadlineMs) {
+          entry.record.state = "failed";
+          entry.record.reason = "The clip download did not finish in time.";
+          await writeSegmentMap(dir, map);
+          continue;
+        }
         const probe = await this.media.probe(destFile);
+        if (signal.aborted) break;
+        if (this.now() >= deadlineMs) {
+          entry.record.state = "failed";
+          entry.record.reason = "The clip download did not finish in time.";
+          await writeSegmentMap(dir, map);
+          continue;
+        }
         if (!probe.ok) {
           entry.record.state = "failed";
           entry.record.reason = probe.message;

@@ -255,3 +255,103 @@ fails without its fix.
 - `npm run lint` — 0 errors, 134 warnings (≤ 136 ratchet).
 - `npm test` — 3,598/3,599, sole failure the waived `widget-registry` browser
   timeout.
+
+---
+
+## SB2 — second Ember-verification fix round
+
+The independent verification of the SB1 round (`AUDIT-CP5-SB1.md`) returned
+FAIL with 1 Major and 3 Minor findings plus 2 nits (its Minors 3 and 5 were
+marked FIXED and their paths were not touched beyond the residual nits
+below). Each fix below has a test that fails without it (verified by stashing
+the two source files: 27 of the new/changed tests fail, all pre-existing
+tests still pass).
+
+### Per-fix disposition
+
+1. **Fix 1 — redirect/initial-URL host validation, comprehensively
+   (clips.ts).** FIXED. One validator (`validateDownloadUrl`) now applies to
+   the INITIAL url and to every redirect hop, and `isRestrictedDownloadHost`
+   was rewritten: lowercase, strip ALL trailing dots, unwrap IPv6 brackets;
+   block `localhost` and any `*.localhost`; IPv4 blocks 0.0.0.0/8, 127/8,
+   10/8, 172.16/12, 192.168/16, 169.254/16; IPv6 literals are parsed into
+   hextets (handling both the dotted mapped form and the URL parser's
+   canonical `::ffff:7f00:1`) and block `::`, `::1`, fe80::/10, fc00::/7, and
+   IPv4-mapped addresses judged by the IPv4 rules on the embedded address;
+   an unparseable IPv6 literal is refused, never allowed. Tests: all of the
+   audit's probed bypasses refused as hops (`[::ffff:127.0.0.1]`,
+   `[::ffff:169.254.169.254]`, `0.0.0.0`, `[::]`, `[fd00::1]`, `sub.localhost`,
+   `127.0.0.1..` — the blocked hop is never fetched) and as initial URLs
+   (fetch count 0, loopback form included); legitimate public https hosts
+   still pass (public-name chain, public IPv4-mapped IPv6, 172.32.0.1 just
+   outside 172.16/12, trailing-dot name).
+2. **Fix 2 — cross-sequence joins must not drop work (runner.ts).** FIXED.
+   `runPostSequence` now keys the in-flight entry by its step sequence: an
+   identical sequence still joins the same promise (SB1 dedupe test
+   unchanged, `a === b`, create count 1); a different sequence chains after
+   the in-flight tail settles (success, failure, or abort) and runs its own
+   steps under a fresh controller/manifest read, so no two sequences for a
+   run ever run concurrently and the no-duplicate-create guarantee holds
+   across mixed sequences. Entry cleanup is identity-guarded and runs on
+   both settle paths. Tests: `renderFinal` issued during an in-flight
+   `startReview` → both sequences complete (review done, render done),
+   create count equals the single-sequence count; after an abort, a later
+   sequence runs fresh (no leaked entry).
+3. **Fix 3 — transfer enforcement windows (clips.ts + runner.ts).** FIXED.
+   The fetch now receives an abort signal (a per-fetch controller forwarded
+   from the step signal, plus a deadline timer), and every pending operation
+   — the fetch and each `reader.read()` — is raced against the signal and a
+   deadline timer derived from the controls' clock; either interrupt cancels
+   the reader/aborts the fetch and deletes the partial. The helper rechecks
+   abort + deadline after the final read before renaming. The runner
+   rechecks abort + deadline after the transfer (before the probe) and again
+   after the probe await, before any stamp: an abort leaves the segment
+   untouched at `confirmed`, an expiry fails it with the window reason.
+   Tests: abort during a never-resolving fetch (signal delivered into the
+   fetch, prompt cancelled result); abort during a stalled read (partial
+   deleted); deadline during a stalled read; abort landing on the final read
+   (partial never renamed); abort during the probe (segment stays
+   `confirmed`, no `localFile`); window expiry during the probe (failed with
+   the timeout reason).
+4. **Fix 4 — the two nits.** FIXED. (a) Both poll-error catches
+   (confirm/download) now check the abort state first and leave segment
+   states untouched on abort — tests for both polls, each failing before the
+   fix with a spurious `failed` stamp. (b) A persisted `ready` is trusted
+   only with both a clip id and a local file: `clipPickStates` readiness
+   requires both, and the ensure path resets an untrusted ready record — to
+   `confirmed` when it has a clip id (missing/gone file → straight to
+   re-download, no confirm poll, no re-create), else to `failed` with a
+   named reason ("The clip record is missing its clip reference or
+   downloaded file."), left failed for that ensure (the create phase skips
+   it that pass; a later ensure retries it like any other no-id failure).
+   Resets are persisted immediately so a corrupt record never survives on
+   disk. Tests: readiness derivation for both missing-identity forms;
+   clip-id/no-file reset re-downloads with zero creates and zero confirm
+   polls; no-clip-id reset lands persisted `failed` with the named reason.
+
+### Files changed
+
+- `src/main/highlights/clips.ts` — unified initial/hop host validation with
+  hextet parsing, readiness requiring clip id + local file, fetch/read
+  interrupt racing, final-read recheck before rename.
+- `src/main/highlights/runner.ts` — sequence-keyed serialization in
+  `runPostSequence`, untrusted-ready reset (+ immediate persist, create
+  phase skip), poll-error abort guards, before/after-probe rechecks.
+- `tests/highlights-clips.test.ts` — 36 new tests (24 host-validation, 4
+  transfer-window in the download suite, and 8 in an SB2 runner suite
+  covering serialization, probe windows, and both nits; the SB1
+  same-sequence join test is unchanged).
+- `tests/highlights-clips-geometry.test.ts` — the ready fixture now carries
+  a clip id + local file, plus both missing-identity readiness assertions.
+- `collab/WIP.md` — SB2 claim row for this branch/area.
+
+### Gates
+
+- `npm run typecheck` — clean.
+- `npm run typecheck:packages` — clean.
+- `npm run lint` — 0 errors, 134 warnings (≤ 136 ratchet, unchanged).
+- `npm test` — 3,634/3,635 (317 files; +36 new tests), sole failure the
+  waived `widget-registry` browser timeout ("checks, reviews, and confirms
+  from the library in a browser", 30 000 ms). The waived `rvc-runtime`
+  download-progress flake did not occur. The clips suites pass repeatedly
+  (targeted runs before/after the red-check, and inside the full suite).

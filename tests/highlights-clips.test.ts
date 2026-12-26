@@ -8,6 +8,7 @@ import { HighlightsRunIndex } from "../src/main/highlights/run-index";
 import { readActiveJob } from "../src/main/highlights/job-state";
 import { HighlightsService, type ClipsProvider } from "../src/main/highlights/service";
 import {
+  CLIPS_DOWNLOAD_WINDOW_MS,
   CLIPS_MAP_FILE,
   downloadClipUrl,
   readSegmentMap,
@@ -555,6 +556,167 @@ describe("downloadClipUrl redirect and transfer enforcement", () => {
     expect(fs.existsSync(dest)).toBe(false);
     expect(fs.existsSync(`${dest}.partial`)).toBe(false);
   });
+
+  // SB2 Fix 1: the audit's probed redirect bypasses, refused without a fetch.
+  it.each([
+    "https://[::ffff:127.0.0.1]/x",
+    "https://[::ffff:169.254.169.254]/x",
+    "https://0.0.0.0/x",
+    "https://[::]/x",
+    "https://[fd00::1]/x",
+    "https://sub.localhost/x",
+    "https://127.0.0.1../x",
+    "https://localhost/x",
+    "https://[::1]/x",
+    "https://[fe80::1]/x",
+    "https://10.0.0.5/x",
+    "https://172.16.0.1/x",
+    "https://172.31.0.1/x",
+    "https://169.254.169.254/x",
+  ])("refuses a redirect hop to %s without fetching it", async (location) => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return redirect(location);
+    }) as typeof fetch;
+    const result = await downloadClipUrl(fetchImpl, "https://start.example/clip", dest, downloadControls());
+    expect(result).toEqual({ ok: false, reason: "The clip download redirected to a private or local address.", permanent: true });
+    expect(calls).toBe(1); // only the initial fetch; the blocked hop is never fetched
+    expect(fs.existsSync(dest)).toBe(false);
+  });
+
+  // SB2 Fix 1: the INITIAL url is held to the same host rule, before any fetch.
+  it.each([
+    "https://127.0.0.1/x",
+    "https://[::ffff:127.0.0.1]/x",
+    "https://[::ffff:169.254.169.254]/x",
+    "https://0.0.0.0/x",
+    "https://[::]/x",
+    "https://[fd00::1]/x",
+    "https://sub.localhost/x",
+    "https://127.0.0.1../x",
+    "https://localhost/x",
+  ])("refuses an initial download URL at %s without fetching it", async (url) => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response("clip-bytes", { status: 200 });
+    }) as typeof fetch;
+    const result = await downloadClipUrl(fetchImpl, url, dest, downloadControls());
+    expect(result).toEqual({ ok: false, reason: "The clip download URL points to a private or local address.", permanent: true });
+    expect(calls).toBe(0);
+    expect(fs.existsSync(dest)).toBe(false);
+  });
+
+  it("still follows hops to legitimate public hosts (public mapped IPv6, 172.32 out of range, trailing-dot name)", async () => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    const fetchImpl = (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u === "https://start.example/clip") return redirect("https://[::ffff:8.8.8.8]/a");
+      if (u === "https://[::ffff:808:808]/a") return redirect("https://172.32.0.1/b");
+      if (u === "https://172.32.0.1/b") return redirect("https://cdn.example./c");
+      if (u === "https://cdn.example./c") return new Response("clip-bytes", { status: 200 });
+      throw new Error(`unexpected ${u}`);
+    }) as typeof fetch;
+    const result = await downloadClipUrl(fetchImpl, "https://start.example/clip", dest, downloadControls());
+    expect(result).toEqual({ ok: true });
+    expect(fs.readFileSync(dest, "utf8")).toBe("clip-bytes");
+  });
+
+  // SB2 Fix 3: an abort during a pending fetch rejects promptly, because the
+  // signal is passed into the fetch call itself.
+  it("rejects promptly when aborted during a pending fetch", async () => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    const controller = new AbortController();
+    let fetchSignal: AbortSignal | null | undefined;
+    const fetchImpl = ((_url: string | URL | Request, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        fetchSignal = init?.signal;
+        init?.signal?.addEventListener("abort", () => reject(new Error("AbortError")), { once: true });
+      })) as typeof fetch;
+    const pending = downloadClipUrl(fetchImpl, "https://start.example/clip", dest, { signal: controller.signal, deadlineMs: Number.POSITIVE_INFINITY, now: () => 0 });
+    controller.abort();
+    const result = await pending;
+    expect(fetchSignal).toBeDefined();
+    expect(fetchSignal?.aborted).toBe(true);
+    expect(result).toEqual({ ok: false, reason: "The clip download was cancelled.", permanent: false });
+    expect(fs.existsSync(dest)).toBe(false);
+  });
+
+  // SB2 Fix 3: a stalled read must not outlive the abort signal.
+  it("fails a stalled read on abort and deletes the partial", async () => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    const controller = new AbortController();
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        pulls += 1;
+        if (pulls === 1) ctrl.enqueue(new Uint8Array([1]));
+        // Later pulls never enqueue or close: the second read stalls.
+      },
+    });
+    const fetchImpl = (async () => new Response(body, { status: 200 })) as typeof fetch;
+    const pending = downloadClipUrl(fetchImpl, "https://start.example/clip", dest, { signal: controller.signal, deadlineMs: Number.POSITIVE_INFINITY, now: () => 0 });
+    const partial = `${dest}.partial`;
+    for (let i = 0; i < 200 && !(fs.existsSync(partial) && fs.statSync(partial).size === 1); i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    controller.abort();
+    const result = await pending;
+    expect(result).toEqual({ ok: false, reason: "The clip download was cancelled.", permanent: false });
+    expect(fs.existsSync(dest)).toBe(false);
+    expect(fs.existsSync(partial)).toBe(false);
+  });
+
+  // SB2 Fix 3: a stalled read must not outlive the window deadline either.
+  it("fails a stalled read at the window deadline and deletes the partial", async () => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        pulls += 1;
+        if (pulls === 1) ctrl.enqueue(new Uint8Array([1]));
+      },
+    });
+    const fetchImpl = (async () => new Response(body, { status: 200 })) as typeof fetch;
+    const result = await downloadClipUrl(fetchImpl, "https://start.example/clip", dest, { signal: new AbortController().signal, deadlineMs: Date.now() + 40 });
+    expect(result).toEqual({ ok: false, reason: "The clip download did not finish in time.", permanent: true });
+    expect(fs.existsSync(dest)).toBe(false);
+    expect(fs.existsSync(`${dest}.partial`)).toBe(false);
+  });
+
+  // SB2 Fix 3: an abort landing as the final read completes still fails the
+  // transfer instead of renaming the partial into place.
+  it("does not rename the partial when the abort lands on the final read", async () => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    const controller = new AbortController();
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        pulls += 1;
+        if (pulls === 1) {
+          ctrl.enqueue(new Uint8Array([1]));
+          return;
+        }
+        ctrl.close();
+        controller.abort();
+      },
+    });
+    const fetchImpl = (async () => new Response(body, { status: 200 })) as typeof fetch;
+    const result = await downloadClipUrl(fetchImpl, "https://start.example/clip", dest, { signal: controller.signal, deadlineMs: Number.POSITIVE_INFINITY, now: () => 0 });
+    expect(result).toEqual({ ok: false, reason: "The clip download was cancelled.", permanent: false });
+    expect(fs.existsSync(dest)).toBe(false);
+    expect(fs.existsSync(`${dest}.partial`)).toBe(false);
+  });
 });
 
 describe("clips step SB1 fixes", () => {
@@ -769,5 +931,284 @@ describe("clips step SB1 fixes", () => {
     });
     const final = await runner.startReview(manifest.runId);
     expect(final.steps.clips.detail).toBeUndefined();
+  });
+});
+
+describe("clips step SB2 fixes", () => {
+  const waitFor = async (condition: () => boolean): Promise<void> => {
+    const deadline = Date.now() + 10_000;
+    while (!condition() && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+
+  // SB2 Fix 2: a different sequence issued during an in-flight one chains
+  // after it instead of joining (and dropping) it.
+  it("runs renderFinal chained after an in-flight startReview, creating each segment once", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    let releaseCreate: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      releaseCreate = resolve;
+    });
+    const provider: ClipsProvider = {
+      ...clips.provider,
+      createClipFromVod: async (input) => {
+        await gate;
+        return clips.provider.createClipFromVod(input);
+      },
+    };
+    const runner = new HighlightsRunner({
+      store,
+      // The render step's loudnorm measure needs parseable JSON on stderr.
+      media: mediaWithRun(undefined, async () => ({ ok: true as const, code: 0, stdout: "", stderr: '{ "input_i":"-14.0","input_tp":"-1.0","input_lra":"11.0","input_thresh":"-24.0","target_offset":"0.0" }' })),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: provider,
+      fetchImpl: fakeFetch(),
+    });
+    const reviewPending = runner.startReview(manifest.runId);
+    await waitFor(() => store.read(manifest.runId)?.steps.clips.status === "running");
+    const renderPending = runner.renderFinal(manifest.runId);
+    expect(renderPending).not.toBe(reviewPending);
+    releaseCreate();
+    const [reviewed, rendered] = await Promise.all([reviewPending, renderPending]);
+    expect(reviewed.steps.review.status).toBe("done");
+    expect(rendered.steps.clips.status).toBe("done");
+    expect(rendered.steps.render.status).toBe("done");
+    expect(clips.createCount()).toBe(1);
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    expect(Object.values(map.segments)[0]).toMatchObject({ clipId: "clip-1", state: "ready" });
+  });
+
+  // SB2 Fix 2: bookkeeping is cleaned up on the abort path too, so a later
+  // sequence for the same run starts fresh instead of joining a dead one.
+  it("leaves no in-flight entry after an abort, so a later sequence runs fresh", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    let confirmReady = false;
+    const provider: ClipsProvider = {
+      ...clips.provider,
+      getClipsById: async (ids) => ids.map((id) => clipRow(id, confirmReady ? "ready" : "pending")),
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: provider,
+      fetchImpl: fakeFetch(),
+      delayMs: async (_ms, signal) => {
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, 5);
+          signal.addEventListener("abort", () => {
+            clearTimeout(t);
+            resolve();
+          }, { once: true });
+        });
+      },
+    });
+    const pending = runner.startReview(manifest.runId);
+    await waitFor(() => readSegmentMap(store.dirOf(manifest.runId)).segments["t5000-35000"]?.clipId === "clip-1");
+    const cancelled = await runner.cancel(manifest.runId);
+    expect(cancelled.report?.status).toBe("cancelled");
+    await pending;
+    confirmReady = true;
+    const final = await runner.startReview(manifest.runId);
+    expect(final.steps.clips.status).toBe("done");
+    expect(clips.createCount()).toBe(1);
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    expect(map.segments["t5000-35000"]).toMatchObject({ clipId: "clip-1", state: "ready" });
+  });
+
+  // SB2 Fix 3: an abort landing during the probe leaves the segment not-ready.
+  it("does not stamp ready when the step is aborted during the probe", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    let runnerRef: HighlightsRunner | undefined;
+    const media = {
+      probe: async () => {
+        void runnerRef?.cancel(manifest.runId);
+        return { ok: true as const, info: { durationMs: 40_000, width: 1920, height: 1080, fps: 30, hasAudio: true, hasVideo: true } };
+      },
+      run: async () => ({ ok: true as const, code: 0, stdout: "", stderr: "" }),
+    } as unknown as MediaRunner;
+    const runner = new HighlightsRunner({
+      store,
+      media,
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+    });
+    runnerRef = runner;
+    await runner.startReview(manifest.runId);
+    await new Promise((r) => setTimeout(r, 30));
+    const segment = readSegmentMap(store.dirOf(manifest.runId)).segments["t5000-35000"];
+    expect(segment?.state).toBe("confirmed");
+    expect(segment?.localFile).toBeUndefined();
+    expect(segment?.reason).toBeUndefined();
+  });
+
+  // SB2 Fix 3: a window expiry landing during the probe fails the segment
+  // with the timeout reason instead of stamping it ready.
+  it("fails the segment when the download window expires during the probe", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    let clock = BASE;
+    const media = {
+      probe: async () => {
+        clock += CLIPS_DOWNLOAD_WINDOW_MS + 1_000;
+        return { ok: true as const, info: { durationMs: 40_000, width: 1920, height: 1080, fps: 30, hasAudio: true, hasVideo: true } };
+      },
+      run: async () => ({ ok: true as const, code: 0, stdout: "", stderr: "" }),
+    } as unknown as MediaRunner;
+    const runner = new HighlightsRunner({
+      store,
+      media,
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => clock,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+    });
+    await runner.startReview(manifest.runId);
+    const segment = readSegmentMap(store.dirOf(manifest.runId)).segments["t5000-35000"];
+    expect(segment).toMatchObject({ state: "failed", reason: "The clip download did not finish in time." });
+    expect(segment?.localFile).toBeUndefined();
+  });
+
+  // SB2 Fix 4: a confirm poll error landing after the abort does not stamp
+  // the segments failed.
+  it("does not stamp segments failed when the confirm poll errors after an abort", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    let runnerRef: HighlightsRunner | undefined;
+    const provider: ClipsProvider = {
+      ...clips.provider,
+      getClipsById: async () => {
+        void runnerRef?.cancel(manifest.runId);
+        throw new Error("boom");
+      },
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: provider,
+      fetchImpl: fakeFetch(),
+    });
+    runnerRef = runner;
+    await runner.startReview(manifest.runId);
+    await new Promise((r) => setTimeout(r, 30));
+    const segment = readSegmentMap(store.dirOf(manifest.runId)).segments["t5000-35000"];
+    expect(segment?.state).toBe("created");
+    expect(segment?.reason).toBeUndefined();
+  });
+
+  // SB2 Fix 4: the same for the download poll.
+  it("does not stamp segments failed when the download poll errors after an abort", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    let runnerRef: HighlightsRunner | undefined;
+    const provider: ClipsProvider = {
+      ...clips.provider,
+      getClipDownloads: async () => {
+        void runnerRef?.cancel(manifest.runId);
+        throw new Error("boom");
+      },
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: provider,
+      fetchImpl: fakeFetch(),
+    });
+    runnerRef = runner;
+    await runner.startReview(manifest.runId);
+    await new Promise((r) => setTimeout(r, 30));
+    const segment = readSegmentMap(store.dirOf(manifest.runId)).segments["t5000-35000"];
+    expect(segment?.state).toBe("confirmed");
+    expect(segment?.reason).toBeUndefined();
+  });
+
+  // SB2 Fix 4: a persisted `ready` with a clip id but no local file resets
+  // straight to `confirmed` (no confirm poll) and re-downloads.
+  it("resets a ready record with a clip id but no local file to confirmed and re-downloads", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const runDir = store.dirOf(manifest.runId);
+    fs.writeFileSync(path.join(runDir, CLIPS_MAP_FILE), JSON.stringify({
+      version: 1,
+      segments: { "t5000-35000": { clipId: "clip-1", state: "ready", durationSec: 40 } },
+    }));
+    const clips = fakeClips();
+    let confirmPolls = 0;
+    const provider: ClipsProvider = {
+      ...clips.provider,
+      getClipsById: async (ids) => {
+        confirmPolls += 1;
+        return ids.map((id) => clipRow(id, "ready"));
+      },
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: provider,
+      fetchImpl: fakeFetch(),
+    });
+    await runner.startReview(manifest.runId);
+    expect(clips.createCount()).toBe(0);
+    expect(confirmPolls).toBe(0);
+    const destFile = path.join(runDir, "clips", "t5000-35000.mp4");
+    expect(fs.existsSync(destFile)).toBe(true);
+    const map = readSegmentMap(runDir);
+    expect(map.segments["t5000-35000"]).toMatchObject({ clipId: "clip-1", state: "ready", localFile: destFile, durationSec: 40 });
+  });
+
+  // SB2 Fix 4: a persisted `ready` with no clip id is not trusted — it resets
+  // to `failed` with a named reason and this ensure does not re-create it.
+  it("resets a ready record with no clip id to failed with a named reason", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const runDir = store.dirOf(manifest.runId);
+    fs.writeFileSync(path.join(runDir, CLIPS_MAP_FILE), JSON.stringify({
+      version: 1,
+      segments: { "t5000-35000": { state: "ready", durationSec: 40 } },
+    }));
+    const clips = fakeClips();
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+    });
+    await runner.startReview(manifest.runId);
+    const segment = readSegmentMap(runDir).segments["t5000-35000"];
+    expect(segment?.state).toBe("failed");
+    expect(segment?.reason).toBe("The clip record is missing its clip reference or downloaded file.");
+    expect(segment?.clipId).toBeUndefined();
+    expect(segment?.localFile).toBeUndefined();
+    expect(clips.createCount()).toBe(0);
   });
 });
