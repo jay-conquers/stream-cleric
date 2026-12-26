@@ -46,7 +46,7 @@ export interface SessionRow {
   recovered?: boolean;
   streamId?: string | null;
   binding: SessionBinding;
-  /** Set by a later batch; pruning respects it from day one. */
+  /** The highlights run this session was started into; a row with one is never pruned. */
   runId?: string;
 }
 
