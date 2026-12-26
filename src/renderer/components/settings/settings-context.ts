@@ -10,7 +10,7 @@ import type { OptionalCountNotices } from "../../../shared/optional-counts";
 import type { AuthState, ConnectionStatus, Settings } from "../../../shared/types";
 import type { YoutubeDeskState } from "../../../shared/youtube/desk-state";
 import type { SettingsFocus, SettingsFormDraft, SettingsSectionId } from "../../settings-form";
-import type { CountEditorNote } from "../OptionalCountPrompt";
+import type { CountEditorNote, UploadsNote } from "../OptionalCountPrompt";
 import type { OverlayFocus } from "../OverlayJump";
 
 /**
@@ -83,6 +83,10 @@ export interface SettingsViewModel {
   rumbleOn: boolean;
   twitchCountNote: CountEditorNote | null;
   youtubeCountNote: CountEditorNote | null;
+  /** The uploads prompt's state (#433): null when YouTube is not connected. */
+  youtubeUploadsNote: UploadsNote | null;
+  /** The explicit allow-uploads action. Only the prompt's button calls it. */
+  onAllowUploads?: () => void;
   fieldError: (setting: string) => string | null;
   focusField: (section: SettingsSectionId, elementId: string) => void;
   stageDraft: (patch: Partial<SettingsFormDraft>) => void;

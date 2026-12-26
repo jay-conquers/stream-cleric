@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { BotSnapshot, SettingsPatch } from "../../shared/api";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
 import type { YoutubeDeskState } from "../../shared/youtube/desk-state";
+import { youtubeScopesCanUpload } from "../../shared/platform/youtube-scope";
 import { brand } from "../../shared/brand";
 import type { FeedToggles, NoticeKind } from "../../shared/feed-toggles";
 import { defaultChatAlert, type ChatAlertSettings } from "../../shared/chat-alert";
@@ -11,7 +12,7 @@ import type { KickDeskState } from "../../shared/kick/desk-state";
 import { beginOrRecoverLogin, youtubeLoginPending } from "../../shared/login-recovery";
 import { KickRelayDialog } from "./KickRelayNotice";
 import { useDesk } from "./DeskContext";
-import { countEditorNote } from "./OptionalCountPrompt";
+import { countEditorNote, uploadsPromptNote } from "./OptionalCountPrompt";
 import { SETTINGS_SECTIONS, settingsErrorField, settingsFormDirty, settingsFormPatch, type SettingsFocus, type SettingsFormDraft, type SettingsSectionId } from "../settings-form";
 import { plainIpcError } from "../../shared/ipc-error";
 import {
@@ -409,6 +410,29 @@ export function SettingsView({
     }
   }
 
+  /**
+   * The explicit allow-uploads action (#433). It starts the desk's existing
+   * upload-purpose login and opens the browser, the same way the members
+   * allow reaches its login. Nothing calls it except the prompt's button.
+   */
+  async function allowYoutubeUploads(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(true);
+    setYoutubeError(null);
+    try {
+      const desk = await bridge.youtubeAllowUploads();
+      onYoutubeDeskChange?.(desk);
+      if (desk.login?.verificationUri) await bridge.openExternal(desk.login.verificationUri);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "YouTube upload permission did not start.";
+      setYoutubeError(message);
+      if (/Google client ID/i.test(message)) focusField("platforms", "settings-google-client-id");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function connectYoutubeBot(): Promise<void> {
     const bridge = api();
     if (!bridge) return;
@@ -578,6 +602,14 @@ export function SettingsView({
     granted: scopeGranted(youtubeScopes, YOUTUBE_MEMBERS_SCOPE),
     notice: countNotices.youtube,
   });
+  // The uploads line follows the desk's own saved login (#433): nothing before
+  // a connect, the allow prompt while that login cannot upload, and a quiet
+  // line once it can. An older file with no recorded scopes still counts as
+  // able to upload, matching the upload path's rule.
+  const youtubeUploadsNote = uploadsPromptNote({
+    connected: youtubeDesk?.connected === true,
+    canUpload: youtubeScopesCanUpload(youtubeDesk?.scopes ?? []),
+  });
 
   const viewModel: SettingsViewModel = {
     settings, auth, status, version, updateScreen, onSave, onLogin, onLogout, onOpenConsole,
@@ -587,7 +619,7 @@ export function SettingsView({
     setKickClientId, kickClientSecret, setKickClientSecret, port, setPort, feed, alert,
     error, setError, twitchBotError, youtubeError, saved, busy, botMode, setBotMode, botUrl, setBotUrl, botToken, setBotToken,
     botTokenSet, botUrlSet, botNote, botSnap, setBotSnap, obs, twitchOn, youtubeOn, kickOn, rumbleOn,
-    twitchCountNote, youtubeCountNote, fieldError, focusField, focusTarget: fieldFocus ?? focusTarget, stageDraft, stageAlert,
+    twitchCountNote, youtubeCountNote, youtubeUploadsNote, onAllowUploads: () => void allowYoutubeUploads(), fieldError, focusField, focusTarget: fieldFocus ?? focusTarget, stageDraft, stageAlert,
     updateAlert, setEmote, setNotice, changePlatform, chooseAppearance,
     saveBotConnection, saveObs, connectTwitchBot, logoutTwitchBot, connectYoutubeChannel,
     logoutYoutubeChannel, connectYoutubeBot, logoutYoutubeBot, connectKick,
