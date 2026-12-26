@@ -151,6 +151,14 @@ export class HighlightsPoolStore {
     if (changed) await this.save();
   }
 
+  /** Record a file entry's self-contained copy (§4.2). A missing id is a no-op. */
+  async setEntryMediaFile(poolId: string, mediaFile: string): Promise<void> {
+    const entry = this.entries.find((item) => item.poolId === poolId);
+    if (!entry) return;
+    entry.mediaFile = mediaFile;
+    await this.save();
+  }
+
   /** Whether a session is pinned by any live pool entry. */
   isSessionPinned(sessionId: string): boolean {
     return (this.sessionPins[sessionId] ?? 0) > 0;

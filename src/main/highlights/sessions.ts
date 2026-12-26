@@ -48,6 +48,12 @@ export interface SessionRow {
   binding: SessionBinding;
   /** The highlights run this session was started into; a row with one is never pruned. */
   runId?: string;
+  /**
+   * Every highlights run started from this session (#753 MS-6, design §8.3).
+   * Additive: `runId` remains the most recent link, so existing consumers are
+   * unchanged, and membership is never dropped when a newer run is recorded.
+   */
+  runIds?: string[];
 }
 
 /** The window the matcher reasons about: one archived session. */
@@ -197,7 +203,10 @@ export class SessionStore {
   async updateRunId(sessionId: string, runId: string): Promise<void> {
     const index = this.rows.findIndex((row) => row.sessionId === sessionId);
     if (index < 0) return;
-    this.rows[index] = { ...this.rows[index], runId };
+    const row = this.rows[index];
+    const runIds = row?.runIds ? [...row.runIds] : [];
+    if (!runIds.includes(runId)) runIds.push(runId);
+    this.rows[index] = { ...row, runId, runIds };
     await this.save();
   }
 
@@ -269,6 +278,8 @@ function storedRow(input: unknown): SessionRow | null {
   if (typeof row.streamId === "string") out.streamId = row.streamId;
   else if (row.streamId === null) out.streamId = null;
   if (typeof row.runId === "string" && row.runId) out.runId = row.runId;
+  const runIds = stringList(row.runIds);
+  if (runIds && runIds.length > 0) out.runIds = runIds;
   return out;
 }
 
@@ -304,4 +315,10 @@ function finiteTime(value: unknown): number | null {
 
 function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function stringList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  if (value.some((item) => typeof item !== "string" || item === "")) return null;
+  return value as string[];
 }

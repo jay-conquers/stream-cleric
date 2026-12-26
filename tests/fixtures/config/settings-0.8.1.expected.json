@@ -82,6 +82,7 @@
     "autoDeleteIntermediates": false,
     "autoDeleteSource": false,
     "autoDeleteSourceRetentionDays": 7,
+    "targetDurationMinutes": 0,
     "selectionModel": {
       "connectionId": "",
       "model": ""

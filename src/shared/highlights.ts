@@ -182,6 +182,12 @@ export interface HighlightsSettings {
    * write path; 0 deletes immediately on export.
    */
   autoDeleteSourceRetentionDays: number;
+  /**
+   * The soft target length for a compilation's picks, in minutes (#753 MS-6,
+   * design §6.3). Absent or zero means no target is set. It is guidance for
+   * the review header only: nothing ever refuses a pick for length.
+   */
+  targetDurationMinutes: number;
 }
 
 /** The longest AI preferences document the app stores. The merge enforces it on every write path. */
@@ -189,6 +195,9 @@ export const HIGHLIGHTS_AI_PREFERENCES_MAX = 10_000;
 
 /** The longest a source recording can be kept after export, in days (#444). */
 export const HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX = 365;
+
+/** The largest soft target duration the app stores, in minutes (#753 MS-6). */
+export const HIGHLIGHTS_TARGET_DURATION_MAX = 24 * 60;
 
 /**
  * What one Highlights control changed. A field left out keeps its saved
@@ -212,6 +221,7 @@ export function defaultHighlights(): HighlightsSettings {
     autoDeleteIntermediates: false,
     autoDeleteSource: false,
     autoDeleteSourceRetentionDays: 7,
+    targetDurationMinutes: 0,
   };
 }
 
@@ -238,6 +248,9 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
   const autoDeleteIntermediates = typeof row.autoDeleteIntermediates === "boolean" ? row.autoDeleteIntermediates : base.autoDeleteIntermediates === true;
   const autoDeleteSource = typeof row.autoDeleteSource === "boolean" ? row.autoDeleteSource : base.autoDeleteSource === true;
   const autoDeleteSourceRetentionDays = retentionDaysFromPatch(row.autoDeleteSourceRetentionDays, base.autoDeleteSourceRetentionDays, fallback.autoDeleteSourceRetentionDays);
+  // The soft duration target (#753 MS-6): a whole minute count, clamped. A
+  // malformed value keeps the saved number; zero means no target.
+  const targetDurationMinutes = targetMinutesFromPatch(row.targetDurationMinutes, base.targetDurationMinutes, fallback.targetDurationMinutes);
   // A brain is kept only when the patch or the saved value names one of the
   // three. Absence is kept too: it is how a file from before agent mode
   // says "the default", and only `highlightsBrainFor` can settle that.
@@ -256,6 +269,7 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
     autoDeleteIntermediates,
     autoDeleteSource,
     autoDeleteSourceRetentionDays,
+    targetDurationMinutes,
     ...(selectionBrain ? { selectionBrain } : {}),
     ...(titlingBrain ? { titlingBrain } : {}),
   };
@@ -271,6 +285,13 @@ function retentionDaysFromPatch(value: unknown, saved: number, fallback: number)
   const base = typeof saved === "number" && Number.isFinite(saved) ? saved : fallback;
   const chosen = typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : base;
   return Math.min(HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX, Math.max(0, chosen));
+}
+
+/** The soft target in whole minutes, clamped to 0..1440. A non-number keeps the saved value. */
+function targetMinutesFromPatch(value: unknown, saved: number, fallback: number): number {
+  const base = typeof saved === "number" && Number.isFinite(saved) ? saved : fallback;
+  const chosen = typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : base;
+  return Math.min(HIGHLIGHTS_TARGET_DURATION_MAX, Math.max(0, chosen));
 }
 
 /**
@@ -389,12 +410,21 @@ export interface HighlightsSessionRow {
   title?: string;
   /** The bound VOD's start time, used for the row's date line. */
   vodCreatedAtMs?: number;
+  /** The bound VOD's id, so the desk can spot a duplicate selection (#753 MS-6). */
+  vodId?: string;
+  /** The bound VOD's length in seconds, for the picker footer's footage estimate. */
+  durationSec?: number;
   /** The honest reason a `vod-missing` row reports. */
   reason?: string;
   /** How many VODs matched an `ambiguous` row. */
   candidateCount?: number;
   /** The run already started from this session, when that run still exists. */
   runId?: string;
+  /**
+   * Every run started from this session (#753 MS-6, design §8.3). Additive:
+   * `runId` stays the most recent link. Omitted when the session has no runs.
+   */
+  runIds?: string[];
 }
 
 /**
@@ -515,6 +545,30 @@ export interface RunSource {
   /** Stable within the run: "s1", "s2", … in the order the user chose them. Never reused or renumbered. */
   key: string;
   source: JobSource; // the existing file | twitch-vod union, unchanged
+}
+
+/**
+ * One item the compilation start door accepts (#753 MS-6, design §6.1): a
+ * recording path (Door C's files) or an archived session id (Door C's past
+ * streams). The service resolves a session through the same binding path
+ * `startClipSession` uses.
+ */
+export type CompilationStartSource =
+  | { kind: "file"; path: string }
+  | { kind: "session"; sessionId: string };
+
+/**
+ * The compilation start door's input. A caller may pass an ordered
+ * `sources` list, or separate recording paths and session ids (recordings
+ * first, then sessions). `confirmDuplicateVod` is the desk's explicit
+ * confirmation when two selected sessions bind the same VOD (design §8.3);
+ * without it a duplicate refuses.
+ */
+export interface CompilationStartInput {
+  recordings?: string[];
+  sessions?: string[];
+  sources?: CompilationStartSource[];
+  confirmDuplicateVod?: boolean;
 }
 
 /** The `job.json` manifest written with the durable-write pattern. */

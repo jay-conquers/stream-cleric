@@ -314,11 +314,21 @@ export class HighlightsJobStore {
   }
 
   createRun(source: JobSource): Promise<JobManifest> {
+    return this.createRunFromSources([source]);
+  }
+
+  /**
+   * Create a run with an explicit ordered source list (#753 MS-6). Keys are
+   * `s1`, `s2`, … in the order given; the first source is the primary. An empty
+   * list refuses rather than writing a source-less manifest.
+   */
+  createRunFromSources(sources: JobSource[]): Promise<JobManifest> {
+    if (sources.length === 0) return Promise.reject(new Error("Choose at least one stream to compile."));
     const now = this.now();
     const manifest: JobManifest = {
       version: 3,
       runId: randomUUID(),
-      sources: [{ key: "s1", source }],
+      sources: sources.map((source, index) => ({ key: `s${index + 1}`, source })),
       createdAt: now,
       updatedAt: now,
       step: "source",

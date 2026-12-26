@@ -150,6 +150,17 @@ export function reorderPick(picks: readonly HighlightPick[], index: number, dire
   return next;
 }
 
+/**
+ * The preview file a multi-source pick owns (#753 MS-6, design §6.2). Named by
+ * the pick's identity — its normalized source key and its range — rather than
+ * its position, so reordering the reel never mislabels a preview. Single-source
+ * runs keep the index-based `preview-<index>.mp4` names.
+ */
+export function previewNameForPick(sourceKey: string | undefined, startSec: number, endSec: number): string {
+  const key = normalizeSourceKey(sourceKey);
+  return `preview-${key}-${Math.round(startSec * 1000)}-${Math.round(endSec * 1000)}.mp4`;
+}
+
 export type PickEdge = "start" | "end";
 
 /**

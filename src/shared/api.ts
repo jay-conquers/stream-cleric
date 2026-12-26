@@ -38,8 +38,9 @@ import type { McpAllow, McpAuditView, McpGrants, McpOptOut, McpPublicState } fro
 import type { AskProfile } from "./ask-ai";
 import type { AskImportView, AskScreen } from "./ask-desk";
 import type { PollDraft, PollScreen } from "./polls";
-import type { HighlightsConnectionSummary, HighlightsExportResult, HighlightsPatch, HighlightsRunView, HighlightsSessionsListing, HighlightsSourceListing, TranscriptionSetupProgressView, TranscriptionSetupResult, TranscriptionSetupState } from "./highlights";
+import type { HighlightsConnectionSummary, HighlightsExportResult, HighlightsPatch, HighlightsRunView, HighlightsSessionsListing, HighlightsSourceListing, TranscriptionSetupProgressView, TranscriptionSetupResult, TranscriptionSetupState, CompilationStartInput } from "./highlights";
 import type { HighlightsCandidatesView } from "./highlights-candidates";
+import type { PoolCollection, PoolEntry, PoolMaterial, PoolRunState } from "./highlights-pool";
 import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
 import type { DraftTitlesOutcome, HighlightsProposal, ProposeSelectionOutcome } from "./highlights-proposal";
 import type { HighlightsReviewView, HighlightsPublishResult } from "./highlights-review";
@@ -420,6 +421,38 @@ export interface StreamClericApi {
   highlightsStartRun(sourcePath: string): Promise<string>;
   /** Start a highlights run from an archived session (#443 CP-4). Resolves with the run's id; the session must already be bound to a VOD. */
   highlightsStartSession(sessionId: string): Promise<string>;
+  /**
+   * Start a compilation from any mix of recordings and archived sessions (#753 MS-6).
+   * Resolves with the new run's id. A duplicate VOD refuses unless
+   * `confirmDuplicateVod` is true.
+   */
+  highlightsStartCompilation(input: CompilationStartInput): Promise<string>;
+  /** Assemble a new compilation from selected pool entries (Doors A/B, #753 MS-6). Resolves with the new run's id. */
+  highlightsAssemble(input: { entryIds: string[] }): Promise<string>;
+  /** The compilation pool's read model: entries with availability, collections, runs, and sessions. */
+  highlightsPoolMaterial(): Promise<PoolMaterial>;
+  /** The Door A checkbox state for one run, derived from its live pool entries. */
+  highlightsPoolState(runId: string): Promise<PoolRunState>;
+  /** Save the run's current picks into the pool, tagged with the confirmed collection ids. */
+  highlightsPoolSave(runId: string, collectionIds?: string[]): Promise<{ saved: number }>;
+  /** Remove every pool entry saved from a run. */
+  highlightsPoolRemoveRun(runId: string): Promise<void>;
+  /** Remove one pool entry. */
+  highlightsPoolDeleteEntry(poolId: string): Promise<void>;
+  /** Create a named pool collection. */
+  highlightsPoolCreateCollection(name: string): Promise<PoolCollection>;
+  /** Rename a pool collection. */
+  highlightsPoolRenameCollection(collectionId: string, name: string): Promise<void>;
+  /** Delete a pool collection; its entries become Unsorted. */
+  highlightsPoolDeleteCollection(collectionId: string): Promise<void>;
+  /** Replace one pool entry's collection tags. */
+  highlightsPoolSetEntryCollections(poolId: string, collectionIds: string[]): Promise<void>;
+  /** Cut a file pool entry's range into the pool media dir so it survives its recording. */
+  highlightsPoolMakeSelfContained(poolId: string): Promise<PoolEntry>;
+  /** Stably reorder a run's picks by each pick's source stream date, and save it. */
+  highlightsOrderByStreamDate(runId: string): Promise<HighlightsSelection>;
+  /** Save (or clear) a run's soft target duration override, in minutes. */
+  highlightsReviewTarget(runId: string, minutes: number | null): Promise<HighlightsReviewView>;
   /** The transcription setup row's live state. `hasToken` only; the token never comes back. */
   highlightsTranscriptionState(): Promise<TranscriptionSetupState>;
   /** The latest setup progress line while `highlightsTranscriptionSetup` is in flight. */
@@ -437,6 +470,8 @@ export interface StreamClericApi {
   highlightsDiscardRun(runId: string): Promise<void>;
   /** Video files in the remembered recordings folder, plus a note when it cannot be read. */
   highlightsSources(): Promise<HighlightsSourceListing>;
+  /** Probe selected recordings' lengths, in seconds, for the picker footer (#753 MS-6). */
+  highlightsSourceDurations(paths: string[]): Promise<Record<string, number>>;
   /** The "Past streams" group (#443 CP-6): archived sessions with resolved bindings, and whether clips can be made right now. */
   highlightsSessions(): Promise<HighlightsSessionsListing>;
   /** Native folder dialog. The chosen path is not saved here; the caller saves it. */

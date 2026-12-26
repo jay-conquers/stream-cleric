@@ -13,7 +13,7 @@ import { seedSourceFromPool } from "../src/main/highlights/assembly";
 import type { MediaRunner } from "../src/main/highlights/media";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
 import { defaultHighlights, type JobManifest, type JobSource, type RunSource } from "../src/shared/highlights";
-import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
+import { HIGHLIGHTS_SELECTION_FILE, previewNameForPick } from "../src/shared/highlights-selection";
 import type { PoolEntry } from "../src/shared/highlights-pool";
 import type { ShortlistCandidate } from "../src/shared/highlights-shortlist";
 import type { HelixClip, ClipDownload } from "../src/main/twitch/helix";
@@ -316,8 +316,8 @@ describe("§3 mixed file + vod review/render", () => {
     const reviewed = await runner.startReview(manifest.runId);
     expect(reviewed.steps.review.status).toBe("done");
     const dir = store.dirOf(manifest.runId);
-    expect(fs.existsSync(path.join(dir, "previews", "preview-0.mp4"))).toBe(true);
-    expect(fs.existsSync(path.join(dir, "previews", "preview-1.mp4"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "previews", previewNameForPick(undefined, 10, 30)))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "previews", previewNameForPick("s2", 10, 30)))).toBe(true);
 
     const rendered = await runner.renderFinal(manifest.runId);
     expect(rendered.steps.render.status).toBe("done");

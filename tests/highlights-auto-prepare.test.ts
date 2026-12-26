@@ -103,6 +103,7 @@ describe("auto-prepare settings", () => {
       autoDeleteIntermediates: false,
       autoDeleteSource: false,
       autoDeleteSourceRetentionDays: 7,
+      targetDurationMinutes: 0,
     });
   });
 

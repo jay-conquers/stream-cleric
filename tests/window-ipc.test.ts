@@ -234,10 +234,25 @@ const GROUPS: Record<string, readonly string[]> = {
   ],
   highlights: [
     "app:highlights-sources",
+    "app:highlights-source-durations",
     "app:highlights-sessions",
     "app:highlights-pick-folder",
     "app:highlights-start",
     "app:highlights-start-session",
+    "app:highlights-start-compilation",
+    "app:highlights-assemble",
+    "app:highlights-pool-material",
+    "app:highlights-pool-state",
+    "app:highlights-pool-save",
+    "app:highlights-pool-remove-run",
+    "app:highlights-pool-delete-entry",
+    "app:highlights-pool-create-collection",
+    "app:highlights-pool-rename-collection",
+    "app:highlights-pool-delete-collection",
+    "app:highlights-pool-set-entry-collections",
+    "app:highlights-pool-make-self-contained",
+    "app:highlights-order-by-stream-date",
+    "app:highlights-review-target",
     "app:highlights-transcription-state",
     "app:highlights-transcription-progress",
     "app:highlights-transcription-setup",
@@ -300,7 +315,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(230);
+    expect(seen.size).toBe(245);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

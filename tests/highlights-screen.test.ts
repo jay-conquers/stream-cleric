@@ -1530,4 +1530,101 @@ describe("Highlights view", () => {
       host = null;
     }
   });
+
+  // #753 MS-6: the picker footer count and the Door A checkbox states.
+  it("counts selected streams and their footage in the multi-select footer", async () => {
+    window.streamCleric = bridge({
+      highlightsSources: async () => ({
+        folder: "/recordings",
+        files: [
+          { name: "a.mp4", path: "/recordings/a.mp4", sizeBytes: 10, modifiedAt: Date.now(), hasSignals: false },
+          { name: "b.mp4", path: "/recordings/b.mp4", sizeBytes: 10, modifiedAt: Date.now(), hasSignals: false },
+        ],
+      }),
+      highlightsSourceDurations: async () => ({ "/recordings/a.mp4": 60, "/recordings/b.mp4": 60 }),
+      highlightsSessions: async () => ({
+        clipsReady: true,
+        sessions: [{ sessionId: "s1", startedAtMs: Date.now(), endedAtMs: Date.now(), state: "bound", title: "Stream one", durationSec: 60 }],
+      }),
+      highlightsListRuns: async () => [],
+    });
+    const page = await mount();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-multi-select-toggle"]')?.click();
+    });
+    await act(async () => {
+      page.querySelector<HTMLInputElement>('[data-testid="highlight-source-a.mp4"] input')?.click();
+      page.querySelector<HTMLInputElement>('[data-testid="highlight-session-s1"] input')?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const footer = page.querySelector('[data-testid="highlights-picker-footer"]')?.textContent ?? "";
+    expect(footer).toContain("2 streams selected");
+    expect(footer).toContain("about 0:02 of footage");
+    expect(page.querySelector('[data-testid="highlights-start-compilation"]')).not.toBeNull();
+  });
+
+  it("shows the Door A checkbox, Save again, and asks before removing copied media", async () => {
+    const saves: { runId: string; collectionIds?: string[] }[] = [];
+    const removes: string[] = [];
+    let poolState = { saved: false, entryCount: 0, picksChanged: false, hasCopiedMedia: false };
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({ runId: "run-1", status: "success", step: "shortlist" })],
+      highlightsCandidates: async () => candidates([candidate()]),
+      highlightsSelection: async () => ({ version: 1, picks: [{ startSec: 30, endSec: 60 }], updatedAt: 1 }),
+      highlightsPoolState: async () => poolState,
+      highlightsPoolMaterial: async () => ({ entries: [], collections: [], runs: [], sessions: [] }),
+      highlightsPoolSave: async (runId: string, collectionIds?: string[]) => {
+        saves.push({ runId, collectionIds });
+        poolState = { saved: true, entryCount: 1, picksChanged: false, hasCopiedMedia: false };
+        return { saved: 1 };
+      },
+      highlightsPoolRemoveRun: async (runId: string) => {
+        removes.push(runId);
+        poolState = { saved: false, entryCount: 0, picksChanged: false, hasCopiedMedia: false };
+      },
+      highlightsReview: async () => ({
+        runId: "run-1",
+        state: "draft",
+        reelTitleLine: "",
+        vodTitleLine: "",
+        previews: [],
+        outputs: null,
+        chosenThumbnail: null,
+        thumbnails: { "option-a": null, "option-b": null },
+      }),
+    });
+    let page = await mount();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const checkbox = page.querySelector<HTMLInputElement>('[data-testid="highlight-pool-save"]');
+    expect(checkbox).not.toBeNull();
+    expect(checkbox?.checked).toBe(false);
+    await act(async () => {
+      checkbox?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(saves).toEqual([{ runId: "run-1", collectionIds: [] }]);
+
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    poolState = { saved: true, entryCount: 1, picksChanged: true, hasCopiedMedia: true };
+    page = await mount();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlight-pool-save"]')?.checked).toBe(true);
+    expect(page.querySelector('[data-testid="highlight-pool-save-again"]')?.textContent).toContain("Picks changed");
+    await act(async () => {
+      page.querySelector<HTMLInputElement>('[data-testid="highlight-pool-save"]')?.click();
+    });
+    expect(page.querySelector('[role="dialog"]')?.textContent).toContain("copied");
+    expect(removes).toEqual([]);
+  });
 });

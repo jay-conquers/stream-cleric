@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type {
+  CompilationStartSource,
   HighlightsAgentStep,
   HighlightsBrain,
   HighlightsConnectionSummary,
@@ -27,15 +28,15 @@ import type {
   TranscriptionSetupResult,
   TranscriptionSetupState,
 } from "../../shared/highlights";
-import { highlightsAgentRefusal, highlightsBrainFor } from "../../shared/highlights";
+import { HIGHLIGHTS_TARGET_DURATION_MAX, highlightsAgentRefusal, highlightsBrainFor } from "../../shared/highlights";
 import { awaitingSteps, type HighlightsAwaiting } from "../../shared/highlights-awaiting";
 import type { HighlightsCandidatesView } from "../../shared/highlights-candidates";
 import { transcriptExcerptFor } from "../../shared/highlights-candidates";
-import { parsePicks, type HighlightsSelection, type HighlightPick } from "../../shared/highlights-selection";
-import { normalizeSourceKey } from "../../shared/highlights-source-key";
-import type { PoolAvailability, PoolEntry, PoolMaterial } from "../../shared/highlights-pool";
-import { foldTitleLine, transitionReview, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewView } from "../../shared/highlights-review";
-import { thumbnailOptionMidpoints } from "../../shared/highlights-render";
+import { parsePicks, previewNameForPick, type HighlightsSelection, type HighlightPick } from "../../shared/highlights-selection";
+import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
+import type { PoolAvailability, PoolCollection, PoolEntry, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
+import { foldTitleLine, transitionReview, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView } from "../../shared/highlights-review";
+import { intermediateArgs, thumbnailOptionMidpoints } from "../../shared/highlights-render";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
 import {
   buildSelectionPrompt,
@@ -389,9 +390,10 @@ export class HighlightsService {
    * duplicate pile). This is the operation the renderer checkbox calls (MS-6);
    * the confirmed collection ids arrive as a parameter.
    */
-  async saveRunToPool(runId: string, collectionIds: string[] = []): Promise<{ saved: number }> {
+  async saveRunToPool(runId: string, collections: string[] | string = []): Promise<{ saved: number }> {
     const manifest = this.store.read(runId);
     if (!manifest) throw new Error("That run could not be found.");
+    const collectionIds = typeof collections === "string" ? (collections ? [collections] : []) : collections;
     const dir = this.store.dirOf(runId);
     const selection = readSelection(dir);
     const proposal = readRunProposal(dir);
@@ -473,7 +475,7 @@ export class HighlightsService {
   }
 
   /** The derived checkbox state (§4.2): the flag IS "this run has live pool entries". */
-  poolStateForRun(runId: string): { saved: boolean; entryCount: number; picksChanged: boolean; hasCopiedMedia: boolean } {
+  poolStateForRun(runId: string): PoolRunState {
     const manifest = this.store.read(runId);
     const entries = this.pool.entriesForRun(runId);
     const entryCount = entries.length;
@@ -510,6 +512,153 @@ export class HighlightsService {
     await this.pool.removeEntry(poolId);
   }
 
+  /** The brief's Door A name for removing one pool entry. */
+  async deletePoolEntry(poolId: string): Promise<void> {
+    await this.removePoolEntry(poolId);
+  }
+
+  /** Create a named collection (a multi-membership tag, per the Q2 ruling). */
+  async createPoolCollection(name: unknown): Promise<PoolCollection> {
+    return this.pool.createCollection(collectionName(name));
+  }
+
+  /** Rename a collection. A missing id is a no-op, as in the store. */
+  async renamePoolCollection(collectionId: string, name: unknown): Promise<void> {
+    await this.pool.renameCollection(collectionId, collectionName(name));
+  }
+
+  /** Delete a collection; its entries keep their media and become Unsorted. */
+  async deletePoolCollection(collectionId: string): Promise<void> {
+    await this.pool.deleteCollection(collectionId);
+  }
+
+  /** Replace one entry's collection tags. */
+  async setPoolEntryCollections(poolId: string, collectionIds: unknown): Promise<void> {
+    const ids = Array.isArray(collectionIds) ? collectionIds.filter((id): id is string => typeof id === "string" && id !== "") : [];
+    await this.pool.setEntryCollections(poolId, [...new Set(ids)]);
+  }
+
+  /** The store's own collection names, exposed on the service for older callers. */
+  createCollection(name: unknown): Promise<PoolCollection> {
+    return this.createPoolCollection(name);
+  }
+
+  renameCollection(collectionId: string, name: unknown): Promise<void> {
+    return this.renamePoolCollection(collectionId, name);
+  }
+
+  deleteCollection(collectionId: string): Promise<void> {
+    return this.deletePoolCollection(collectionId);
+  }
+
+  setEntryCollections(poolId: string, collectionIds: unknown): Promise<void> {
+    return this.setPoolEntryCollections(poolId, collectionIds);
+  }
+
+  /**
+   * "Make self-contained" for a FILE pool entry (#753 MS-6, design §4.2): cut
+   * the entry's range out of its recording into the pool media dir with the
+   * plain intermediate recipe and record the copied file on the entry. The
+   * entry then reads `ready-copied` and survives the recording's deletion. A
+   * vod entry refuses — its media copy rule is the tiles manifest, already
+   * handled by `saveRunToPool`.
+   */
+  async makePoolEntrySelfContained(poolId: string): Promise<PoolEntry> {
+    const { entries } = this.pool.list();
+    const entry = entries.find((item) => item.poolId === poolId);
+    if (!entry) throw new Error("That saved moment could not be found.");
+    const source = entry.origin.source;
+    if (source.kind !== "file") {
+      throw new Error("A saved Twitch clip is already kept with its copied media, so there is nothing to copy.");
+    }
+    if (!fs.existsSync(source.path)) throw new Error("The recording is missing, so the moment cannot be copied.");
+    const mediaDir = path.join(this.pool.mediaRoot, poolId);
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const mediaFile = "self-contained.mp4";
+    const out = path.join(mediaDir, mediaFile);
+    let result;
+    try {
+      result = await this.media.run("ffmpeg", intermediateArgs(source.path, entry.origin.startSec, entry.origin.endSec, out));
+    } catch (err) {
+      throw new Error(err instanceof Error ? err.message : "The moment could not be copied.");
+    }
+    if (!result.ok || result.code !== 0) {
+      throw new Error("The moment could not be copied from its recording.");
+    }
+    await this.pool.setEntryMediaFile(poolId, mediaFile);
+    const updated = this.pool.list().entries.find((item) => item.poolId === poolId);
+    if (!updated) throw new Error("That saved moment could not be found.");
+    return updated;
+  }
+
+  /** The brief's shorter name for the same Door A action. */
+  makeSelfContained(poolId: string): Promise<PoolEntry> {
+    return this.makePoolEntrySelfContained(poolId);
+  }
+
+  /**
+   * "Order by stream date" (#753 MS-6, design §6.2): stably reorder the
+   * selection by each pick's source start (its stream date), preserving
+   * within-source order by range, and save it like any selection change.
+   */
+  async orderSelectionByStreamDate(runId: string): Promise<HighlightsSelection> {
+    const manifest = this.store.read(runId);
+    if (!manifest) throw new Error("That run could not be found.");
+    const picks = readSelection(this.store.dirOf(runId)).picks;
+    const startByKey = new Map(manifest.sources.map((runSource) => [runSource.key, sourceStartMsOf(runSource.source)]));
+    const firstIndexByKey = new Map<string, number>();
+    picks.forEach((pick, index) => {
+      const key = normalizeSourceKey(pick.sourceKey);
+      if (!firstIndexByKey.has(key)) firstIndexByKey.set(key, index);
+    });
+    const ordered = picks
+      .map((pick, index) => ({ pick, index, key: normalizeSourceKey(pick.sourceKey) }))
+      .sort((a, b) => {
+        const dateA = startByKey.get(a.key) ?? Number.POSITIVE_INFINITY;
+        const dateB = startByKey.get(b.key) ?? Number.POSITIVE_INFINITY;
+        if (dateA !== dateB) return dateA - dateB;
+        if (a.key !== b.key) return (firstIndexByKey.get(a.key) ?? 0) - (firstIndexByKey.get(b.key) ?? 0);
+        if (a.pick.startSec !== b.pick.startSec) return a.pick.startSec - b.pick.startSec;
+        return a.index - b.index;
+      })
+      .map((item) => item.pick);
+    return this.saveSelection(runId, ordered);
+  }
+
+  /** The brief's shorter name for ordering the reel by stream date. */
+  orderByStreamDate(runId: string): Promise<HighlightsSelection> {
+    return this.orderSelectionByStreamDate(runId);
+  }
+
+  /**
+   * Save this run's soft target override (#753 MS-6, design §6.3) through the
+   * review's own write path. Zero clears the override, so the run follows the
+   * user's Highlights setting again.
+   */
+  async saveReviewTargetDuration(runId: string, minutes: unknown): Promise<HighlightsReviewView> {
+    const manifest = this.store.read(runId);
+    if (!manifest) throw new Error("That run could not be found.");
+    const dir = this.store.dirOf(runId);
+    const review = readReview(dir);
+    const value = targetMinutes(minutes);
+    const next = { ...review };
+    if (value === null) delete next.targetDurationMinutes;
+    else next.targetDurationMinutes = value;
+    await writeReview(dir, next, this.now());
+    return this.reviewView(runId, dir, manifest.steps.review.detail, manifest.steps.render.detail);
+  }
+
+  /** The brief's shorter name for saving the run's target override. */
+  saveTargetDuration(runId: string, minutes: unknown): Promise<HighlightsReviewView> {
+    return this.saveReviewTargetDuration(runId, minutes);
+  }
+
+  /** The effective soft target in minutes: the run's override, else the user's setting. Zero = none. */
+  private effectiveTargetMinutes(review: HighlightsReview): number {
+    return review.targetDurationMinutes ?? this.settings().targetDurationMinutes ?? 0;
+  }
+
+
   /**
    * Seed a vod source's segment map from a pool entry's provenance (design
    * §6.4). MS-6's assembly calls this before its clips step, so a clip that
@@ -545,7 +694,134 @@ export class HighlightsService {
     });
   }
 
-  /** The pool browser's read model (design §4.4), computed live at read time. */
+  /**
+   * Assemble a new compilation from selected pool entries (#753 MS-6, design
+   * §6.4). The entries are ordered by their first collection's position in the
+   * collection list (Unsorted last), then by pool insertion order; the new
+   * run's sources are the entries' distinct origin sources in that order, and
+   * its selection is pre-filled from the entries. Any entry whose live state is
+   * `unavailable` refuses the whole assembly with a named reason.
+   *
+   * For each source whose origin run still exists, the origin's per-source
+   * artifacts are copied into the new run's layout, keys remapped and the
+   * candidate list merged, so prep's completeness predicates skip what already
+   * exists. After the selection is final, each vod source's segment map is
+   * seeded from its entry, so the clips phase never creates a clip for a range
+   * that already has one.
+   */
+  async assembleFromPool(entryIds: unknown): Promise<HighlightsRunView> {
+    const ids = Array.isArray(entryIds) ? entryIds.filter((id): id is string => typeof id === "string" && id !== "") : [];
+    if (ids.length === 0) throw new Error("Choose at least one saved moment to compile.");
+    const { entries, collections } = this.pool.list();
+    const byId = new Map(entries.map((entry, index) => [entry.poolId, { entry, index }]));
+    const selected: { entry: PoolEntry; index: number }[] = [];
+    for (const id of new Set(ids)) {
+      const found = byId.get(id);
+      if (!found) throw new Error("One of those saved moments could not be found.");
+      const state = this.entryState(found.entry);
+      if (state.availability === "unavailable") {
+        throw new Error(state.reason ? `That saved moment cannot be used: ${state.reason}` : "That saved moment is unavailable.");
+      }
+      selected.push(found);
+    }
+    const collectionOrder = new Map(collections.map((collection, index) => [collection.collectionId, index]));
+    selected.sort((a, b) => {
+      const groupA = firstCollectionOrder(a.entry, collectionOrder);
+      const groupB = firstCollectionOrder(b.entry, collectionOrder);
+      return groupA - groupB || a.index - b.index;
+    });
+
+    // The new run's sources are the entries' distinct origin sources, in the
+    // order the entries put them (identity per §8.1).
+    const distinct: { source: JobSource; identity: string }[] = [];
+    for (const { entry } of selected) {
+      const identity = sourceIdentityKey(entry.origin.source);
+      if (!distinct.some((item) => item.identity === identity)) distinct.push({ source: entry.origin.source, identity });
+    }
+    const keyByIdentity = new Map(distinct.map((item, index) => [item.identity, `s${index + 1}`]));
+    const manifest = await this.runner.startRunFromSources(distinct.map((item) => item.source), async (runId) => {
+      const runManifest = this.store.read(runId);
+      if (!runManifest) throw new Error("That run could not be found.");
+      const dir = this.store.dirOf(runId);
+      // Copy an existing origin's artifacts first, so the prep steps that run
+      // next see complete work and skip it.
+      for (const item of distinct) {
+        const entry = selected.find((candidate) => sourceIdentityKey(candidate.entry.origin.source) === item.identity)?.entry;
+        const key = keyByIdentity.get(item.identity);
+        if (entry && key) await this.copyOriginArtifacts(runManifest, dir, key, entry);
+      }
+      if (runManifest.sources.length > 1) await this.mergeReusedCandidates(runManifest, dir);
+      // The selection is final before seeding: MS-4's seed plans over the saved
+      // picks, so a tile merged in the origin run reproduces under the same id.
+      const picks: HighlightPick[] = selected.map(({ entry }) => {
+        const key = keyByIdentity.get(sourceIdentityKey(entry.origin.source));
+        const canonical = canonicalSourceKey(key);
+        return {
+          startSec: entry.origin.startSec,
+          endSec: entry.origin.endSec,
+          ...(canonical ? { sourceKey: canonical } : {}),
+        };
+      });
+      await writeSelection(dir, picks, this.now());
+      for (const { entry } of selected) {
+        if (entry.origin.source.kind !== "twitch-vod") continue;
+        await this.seedSourceFromPool(runId, entry);
+      }
+      // A vod source's session is a membership of this run too (§8.3).
+      for (const item of distinct) {
+        if (item.source.kind === "twitch-vod") {
+          await this.sessions.updateRunId(String(item.source.sessionStartedAtMs), runId);
+        }
+      }
+    });
+    return this.withAwaiting(viewFromManifest(manifest), this.brains());
+  }
+
+  /**
+   * Copy one origin source's reusable artifacts into a target source's dir,
+   * remapping the candidate list's source key to the target key. A missing
+   * origin run or artifact is simply skipped — the new source then runs the
+   * step normally. Media paths are not copied: a vod source's clips are seeded
+   * from the pool's provenance, not from the origin run's local files.
+   */
+  private async copyOriginArtifacts(manifest: JobManifest, runDir: string, targetKey: string, entry: PoolEntry): Promise<void> {
+    const origin = this.store.read(entry.origin.runId);
+    if (!origin) return;
+    const originKey = this.sourceKeyForEntry(origin, entry.origin.source);
+    if (!sourceForKey(origin.sources, originKey)) return;
+    const originDir = sourceArtifactDir(this.store.dirOf(origin.runId), origin.sources, originKey);
+    const targetDir = sourceArtifactDir(runDir, manifest.sources, targetKey);
+    fs.mkdirSync(targetDir, { recursive: true });
+    for (const file of ["probe.json", "transcript.json", "scan.json", "clip-transcript.json"]) {
+      await copyIfPresent(path.join(originDir, file), path.join(targetDir, file));
+    }
+    const candidates = readCandidateFile(path.join(originDir, "candidates.json"));
+    if (candidates.length > 0 || fs.existsSync(path.join(originDir, "candidates.json"))) {
+      const canonical = canonicalSourceKey(targetKey);
+      const remapped = candidates.map((candidate) => {
+        const copy = { ...candidate };
+        delete copy.sourceKey;
+        if (canonical) copy.sourceKey = canonical;
+        return copy;
+      });
+      writeArtifact(path.join(targetDir, "candidates.json"), { candidates: remapped, quiet: remapped.length === 0 });
+    }
+  }
+
+  /** Merge every target source's reused candidate list into the run's root `candidates.json` (multi-source only). */
+  private async mergeReusedCandidates(manifest: JobManifest, runDir: string): Promise<void> {
+    const merged: ShortlistCandidate[] = [];
+    for (const runSource of manifest.sources) {
+      const sourceDir = sourceArtifactDir(runDir, manifest.sources, runSource.key);
+      merged.push(...readCandidateFile(path.join(sourceDir, "candidates.json")));
+    }
+    writeArtifact(path.join(runDir, "candidates.json"), {
+      candidates: merged,
+      quiet: merged.length === 0,
+      ...(manifest.noTranscript ? { noTranscript: true } : {}),
+    });
+  }
+
   async listPoolMaterial(): Promise<PoolMaterial> {
     const { entries, collections } = this.pool.list();
     const entryStates = entries.map((entry) => this.entryState(entry));
@@ -658,6 +934,34 @@ export class HighlightsService {
     return listSourceFiles(this.settings().sourceFolder);
   }
 
+  /**
+   * Probe the lengths of selected recordings for the picker footer's footage
+   * estimate (#753 MS-6). A missing or unreadable file is 0 seconds, and each
+   * probe is budgeted so a hung file never stalls the picker.
+   */
+  async sourceDurations(paths: unknown): Promise<Record<string, number>> {
+    const list = Array.isArray(paths) ? paths.filter((value): value is string => typeof value === "string" && value !== "") : [];
+    const durations: Record<string, number> = {};
+    await Promise.all(list.map(async (sourcePath) => {
+      durations[sourcePath] = await this.probeDurationBudgeted(sourcePath);
+    }));
+    return durations;
+  }
+
+  /** One budgeted probe, 8 seconds, resolving 0 on any failure or timeout. */
+  private async probeDurationBudgeted(sourcePath: string): Promise<number> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const probe = this.media.probe(sourcePath).then((result) => (result.ok && result.info.durationMs > 0 ? result.info.durationMs / 1000 : 0)).catch(() => 0);
+      const timeout = new Promise<number>((resolve) => {
+        timer = setTimeout(() => resolve(0), 8_000);
+      });
+      return await Promise.race([probe, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   /** A finished run's candidates, with transcript excerpts and cached midpoint frames. */
   candidates(runId: string): Promise<HighlightsCandidatesView> {
     const manifest = this.store.read(runId);
@@ -666,6 +970,7 @@ export class HighlightsService {
       runId,
       runDir: this.store.dirOf(runId),
       sources: manifest.sources,
+      manifest,
       media: this.media,
     });
   }
@@ -1191,6 +1496,14 @@ export class HighlightsService {
   private entryState(entry: PoolEntry): { entry: PoolEntry; availability: PoolAvailability; reason?: string } {
     const source = entry.origin.source;
     if (source.kind === "file") {
+      // A self-contained entry carries its own copied media; its availability
+      // outlives the recording (#753 MS-6, design §4.2).
+      if (entry.mediaFile) {
+        const copied = path.join(this.pool.mediaRoot, entry.poolId, entry.mediaFile);
+        if (fs.existsSync(copied)) return { entry, availability: "ready-copied" };
+        if (fs.existsSync(source.path)) return { entry, availability: "ready" };
+        return { entry, availability: "unavailable", reason: "The copied moment and the recording are both missing." };
+      }
       if (fs.existsSync(source.path)) return { entry, availability: "ready" };
       return { entry, availability: "unavailable", reason: "The recording is missing." };
     }
@@ -1699,22 +2012,46 @@ export class HighlightsService {
   }
 
   private reviewView(runId: string, dir: string, reviewError?: string, renderError?: string): HighlightsReviewView {
-    const view = buildReviewView(runId, dir, readReview(dir));
+    const review = readReview(dir);
+    const view = buildReviewView(runId, dir, review);
     if (reviewError) view.reviewError = reviewError;
     if (renderError) view.renderError = renderError;
     const manifest = this.store.read(runId);
-    if (manifest && manifest.sources.some((runSource) => runSource.source.kind === "twitch-vod")) view.picks = this.reviewPicks(manifest, dir, view.previews);
+    if (manifest) {
+      const multi = manifest.sources.length > 1;
+      const picks = readSelection(dir).picks;
+      if (multi || manifest.sources.some((runSource) => runSource.source.kind === "twitch-vod")) {
+        view.picks = this.reviewPicks(manifest, dir, view.previews);
+      }
+      view.pickedDurationSec = roundSeconds(picks.reduce((total, pick) => total + Math.max(0, pick.endSec - pick.startSec), 0));
+      view.sourceSummaries = manifest.sources.map((runSource): HighlightsReviewSourceSummary => {
+        const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
+        return {
+          key: runSource.key,
+          name: sourceDisplayName(runSource.source),
+          kind: runSource.source.kind,
+          pickedCount: sourcePicks.length,
+          pickedDurationSec: roundSeconds(sourcePicks.reduce((total, pick) => total + Math.max(0, pick.endSec - pick.startSec), 0)),
+        };
+      });
+      view.targetDurationMinutes = this.effectiveTargetMinutes(review);
+      if (multi && (view.pickedDurationSec ?? 0) > 0) {
+        const largest = Math.max(...view.sourceSummaries.map((summary) => summary.pickedDurationSec));
+        view.oneStreamDominant = largest > (view.pickedDurationSec ?? 0) * 0.8;
+      }
+    }
     const awaiting = this.awaitingFor(dir, this.brains());
     if (awaiting) view.awaitingAgent = awaiting;
     return view;
   }
 
   /**
-   * A clip run's per-pick review rows (#443 CP-6): readiness and its reason
-   * from the media plan, mutedness from the binding, the rendered preview's
-   * filename, and the clip transcript that overlaps the pick. Built per vod
-   * source from disk on every read, so a re-ensured run always shows its
-   * current state. File picks are not review rows.
+   * The review's per-pick rows. On a single-source vod run these are the clip
+   * rows #443 CP-6 built (file runs keep a flat preview list). On a
+   * multi-source run EVERY pick gets a row — vod picks from their own source's
+   * segment map, file picks from their own recording — and every row carries
+   * its source key for grouping. Preview filenames are identity-named on the
+   * multi-source path, matching the runner's combined render.
    *
    * Each source's picks are planned TOGETHER, so a merged tile that covers two
    * close picks reproduces the same tile id the clips step wrote; planning a
@@ -1724,10 +2061,9 @@ export class HighlightsService {
   private reviewPicks(manifest: JobManifest, dir: string, previews: readonly string[]): HighlightsReviewPick[] {
     const picks = readSelection(dir).picks;
     const previewSet = new Set(previews);
+    const multi = manifest.sources.length > 1;
     const out: HighlightsReviewPick[] = [];
     for (const runSource of manifest.sources) {
-      if (runSource.source.kind !== "twitch-vod") continue;
-      const source = runSource.source;
       const key = runSource.key;
       const sourceDir = sourceArtifactDir(dir, manifest.sources, key);
       const indices: number[] = [];
@@ -1739,24 +2075,56 @@ export class HighlightsService {
           sourcePicks.push(pick);
         }
       }
-      const plans = planPickMedia(sourcePicks, source.vodDurationSec, readSegmentMap(sourceDir));
-      const clipTranscript = path.join(sourceDir, "clip-transcript.json");
-      const transcriptFile = fs.existsSync(clipTranscript) ? clipTranscript : path.join(sourceDir, "transcript.json");
-      for (let j = 0; j < plans.length; j += 1) {
-        const plan = plans[j];
+      if (runSource.source.kind === "twitch-vod") {
+        const source = runSource.source;
+        const plans = planPickMedia(sourcePicks, source.vodDurationSec, readSegmentMap(sourceDir));
+        const clipTranscript = path.join(sourceDir, "clip-transcript.json");
+        const transcriptFile = fs.existsSync(clipTranscript) ? clipTranscript : path.join(sourceDir, "transcript.json");
+        for (let j = 0; j < plans.length; j += 1) {
+          const plan = plans[j];
+          const index = indices[j];
+          if (plan === undefined || index === undefined) continue;
+          const name = multi ? previewNameForPick(key, plan.startSec, plan.endSec) : `preview-${index}.mp4`;
+          const row: HighlightsReviewPick = {
+            index,
+            startSec: plan.startSec,
+            endSec: plan.endSec,
+            ready: plan.ready,
+            muted: pickOverlapsMuted(plan, source.mutedSegments),
+            preview: previewSet.has(name) ? name : null,
+            transcript: transcriptSnippet(readTranscriptSegments(transcriptFile), plan.startSec, plan.endSec),
+            ...(multi ? { sourceKey: key } : {}),
+          };
+          if (plan.reason) row.reason = plan.reason;
+          out.push(row);
+        }
+        continue;
+      }
+      if (!multi) continue;
+      // A file pick's row on the multi-source path: ready when its recording is
+      // present and its range fits, transcript from its own source, never muted.
+      const source = runSource.source;
+      const durationSec = readProbeDurationSec(sourceDir);
+      const transcriptFile = path.join(sourceDir, "transcript.json");
+      for (let j = 0; j < sourcePicks.length; j += 1) {
+        const pick = sourcePicks[j];
         const index = indices[j];
-        if (plan === undefined || index === undefined) continue;
-        const name = `preview-${index}.mp4`;
+        if (!pick || index === undefined) continue;
+        const missing = !fs.existsSync(source.path);
+        const outside = durationSec > 0 && (pick.startSec < 0 || pick.endSec > durationSec + 0.5);
+        const name = previewNameForPick(key, pick.startSec, pick.endSec);
         const row: HighlightsReviewPick = {
           index,
-          startSec: plan.startSec,
-          endSec: plan.endSec,
-          ready: plan.ready,
-          muted: pickOverlapsMuted(plan, source.mutedSegments),
+          startSec: pick.startSec,
+          endSec: pick.endSec,
+          ready: !missing && !outside,
+          muted: false,
           preview: previewSet.has(name) ? name : null,
-          transcript: transcriptSnippet(readTranscriptSegments(transcriptFile), plan.startSec, plan.endSec),
+          transcript: transcriptSnippet(readTranscriptSegments(transcriptFile), pick.startSec, pick.endSec),
+          sourceKey: key,
         };
-        if (plan.reason) row.reason = plan.reason;
+        if (missing) row.reason = "The recording is missing.";
+        else if (outside) row.reason = "The pick falls outside the recording.";
         out.push(row);
       }
     }
@@ -1833,12 +2201,15 @@ export class HighlightsService {
       if (binding.kind === "bound") {
         if (binding.title) view.title = binding.title;
         view.vodCreatedAtMs = binding.vodCreatedAtMs;
+        view.vodId = binding.vodId;
+        view.durationSec = binding.vodDurationSec;
       } else if (binding.kind === "vod-missing") {
         view.reason = binding.reason;
       } else if (binding.kind === "ambiguous") {
         view.candidateCount = binding.candidates.length;
       }
       if (row.runId && this.store.read(row.runId)) view.runId = row.runId;
+      if (row.runIds && row.runIds.length > 0) view.runIds = [...row.runIds];
       return view;
     });
     return { clipsReady: this.clipsScope() && providerOk, sessions };
@@ -1865,20 +2236,87 @@ export class HighlightsService {
   }
 
   /**
-   * Start a highlights run from an archived session (#443 CP-4). The session
-   * is looked up through the same binding resolution `listSessions()` uses, so
-   * its binding state is the live one, never a stale cache. Refusals:
+   * The compilation start door (#753 MS-6, design §6.1): one service-level
+   * start for the desk, MCP (MS-8), and an agent. Inputs are any mix of
+   * recording paths and archived session ids, in the order the person chose
+   * them. File sources are built from the recordings; session sources go
+   * through the SAME `SessionStore` + `matchVod` binding path `startClipSession`
+   * uses, carrying the bound snapshot and muted segments. An unbindable or
+   * ambiguous session refuses with its existing reason.
    *
-   * - unknown id → not found;
-   * - `unbound` → the session has no VOD binding yet;
-   * - `vod-missing` → the store's honest reason;
-   * - `ambiguous` → several VODs match; choosing between them is not available yet.
-   *
-   * A bound session becomes a draft run whose manifest source is the
-   * twitch-vod variant built from the binding's snapshot, and prep runs
-   * signals-only (see the runner). Starting a session whose run still exists
-   * returns that run instead of a second one; a recorded run that is gone is
-   * replaced and the link overwritten.
+   * Every selected session records this run in its membership list (§8.3), and
+   * every vod source is checked for a duplicate `vodId`: two sessions may bind
+   * the same VOD only when the caller explicitly confirms it, because that is
+   * the case that makes the shortlist merge dedupe moments.
+   */
+  async startCompilation(input: unknown): Promise<HighlightsRunView> {
+    const parsed = parseCompilationInput(input);
+    if (parsed.sources.length === 0) throw new Error("Choose at least one stream to compile.");
+    const sessionIds = parsed.sources.filter((item): item is Extract<CompilationStartSource, { kind: "session" }> => item.kind === "session").map((item) => item.sessionId);
+    const sessionRows = new Map<string, SessionRow>();
+    if (sessionIds.length > 0) {
+      for (const row of await this.listSessions()) sessionRows.set(row.sessionId, row);
+    }
+    const broadcasterId = sessionIds.length > 0 ? await this.broadcasterId() : null;
+    if (sessionIds.length > 0 && !broadcasterId) {
+      throw new Error("The Twitch connection is not available, so these past streams cannot start a compilation.");
+    }
+    const sources: JobSource[] = [];
+    const selectedSessions: string[] = [];
+    const vodCounts = new Map<string, number>();
+    for (const item of parsed.sources) {
+      if (item.kind === "file") {
+        sources.push(this.runner.fileSourceFor(item.path));
+        continue;
+      }
+      const row = sessionRows.get(item.sessionId);
+      if (!row) throw new Error("That session could not be found.");
+      const source = this.vodSourceFromSessionRow(row, broadcasterId);
+      sources.push(source);
+      selectedSessions.push(item.sessionId);
+      vodCounts.set(source.vodId, (vodCounts.get(source.vodId) ?? 0) + 1);
+    }
+    const duplicateVod = [...vodCounts.values()].some((count) => count > 1);
+    if (duplicateVod && !parsed.confirmDuplicateVod) {
+      throw new Error("This stream appears twice. Confirm that you want both copies in the compilation, or deselect one.");
+    }
+    const manifest = await this.runner.startRunFromSources(sources, async (runId) => {
+      for (const sessionId of selectedSessions) await this.sessions.updateRunId(sessionId, runId);
+    });
+    return this.withAwaiting(viewFromManifest(manifest), this.brains());
+  }
+
+  /** The vod source a bound session row becomes, with the existing refusals. */
+  private vodSourceFromSessionRow(row: SessionRow, broadcasterId: string | null): Extract<JobSource, { kind: "twitch-vod" }> {
+    const binding = row.binding;
+    if (binding.kind === "unbound") {
+      throw new Error("This session has no VOD binding yet, so it cannot start a highlights run.");
+    }
+    if (binding.kind === "vod-missing") {
+      throw new Error(binding.reason);
+    }
+    if (binding.kind === "ambiguous") {
+      throw new Error("Several VODs match this session. Choose the right one before starting a highlights run.");
+    }
+    if (!broadcasterId) {
+      throw new Error("The Twitch connection is not available, so this session cannot start a highlights run.");
+    }
+    return {
+      kind: "twitch-vod",
+      vodId: binding.vodId,
+      broadcasterId,
+      sessionStartedAtMs: row.startedAtMs,
+      vodCreatedAtMs: binding.vodCreatedAtMs,
+      vodDurationSec: binding.vodDurationSec,
+      mutedSegments: binding.mutedSegments,
+      ...(binding.title ? { title: binding.title } : {}),
+    };
+  }
+
+  /**
+   * Start a highlights run from an archived session (#443 CP-4), the
+   * single-run door. It keeps its return-the-existing-run behavior: a session
+   * already pointing at a live run is opened, never duplicated.
    */
   async startClipSession(sessionId: string): Promise<HighlightsRunView> {
     const rows = await this.listSessions();
@@ -1968,6 +2406,116 @@ function sameSourceIdentity(a: JobSource, b: JobSource): boolean {
   return a.vodId === (b as Extract<JobSource, { kind: "twitch-vod" }>).vodId;
 }
 
+/** The identity string §8.1 uses for assembly's distinct-source rule. */
+function sourceIdentityKey(source: JobSource): string {
+  return source.kind === "file" ? `file:${source.path}` : `vod:${source.vodId}`;
+}
+
+/** An entry's first collection position in the collection list, or Infinity for Unsorted. */
+function firstCollectionOrder(entry: PoolEntry, order: ReadonlyMap<string, number>): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (const collectionId of entry.collectionIds) {
+    const position = order.get(collectionId);
+    if (position !== undefined && position < best) best = position;
+  }
+  return best;
+}
+
+/** Copy one artifact when the origin still has it; a missing file simply leaves the target to re-derive it. */
+async function copyIfPresent(from: string, to: string): Promise<void> {
+  try {
+    if (!fs.existsSync(from)) return;
+    await fs.promises.copyFile(from, to);
+  } catch {
+    // A vanished origin artifact is skipped, never an assembly failure.
+  }
+}
+
+/** Write one small JSON artifact, creating its directory. */
+function writeArtifact(file: string, value: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(value));
+}
+
+/** A persisted candidate list, or an empty list when absent or malformed. */
+function readCandidateFile(file: string): ShortlistCandidate[] {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { candidates?: ShortlistCandidate[] };
+    return Array.isArray(parsed.candidates) ? parsed.candidates : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The longest a collection name may be. */
+const COLLECTION_NAME_MAX = 120;
+
+/** Validate a collection name: non-empty after trimming, capped. */
+function collectionName(value: unknown): string {
+  const name = typeof value === "string" ? value.trim() : "";
+  if (!name) throw new Error("Give the collection a name.");
+  return name.slice(0, COLLECTION_NAME_MAX);
+}
+
+/** A saved target override: null clears it; a finite number is whole minutes, clamped; malformed clears too. */
+function targetMinutes(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const numeric = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  if (!Number.isFinite(numeric)) return null;
+  return Math.min(HIGHLIGHTS_TARGET_DURATION_MAX, Math.max(0, Math.trunc(numeric)));
+}
+
+/**
+ * Parse the compilation start door's input into an ordered source list.
+ * Accepts the typed object, a plain array of paths/ids, or an array of typed
+ * source items. A bare numeric string is an archived session id (session ids
+ * are their started-at milliseconds); any other string is a recording path.
+ * Exact duplicates are dropped, preserving the first occurrence.
+ */
+function parseCompilationInput(input: unknown): { sources: CompilationStartSource[]; confirmDuplicateVod: boolean } {
+  const items: unknown[] = [];
+  let confirmDuplicateVod = false;
+  if (Array.isArray(input)) {
+    items.push(...input);
+  } else if (input && typeof input === "object") {
+    const row = input as Record<string, unknown>;
+    if (Array.isArray(row.sources)) items.push(...row.sources);
+    if (Array.isArray(row.recordings)) items.push(...row.recordings);
+    if (Array.isArray(row.sessions)) items.push(...row.sessions.map((sessionId) => ({ kind: "session", sessionId })));
+    confirmDuplicateVod = row.confirmDuplicateVod === true;
+  }
+  const sources: CompilationStartSource[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const parsed = parseCompilationSource(item);
+    if (!parsed) continue;
+    const identity = parsed.kind === "file" ? `file:${parsed.path}` : `session:${parsed.sessionId}`;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    sources.push(parsed);
+  }
+  return { sources, confirmDuplicateVod };
+}
+
+function parseCompilationSource(item: unknown): CompilationStartSource | null {
+  if (typeof item === "string") {
+    const value = item.trim();
+    if (!value) return null;
+    return /^\d+$/.test(value) ? { kind: "session", sessionId: value } : { kind: "file", path: value };
+  }
+  if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+  const row = item as Record<string, unknown>;
+  if (row.kind === "file" && typeof row.path === "string" && row.path.trim()) {
+    return { kind: "file", path: row.path.trim() };
+  }
+  if (row.kind === "session" && typeof row.sessionId === "string" && row.sessionId.trim()) {
+    return { kind: "session", sessionId: row.sessionId.trim() };
+  }
+  if (typeof row.path === "string" && row.path.trim()) return { kind: "file", path: row.path.trim() };
+  if (typeof row.sessionId === "string" && row.sessionId.trim()) return { kind: "session", sessionId: row.sessionId.trim() };
+  return null;
+}
+
 /** The transcript text overlapping one pick, joined as the review's snippet. */
 function transcriptSnippet(segments: readonly ShortlistSegment[], startSec: number, endSec: number): string {
   return segments
@@ -1975,6 +2523,11 @@ function transcriptSnippet(segments: readonly ShortlistSegment[], startSec: numb
     .map((segment) => segment.text.trim())
     .filter((text) => text !== "")
     .join(" ");
+}
+
+/** Round a duration to millisecond precision for a view. */
+function roundSeconds(value: number): number {
+  return Math.round(value * 1000) / 1000;
 }
 
 /** The brain a settings block saved for a step, with no default settled. Undefined when it saved none. */

@@ -1301,7 +1301,7 @@ describe("defaults for a file written before agent mode", () => {
       titlingModel: { connectionId: "", model: "" },
     };
     const loaded = highlightsFromPatch(undefined, before);
-    expect(loaded).toEqual({ ...before, exportFolder: "", aiPreferences: "", autoDeleteIntermediates: false, autoDeleteSource: false, autoDeleteSourceRetentionDays: 7 });
+    expect(loaded).toEqual({ ...before, exportFolder: "", aiPreferences: "", autoDeleteIntermediates: false, autoDeleteSource: false, autoDeleteSourceRetentionDays: 7, targetDurationMinutes: 0 });
     expect("selectionBrain" in loaded).toBe(false);
     expect("titlingBrain" in loaded).toBe(false);
 

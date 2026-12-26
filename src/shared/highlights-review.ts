@@ -68,6 +68,12 @@ export interface HighlightsReview {
   vodThumbnailNote?: string;
   /** The reel thumbnail outcome (#433). */
   reelThumbnail?: "set" | "skipped-no-pick" | "failed";
+  /**
+   * This run's soft target length override, in minutes (#753 MS-6, design
+   * §6.3). Absent means "use the user's Highlights setting"; zero means "no
+   * target for this run".
+   */
+  targetDurationMinutes?: number;
 }
 
 export function defaultReview(updatedAt = 0): HighlightsReview {
@@ -177,6 +183,11 @@ export function parseReview(value: unknown): HighlightsReview | null {
   if (row.vodThumbnail === "set" || row.vodThumbnail === "skipped-no-pick" || row.vodThumbnail === "skipped-not-identified" || row.vodThumbnail === "failed") review.vodThumbnail = row.vodThumbnail;
   if (typeof row.vodThumbnailNote === "string") review.vodThumbnailNote = row.vodThumbnailNote;
   if (row.reelThumbnail === "set" || row.reelThumbnail === "skipped-no-pick" || row.reelThumbnail === "failed") review.reelThumbnail = row.reelThumbnail;
+  // The per-run soft target is optional and additive (#753 MS-6); a malformed
+  // value reads as absent, which follows the user's own setting.
+  if (typeof row.targetDurationMinutes === "number" && Number.isFinite(row.targetDurationMinutes)) {
+    review.targetDurationMinutes = Math.max(0, Math.trunc(row.targetDurationMinutes));
+  }
   return review;
 }
 
@@ -216,15 +227,33 @@ export interface HighlightsReviewView {
   /** The steps parked for the user's agent (#539). Absent when no step is waiting. A park never changes `state`. */
   awaitingAgent?: HighlightsAwaiting[];
   /**
-   * Per-pick review rows for a twitch-vod (clip) run (#443 CP-6). Absent for a
-   * file run, whose previews stay a flat list.
+   * Per-pick review rows for a twitch-vod (clip) run (#443 CP-6) and for every
+   * pick of a multi-source run (#753 MS-6). Absent for a single-source file
+   * run, whose previews stay a flat list.
    */
   picks?: HighlightsReviewPick[];
+  /** The effective soft target in minutes (#753 MS-6): the run's override, else the user's setting. Zero = none. */
+  targetDurationMinutes?: number;
+  /** The whole selection's length in seconds (#753 MS-6). */
+  pickedDurationSec?: number;
+  /** Per-source picked subtotals, in manifest order (#753 MS-6). */
+  sourceSummaries?: HighlightsReviewSourceSummary[];
+  /** Whether more than ~80% of the picked time comes from one source (#753 MS-6, design §6.3). */
+  oneStreamDominant?: boolean;
+}
+
+/** One source's picked subtotal in the review header (#753 MS-6). */
+export interface HighlightsReviewSourceSummary {
+  key: string;
+  name: string;
+  kind: "file" | "twitch-vod";
+  pickedCount: number;
+  pickedDurationSec: number;
 }
 
 /** One pick's row in a clip run's review (#443 CP-6). */
 export interface HighlightsReviewPick {
-  /** The pick's index in the selection, which names its preview file. */
+  /** The pick's index in the selection, which names its preview file on a single-source run. */
   index: number;
   startSec: number;
   endSec: number;
@@ -238,6 +267,8 @@ export interface HighlightsReviewPick {
   preview: string | null;
   /** The clip transcript that overlaps this pick, when there is any. */
   transcript: string;
+  /** The pick's source key, carried for multi-source runs so the desk can group rows (#753 MS-6). */
+  sourceKey?: string;
 }
 
 /** What a publish attempt returns (#433): the review view plus any thumbnail failure the video upload did not roll back. */
