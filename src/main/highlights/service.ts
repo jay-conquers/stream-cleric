@@ -520,7 +520,13 @@ export class HighlightsService {
     const manifest = this.store.read(runId);
     if (!manifest) throw new Error("That run could not be found.");
     const dir = this.store.dirOf(runId);
-    const sourceKey = this.sourceKeyForEntry(manifest, entry.origin.source);
+    // Refuse a provenance/target identity mismatch: if no manifest source is
+    // the entry's origin source, seeding would write records for the wrong VOD.
+    const runSource = manifest.sources.find((candidate) => sameSourceIdentity(candidate.source, entry.origin.source));
+    if (!runSource) {
+      throw new Error("That saved moment belongs to a different source, so it was not added.");
+    }
+    const sourceKey = runSource.key;
     // Plan over the TARGET source's current picks so a tile the origin run
     // merged with a neighbouring pick reproduces exactly; with no selection yet,
     // fall back to the entry's own range as a one-pick list.

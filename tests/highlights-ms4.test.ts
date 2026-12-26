@@ -478,3 +478,74 @@ describe("§6 per-pick planning and seeding use a source's full pick set", () =>
     expect(clips.created).toHaveLength(0);
   });
 });
+
+describe("§7 Ember-audit fixes — identity refusal + real pool files", () => {
+  const pick = { startSec: 10, endSec: 30 };
+
+  function serviceFor(configDir: string): HighlightsService {
+    return new HighlightsService({ configDir, settings: () => defaultHighlights(), media: fileWritingMedia(), whisper: fakeWhisper() });
+  }
+
+  it("refuses seeding when the entry's origin VOD differs from the target source's VOD", async () => {
+    const configDir = tempDir();
+    const root = path.join(configDir, "highlights", "runs");
+    const sources: RunSource[] = [{ key: "s1", source: vodSource("vod-1", "A") }];
+    const { store, manifest } = await writeVodRun(root, sources, [pick]);
+    const dir = store.dirOf(manifest.runId);
+    const entry: PoolEntry = {
+      poolId: "p1",
+      createdAt: 1,
+      origin: { runId: "r1", runLabel: "B", source: vodSource("vod-2", "B"), startSec: 10, endSec: 30 },
+      collectionIds: [],
+    };
+    const service = serviceFor(configDir);
+    await expect(service.seedSourceFromPool(manifest.runId, entry)).rejects.toThrow(/different source/);
+    expect(readSegmentMap(dir).segments).toEqual({});
+  });
+
+  it("seeds nothing when the entry's origin broadcaster differs even with the same vodId", async () => {
+    const root = tempDir();
+    const sources: RunSource[] = [{ key: "s1", source: vodSource("vod-1", "A") }];
+    const { store, manifest } = await writeVodRun(root, sources, [pick]);
+    const dir = store.dirOf(manifest.runId);
+    const entry: PoolEntry = {
+      poolId: "p1",
+      createdAt: 1,
+      origin: {
+        runId: "r1",
+        runLabel: "A",
+        source: { ...vodSource("vod-1", "A"), broadcasterId: "broadcaster-other" },
+        startSec: 10,
+        endSec: 30,
+        clipRefs: [{ clipId: "clip-x", vodOffsetSec: 40, durationSec: 30 }],
+      },
+      collectionIds: [],
+    };
+    await seedSourceFromPool({ runDir: dir, manifest, sourceKey: "s1", pick, entry, poolMediaDir: path.join(tempDir(), "media") });
+    expect(readSegmentMap(dir).segments).toEqual({});
+  });
+
+  it("seeds only the valid tile, skipping a missing file and a traversing poolFile", async () => {
+    const root = tempDir();
+    const poolMediaDir = tempDir();
+    const sources: RunSource[] = [{ key: "s1", source: vodSource("vod-1", "A") }];
+    const { store, manifest } = await writeVodRun(root, sources, [pick]);
+    const dir = store.dirOf(manifest.runId);
+    fs.writeFileSync(path.join(poolMediaDir, "ok.mp4"), "pool-bytes");
+    const entry: PoolEntry = {
+      poolId: "p1",
+      createdAt: 1,
+      origin: { runId: "r1", runLabel: "A", source: sources[0].source, startSec: 10, endSec: 30 },
+      collectionIds: [],
+      tiles: [
+        { poolFile: "ok.mp4", clipId: "clip-ok", coverageStartSec: 5, coverageEndSec: 15, clipStartSec: 0, durationSec: 10 },
+        { poolFile: "missing.mp4", clipId: "clip-missing", coverageStartSec: 15, coverageEndSec: 25, clipStartSec: 0, durationSec: 10 },
+        { poolFile: "../escape.mp4", clipId: "clip-escape", coverageStartSec: 25, coverageEndSec: 35, clipStartSec: 0, durationSec: 10 },
+      ],
+    };
+    await seedSourceFromPool({ runDir: dir, manifest, sourceKey: "s1", pick, entry, poolMediaDir });
+    const records = Object.values(readSegmentMap(dir).segments);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ state: "ready", clipId: "clip-ok", localFile: path.join(poolMediaDir, "ok.mp4") });
+  });
+});

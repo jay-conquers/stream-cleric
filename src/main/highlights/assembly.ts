@@ -14,6 +14,7 @@
  *     clips step re-downloads the clip and never re-creates it.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import type { JobManifest } from "../../shared/highlights";
 import type { PoolEntry } from "../../shared/highlights-pool";
@@ -49,14 +50,29 @@ export function seedRecords(input: SeedSourceInput): Record<string, SegmentRecor
   const source = sourceForKey(input.manifest.sources, input.sourceKey)?.source;
   if (!source || source.kind !== "twitch-vod") return {};
 
+  // Identity guard: the pool entry's origin must be this target source's own
+  // VOD — same kind, same vodId, same broadcaster. A mismatched entry would
+  // seed records for the wrong VOD, and the clips step would then download the
+  // origin's clips against the target source.
+  const origin = input.entry.origin.source;
+  if (origin.kind !== "twitch-vod" || origin.vodId !== source.vodId || origin.broadcasterId !== source.broadcasterId) {
+    return {};
+  }
+
   const records: Record<string, SegmentRecord> = {};
   const tiles = input.entry.tiles;
   if (tiles && tiles.length > 0) {
     for (const tile of tiles) {
+      // A `ready` record must name a real pool file: skip any tile whose
+      // `poolFile` is not a plain file name (a separator or `..` traversal), or
+      // whose file is not on disk. Skipping is per tile — valid tiles still seed.
+      if (!isPlainFileName(tile.poolFile)) continue;
+      const localFile = path.join(input.poolMediaDir, tile.poolFile);
+      if (!fs.existsSync(localFile)) continue;
       records[segmentIdFor(tile.coverageStartSec, tile.coverageEndSec)] = {
         state: "ready",
         clipId: tile.clipId,
-        localFile: path.join(input.poolMediaDir, tile.poolFile),
+        localFile,
         durationSec: tile.durationSec,
       };
     }
@@ -87,4 +103,14 @@ export async function seedSourceFromPool(input: SeedSourceInput): Promise<Segmen
   }
   await writeSegmentMap(sourceDir, map);
   return map;
+}
+
+/**
+ * Whether a pool tile's `poolFile` is a plain file name safe to `path.join`
+ * under the pool media dir: not empty, not `.`/`..`, and containing no path
+ * separator. Anything else could escape the media dir.
+ */
+function isPlainFileName(name: string): boolean {
+  if (name === "" || name === "." || name === "..") return false;
+  return !name.includes("/") && !name.includes("\\");
 }
