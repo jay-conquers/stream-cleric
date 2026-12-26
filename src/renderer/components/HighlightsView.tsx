@@ -367,7 +367,7 @@ export function HighlightRunCard({
     <li>
       <button type="button" className="highlight-run-main" aria-pressed={selected} onClick={onSelect}>
         <span className="chips">
-          <strong>{baseName(run.sourcePath)}</strong>
+          <strong>{run.sourceName}</strong>
           {run.noTranscript ? (
             <span className="chip" data-testid={`highlight-no-transcript-${run.runId}`}>No transcript — built from activity signals</span>
           ) : null}
@@ -933,7 +933,6 @@ export function HighlightsView({
   const folderInput = useRef<HTMLInputElement | null>(null);
   const selectedRunRef = useRef<string | null>(null);
   const selectionSeq = useRef(0);
-  const pendingStart = useRef<{ sourcePath: string; at: number } | null>(null);
   const autoOfferSeenSaved = useRef(false);
   const reelOfferHandled = useRef(false);
 
@@ -1103,15 +1102,6 @@ export function HighlightsView({
         if (cancelled) return;
         setRuns(rows);
         setListError("");
-        const pending = pendingStart.current;
-        if (pending) {
-          const started = rows.find((run) => run.sourcePath === pending.sourcePath && run.createdAt >= pending.at - 2_000);
-          if (started) {
-            pendingStart.current = null;
-            setChosenRunId(started.runId);
-            setStarting(false);
-          }
-        }
       }).catch((err: unknown) => {
         if (!cancelled) setListError(plainIpcError(err, "The runs could not be loaded."));
       });
@@ -1310,15 +1300,13 @@ export function HighlightsView({
     if (!bridge || !selectedSource) return;
     setStarting(true);
     setError("");
-    pendingStart.current = { sourcePath: selectedSource, at: Date.now() };
-    // The start call resolves when the run finishes; the list poll shows the
-    // new run while it is still going, so the page never waits on this call.
-    void bridge.highlightsStartRun(selectedSource).then((run) => {
-      pendingStart.current = null;
+    // The start resolves with the run's id as soon as the run is created; the
+    // list poll shows and keeps the run current while it is still going, so the
+    // page never waits on the full prep.
+    void bridge.highlightsStartRun(selectedSource).then((runId) => {
       setStarting(false);
-      setSelectedRunId(run.runId);
+      setSelectedRunId(runId);
     }).catch((err: unknown) => {
-      pendingStart.current = null;
       setStarting(false);
       setError(plainIpcError(err, "The analysis could not be started."));
     });

@@ -29,6 +29,8 @@ const BUNDLE = "2026-12-22-my-stream";
 interface RawRun {
   runId: string;
   sourcePath: string;
+  sourceName: string;
+  sourceKind: "file" | "twitch-vod";
   createdAt: number;
   step: string;
   status: string;
@@ -59,7 +61,7 @@ function review(state: ReviewState): RawReview {
 }
 
 function run(status = "success"): RawRun {
-  return { runId: RUN, sourcePath: SOURCE_PATH, createdAt: 10, step: "review", status, heartbeat: 20 };
+  return { runId: RUN, sourcePath: SOURCE_PATH, sourceName: "stream.mp4", sourceKind: "file", createdAt: 10, step: "review", status, heartbeat: 20 };
 }
 
 interface Fake {

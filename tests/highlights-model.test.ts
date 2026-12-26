@@ -90,10 +90,9 @@ function harness(options: HarnessOptions = {}) {
   const runDir = path.join(configDir, "highlights", "runs", runId);
   fs.mkdirSync(runDir, { recursive: true });
   const manifest: JobManifest = {
-    version: 1,
+    version: 2,
     runId,
-    sourcePath: "/recordings/stream.mp4",
-    sourceStartMs: 0,
+    source: { kind: "file", path: "/recordings/stream.mp4", startMs: 0 },
     createdAt: 1_000,
     updatedAt: 2_000,
     step: "shortlist",

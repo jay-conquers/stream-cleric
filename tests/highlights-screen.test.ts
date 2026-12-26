@@ -34,6 +34,8 @@ function run(overrides: Partial<HighlightsRunView> = {}): HighlightsRunView {
   return {
     runId: "run-1",
     sourcePath: "/recordings/stream.mp4",
+    sourceName: "stream.mp4",
+    sourceKind: "file",
     createdAt: Date.now(),
     step: "scan",
     status: "running",
@@ -64,7 +66,7 @@ function bridge(overrides: Partial<StreamClericApi>): StreamClericApi {
     highlightsListRuns: async () => [],
     highlightsSources: async () => ({ folder: "", files: [] }),
     highlightsPickFolder: async () => null,
-    highlightsStartRun: async () => run(),
+    highlightsStartRun: async () => "run-1",
     highlightsCancelRun: async () => run(),
     highlightsRetryRun: async () => run(),
     highlightsDiscardRun: async () => undefined,

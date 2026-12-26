@@ -15,10 +15,10 @@
  */
 
 import fs from "node:fs";
-import path from "node:path";
 import type { JobManifest } from "../../shared/highlights";
 import { manifestPath, parseManifest } from "./job-store";
 import type { HighlightsRunIndex } from "./run-index";
+import { sourceNameOf } from "./source";
 
 export interface ActiveJob {
   runId: string;
@@ -62,7 +62,7 @@ export function readActiveJob(runsRoot: string, index: HighlightsRunIndex): Acti
   const detail = newest.steps[newest.step]?.detail;
   return {
     runId: newest.runId,
-    sourceName: path.basename(newest.sourcePath),
+    sourceName: sourceNameOf(newest.source),
     step: newest.step,
     ...(detail ? { detail } : {}),
   };

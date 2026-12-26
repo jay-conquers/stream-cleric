@@ -61,6 +61,7 @@ import { HighlightsRunIndex } from "./run-index";
 import { HighlightsRunner } from "./runner";
 import { MediaRunner } from "./media";
 import { readCandidates } from "./candidates";
+import { sourceNameOf, sourcePathOf } from "./source";
 import type { HighlightsConnection, HighlightsConnections } from "./connections";
 import { copyRunBundle, HIGHLIGHTS_EXPORT_REEL, HIGHLIGHTS_EXPORT_THUMBNAILS, HIGHLIGHTS_EXPORT_TITLES } from "./export";
 import { readSelection, writeSelection } from "./selection";
@@ -182,6 +183,11 @@ export class HighlightsService {
     return this.runner.startRun(sourcePath).then(viewFromManifest);
   }
 
+  /** Start a run and resolve with its id as soon as it exists (see `runner.startRunId`). */
+  startRunId(sourcePath: string): Promise<string> {
+    return this.runner.startRunId(sourcePath);
+  }
+
   listRuns(): HighlightsRunView[] {
     const brains = this.brains();
     return this.store.listRuns().runs.map((run) => this.withAwaiting(run, brains));
@@ -200,7 +206,7 @@ export class HighlightsService {
     for (const run of this.store.listRuns().runs) {
       const awaiting = this.awaitingFor(this.store.dirOf(run.runId), brains);
       if (!awaiting) continue;
-      out.push({ runId: run.runId, sourceName: path.basename(run.sourcePath), awaiting });
+      out.push({ runId: run.runId, sourceName: run.sourceName, awaiting });
     }
     return out;
   }
@@ -412,7 +418,7 @@ export class HighlightsService {
     return readCandidates({
       runId,
       runDir: this.store.dirOf(runId),
-      sourcePath: manifest.sourcePath,
+      sourcePath: sourcePathOf(manifest.source),
       media: this.media,
     });
   }
@@ -541,7 +547,7 @@ export class HighlightsService {
     const prompt = buildSelectionPrompt({
       candidates,
       transcript,
-      sourceName: manifest ? path.basename(manifest.sourcePath) : undefined,
+      sourceName: manifest ? sourceNameOf(manifest.source) : undefined,
       aiPreferences: this.settings().aiPreferences,
     });
     const reply = await this.callModel(target.connection, target.model, prompt);
@@ -570,7 +576,7 @@ export class HighlightsService {
     if (!manifest) throw new Error("That run could not be found.");
     const target = this.modelTarget(this.settings().titlingModel, "Titling");
     const prompt = buildTitlingPrompt({
-      sourceName: path.basename(manifest.sourcePath),
+      sourceName: sourceNameOf(manifest.source),
       picks,
       transcript: readTranscript(dir),
       aiPreferences: this.settings().aiPreferences,
@@ -947,7 +953,7 @@ export class HighlightsService {
     const logoPath = typeof row.logoPath === "string" ? row.logoPath.trim() : "";
 
     const manifest = this.store.read(runId);
-    const sourcePath = manifest?.sourcePath ?? "";
+    const sourcePath = manifest ? sourcePathOf(manifest.source) : "";
     const picks = readSelection(dir).picks;
     const candidates = readCandidateList(dir);
 

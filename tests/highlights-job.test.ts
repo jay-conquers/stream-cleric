@@ -56,37 +56,37 @@ function fakeWhisper(): WhisperHelper {
 describe("highlights job store", () => {
   it("creates a run with every step pending and no report", async () => {
     const store = makeStore(tempDir(), 1_000);
-    const manifest = await store.createRun("/tmp/rec.mp4", 500);
-    expect(manifest.version).toBe(1);
+    const manifest = await store.createRun({ kind: "file", path: "/tmp/rec.mp4", startMs: 500 });
+    expect(manifest.version).toBe(2);
     expect(manifest.report).toBeUndefined();
     for (const record of Object.values(manifest.steps)) {
       expect(record.status).toBe("pending");
     }
     const read = store.read(manifest.runId);
     expect(read?.runId).toBe(manifest.runId);
-    expect(read?.sourceStartMs).toBe(500);
+    expect(read?.source).toEqual({ kind: "file", path: "/tmp/rec.mp4", startMs: 500 });
   });
 
   it("round-trips a manifest and rejects a corrupted one", async () => {
     const store = makeStore(tempDir(), 1_000);
-    const manifest = await store.createRun("/tmp/rec.mp4", 0);
+    const manifest = await store.createRun({ kind: "file", path: "/tmp/rec.mp4", startMs: 0 });
     const updated: JobManifest = { ...manifest, step: "scan", heartbeat: 2_000 };
     await store.write(updated);
     expect(store.read(manifest.runId)?.step).toBe("scan");
     expect(parseManifest("{ not json")).toBeNull();
-    expect(parseManifest(JSON.stringify({ version: 2 }))).toBeNull();
+    expect(parseManifest(JSON.stringify({ version: 3 }))).toBeNull();
   });
 
   it("reconciles a stale non-terminal run to interrupted, leaving fresh and terminal runs alone", async () => {
     const now = 100_000;
     const store = makeStore(tempDir(), now);
-    const stale = await store.createRun("/tmp/stale.mp4", 0);
+    const stale = await store.createRun({ kind: "file", path: "/tmp/stale.mp4", startMs: 0 });
     await store.write({ ...stale, heartbeat: now - HEARTBEAT_STALE_MS - 1, step: "transcribe" });
 
-    const fresh = await store.createRun("/tmp/fresh.mp4", 0);
+    const fresh = await store.createRun({ kind: "file", path: "/tmp/fresh.mp4", startMs: 0 });
     await store.write({ ...fresh, heartbeat: now, step: "transcribe" });
 
-    const finished = await store.createRun("/tmp/done.mp4", 0);
+    const finished = await store.createRun({ kind: "file", path: "/tmp/done.mp4", startMs: 0 });
     await store.write({ ...finished, report: { status: "success", summary: "done", artifacts: {}, finishedAt: now } });
 
     const reconciled = await store.reconcileInterruptedRuns();
@@ -102,7 +102,7 @@ describe("highlights job store", () => {
   it("discards a run by removing its directory, manifest, and artifacts", async () => {
     const root = tempDir();
     const store = makeStore(root, 1_000);
-    const manifest = await store.createRun("/tmp/good.mp4", 0);
+    const manifest = await store.createRun({ kind: "file", path: "/tmp/good.mp4", startMs: 0 });
     fs.writeFileSync(path.join(store.dirOf(manifest.runId), "audio.wav"), "fake");
     expect(store.read(manifest.runId)).not.toBeNull();
 
@@ -115,7 +115,7 @@ describe("highlights job store", () => {
   it("reclaims the prep WAV when reconcile marks a run interrupted", async () => {
     const now = 100_000;
     const store = makeStore(tempDir(), now);
-    const manifest = await store.createRun("/tmp/crashed.mp4", 0);
+    const manifest = await store.createRun({ kind: "file", path: "/tmp/crashed.mp4", startMs: 0 });
     fs.writeFileSync(path.join(store.dirOf(manifest.runId), "audio.wav"), "fake");
     await store.write({ ...manifest, step: "scan", heartbeat: now - HEARTBEAT_STALE_MS - 1 });
 
@@ -128,7 +128,7 @@ describe("highlights job store", () => {
   it("lists runs and skips a corrupted manifest without throwing", async () => {
     const root = tempDir();
     const store = makeStore(root, 1_000);
-    await store.createRun("/tmp/good.mp4", 0);
+    await store.createRun({ kind: "file", path: "/tmp/good.mp4", startMs: 0 });
     const bad = fs.mkdtempSync(path.join(root, "bad-"));
     fs.writeFileSync(path.join(bad, "job.json"), "{ corrupted");
     const { runs, skipped } = store.listRuns();
@@ -142,7 +142,7 @@ describe("highlights job store", () => {
     const store = makeStore(tempDir(), now);
     // A 5-second-old heartbeat is within the staleness window, so the
     // non-forced watchdog would leave it "running"; the app-start path forces it.
-    const recent = await store.createRun("/tmp/recent.mp4", 0);
+    const recent = await store.createRun({ kind: "file", path: "/tmp/recent.mp4", startMs: 0 });
     await store.write({ ...recent, heartbeat: now - 5_000, step: "transcribe" });
 
     const reconciled = await store.reconcileInterruptedRuns({ force: true });
@@ -156,7 +156,7 @@ describe("highlights job store", () => {
   it("default reconcile still leaves a fresh non-terminal run alone", async () => {
     const now = 100_000;
     const store = makeStore(tempDir(), now);
-    const fresh = await store.createRun("/tmp/fresh.mp4", 0);
+    const fresh = await store.createRun({ kind: "file", path: "/tmp/fresh.mp4", startMs: 0 });
     await store.write({ ...fresh, heartbeat: now - 5_000, step: "transcribe" });
     expect(await store.reconcileInterruptedRuns()).toBe(0);
     expect(store.read(fresh.runId)?.report).toBeUndefined();
@@ -177,7 +177,7 @@ describe("highlights job store reconcile after a crash mid review/render", () =>
     heartbeat: number,
     steps: Partial<Record<HighlightStepId, StepRecord>>,
   ): Promise<JobManifest> {
-    const base = await store.createRun("/tmp/reported.mp4", 0);
+    const base = await store.createRun({ kind: "file", path: "/tmp/reported.mp4", startMs: 0 });
     const manifest: JobManifest = {
       ...base,
       step: "render",
@@ -285,6 +285,22 @@ describe("highlights runner", () => {
     expect(fs.existsSync(path.join(store.dirOf(final.runId), "transcript.json"))).toBe(true);
     expect(fs.existsSync(path.join(store.dirOf(final.runId), "candidates.json"))).toBe(true);
     expect(final.report?.summary).toMatch(/quiet/i);
+  });
+
+  it("closes the clips step in a file run's prep report", async () => {
+    const root = tempDir();
+    const store = makeStore(root, 1_000);
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => 1_000,
+    });
+    const final = await runner.startRun("/tmp/rec.mp4");
+    expect(final.report?.status).toBe("success");
+    expect(final.steps.clips.status).toBe("done");
+    expect(final.steps.clips.detail).toMatch(/Skipped/);
   });
 
   it("reclaims the prep WAV when a run reaches its terminal success report", async () => {
@@ -510,7 +526,7 @@ describe("highlights runner", () => {
     const root = tempDir();
     const store = makeStore(root, now);
     // Crash-shaped manifest: source finished, transcribe in flight, heartbeat stale, no report.
-    const crashed = await store.createRun("/tmp/rec.mp4", 0);
+    const crashed = await store.createRun({ kind: "file", path: "/tmp/rec.mp4", startMs: 0 });
     await store.write({
       ...crashed,
       step: "transcribe",

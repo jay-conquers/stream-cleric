@@ -40,6 +40,8 @@ const CONNECTIONS: HighlightsConnectionSummary[] = [
 const RENDERED_RUN: HighlightsRunView = {
   runId: "run-1",
   sourcePath: "/recordings/stream.mp4",
+  sourceName: "stream.mp4",
+  sourceKind: "file",
   createdAt: 1_000,
   step: "review",
   status: "success",

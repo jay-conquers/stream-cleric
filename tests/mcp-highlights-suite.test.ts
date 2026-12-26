@@ -34,6 +34,8 @@ const sourceId = () => mediaIdForPath(SOURCE_PATH);
 interface RawRun {
   runId: string;
   sourcePath: string;
+  sourceName: string;
+  sourceKind: "file" | "twitch-vod";
   createdAt: number;
   step: string;
   status: string;
@@ -60,7 +62,7 @@ function review(state: ReviewState, over: Partial<RawReview> = {}): RawReview {
 }
 
 function run(status: string, over: Partial<RawRun> = {}): RawRun {
-  return { runId: RUN, sourcePath: SOURCE_PATH, createdAt: 10, step: "shortlist", status, heartbeat: 20, ...over };
+  return { runId: RUN, sourcePath: SOURCE_PATH, sourceName: "stream.mp4", sourceKind: "file", createdAt: 10, step: "shortlist", status, heartbeat: 20, ...over };
 }
 
 function candidates(): ShortlistCandidate[] {

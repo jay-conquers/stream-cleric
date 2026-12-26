@@ -72,10 +72,9 @@ function writeRun(configDir: string, runId: string, options: RunOptions = {}): s
   const runDir = path.join(runsRoot(configDir), runId);
   fs.mkdirSync(runDir, { recursive: true });
   const manifest: JobManifest = {
-    version: 1,
+    version: 2,
     runId,
-    sourcePath: options.sourcePath ?? `/recordings/${runId}.mp4`,
-    sourceStartMs: 0,
+    source: { kind: "file", path: options.sourcePath ?? `/recordings/${runId}.mp4`, startMs: 0 },
     createdAt: 1_000,
     updatedAt: 2_000,
     step: "render",
