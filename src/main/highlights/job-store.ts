@@ -141,6 +141,7 @@ function parseSource(value: unknown): JobSource | null {
       vodCreatedAtMs: row.vodCreatedAtMs,
       vodDurationSec: row.vodDurationSec,
       mutedSegments,
+      ...(typeof row.title === "string" && row.title ? { title: row.title } : {}),
     };
   }
   return null;

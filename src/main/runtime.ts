@@ -220,6 +220,15 @@ export class Runtime extends RuntimeBot {
           },
           getArchivedVideos: (userId, first) => this.helix.getArchivedVideos(userId, first),
         },
+        clips: {
+          tokenUserId: async () => {
+            if (!this.auth.state().loggedIn) return null;
+            return this.auth.state().userId;
+          },
+          createClipFromVod: (input) => this.helix.createClipFromVod(input),
+          getClipsById: (ids) => this.helix.getClipsById(ids),
+          getClipDownloads: (input) => this.helix.getClipDownloads(input),
+        },
       });
     }
     return this.highlightsService;

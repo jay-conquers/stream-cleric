@@ -34,7 +34,7 @@ export interface VodCandidate {
 /** The binding a row carries. Only `unbound` and `bound` persist; negatives are recomputed each listing. */
 export type SessionBinding =
   | { kind: "unbound" }
-  | { kind: "bound"; vodId: string; vodCreatedAtMs: number; vodDurationSec: number; mutedSegments: { offsetSec: number; durationSec: number }[] | null }
+  | { kind: "bound"; vodId: string; vodCreatedAtMs: number; vodDurationSec: number; mutedSegments: { offsetSec: number; durationSec: number }[] | null; title?: string }
   | { kind: "vod-missing"; reason: string }
   | { kind: "ambiguous"; candidates: VodCandidate[] };
 
@@ -59,7 +59,7 @@ export interface SessionWindow {
 
 /** The matcher's decision for one session against the archived VOD list. */
 export type VodMatch =
-  | { kind: "bound"; vodId: string; vodCreatedAtMs: number; vodDurationSec: number; mutedSegments: ArchivedVideo["mutedSegments"] }
+  | { kind: "bound"; vodId: string; vodCreatedAtMs: number; vodDurationSec: number; mutedSegments: ArchivedVideo["mutedSegments"]; title?: string }
   | { kind: "vod-missing"; reason: string }
   | { kind: "ambiguous"; candidates: VodCandidate[] };
 
@@ -93,6 +93,7 @@ function bound(vod: ArchivedVideo): Extract<VodMatch, { kind: "bound" }> {
     vodCreatedAtMs: Date.parse(vod.createdAt),
     vodDurationSec: vod.durationSec as number,
     mutedSegments: vod.mutedSegments,
+    ...(vod.title ? { title: vod.title } : {}),
   };
 }
 
@@ -272,7 +273,7 @@ function storedBinding(value: unknown): SessionBinding {
   const vodDurationSec = finiteNumber(binding.vodDurationSec);
   if (!vodId || vodCreatedAtMs === null || vodDurationSec === null) return { kind: "unbound" };
   const mutedSegments = mutedSegmentsFrom(binding.mutedSegments);
-  return { kind: "bound", vodId, vodCreatedAtMs, vodDurationSec, mutedSegments };
+  return { kind: "bound", vodId, vodCreatedAtMs, vodDurationSec, mutedSegments, ...(typeof binding.title === "string" && binding.title ? { title: binding.title } : {}) };
 }
 
 function mutedSegmentsFrom(value: unknown): { offsetSec: number; durationSec: number }[] | null {

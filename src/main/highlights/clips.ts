@@ -1,0 +1,573 @@
+/**
+ * The clips step's geometry and durable segment map (#443 CP-5).
+ *
+ * Pure geometry lives here so the segmentation invariant and the title
+ * formats are table-testable without Electron, ffmpeg, or a Twitch round
+ * trip. The durable `clips.json` map (segment → clip state) is read and
+ * written here too, through the same durable-write pattern the other run
+ * artifacts use.
+ *
+ * Security note: a segment's `clipId` is the ONLY clip identity ever
+ * persisted. Download URLs are consumed once, in memory, by the download
+ * helper and are never written to `clips.json` or the manifest.
+ */
+
+import net from "node:net";
+import fs from "node:fs";
+import path from "node:path";
+import { enqueueDurableWrite } from "../../shared/durable-write";
+import { redactText } from "../../shared/redact";
+import type { HighlightPick } from "../../shared/highlights-selection";
+import type { ClipDownload, HelixClip } from "../twitch/helix";
+
+/** Seconds of pad added to each side of a pick to form its fetch span. */
+export const CLIP_PAD_SEC = 5;
+/** At most this many seconds of unique coverage per tile. */
+export const CLIP_TILE_MAX_SEC = 58;
+/** Overlap between adjacent tiles, in seconds. */
+export const CLIP_TILE_OVERLAP_SEC = 2;
+/** Twitch's clip duration ceiling, in seconds. */
+export const CLIP_MAX_SEC = 60;
+/** How long `getClipsById` may keep reporting a clip still processing. */
+export const CLIPS_CONFIRM_BUDGET_MS = 120_000;
+/** How long a segment's download may take from its first download request. */
+export const CLIPS_DOWNLOAD_WINDOW_MS = 180_000;
+/** The pause between confirm/download polls while Twitch reports not-ready. */
+export const CLIPS_POLL_INTERVAL_MS = 2_000;
+
+export const CLIPS_MAP_FILE = "clips.json";
+
+/** The clips-provider surface the service wires to the broadcaster Helix session. */
+export interface ClipsProvider {
+  /** The signed-in Twitch account's user id, or null when no session is signed in. Never throws. */
+  tokenUserId(): Promise<string | null>;
+  createClipFromVod(input: {
+    broadcasterId: string;
+    editorId: string;
+    vodId: string;
+    vodOffsetSec: number;
+    durationSec: number;
+    title: string;
+  }): Promise<{ id: string; editUrl: string }>;
+  getClipsById(ids: string[]): Promise<HelixClip[]>;
+  getClipDownloads(input: { editorId: string; broadcasterId: string; clipIds: string[] }): Promise<ClipDownload[]>;
+}
+
+/** One tile: a slice of a merged span that becomes one clip. */
+export interface ClipTile {
+  /** Deterministic from the tile geometry: the same picks yield the same id. */
+  id: string;
+  /** The tile's start on the VOD timeline, in seconds. */
+  startSec: number;
+  /** The tile's end on the VOD timeline, in seconds. */
+  endSec: number;
+  /** The clip's end on the VOD, in whole seconds. */
+  vodOffsetSec: number;
+  /** The clip duration requested of Twitch. */
+  durationSec: number;
+  /** The clip title (Jay's ruling). */
+  title: string;
+  /** Indices into the picks whose range this tile's clip covers. */
+  picks: number[];
+}
+
+/** One segment's progress through create → confirm → download → ready. */
+export type SegmentState = "pending" | "created" | "confirmed" | "ready" | "failed";
+
+/** The durable record for one segment. `clipId` is the only Twitch identity kept. */
+export interface SegmentRecord {
+  clipId?: string;
+  state: SegmentState;
+  /** The downloaded clip's path in the run dir, set once the clip is `ready`. */
+  localFile?: string;
+  /** The clip's ffprobe-measured duration in seconds, set when `ready`. */
+  durationSec?: number;
+  /** Why a `failed` segment failed. */
+  reason?: string;
+}
+
+export interface SegmentMap {
+  version: 1;
+  segments: Record<string, SegmentRecord>;
+}
+
+/** A deterministic segment id from a tile's start and end (millisecond precision). */
+export function segmentIdFor(startSec: number, endSec: number): string {
+  return `t${Math.round(startSec * 1000)}-${Math.round(endSec * 1000)}`;
+}
+
+/** `YYYY-MM-DD` from a millisecond timestamp (UTC, matching the VOD's createdAt). */
+export function formatYmd(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/** `M:SS` on the VOD timeline, for a clip's padded fetch range. */
+export function formatClipClock(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** The clip title (Jay's ruling): `<name> highlight · <date> · <range>`. */
+export function clipTitle(name: string, dateYmd: string, rangeStartSec: number, rangeEndSec: number): string {
+  return `${name} highlight · ${dateYmd} · ${formatClipClock(rangeStartSec)}–${formatClipClock(rangeEndSec)}`;
+}
+
+/**
+ * Segment the picks into tiles and clips.
+ *
+ * - Each pick's fetch span is `[start - PAD, end + PAD]` clamped to the VOD.
+ * - Overlapping or adjacent padded spans merge.
+ * - Each merged span tiles into tiles of at most `CLIP_TILE_MAX_SEC` of unique
+ *   coverage, with `CLIP_TILE_OVERLAP_SEC` of overlap between adjacent tiles.
+ * - One clip per tile: `vod_offset` is the tile's end plus the pad, and the
+ *   requested duration is `min(CLIP_MAX_SEC, tile length + 2·PAD)`.
+ *
+ * INVARIANT: every pick is fully covered by the union of its tiles' clips;
+ * slop lands only in the pads at the span extremes, never inside a pick. A
+ * full-size tile's clip caps at 60s and so drops its leading pad; that pad is
+ * always covered by the previous tile's trailing pad (the 2s overlap plus 5s
+ * of pad), and the first tile's dropped leading pad is exactly the span's
+ * leading pad. The last (partial) tile is always fully covered by its own
+ * clip because a short tile's duration is `length + 2·PAD ≤ 60`.
+ */
+export function planTiles(picks: readonly HighlightPick[], vodDurationSec: number, name: string, dateYmd: string): ClipTile[] {
+  const spans: { start: number; end: number; pick: number }[] = [];
+  picks.forEach((pick, index) => {
+    const start = Math.max(0, pick.startSec - CLIP_PAD_SEC);
+    const end = Math.min(vodDurationSec, pick.endSec + CLIP_PAD_SEC);
+    if (end > start) spans.push({ start, end, pick: index });
+  });
+  spans.sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const merged: { start: number; end: number; picks: number[] }[] = [];
+  for (const span of spans) {
+    const last = merged[merged.length - 1];
+    if (last && span.start <= last.end) {
+      last.end = Math.max(last.end, span.end);
+      last.picks.push(span.pick);
+    } else {
+      merged.push({ start: span.start, end: span.end, picks: [span.pick] });
+    }
+  }
+
+  const tiles: ClipTile[] = [];
+  for (const span of merged) {
+    let cursor = span.start;
+    while (cursor < span.end) {
+      const end = Math.min(cursor + CLIP_TILE_MAX_SEC, span.end);
+      const durationSec = Math.min(CLIP_MAX_SEC, end - cursor + 2 * CLIP_PAD_SEC);
+      const vodOffsetSec = Math.round(end + CLIP_PAD_SEC);
+      // The clip's actual VOD extent, for deciding which picks it covers.
+      const clipStart = vodOffsetSec - durationSec;
+      const tilePicks = span.picks.filter((pickIndex) => {
+        const pick = picks[pickIndex];
+        return pick !== undefined && pick.endSec > clipStart && pick.startSec < vodOffsetSec;
+      });
+      tiles.push({
+        id: segmentIdFor(cursor, end),
+        startSec: cursor,
+        endSec: end,
+        vodOffsetSec,
+        durationSec,
+        title: clipTitle(name, dateYmd, cursor - CLIP_PAD_SEC, end + CLIP_PAD_SEC),
+        picks: tilePicks,
+      });
+      if (end >= span.end) break;
+      cursor = end - CLIP_TILE_OVERLAP_SEC;
+    }
+  }
+  return tiles;
+}
+
+/** Whether a measured clip duration is close enough to the requested one. */
+export function durationWithinTolerance(actualSec: number, expectedSec: number): boolean {
+  return Math.abs(actualSec - expectedSec) <= Math.max(2, 0.1 * expectedSec);
+}
+
+/** Per-pick clip-media state: ready when every covering clip is `ready`, muted when it overlaps a muted segment. */
+export interface ClipPickState {
+  startSec: number;
+  endSec: number;
+  ready: boolean;
+  muted: boolean;
+}
+
+/** Compute per-pick readiness and mutedness from the current picks and segment map. */
+export function clipPickStates(
+  picks: readonly HighlightPick[],
+  vodDurationSec: number,
+  mutedSegments: { offsetSec: number; durationSec: number }[] | null,
+  map: SegmentMap,
+): ClipPickState[] {
+  const tiles = planTiles(picks, vodDurationSec, "", "");
+  return picks.map((pick, index) => {
+    const covering = tiles.filter((tile) => tile.picks.includes(index));
+    const ready = covering.length > 0 && covering.every((tile) => {
+      const record = map.segments[tile.id];
+      // A persisted `ready` is only trusted with both identities it needs to
+      // be usable media: a clip id and the downloaded local file.
+      return record?.state === "ready" && Boolean(record.clipId) && Boolean(record.localFile);
+    });
+    const muted = (mutedSegments ?? []).some((segment) => segment.offsetSec < pick.endSec && segment.offsetSec + segment.durationSec > pick.startSec);
+    return { startSec: pick.startSec, endSec: pick.endSec, ready, muted };
+  });
+}
+
+/** Read the segment map. A missing or broken file is an empty map, never a crash. */
+export function readSegmentMap(runDir: string): SegmentMap {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(runDir, CLIPS_MAP_FILE), "utf8")) as {
+      version?: number;
+      segments?: unknown;
+    };
+    if (!parsed || parsed.version !== 1 || !parsed.segments || typeof parsed.segments !== "object" || Array.isArray(parsed.segments)) {
+      return { version: 1, segments: {} };
+    }
+    const segments: Record<string, SegmentRecord> = {};
+    for (const [id, value] of Object.entries(parsed.segments as Record<string, unknown>)) {
+      const record = parseSegment(value);
+      if (record) segments[id] = record;
+    }
+    return { version: 1, segments };
+  } catch {
+    return { version: 1, segments: {} };
+  }
+}
+
+/**
+ * Write the segment map through the durable-write pattern. Every `reason`
+ * string is passed through the URL-in-text scrubber before it is serialized,
+ * so a provider error echoing a signed download URL never persists it into
+ * `clips.json` (defense in depth on top of the Helix layer's token redaction).
+ */
+export function writeSegmentMap(runDir: string, map: SegmentMap): Promise<void> {
+  const sanitized: SegmentMap = {
+    version: 1,
+    segments: Object.fromEntries(
+      Object.entries(map.segments).map(([id, record]) => [
+        id,
+        record.reason === undefined ? record : { ...record, reason: redactText(record.reason) },
+      ]),
+    ),
+  };
+  return enqueueDurableWrite(path.join(runDir, CLIPS_MAP_FILE), Buffer.from(JSON.stringify(sanitized)));
+}
+
+function parseSegment(value: unknown): SegmentRecord | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const state = row.state;
+  if (state !== "pending" && state !== "created" && state !== "confirmed" && state !== "ready" && state !== "failed") return null;
+  const record: SegmentRecord = { state };
+  if (typeof row.clipId === "string") record.clipId = row.clipId;
+  if (typeof row.localFile === "string") record.localFile = row.localFile;
+  if (typeof row.durationSec === "number" && Number.isFinite(row.durationSec)) record.durationSec = row.durationSec;
+  if (typeof row.reason === "string") record.reason = row.reason;
+  return record;
+}
+
+/** Refuse to create clips when the account cannot act as this channel. Returns the editor id. */
+export async function resolveClipEditor(provider: ClipsProvider | undefined, broadcasterId: string): Promise<string> {
+  if (!provider) throw new Error("The Twitch connection is not available, so clips cannot be created.");
+  const tokenUser = await provider.tokenUserId().catch(() => null);
+  if (!tokenUser) throw new Error("Log in to Twitch before reviewing, so clips can be created.");
+  if (tokenUser !== broadcasterId) throw new Error("The signed-in Twitch account is not this channel, so clips cannot be created.");
+  return tokenUser;
+}
+
+/**
+ * Download one clip's signed URL to a file in the run dir. The URL is used
+ * once, in memory, and never persisted. Only https is accepted; redirects are
+ * followed manually (at most {@link MAX_DOWNLOAD_REDIRECTS} hops) with the
+ * INITIAL url and every hop validated by the same rule: an absolute https URL
+ * to a host that is not loopback, link-local, private, or `*.localhost`.
+ * Writes to a `.partial` then renames, so a crash never leaves a half-written
+ * clip that looks valid.
+ *
+ * The transfer enforces the segment's window deadline and the step's abort
+ * signal at every point: the signal is passed into the fetch itself, a pending
+ * `reader.read()` is raced against the signal and a deadline timer (either
+ * cancels the reader), and the abort/deadline state is rechecked after the
+ * final read before the partial is renamed into place. An aborted or expired
+ * transfer deletes its partial file and returns a named failure. A segment can
+ * only be marked ready by a transfer that completed inside its window while
+ * not aborted.
+ */
+export async function downloadClipUrl(
+  fetchImpl: typeof fetch,
+  url: string,
+  destFile: string,
+  controls: ClipDownloadControls,
+): Promise<ClipDownloadResult> {
+  const now = controls.now ?? Date.now;
+  const initial = validateDownloadUrl(url, "initial");
+  if (!initial.ok) {
+    return { ok: false, reason: initial.reason, permanent: true };
+  }
+  const partial = `${destFile}.partial`;
+  let currentUrl = initial.url;
+  const throwIfInterrupted = (): void => {
+    if (controls.signal.aborted) throw new ClipTransferAborted();
+    if (now() >= controls.deadlineMs) throw new ClipTransferTimedOut();
+  };
+  // Race one pending operation (a fetch, a body read) against the abort signal
+  // and the window deadline, so neither a pending fetch nor a stalled read can
+  // outlive either. Either interrupt also runs `onInterrupt` (abort the fetch
+  // controller / cancel the reader). The deadline timer derives from the
+  // controls' clock, so an injected fake clock's remaining window is honored.
+  const raceWithInterrupt = async <T>(operation: Promise<T>, onInterrupt: () => void): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let rejectInterrupt: (err: Error) => void = () => undefined;
+    const interrupt = new Promise<never>((_resolve, reject) => {
+      rejectInterrupt = reject;
+    });
+    interrupt.catch(() => undefined);
+    const fire = (err: Error): void => {
+      onInterrupt();
+      rejectInterrupt(err);
+    };
+    const onAbort = (): void => fire(new ClipTransferAborted());
+    if (controls.signal.aborted) {
+      fire(new ClipTransferAborted());
+    } else {
+      controls.signal.addEventListener("abort", onAbort, { once: true });
+    }
+    const remainingMs = controls.deadlineMs - now();
+    if (Number.isFinite(remainingMs)) {
+      if (remainingMs <= 0) {
+        fire(new ClipTransferTimedOut());
+      } else {
+        timer = setTimeout(() => fire(new ClipTransferTimedOut()), Math.min(remainingMs, 2_147_483_647));
+      }
+    }
+    try {
+      return await Promise.race([operation, interrupt]);
+    } catch (err) {
+      if (controls.signal.aborted) throw new ClipTransferAborted();
+      if (now() >= controls.deadlineMs) throw new ClipTransferTimedOut();
+      throw err;
+    } finally {
+      controls.signal.removeEventListener("abort", onAbort);
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+  try {
+    for (let redirects = 0; ; redirects += 1) {
+      if (redirects > MAX_DOWNLOAD_REDIRECTS) {
+        return { ok: false, reason: "The clip download redirected too many times.", permanent: true };
+      }
+      throwIfInterrupted();
+      const fetchController = new AbortController();
+      const forwardAbort = (): void => {
+        fetchController.abort();
+      };
+      if (controls.signal.aborted) {
+        fetchController.abort();
+      } else {
+        controls.signal.addEventListener("abort", forwardAbort, { once: true });
+      }
+      let response: Response;
+      try {
+        response = await raceWithInterrupt(
+          fetchImpl(currentUrl, { redirect: "manual", signal: fetchController.signal }),
+          () => fetchController.abort(),
+        );
+      } finally {
+        controls.signal.removeEventListener("abort", forwardAbort);
+      }
+      if (response.status >= 300 && response.status < 400) {
+        const next = validateDownloadRedirect(response.headers.get("location"));
+        if (!next.ok) return { ok: false, reason: next.reason, permanent: true };
+        currentUrl = next.url;
+        continue;
+      }
+      if (!response.ok || !response.body) {
+        return { ok: false, reason: `The clip download returned HTTP ${response.status}.`, permanent: false };
+      }
+      fs.mkdirSync(path.dirname(destFile), { recursive: true });
+      await fs.promises.rm(partial, { force: true });
+      const handle = await fs.promises.open(partial, "w");
+      try {
+        const reader = response.body.getReader();
+        for (;;) {
+          throwIfInterrupted();
+          const step = await raceWithInterrupt(reader.read(), () => {
+            void reader.cancel().catch(() => undefined);
+          });
+          if (step.done) break;
+          await handle.write(step.value);
+        }
+        // Rechecked after the final read, before the rename below: an abort
+        // or expiry landing at the end of the stream still fails the transfer
+        // and deletes the partial instead of renaming it into place.
+        throwIfInterrupted();
+      } finally {
+        await handle.close();
+      }
+      throwIfInterrupted();
+      await fs.promises.rename(partial, destFile);
+      return { ok: true };
+    }
+  } catch (err) {
+    await fs.promises.rm(partial, { force: true }).catch(() => undefined);
+    if (err instanceof ClipTransferAborted || controls.signal.aborted) {
+      return { ok: false, reason: "The clip download was cancelled.", permanent: false };
+    }
+    if (err instanceof ClipTransferTimedOut || now() >= controls.deadlineMs) {
+      return { ok: false, reason: "The clip download did not finish in time.", permanent: true };
+    }
+    return { ok: false, reason: "The clip download failed.", permanent: false };
+  }
+}
+
+/** The most redirect hops `downloadClipUrl` will follow before refusing. */
+export const MAX_DOWNLOAD_REDIRECTS = 5;
+
+/** A download attempt's outcome. `permanent` marks a refusal that must not be retried for the full window. */
+export type ClipDownloadResult =
+  | { ok: true }
+  | { ok: false; reason: string; permanent: boolean };
+
+/** The enforcement a download transfer obeys: the step's abort signal and the segment's window deadline. */
+export interface ClipDownloadControls {
+  /** The step's abort signal. An abort cancels the transfer and deletes the partial. */
+  signal: AbortSignal;
+  /** The segment's window deadline, as an absolute timestamp. */
+  deadlineMs: number;
+  /** Clock for deadline checks; defaults to `Date.now`. Tests inject a fake to match the runner's clock. */
+  now?: () => number;
+}
+
+class ClipTransferAborted extends Error {}
+class ClipTransferTimedOut extends Error {}
+
+/** Validate one redirect hop's `Location` with the same rule as the initial URL. */
+function validateDownloadRedirect(location: string | null): { ok: true; url: string } | { ok: false; reason: string } {
+  if (!location) return { ok: false, reason: "The clip download redirected without a destination." };
+  return validateDownloadUrl(location, "redirect");
+}
+
+/**
+ * The one download-URL rule, applied to the initial URL and to every redirect
+ * hop alike: an absolute https URL whose host is not restricted (see
+ * {@link isRestrictedDownloadHost}). The returned `url` is the URL parser's
+ * canonical href, so what is validated is exactly what gets fetched.
+ */
+function validateDownloadUrl(rawUrl: string, kind: "initial" | "redirect"): { ok: true; url: string } | { ok: false; reason: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return { ok: false, reason: kind === "initial" ? "The clip download URL is not https." : "The clip download redirected to an invalid URL." };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, reason: kind === "initial" ? "The clip download URL is not https." : "The clip download redirected to a non-https URL." };
+  }
+  if (isRestrictedDownloadHost(parsed.hostname)) {
+    return { ok: false, reason: kind === "initial" ? "The clip download URL points to a private or local address." : "The clip download redirected to a private or local address." };
+  }
+  return { ok: true, url: parsed.href };
+}
+
+/**
+ * Whether a download host is restricted: `localhost` or any `*.localhost`
+ * name, or an IP literal in 0.0.0.0/8, 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12,
+ * 192.168.0.0/16, 169.254.0.0/16, or the IPv6 ranges `::`, `::1`, fe80::/10,
+ * fc00::/7, and IPv4-mapped addresses whose embedded IPv4 is restricted. An
+ * IPv6 literal that cannot be parsed into hextets is refused, never allowed.
+ * Normalization (lowercase, all trailing dots stripped, IPv6 brackets
+ * unwrapped) happens before every check, so `127.0.0.1..` and `sub.localhost`
+ * are seen for what they are.
+ */
+function isRestrictedDownloadHost(hostname: string): boolean {
+  let host = hostname.toLowerCase();
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  host = host.replace(/\.+$/, "");
+  if (host === "") return true;
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  const ipVersion = net.isIP(host);
+  if (ipVersion === 4) {
+    const parts = host.split(".").map((part) => Number(part));
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    return isRestrictedIpv4Parts(parts);
+  }
+  if (ipVersion === 6 || host.includes(":")) {
+    const hextets = parseIpv6Hextets(host);
+    if (!hextets) return true;
+    return isRestrictedIpv6Hextets(hextets);
+  }
+  return false;
+}
+
+/** The restricted IPv4 ranges: 0/8, 127/8, 10/8, 172.16/12, 192.168/16, 169.254/16. */
+function isRestrictedIpv4Parts(parts: readonly number[]): boolean {
+  const [a, b] = parts;
+  if (a === 0) return true; // 0.0.0.0/8 ("this host")
+  if (a === 127) return true; // loopback 127.0.0.0/8
+  if (a === 10) return true; // private 10/8
+  if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true; // private 172.16/12
+  if (a === 192 && b === 168) return true; // private 192.168/16
+  if (a === 169 && b === 254) return true; // link-local 169.254/16
+  return false;
+}
+
+/**
+ * Parse an IPv6 literal into its eight hextets, or null when it cannot be
+ * parsed. Handles `::` compression and an embedded dotted IPv4 tail
+ * (`::ffff:127.0.0.1`), as well as the URL parser's canonical mapped form
+ * (`::ffff:7f00:1`).
+ */
+function parseIpv6Hextets(host: string): number[] | null {
+  let text = host;
+  if (host.includes(".")) {
+    const lastColon = host.lastIndexOf(":");
+    if (lastColon < 0) return null;
+    const v4Parts = host.slice(lastColon + 1).split(".");
+    if (v4Parts.length !== 4 || v4Parts.some((part) => !/^\d+$/.test(part))) return null;
+    const v4 = v4Parts.map((part) => Number(part));
+    if (v4.some((n) => n > 255)) return null;
+    text = `${host.slice(0, lastColon + 1)}${((v4[0] as number) << 8) | (v4[1] as number)}:${((v4[2] as number) << 8) | (v4[3] as number)}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const parsePart = (part: string): number[] | null => {
+    if (part === "") return [];
+    const out: number[] = [];
+    for (const piece of part.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/.test(piece)) return null;
+      out.push(Number.parseInt(piece, 16));
+    }
+    return out;
+  };
+  if (halves.length === 1) {
+    const groups = parsePart(halves[0] as string);
+    return groups !== null && groups.length === 8 ? groups : null;
+  }
+  const left = parsePart(halves[0] as string);
+  const right = parsePart(halves[1] as string);
+  if (left === null || right === null) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...Array.from({ length: missing }, () => 0), ...right];
+}
+
+/** The restricted IPv6 ranges, judged on the parsed hextets. */
+function isRestrictedIpv6Hextets(hextets: readonly number[]): boolean {
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets as [number, number, number, number, number, number, number, number];
+  if (hextets.every((h) => h === 0)) return true; // :: unspecified
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0 && h6 === 0 && h7 === 1) return true; // ::1 loopback
+  if ((h0 & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local (fe80–febf)
+  if ((h0 & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local (fc00–fdff)
+  // IPv4-mapped ::ffff:<ipv4>: judge the embedded address by the IPv4 rules.
+  // The URL parser canonicalizes the dotted form to hextets
+  // (::ffff:127.0.0.1 → ::ffff:7f00:1), and parseIpv6Hextets folds a dotted
+  // tail into the same two hextets, so this one check covers both forms.
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) {
+    return isRestrictedIpv4Parts([h6 >> 8, h6 & 0xff, h7 >> 8, h7 & 0xff]);
+  }
+  return false;
+}
