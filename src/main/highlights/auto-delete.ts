@@ -72,7 +72,7 @@ async function processRun(options: SweepAutoDeleteOptions, runId: string): Promi
     deleteIntermediates(runDir, deleted, skipped);
   }
 
-  if (options.settings.autoDeleteSource && manifest.source.kind === "file" && !hasDeletion(manifest, "source")) {
+  if (options.settings.autoDeleteSource && manifest.source.kind === "file" && sourcePathOf(manifest.source) !== "" && !hasDeletion(manifest, "source")) {
     const eligibleAt = review.exportedAt + options.settings.autoDeleteSourceRetentionDays * MS_PER_DAY;
     if (options.now() >= eligibleAt) {
       deleteSource(options, manifest, deleted, skipped);

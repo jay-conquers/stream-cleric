@@ -83,3 +83,23 @@ Run in this checkout with `~/node-v22.14.0-darwin-arm64/bin` first in `PATH`
 - `publish()` untouched; no retention math, `hasDeletion` semantics, manifest or review
   schema changes; no purging of existing cleanup records.
 - No test edits: the committed regression tests are the spec.
+
+## Coordinator addendum (audit + touch-up)
+
+- Coordinator audited the full production diff line-by-line against the brief:
+  exactly the specified changes, tests untouched, no scope creep.
+- Independent Ember audit of the final diff (meta/muse-ember-1.1, cold,
+  read-only; verdict file AUDIT-EXPORT-RACE-VERDICT.md): **PASS WITH NOTES** —
+  0 Blockers, 0 Majors, 5 Minors, all residuals of pre-existing patterns
+  (non-atomic read-modify-write shared with publish itself; corrupt-state
+  handling) requiring in-flight-write timing coincidences or crafted/corrupt
+  on-disk state. Not a send-back.
+- Coordinator touch-up (this commit, two lines, closing Ember Minor 2 — the
+  one minor inside this defects own class): the sweep source-rule gate now
+  also requires a non-empty source path, so even a crafted manifest claiming
+  kind "file" with path "" cannot record a phantom {path:""} deletion; and
+  the export comment no longer overclaims for writes still in flight
+  (Ember Minor 1 wording).
+- Coordinator gates on the final tree: targeted suites repeated, typecheck x2,
+  lint, and the full suite with Python 3.12 first in PATH (see the wave
+  handoff for numbers).
