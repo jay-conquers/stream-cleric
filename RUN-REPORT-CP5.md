@@ -146,9 +146,11 @@ Tests (3 new + 3 changed):
 - `npm run typecheck` — clean (0 errors).
 - `npm run typecheck:packages` — clean (0 errors).
 - `npm run lint` — 0 errors, 133 warnings (≤ 136 ratchet).
-- `npm test` — **3,584 passed / 0 failed** (317 files). Baseline was 3,554; the
-  30 new tests are the geometry, state-machine, machinery, service-surface, and
-  title-binding suites above. No waived flakes appeared this run.
+- `npm test` — **3,584 total** (317 files). Baseline was 3,554; the 30 new tests
+  are the geometry, state-machine, machinery, service-surface, and title-binding
+  suites above. Runs land at 3,583/3,584 with the sole failure the standing
+  waived `widget-registry` browser timeout ("checks, reviews, and confirms from
+  the library in a browser", 30 000 ms); one run was fully green at 3,584/3,584.
 
 ## Test coverage added (30 tests)
 
