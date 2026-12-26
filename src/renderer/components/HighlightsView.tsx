@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HighlightsAgentStep, HighlightsBrain, HighlightsConnectionSummary, HighlightsExportResult, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing, TranscriptionSetupState } from "../../shared/highlights";
-import { HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_BRAIN_LABELS, HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsBrainFor, highlightsObsNotice } from "../../shared/highlights";
+import { HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX, HIGHLIGHTS_BRAIN_LABELS, HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsBrainFor, highlightsObsNotice } from "../../shared/highlights";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
 import {
   candidateBadges,
@@ -47,6 +47,11 @@ function formatSize(bytes: number): string {
   if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
   if (bytes >= 1_000) return `${Math.round(bytes / 1_000)} KB`;
   return `${bytes} B`;
+}
+
+/** The sweep's rule in plain words, for the run card (#444). */
+function cleanupRuleLabel(rule: "intermediates" | "source"): string {
+  return rule === "intermediates" ? "preview cleanup" : "source recording";
 }
 
 function formatWhen(at: number): string {
@@ -382,6 +387,19 @@ export function HighlightRunCard({
         {running && run.stepDetail ? <span className="form-note" data-testid={`highlight-detail-${run.runId}`}>{run.stepDetail}</span> : null}
         {run.report ? (
           <span className="form-note" data-testid={`highlight-report-${run.runId}`}>{run.report.summary}</span>
+        ) : null}
+        {run.cleanup && run.cleanup.length > 0 ? (
+          <span className="form-note" data-testid={`highlights-cleanup-${run.runId}`}>
+            {run.cleanup.flatMap((event) => [
+              ...event.deleted.map((item) => `${baseName(item.path)} · ${formatSize(item.sizeBytes)} · ${cleanupRuleLabel(item.rule)}`),
+              ...event.skipped.map((item) => `Kept ${baseName(item.path)} — ${item.reason}`),
+            ]).map((line, index) => (
+              <span key={`${index}-${line}`}>
+                {index > 0 ? <br /> : null}
+                {line}
+              </span>
+            ))}
+          </span>
         ) : null}
         {failedStep ? (
           <span className="form-error" data-testid={`highlight-failure-${run.runId}`}>
@@ -896,6 +914,7 @@ export function HighlightsView({
   const [busy, setBusy] = useState("");
   const [starting, setStarting] = useState(false);
   const [discardRunId, setDiscardRunId] = useState<string | null>(null);
+  const [confirmSourceDelete, setConfirmSourceDelete] = useState(false);
   const [autoOfferOpen, setAutoOfferOpen] = useState(() => !highlights.autoPrepare && !highlights.autoPrepareOfferSeen);
   const [reelOfferOpen, setReelOfferOpen] = useState(false);
   const [saveNote, setSaveNote] = useState("");
@@ -1226,6 +1245,33 @@ export function HighlightsView({
     }
   }
 
+  function saveAutoDeleteIntermediates(next: boolean): void {
+    void onSaveHighlights({ autoDeleteIntermediates: next }).catch((err: unknown) => {
+      setError(plainIpcError(err, "The preview cleanup setting could not be saved."));
+    });
+  }
+
+  function saveAutoDeleteSource(next: boolean): void {
+    void onSaveHighlights({ autoDeleteSource: next }).catch((err: unknown) => {
+      setError(plainIpcError(err, "The recording deletion setting could not be saved."));
+    });
+  }
+
+  /** Clamp the typed day count into 0..365 and save only when it changed. */
+  function saveRetention(raw: string, input: HTMLInputElement): void {
+    const parsed = Number(raw);
+    const saved = highlights.autoDeleteSourceRetentionDays;
+    const next = raw.trim() === "" || !Number.isFinite(parsed)
+      ? saved
+      : Math.min(HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX, Math.max(0, Math.trunc(parsed)));
+    // Show the value that is actually saved, not the raw text that was typed.
+    input.value = String(next);
+    if (next === saved) return;
+    void onSaveHighlights({ autoDeleteSourceRetentionDays: next }).catch((err: unknown) => {
+      setError(plainIpcError(err, "The retention setting could not be saved."));
+    });
+  }
+
   async function browseExport(): Promise<void> {
     const bridge = api();
     if (!bridge) return;
@@ -1545,6 +1591,67 @@ export function HighlightsView({
               Prepare highlights automatically when a recording stops
             </label>
           </div>
+          <div className="highlight-advanced-group" data-testid="highlights-advanced-auto-delete">
+            <h4>Auto-delete after export</h4>
+            <label
+              className="check-row"
+              title="These are the app's own scratch renders. They can be made again while the recording is kept."
+            >
+              <input
+                type="checkbox"
+                data-testid="highlights-auto-delete-intermediates"
+                checked={highlights.autoDeleteIntermediates}
+                onChange={(event) => saveAutoDeleteIntermediates(event.currentTarget.checked)}
+              />
+              Delete preview renders after export
+            </label>
+            <span className="form-note" data-testid="highlights-auto-delete-intermediates-note">
+              These are the app's own scratch renders. They can be made again while the recording is kept.
+            </span>
+            <label
+              className="check-row"
+              title="The recording is the only full copy of the stream. Deleting it is permanent. The retention window is the time to re-cut before it goes."
+            >
+              <input
+                type="checkbox"
+                data-testid="highlights-auto-delete-source"
+                checked={highlights.autoDeleteSource}
+                onChange={(event) => {
+                  const next = event.currentTarget.checked;
+                  if (next) setConfirmSourceDelete(true);
+                  else saveAutoDeleteSource(false);
+                }}
+              />
+              Delete the source recording after export
+            </label>
+            <label
+              className="stacked-field"
+              title="The window lets a reel be re-cut before the source goes. 0 deletes as soon as the reel is exported."
+            >
+              Days to keep the recording after export
+              <input
+                key={highlights.autoDeleteSourceRetentionDays}
+                type="number"
+                min={0}
+                max={HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX}
+                data-testid="highlights-auto-delete-retention"
+                defaultValue={String(highlights.autoDeleteSourceRetentionDays)}
+                onBlur={(event) => saveRetention(event.currentTarget.value, event.currentTarget)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    saveRetention(event.currentTarget.value, event.currentTarget);
+                  }
+                }}
+              />
+            </label>
+            <span className="form-note" data-testid="highlights-auto-delete-retention-note">
+              0 deletes as soon as the reel is exported. The window lets a reel be re-cut before the source goes.
+            </span>
+            <span className="form-note" data-testid="highlights-auto-delete-separate">
+              These settings are separate: turning on preview cleanup never turns on recording deletion.
+            </span>
+          </div>
           <AiPreferencesField
             key={highlights.aiPreferences}
             value={highlights.aiPreferences}
@@ -1680,6 +1787,8 @@ export function HighlightsView({
           <div className="alerts-empty" data-testid="highlights-quiet">
             <strong>This stream was quiet.</strong>
             <p className="form-note">No moments stood out enough to cut. That is a result, not an error — pick another recording or choose a different model and run it again.</p>
+            <p className="form-note" data-testid="highlights-guidance-recording">A local recording is the best-quality source for reels.</p>
+            <p className="form-note" data-testid="highlights-guidance-delete">The recording can be deleted once the reel is made — by hand, or automatically with the Auto-delete setting in Advanced options.</p>
           </div>
         ) : (
           <>
@@ -1802,6 +1911,20 @@ export function HighlightsView({
             discardRun(runId);
           }}
           onCancel={() => setDiscardRunId(null)}
+        />
+      ) : null}
+
+      {confirmSourceDelete ? (
+        <ConfirmDialog
+          title="Delete the source recording after export?"
+          message="The recording is the only full copy of your stream. Deleting it is permanent. The retention window below is the time to re-cut before it goes."
+          confirmLabel="Delete after export"
+          danger
+          onConfirm={() => {
+            setConfirmSourceDelete(false);
+            saveAutoDeleteSource(true);
+          }}
+          onCancel={() => setConfirmSourceDelete(false)}
         />
       ) : null}
     </section>

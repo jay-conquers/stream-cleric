@@ -15,6 +15,9 @@ import type { StreamClericApi } from "../src/shared/api";
 
 const HIGHLIGHTS: HighlightsSettings = { ...defaultHighlights(), sourceFolder: "/recordings" };
 
+/** The auto-delete tests start past the first-open offers, so saves are their own. */
+const AUTO_DELETE_HIGHLIGHTS: HighlightsSettings = { ...HIGHLIGHTS, autoPrepareOfferSeen: true };
+
 const OBS_CONNECTED: ObsConnectionPublic = {
   host: "127.0.0.1",
   port: 4455,
@@ -149,6 +152,19 @@ describe("Highlights view", () => {
     await act(async () => {
       input?.dispatchEvent(new Event("focusout", { bubbles: true }));
     });
+  }
+
+  /** Click a checkbox, which is how the settings toggles save. */
+  async function toggle(page: HTMLElement, testId: string): Promise<void> {
+    await act(async () => {
+      page.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`)?.click();
+    });
+  }
+
+  /** The dialog's Cancel button, which has no test id of its own. */
+  function dialogCancel(page: HTMLElement): HTMLButtonElement | undefined {
+    return [...page.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((button) => button.textContent === "Cancel");
   }
 
   function suggestions(page: HTMLElement, testId: string): string[] {
@@ -720,6 +736,169 @@ describe("Highlights view", () => {
       });
     }
     expect(saves.at(-1)).toEqual({ aiPreferences: next });
+  });
+
+  // #444 batch B: the two cleanup settings and the source-recording confirm.
+  it("renders both auto-delete toggles from saved settings, off by default", async () => {
+    window.streamCleric = bridge({});
+    let page = await mount(createElement(HighlightsView, {
+      highlights: AUTO_DELETE_HIGHLIGHTS,
+      onSaveHighlights: async () => undefined,
+    }));
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlights-auto-delete-intermediates"]')?.checked).toBe(false);
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlights-auto-delete-source"]')?.checked).toBe(false);
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlights-auto-delete-retention"]')?.value).toBe("7");
+
+    act(() => root?.unmount());
+    page = await mount(createElement(HighlightsView, {
+      highlights: { ...AUTO_DELETE_HIGHLIGHTS, autoDeleteIntermediates: true, autoDeleteSource: true, autoDeleteSourceRetentionDays: 30 },
+      onSaveHighlights: async () => undefined,
+    }));
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlights-auto-delete-intermediates"]')?.checked).toBe(true);
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlights-auto-delete-source"]')?.checked).toBe(true);
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlights-auto-delete-retention"]')?.value).toBe("30");
+  });
+
+  it("saves only the preview cleanup toggle and never asks", async () => {
+    const saves: HighlightsPatch[] = [];
+    window.streamCleric = bridge({});
+    const page = await mount(createElement(HighlightsView, {
+      highlights: AUTO_DELETE_HIGHLIGHTS,
+      onSaveHighlights: async (next) => {
+        saves.push(next);
+      },
+    }));
+
+    await toggle(page, "highlights-auto-delete-intermediates");
+    expect(saves).toEqual([{ autoDeleteIntermediates: true }]);
+    expect(page.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("asks before enabling recording deletion and saves nothing on cancel", async () => {
+    const saves: HighlightsPatch[] = [];
+    window.streamCleric = bridge({});
+    const page = await mount(createElement(HighlightsView, {
+      highlights: AUTO_DELETE_HIGHLIGHTS,
+      onSaveHighlights: async (next) => {
+        saves.push(next);
+      },
+    }));
+
+    await toggle(page, "highlights-auto-delete-source");
+    expect(page.querySelector('[role="dialog"]')?.textContent).toContain("Delete the source recording after export?");
+    expect(page.querySelector('[role="dialog"]')?.textContent).toContain("only full copy");
+    expect(saves).toEqual([]);
+
+    await act(async () => dialogCancel(page)?.click());
+    expect(saves).toEqual([]);
+    expect(page.querySelector('[role="dialog"]')).toBeNull();
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlights-auto-delete-source"]')?.checked).toBe(false);
+  });
+
+  it("enables recording deletion only after the confirm", async () => {
+    const saves: HighlightsPatch[] = [];
+    window.streamCleric = bridge({});
+    const page = await mount(createElement(HighlightsView, {
+      highlights: AUTO_DELETE_HIGHLIGHTS,
+      onSaveHighlights: async (next) => {
+        saves.push(next);
+      },
+    }));
+
+    await toggle(page, "highlights-auto-delete-source");
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="confirm-dialog-confirm"]')?.click();
+    });
+    expect(saves).toEqual([{ autoDeleteSource: true }]);
+    expect(page.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("turns recording deletion off without a confirm", async () => {
+    const saves: HighlightsPatch[] = [];
+    window.streamCleric = bridge({});
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...AUTO_DELETE_HIGHLIGHTS, autoDeleteSource: true },
+      onSaveHighlights: async (next) => {
+        saves.push(next);
+      },
+    }));
+
+    await toggle(page, "highlights-auto-delete-source");
+    expect(saves).toEqual([{ autoDeleteSource: false }]);
+    expect(page.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("saves the retention input as a whole number clamped to 0..365", async () => {
+    const saves: HighlightsPatch[] = [];
+    window.streamCleric = bridge({});
+    const page = await mount(createElement(HighlightsView, {
+      highlights: AUTO_DELETE_HIGHLIGHTS,
+      onSaveHighlights: async (next) => {
+        saves.push(next);
+      },
+    }));
+    const input = () => page.querySelector<HTMLInputElement>('[data-testid="highlights-auto-delete-retention"]');
+
+    await typeAndLeave(page, "highlights-auto-delete-retention", "400");
+    expect(saves.at(-1)).toEqual({ autoDeleteSourceRetentionDays: 365 });
+    expect(input()?.value).toBe("365");
+
+    await typeAndLeave(page, "highlights-auto-delete-retention", "-4");
+    expect(saves.at(-1)).toEqual({ autoDeleteSourceRetentionDays: 0 });
+    expect(input()?.value).toBe("0");
+  });
+
+  it("shows what the cleanup sweep deleted and skipped under the run report", async () => {
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({
+        status: "success",
+        report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: Date.now() },
+        cleanup: [{
+          at: 900,
+          deleted: [
+            { path: "/runs/run-1/previews/preview-0.mp4", sizeBytes: 2_500_000, rule: "intermediates" },
+            { path: "/recordings/stream.mp4", sizeBytes: 1_200_000_000, rule: "source" },
+          ],
+          skipped: [{ path: "/recordings/stream-copy.mp4", reason: "Another run for this recording is still going (run-2)." }],
+        }],
+      })],
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: AUTO_DELETE_HIGHLIGHTS,
+      onSaveHighlights: async () => undefined,
+    }));
+    const report = page.querySelector('[data-testid="highlight-report-run-1"]');
+    const cleanup = page.querySelector('[data-testid="highlights-cleanup-run-1"]');
+    expect(report).not.toBeNull();
+    expect(cleanup).not.toBeNull();
+    expect(report!.compareDocumentPosition(cleanup!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const text = cleanup?.textContent ?? "";
+    expect(text).toContain("preview-0.mp4");
+    expect(text).toContain("2.5 MB");
+    expect(text).toContain("preview cleanup");
+    expect(text).toContain("stream.mp4");
+    expect(text).toContain("1.2 GB");
+    expect(text).toContain("source recording");
+    expect(text).toContain("Kept stream-copy.mp4");
+    expect(text).toContain("Another run for this recording is still going (run-2).");
+  });
+
+  it("says a local recording is the best source and can be deleted after the reel", async () => {
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({
+        status: "success",
+        report: { status: "success", summary: "The run finished. The stream was quiet, so there are no candidates.", artifacts: {}, finishedAt: Date.now() },
+      })],
+      highlightsCandidates: async () => candidates([]),
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: AUTO_DELETE_HIGHLIGHTS,
+      onSaveHighlights: async () => undefined,
+    }));
+    expect(page.querySelector('[data-testid="highlights-quiet"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="highlights-guidance-recording"]')?.textContent).toContain("best-quality source for reels");
+    expect(page.querySelector('[data-testid="highlights-guidance-delete"]')?.textContent).toContain("deleted once the reel is made");
+    expect(page.querySelector('[data-testid="highlights-guidance-delete"]')?.textContent).toContain("Auto-delete setting in Advanced options");
   });
 
   // #456: the Model field offers the connection's own model IDs and still takes free text.
