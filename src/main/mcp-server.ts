@@ -1077,7 +1077,8 @@ function sourceRowsFor(listing: unknown, sessions: unknown, availability: unknow
         sizeBytes: file.sizeBytes,
         modifiedAt: file.modifiedAt,
         hasSignals: file.hasSignals,
-        availability: state?.availability,
+        // A listed recording exists; without a separate availability read it is ready.
+        availability: state?.availability ?? "ready",
         ...(typeof state?.reason === "string" ? { reason: state.reason } : {}),
       }];
     })
@@ -1107,7 +1108,8 @@ function sourceRowsFor(listing: unknown, sessions: unknown, availability: unknow
         ...(binding?.kind === "bound" && typeof binding.title === "string" ? { title: binding.title } : {}),
         ...(binding?.kind === "bound" && typeof binding.vodId === "string" ? { vodId: binding.vodId } : {}),
         runIds,
-        availability: state?.availability,
+        // A bound session can always make clips again; an unbound one cannot start.
+        availability: state?.availability ?? (binding?.kind === "bound" ? "re-derivable" : "unavailable"),
         ...(typeof state?.reason === "string" ? { reason: state.reason } : {}),
       }];
     })
@@ -1939,6 +1941,16 @@ async function sessionStartRefusal(desk: McpReadDesk, sessionId: string): Promis
 }
 
 /**
+ * Whether one compilation reference names an archived session. A source id is
+ * matched against the listing first, so a recording whose id happens to be all
+ * decimal digits is never mistaken for a session id.
+ */
+function isSessionReference(ref: string, table: HighlightSourceTable): boolean {
+  if (table.ok && table.files.some((file) => file.id === ref)) return false;
+  return /^\d+$/.test(ref);
+}
+
+/**
  * The refusal a compilation start names, or null when every reference
  * resolves (#753 MS-8). A source id must still be in the recordings folder and
  * a session id must still bind a usable VOD. A duplicate VOD is deliberately
@@ -1949,7 +1961,7 @@ async function compilationStartRefusal(desk: McpReadDesk, refs: readonly string[
   if (refs.length === 0) return "Choose at least one stream to compile.";
   const table = await readHighlightSources(desk);
   for (const ref of refs) {
-    if (/^\d+$/.test(ref)) {
+    if (isSessionReference(ref, table)) {
       const refusal = await sessionStartRefusal(desk, ref);
       if (refusal) return refusal;
       continue;
@@ -1980,7 +1992,7 @@ async function compilationScope(desk: McpReadDesk, refs: readonly string[]): Pro
   let sourceCount = 0;
   let durationSec = 0;
   for (const ref of refs) {
-    if (/^\d+$/.test(ref)) {
+    if (isSessionReference(ref, table)) {
       const session = await readHighlightSession(desk, ref);
       if (!session) continue;
       sourceCount += 1;
@@ -3995,6 +4007,7 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
     case "highlights_run_start":
     case "highlights_run_cancel":
     case "highlights_run_retry":
+    case "highlights_compilation_start":
       return highlightsRunAudit(redactHighlightsRun(value));
     case "highlights_run_discard":
       return null;
@@ -4506,7 +4519,7 @@ async function dispatch(
         const table = await readHighlightSources(desk);
         const list: ({ kind: "file"; path: string } | { kind: "session"; sessionId: string })[] = [];
         for (const ref of call.sources) {
-          if (/^\d+$/.test(ref)) {
+          if (isSessionReference(ref, table)) {
             list.push({ kind: "session", sessionId: ref });
             continue;
           }
@@ -4784,10 +4797,15 @@ function publicResult(call: McpCall, value: unknown): unknown {
     // full, with its length, never redacted like a folder value.
     return { ok: true, aiPreferences: call.aiPreferences, characters: call.aiPreferences.length };
   }
-  if (call.tool === "highlights_run_start" || call.tool === "highlights_run_cancel" || call.tool === "highlights_run_retry") {
+  if (call.tool === "highlights_run_start" || call.tool === "highlights_run_cancel" || call.tool === "highlights_run_retry" || call.tool === "highlights_compilation_start") {
     const view = redactHighlightsRun(value);
     return view ? { ok: true, run: view } : { ok: true };
   }
+  if (call.tool === "highlights_pool_save") {
+    const saved = wholeNumber(jsonObject(value)?.saved);
+    return { ok: true, saved };
+  }
+  if (call.tool === "highlights_pool_remove") return { ok: true };
   if (call.tool === "highlights_run_discard") return { ok: true, runId: call.runId };
   if (
     call.tool === "highlights_review_start" ||

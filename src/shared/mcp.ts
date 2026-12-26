@@ -39,7 +39,7 @@ export const MCP_CATEGORIES = [
   {
     key: "deletes",
     label: "Delete saved items",
-    detail: "Delete a redeem, a bot command, a bot timer, a sound timer, a saved action rule, a chat hook, an overlay layout, or an Ask profile, or discard a highlights run.",
+    detail: "Delete a redeem, a bot command, a bot timer, a sound timer, a saved action rule, a chat hook, an overlay layout, or an Ask profile, discard a highlights run, or remove a saved compilation moment or collection.",
   },
   {
     key: "speech",
