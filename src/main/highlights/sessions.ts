@@ -184,6 +184,14 @@ export class SessionStore {
     await this.save();
   }
 
+  /** Record the highlights run a session was started into (#443 CP-4). A row with a `runId` is never pruned. */
+  async updateRunId(sessionId: string, runId: string): Promise<void> {
+    const index = this.rows.findIndex((row) => row.sessionId === sessionId);
+    if (index < 0) return;
+    this.rows[index] = { ...this.rows[index], runId };
+    await this.save();
+  }
+
   /** Read a session's signals file, or null when absent or unreadable. */
   readSignals(sessionId: string): HighlightSignals | null {
     try {

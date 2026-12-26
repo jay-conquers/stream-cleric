@@ -31,6 +31,13 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
     if (typeof sourcePath !== "string" || !sourcePath.trim()) throw new Error("Choose a recording to analyze.");
     return service.startRunId(sourcePath.trim());
   });
+  // Start a run from an archived session (#443 CP-4). Resolves the run id, the
+  // way `app:highlights-start` does after CP-3. Refusals surface through the
+  // same error path every other highlights action uses.
+  on("app:highlights-start-session", (sessionId) => {
+    if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("That session could not be found.");
+    return service.startClipSession(sessionId.trim()).then((run) => run.runId);
+  });
   // Transcription setup (#655): resolve the environment and the model now, so a
   // job never reaches the network. The token goes in; only its presence comes back.
   on("app:highlights-transcription-state", () => service.transcriptionSetupState());
