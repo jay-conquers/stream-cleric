@@ -459,6 +459,19 @@ describe("settings screen sections", () => {
     expect(platforms).toContain('aria-label="Log out of Twitch"');
   });
 
+  it("asks to reconnect Twitch when the saved login cannot make clips from VODs", () => {
+    const signedIn = htmlFor(settings, { ...LOGGED_IN, missingScopes: ["channel:manage:clips"] });
+    const platforms = section(signedIn, "platforms");
+    expect(platforms).toContain('data-testid="twitch-clips-scope"');
+    expect(platforms).toContain(
+      "Log in again to allow making clips from your past VODs when Highlights is ready. Everything else still works.",
+    );
+    expect(platforms).not.toContain("Log in again to allow the missing permission.");
+    expect(platforms).not.toContain('data-testid="twitch-cheer-scope"');
+    expect(platforms).not.toContain('data-testid="twitch-redeem-scope"');
+    expect(platforms).toContain('aria-label="Log out of Twitch"');
+  });
+
   it("keeps both reconnect notes when cheer and channel point scopes are missing", () => {
     const signedIn = htmlFor(settings, { ...LOGGED_IN, missingScopes: ["bits:read", "channel:read:redemptions"] });
     const platforms = section(signedIn, "platforms");

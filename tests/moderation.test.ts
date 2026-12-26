@@ -78,6 +78,12 @@ describe("scope detection", () => {
     expect(twitchLoginMissesReadScopes({ loggedIn: true, missingScopes: ["moderator:manage:banned_users"] })).toBe(false);
     expect(twitchLoginMissesReadScopes({ loggedIn: true, missingScopes: [] })).toBe(false);
   });
+
+  it("adds the clips scope to the broadcaster login", () => {
+    expect(REQUIRED_SCOPES).toContain("channel:manage:clips");
+    expect(missingScopes([])).toContain("channel:manage:clips");
+    expect(missingScopes(REQUIRED_SCOPES)).toEqual([]);
+  });
 });
 
 describe("timeout parsing", () => {

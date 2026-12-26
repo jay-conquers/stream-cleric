@@ -3,7 +3,7 @@ import { defaultChatAlert, mergeChatAlert, type ChatAlertSettings } from "../sha
 import { defaultFeed, mergeFeed, type FeedToggles } from "../shared/feed-toggles";
 import { normalizeRelayUrl } from "../shared/kick/protocol";
 import { OVERLAY_PORT_ERROR } from "../shared/overlay-address";
-import { BITS_READ_SCOPE, CHATTER_SCOPE, MODERATE_MANAGE_SCOPES, MODERATE_READ_SCOPES } from "../shared/scopes";
+import { BITS_READ_SCOPE, CHATTER_SCOPE, CLIPS_SCOPE, MODERATE_MANAGE_SCOPES, MODERATE_READ_SCOPES } from "../shared/scopes";
 import type { Settings } from "../shared/types";
 
 /** Shown on the Twitch card. A normal login does not need this list open. */
@@ -17,6 +17,7 @@ export const TWITCH_SCOPE_REASONS = [
   ["channel:manage:redemptions", "Create rewards this app owns"],
   ["moderator:read:followers", "Show new follows"],
   [BITS_READ_SCOPE, "Show cheers. Power-ups are not shown."],
+  [CLIPS_SCOPE, "Create clips from your VODs for Highlights"],
   [MODERATE_MANAGE_SCOPES[0], "Delete a chat message"],
   [MODERATE_MANAGE_SCOPES[1], "Timeout, ban, and unban"],
   [MODERATE_MANAGE_SCOPES[2], "Warn a viewer"],
