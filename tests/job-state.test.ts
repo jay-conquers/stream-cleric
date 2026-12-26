@@ -51,6 +51,7 @@ describe("readActiveJob", () => {
 
     expect(readActiveJob(runs, index)).toEqual({
       runId: newer.runId,
+      sourceName: "newer.mp4",
       step: "transcribe",
       detail: "Transcribing chunk 2 of 3",
     });
@@ -61,7 +62,7 @@ describe("readActiveJob", () => {
     const manifest = await store.createRun("/recordings/rec.mp4", 0);
     await store.write({ ...manifest, step: "source", steps: { ...manifest.steps, source: { status: "running", startedAt: 1_000 } } });
 
-    expect(readActiveJob(runs, index)).toEqual({ runId: manifest.runId, step: "source" });
+    expect(readActiveJob(runs, index)).toEqual({ runId: manifest.runId, sourceName: "rec.mp4", step: "source" });
   });
 
   it("returns null when every run has finished", async () => {

@@ -15,12 +15,15 @@
  */
 
 import fs from "node:fs";
+import path from "node:path";
 import type { JobManifest } from "../../shared/highlights";
 import { manifestPath, parseManifest } from "./job-store";
 import type { HighlightsRunIndex } from "./run-index";
 
 export interface ActiveJob {
   runId: string;
+  /** The recording the run is preparing, named the way the Highlights page names it. */
+  sourceName: string;
   step: string;
   /** The current step's latest detail line, when it has one. */
   detail?: string;
@@ -57,5 +60,10 @@ export function readActiveJob(runsRoot: string, index: HighlightsRunIndex): Acti
   }
   if (!newest) return null;
   const detail = newest.steps[newest.step]?.detail;
-  return { runId: newest.runId, step: newest.step, ...(detail ? { detail } : {}) };
+  return {
+    runId: newest.runId,
+    sourceName: path.basename(newest.sourcePath),
+    step: newest.step,
+    ...(detail ? { detail } : {}),
+  };
 }
