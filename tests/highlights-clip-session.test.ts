@@ -99,7 +99,7 @@ describe("startClipSession", () => {
     const run = await service.startClipSession(SESSION_ID);
 
     expect(run.sourceKind).toBe("twitch-vod");
-    expect(run.sourceName).toBe("v1");
+    expect(run.sourceName).toBe("Past Broadcast");
     expect(run.status).toBe("success");
     expect(run.noTranscript).toBe(true);
 
@@ -110,16 +110,19 @@ describe("startClipSession", () => {
 
     // The manifest source is the twitch-vod variant built from the binding snapshot.
     const manifest = parseManifest(fs.readFileSync(manifestPath(runsRoot(dir), run.runId), "utf8"));
-    expect(manifest?.source).toEqual({
-      kind: "twitch-vod",
-      vodId: "v1",
-      broadcasterId: "broadcaster-123",
-      sessionStartedAtMs: SESSION_START,
-      vodCreatedAtMs: BASE,
-      vodDurationSec: 3600,
-      mutedSegments: null,
-      title: "Past Broadcast",
-    });
+    expect(manifest?.sources).toEqual([{
+      key: "s1",
+      source: {
+        kind: "twitch-vod",
+        vodId: "v1",
+        broadcasterId: "broadcaster-123",
+        sessionStartedAtMs: SESSION_START,
+        vodCreatedAtMs: BASE,
+        vodDurationSec: 3600,
+        mutedSegments: null,
+        title: "Past Broadcast",
+      },
+    }]);
     // Prep finished signals-only: candidates present, the clips step left open.
     expect(manifest?.noTranscript).toBe(true);
     expect(manifest?.report?.status).toBe("success");

@@ -17,7 +17,7 @@ import path from "node:path";
 import type { HighlightsExportResult, JobManifest } from "../../shared/highlights";
 import type { HighlightsProposal } from "../../shared/highlights-proposal";
 import type { HighlightsReview } from "../../shared/highlights-review";
-import { sourceNameOf } from "./source";
+import { sourceDisplayName } from "./source";
 
 /** The reel's name inside the bundle. The run directory's own name is kept. */
 export const HIGHLIGHTS_EXPORT_REEL = "reel.mp4";
@@ -37,14 +37,17 @@ const MAX_BUNDLE_SUFFIX = 50;
 
 /**
  * The bundle's base name: the day the run started (UTC, as the app's other
- * dated files use) and the recording's file name, slugged. A recording with
- * no usable stem still gets a name. `createdAt` is the run's own start time,
- * so the name follows the run rather than the moment of export.
+ * dated files use) and the first source's display name, slugged. A multi-source
+ * run appends ` +<N-1>` after the slug. A recording with no usable stem still
+ * gets a name. `createdAt` is the run's own start time, so the name follows the
+ * run rather than the moment of export.
  */
-export function exportBasename(manifest: Pick<JobManifest, "createdAt" | "source">): string {
+export function exportBasename(manifest: Pick<JobManifest, "createdAt" | "sources">): string {
   const day = new Date(manifest.createdAt).toISOString().slice(0, 10);
-  const stem = path.parse(sourceNameOf(manifest.source)).name;
-  return `${day}-${slug(stem)}`;
+  const first = manifest.sources[0]?.source;
+  const stem = first ? path.parse(sourceDisplayName(first)).name : "";
+  const extra = manifest.sources.length > 1 ? ` +${manifest.sources.length - 1}` : "";
+  return `${day}-${slug(stem)}${extra}`;
 }
 
 /** The first bundle name in `destination` that is not already taken. */
@@ -85,7 +88,7 @@ export interface ExportBundleInput {
   runDir: string;
   /** The saved export destination. Must already be a directory. */
   destination: string;
-  manifest: Pick<JobManifest, "createdAt" | "source">;
+  manifest: Pick<JobManifest, "createdAt" | "sources">;
   review: HighlightsReview;
   proposal: HighlightsProposal;
 }

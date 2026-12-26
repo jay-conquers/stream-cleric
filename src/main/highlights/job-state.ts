@@ -18,7 +18,7 @@ import fs from "node:fs";
 import type { JobManifest } from "../../shared/highlights";
 import { manifestPath, parseManifest } from "./job-store";
 import type { HighlightsRunIndex } from "./run-index";
-import { sourceNameOf } from "./source";
+import { runSourceLabel } from "./source";
 
 export interface ActiveJob {
   runId: string;
@@ -52,11 +52,12 @@ export function readActiveJob(runsRoot: string, index: HighlightsRunIndex): Acti
     }
     const manifest = parseManifest(text);
     if (!manifest) continue;
-    // A run in its clips phase (#443 CP-5) is active even though prep already
-    // wrote its success report and index row: the clips phase runs after the
-    // report, so the two "finished" checks must not see it as ended.
-    const clipsRunning = manifest.steps.clips?.status === "running";
-    if (!clipsRunning) {
+    // A run with a post-report step still going (the clips phase, review, or
+    // render) is active even though prep already wrote its success report and
+    // index row: those steps run after the report, so the two "finished"
+    // checks must not see it as ended.
+    const anyRunning = Object.values(manifest.steps).some((record) => record.status === "running");
+    if (!anyRunning) {
       if (manifest.report) continue;
       // The index row outlives a manifest write that lagged, and it names the
       // ending: a run in it has already finished, whatever its manifest says.
@@ -68,7 +69,7 @@ export function readActiveJob(runsRoot: string, index: HighlightsRunIndex): Acti
   const detail = newest.steps[newest.step]?.detail;
   return {
     runId: newest.runId,
-    sourceName: sourceNameOf(newest.source),
+    sourceName: runSourceLabel(newest),
     step: newest.step,
     ...(detail ? { detail } : {}),
   };

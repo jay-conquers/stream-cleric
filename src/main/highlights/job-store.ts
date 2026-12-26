@@ -8,9 +8,9 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { enqueueDurableWrite } from "../../shared/durable-write";
-import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type CleanupDeleted, type CleanupEvent, type CleanupSkipped, type HighlightsRunView, type HighlightStepId, type JobManifest, type JobSource, type RunReport, type StepRecord } from "../../shared/highlights";
+import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type CleanupDeleted, type CleanupEvent, type CleanupSkipped, type HighlightsRunView, type HighlightStepId, type JobManifest, type JobSource, type RunReport, type RunSource, type StepRecord } from "../../shared/highlights";
 import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
-import { sourceNameOf, sourcePathOf } from "./source";
+import { primarySourceOf, runSourceLabel, sourceNamesOf, sourcePathOf } from "./source";
 
 /** How often the runner touches the manifest heartbeat during a long step. */
 export const HEARTBEAT_MS = 5_000;
@@ -43,9 +43,9 @@ export function emptySteps(): Record<HighlightStepId, StepRecord> {
 /** The clips step's record for a file run: closed out during prep, never run. */
 export const CLIPS_CLOSED_DETAIL = "Skipped: the source is a recording, not a Twitch VOD.";
 
-/** Close the clips step for a file source, leaving a clip-run's step alone. */
-export function closeClipsForSource(source: JobSource, steps: Record<HighlightStepId, StepRecord>): Record<HighlightStepId, StepRecord> {
-  if (source.kind !== "file") return steps;
+/** Close the clips step for a run with no twitch-vod source, leaving a clip-run's step alone. */
+export function closeClipsForSources(sources: RunSource[], steps: Record<HighlightStepId, StepRecord>): Record<HighlightStepId, StepRecord> {
+  if (sources.some((runSource) => runSource.source.kind === "twitch-vod")) return steps;
   return { ...steps, clips: { status: "done", detail: CLIPS_CLOSED_DETAIL } };
 }
 
@@ -58,20 +58,25 @@ export function parseManifest(text: string): JobManifest | null {
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const row = parsed as Record<string, unknown>;
-  if (row.version !== 1 && row.version !== 2) return null;
+  if (row.version !== 1 && row.version !== 2 && row.version !== 3) return null;
   if (typeof row.runId !== "string" || !row.runId) return null;
-  // A v2 manifest carries the discriminated `source`. A v1 manifest (what
-  // older writers produced) upconverts in memory to a file source; nothing
-  // ever writes v1 again, so the durable save path only ever emits v2.
-  let source: JobSource;
-  if (row.version === 2) {
+  // A v3 manifest carries the keyed `sources`. A v2 manifest carried the
+  // discriminated `source`; a v1 manifest (what older writers produced)
+  // upconverts in memory to a file source. Nothing ever writes v1/v2 again,
+  // so the durable save path only ever emits v3.
+  let sources: RunSource[];
+  if (row.version === 3) {
+    const parsedSources = parseSources(row.sources);
+    if (!parsedSources) return null;
+    sources = parsedSources;
+  } else if (row.version === 2) {
     const parsedSource = parseSource(row.source);
     if (!parsedSource) return null;
-    source = parsedSource;
+    sources = [{ key: "s1", source: parsedSource }];
   } else {
     if (typeof row.sourcePath !== "string") return null;
     if (typeof row.sourceStartMs !== "number" || !Number.isFinite(row.sourceStartMs)) return null;
-    source = { kind: "file", path: row.sourcePath, startMs: row.sourceStartMs };
+    sources = [{ key: "s1", source: { kind: "file", path: row.sourcePath, startMs: row.sourceStartMs } }];
   }
   if (typeof row.createdAt !== "number" || typeof row.updatedAt !== "number") return null;
   if (typeof row.step !== "string" || !(HIGHLIGHT_STEPS as readonly string[]).includes(row.step)) return null;
@@ -90,19 +95,53 @@ export function parseManifest(text: string): JobManifest | null {
     if (!parsed) return null;
     cleanup = parsed;
   }
+  let noTranscriptSources: string[] | undefined;
+  if (row.noTranscriptSources !== undefined) {
+    if (!Array.isArray(row.noTranscriptSources)) return null;
+    const keys: string[] = [];
+    for (const item of row.noTranscriptSources) {
+      if (typeof item !== "string") return null;
+      keys.push(item);
+    }
+    noTranscriptSources = keys;
+  }
   return {
-    version: 2,
+    version: 3,
     runId: row.runId,
-    source,
+    sources,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     step: row.step as HighlightStepId,
     steps,
     heartbeat: row.heartbeat,
     ...(row.noTranscript === true ? { noTranscript: true } : {}),
+    ...(noTranscriptSources ? { noTranscriptSources } : {}),
     report,
     ...(cleanup ? { cleanup } : {}),
   };
+}
+
+/**
+ * A v3 manifest's keyed sources, with the parser's usual strictness. Every
+ * member must be an object with a non-empty string `key` and a `source` that
+ * passes `parseSource`; duplicate keys and an empty array fail the whole
+ * parse, so a bad v3 manifest reads as absent/corrupt, never as a half-run.
+ */
+function parseSources(value: unknown): RunSource[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const sources: RunSource[] = [];
+  const keys = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const row = item as Record<string, unknown>;
+    if (typeof row.key !== "string" || !row.key) return null;
+    if (keys.has(row.key)) return null;
+    const source = parseSource(row.source);
+    if (!source) return null;
+    keys.add(row.key);
+    sources.push({ key: row.key, source });
+  }
+  return sources;
 }
 
 /** A v2 manifest's discriminated source, with the parser's usual strictness. */
@@ -221,11 +260,14 @@ function parseReport(value: unknown): RunReport | null {
 
 export function viewFromManifest(manifest: JobManifest): HighlightsRunView {
   const detail = manifest.steps[manifest.step]?.detail;
+  const primary = primarySourceOf(manifest);
   return {
     runId: manifest.runId,
-    sourcePath: sourcePathOf(manifest.source),
-    sourceName: sourceNameOf(manifest.source),
-    sourceKind: manifest.source.kind,
+    sourcePath: sourcePathOf(primary),
+    sourceName: runSourceLabel(manifest),
+    sourceNames: sourceNamesOf(manifest),
+    sourceCount: manifest.sources.length,
+    sourceKind: primary.kind,
     createdAt: manifest.createdAt,
     step: manifest.step,
     status: manifest.report?.status ?? "running",
@@ -261,9 +303,9 @@ export class HighlightsJobStore {
   createRun(source: JobSource): Promise<JobManifest> {
     const now = this.now();
     const manifest: JobManifest = {
-      version: 2,
+      version: 3,
       runId: randomUUID(),
-      source,
+      sources: [{ key: "s1", source }],
       createdAt: now,
       updatedAt: now,
       step: "source",
@@ -392,7 +434,7 @@ export class HighlightsJobStore {
         reason: `The app stopped while the ${manifest.step} step was running.`,
         lastHeartbeat: manifest.heartbeat,
       };
-      const finished: FinishedManifest = { ...manifest, report, steps: closeClipsForSource(manifest.source, manifest.steps) };
+      const finished: FinishedManifest = { ...manifest, report, steps: closeClipsForSources(manifest.sources, manifest.steps) };
       // The index row goes out first, the way the runner sends it, so that a
       // stop between the two writes leaves a run still marked running, which
       // the next load marks interrupted again, and never a run that ended

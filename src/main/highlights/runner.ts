@@ -14,14 +14,14 @@ import { mapSignalsToRecording, parseHighlightSignals, signalsOverlapRecording, 
 import type { HighlightsSettings, JobManifest, JobSource, RunReport } from "../../shared/highlights";
 import { concatList, intermediateArgs } from "../../shared/highlights-render";
 import { snapPicksForRender, type SnapRange } from "../../shared/highlights-snap";
-import { HEARTBEAT_MS, closeClipsForSource, type HighlightsJobStore } from "./job-store";
+import { HEARTBEAT_MS, closeClipsForSources, type HighlightsJobStore } from "./job-store";
 import type { MediaRunner } from "./media";
 import { transcriptionChunkArgs, transcriptionPrepArgs } from "./media";
 import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
 import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
-import { sourceNameOf, sourcePathOf, sourceStartMsOf, sourceTitleOf } from "./source";
+import { formatYmd, primarySourceOf, sourceNameOf, sourcePathOf, sourceStartMsOf, sourceTitleOf } from "./source";
 import {
   CLIPS_CONFIRM_BUDGET_MS,
   CLIPS_DOWNLOAD_WINDOW_MS,
@@ -29,7 +29,6 @@ import {
   clipReadinessRefusal,
   downloadClipUrl,
   durationWithinTolerance,
-  formatYmd,
   planPickMedia,
   planTiles,
   readSegmentMap,
@@ -265,7 +264,7 @@ export class HighlightsRunner {
    */
   startReview(runId: string): Promise<JobManifest> {
     return this.runPostSequence(runId, (manifest) =>
-      manifest.source.kind === "twitch-vod" ? ["clips", "review"] : ["review"],
+      primarySourceOf(manifest).kind === "twitch-vod" ? ["clips", "review"] : ["review"],
     );
   }
 
@@ -278,7 +277,7 @@ export class HighlightsRunner {
    */
   renderFinal(runId: string): Promise<JobManifest> {
     return this.runPostSequence(runId, (manifest) =>
-      manifest.source.kind === "twitch-vod" ? ["clips", "render"] : ["render"],
+      primarySourceOf(manifest).kind === "twitch-vod" ? ["clips", "render"] : ["render"],
     );
   }
 
@@ -500,31 +499,32 @@ export class HighlightsRunner {
 
   private async performStep(step: WorkStep, runId: string, signal: AbortSignal): Promise<StepOutcome> {
     const manifest = this.store.read(runId);
-    const sourcePath = manifest ? sourcePathOf(manifest.source) : "";
+    const primary = manifest ? primarySourceOf(manifest) : null;
+    const sourcePath = primary ? sourcePathOf(primary) : "";
     const dir = this.store.dirOf(runId);
     if (step === "clips") {
       return this.performClipsStep(runId, dir, signal);
     }
     if (step === "review") {
-      if (manifest?.source.kind === "twitch-vod") {
-        return { artifact: await this.renderClipPreviews(manifest.source, dir, signal) };
+      if (primary?.kind === "twitch-vod") {
+        return { artifact: await this.renderClipPreviews(primary, dir, signal) };
       }
       return { artifact: await this.renderPreviews(sourcePath, dir, signal) };
     }
     if (step === "render") {
-      if (manifest?.source.kind === "twitch-vod") {
-        return { artifact: await this.renderClipFinal(manifest.source, dir, signal) };
+      if (primary?.kind === "twitch-vod") {
+        return { artifact: await this.renderClipFinal(primary, dir, signal) };
       }
       return { artifact: await this.renderFinalStep(sourcePath, dir, signal) };
     }
     if (step === "source") {
-      if (manifest?.source.kind === "twitch-vod") {
+      if (primary?.kind === "twitch-vod") {
         // A clip run has no local recording: duration is the VOD's, and there
         // is nothing to ffprobe. The probe artifact still carries the duration
         // the downstream steps read.
         const artifact = path.join(dir, "probe.json");
         writeArtifact(artifact, {
-          durationMs: manifest.source.vodDurationSec * 1000,
+          durationMs: primary.vodDurationSec * 1000,
           width: null,
           height: null,
           fps: null,
@@ -542,7 +542,7 @@ export class HighlightsRunner {
       return { artifact };
     }
     if (step === "transcribe") {
-      if (manifest?.source.kind === "twitch-vod") {
+      if (primary?.kind === "twitch-vod") {
         // There is no media to transcribe for a clip run. This is the NORMAL
         // prep outcome (design §6.1): the same signals-only shape a file run
         // degrades to when transcription is unavailable.
@@ -555,7 +555,7 @@ export class HighlightsRunner {
       } catch (err) {
         if (err instanceof StepError && err.code && TRANSCRIPTION_UNAVAILABLE_CODES.has(err.code)) {
           const durationMs = readDuration(path.join(dir, "probe.json"));
-          const usableSignals = readSignals(sourcePath, manifest ? sourceStartMsOf(manifest.source) : 0, durationMs) !== undefined;
+          const usableSignals = readSignals(sourcePath, primary ? sourceStartMsOf(primary) : 0, durationMs) !== undefined;
           if (usableSignals) {
             // Transcription cannot run on this machine, but the run's own
             // activity signals can still seed an honest shortlist. The step
@@ -570,7 +570,7 @@ export class HighlightsRunner {
       }
     }
     if (step === "scan") {
-      if (manifest?.source.kind === "twitch-vod") {
+      if (primary?.kind === "twitch-vod") {
         // No decoded WAV and no ffmpeg: a clip run's candidates come from the
         // archived session's signals alone.
         const artifact = path.join(dir, "scan.json");
@@ -587,9 +587,9 @@ export class HighlightsRunner {
     const transcript = readSegments(path.join(dir, "transcript.json"));
     const scan = readScan(path.join(dir, "scan.json"));
     const durationMs = readDuration(path.join(dir, "probe.json"));
-    const signals = manifest?.source.kind === "twitch-vod"
-      ? this.mappedSessionSignals(manifest.source, durationMs / 1000)
-      : readSignals(sourcePath, manifest ? sourceStartMsOf(manifest.source) : 0, durationMs);
+    const signals = primary?.kind === "twitch-vod"
+      ? this.mappedSessionSignals(primary, durationMs / 1000)
+      : readSignals(sourcePath, primary ? sourceStartMsOf(primary) : 0, durationMs);
     const candidates = buildShortlist({
       loudness: scan?.peaks ?? [],
       silence: scan?.silence ?? [],
@@ -854,8 +854,9 @@ export class HighlightsRunner {
    */
   private async performClipsStep(runId: string, dir: string, signal: AbortSignal): Promise<StepOutcome> {
     const manifest = this.store.read(runId);
-    if (!manifest || manifest.source.kind !== "twitch-vod") throw new StepError("The clips step only runs for a Twitch VOD source.");
-    const source = manifest.source;
+    if (!manifest) throw new StepError("The clips step only runs for a Twitch VOD source.");
+    const source = primarySourceOf(manifest);
+    if (source.kind !== "twitch-vod") throw new StepError("The clips step only runs for a Twitch VOD source.");
     const provider = this.clips;
     const editorId = await resolveClipEditor(provider, source.broadcasterId);
     // `resolveClipEditor` guarantees `provider` is present (it throws otherwise).
@@ -1294,7 +1295,7 @@ export class HighlightsRunner {
       ...manifest,
       heartbeat: now,
       report,
-      steps: closeClipsForSource(manifest.source, {
+      steps: closeClipsForSources(manifest.sources, {
         ...manifest.steps,
         ...(failedStep ? { [failedStep]: { ...manifest.steps[failedStep], status: "failed" as const, endedAt: now, detail: reason } } : {}),
       }),

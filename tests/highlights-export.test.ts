@@ -4,7 +4,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { HighlightsService } from "../src/main/highlights/service";
 import { emptySteps } from "../src/main/highlights/job-store";
-import { defaultHighlights, type JobManifest } from "../src/shared/highlights";
+import { exportBasename } from "../src/main/highlights/export";
+import { defaultHighlights, type JobManifest, type JobSource } from "../src/shared/highlights";
 import { HIGHLIGHTS_REVIEW_FILE } from "../src/shared/highlights-review";
 import { HIGHLIGHTS_PROPOSAL_FILE } from "../src/shared/highlights-proposal";
 import type { MediaRunner } from "../src/main/highlights/media";
@@ -47,9 +48,9 @@ function makeRun(configDir: string, options: RunOptions = {}): { runId: string; 
   const runDir = path.join(configDir, "highlights", "runs", runId);
   fs.mkdirSync(path.join(runDir, "thumbnails"), { recursive: true });
   const manifest: JobManifest = {
-    version: 2,
+    version: 3,
     runId,
-    source: { kind: "file", path: "/recordings/My Stream.mp4", startMs: 0 },
+    sources: [{ key: "s1", source: { kind: "file", path: "/recordings/My Stream.mp4", startMs: 0 } }],
     createdAt: Date.UTC(2026, 11, 22, 12),
     updatedAt: Date.UTC(2026, 11, 22, 13),
     step: "render",
@@ -96,6 +97,23 @@ function makeService(configDir: string, exportFolder: string): HighlightsService
 }
 
 describe("highlights export bundle (#451)", () => {
+  it("appends +<N-1> to a multi-source bundle's basename, after the first source's stem", () => {
+    const file = (name: string): JobSource => ({ kind: "file", path: `/recordings/${name}`, startMs: 0 });
+    expect(exportBasename({
+      createdAt: Date.UTC(2026, 11, 20, 12),
+      sources: [
+        { key: "s1", source: file("stream.mp4") },
+        ...Array.from({ length: 6 }, (_, i) => ({ key: `s${i + 2}`, source: file(`other-${i}.mp4`) })),
+      ],
+    })).toBe("2026-12-20-stream +6");
+
+    // A single-source run is unchanged.
+    expect(exportBasename({
+      createdAt: Date.UTC(2026, 11, 22, 12),
+      sources: [{ key: "s1", source: file("My Stream.mp4") }],
+    })).toBe("2026-12-22-my-stream");
+  });
+
   it("copies the reel, both thumbnails, and the title options into one run-named bundle", async () => {
     const configDir = tempDir();
     const destination = tempDir();
