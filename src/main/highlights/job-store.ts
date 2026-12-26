@@ -8,8 +8,9 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { enqueueDurableWrite } from "../../shared/durable-write";
-import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type CleanupDeleted, type CleanupEvent, type CleanupSkipped, type HighlightsRunView, type HighlightStepId, type JobManifest, type RunReport, type StepRecord } from "../../shared/highlights";
+import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type CleanupDeleted, type CleanupEvent, type CleanupSkipped, type HighlightsRunView, type HighlightStepId, type JobManifest, type JobSource, type RunReport, type StepRecord } from "../../shared/highlights";
 import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
+import { sourceNameOf, sourcePathOf } from "./source";
 
 /** How often the runner touches the manifest heartbeat during a long step. */
 export const HEARTBEAT_MS = 5_000;
@@ -39,6 +40,15 @@ export function emptySteps(): Record<HighlightStepId, StepRecord> {
   return steps;
 }
 
+/** The clips step's record for a file run: closed out during prep, never run. */
+export const CLIPS_CLOSED_DETAIL = "Skipped: the source is a recording, not a Twitch VOD.";
+
+/** Close the clips step for a file source, leaving a clip-run's step alone. */
+export function closeClipsForSource(source: JobSource, steps: Record<HighlightStepId, StepRecord>): Record<HighlightStepId, StepRecord> {
+  if (source.kind !== "file") return steps;
+  return { ...steps, clips: { status: "done", detail: CLIPS_CLOSED_DETAIL } };
+}
+
 export function parseManifest(text: string): JobManifest | null {
   let parsed: unknown;
   try {
@@ -48,10 +58,21 @@ export function parseManifest(text: string): JobManifest | null {
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const row = parsed as Record<string, unknown>;
-  if (row.version !== 1) return null;
+  if (row.version !== 1 && row.version !== 2) return null;
   if (typeof row.runId !== "string" || !row.runId) return null;
-  if (typeof row.sourcePath !== "string") return null;
-  if (typeof row.sourceStartMs !== "number" || !Number.isFinite(row.sourceStartMs)) return null;
+  // A v2 manifest carries the discriminated `source`. A v1 manifest (what
+  // older writers produced) upconverts in memory to a file source; nothing
+  // ever writes v1 again, so the durable save path only ever emits v2.
+  let source: JobSource;
+  if (row.version === 2) {
+    const parsedSource = parseSource(row.source);
+    if (!parsedSource) return null;
+    source = parsedSource;
+  } else {
+    if (typeof row.sourcePath !== "string") return null;
+    if (typeof row.sourceStartMs !== "number" || !Number.isFinite(row.sourceStartMs)) return null;
+    source = { kind: "file", path: row.sourcePath, startMs: row.sourceStartMs };
+  }
   if (typeof row.createdAt !== "number" || typeof row.updatedAt !== "number") return null;
   if (typeof row.step !== "string" || !(HIGHLIGHT_STEPS as readonly string[]).includes(row.step)) return null;
   if (typeof row.heartbeat !== "number") return null;
@@ -70,10 +91,9 @@ export function parseManifest(text: string): JobManifest | null {
     cleanup = parsed;
   }
   return {
-    version: 1,
+    version: 2,
     runId: row.runId,
-    sourcePath: row.sourcePath,
-    sourceStartMs: row.sourceStartMs,
+    source,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     step: row.step as HighlightStepId,
@@ -83,6 +103,47 @@ export function parseManifest(text: string): JobManifest | null {
     report,
     ...(cleanup ? { cleanup } : {}),
   };
+}
+
+/** A v2 manifest's discriminated source, with the parser's usual strictness. */
+function parseSource(value: unknown): JobSource | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (row.kind === "file") {
+    if (typeof row.path !== "string") return null;
+    if (typeof row.startMs !== "number" || !Number.isFinite(row.startMs)) return null;
+    return { kind: "file", path: row.path, startMs: row.startMs };
+  }
+  if (row.kind === "twitch-vod") {
+    if (typeof row.vodId !== "string" || !row.vodId) return null;
+    if (typeof row.broadcasterId !== "string" || !row.broadcasterId) return null;
+    if (typeof row.sessionStartedAtMs !== "number" || !Number.isFinite(row.sessionStartedAtMs)) return null;
+    if (typeof row.vodCreatedAtMs !== "number" || !Number.isFinite(row.vodCreatedAtMs)) return null;
+    if (typeof row.vodDurationSec !== "number" || !Number.isFinite(row.vodDurationSec)) return null;
+    let mutedSegments: { offsetSec: number; durationSec: number }[] | null = null;
+    if (row.mutedSegments !== undefined && row.mutedSegments !== null) {
+      if (!Array.isArray(row.mutedSegments)) return null;
+      const segments: { offsetSec: number; durationSec: number }[] = [];
+      for (const segment of row.mutedSegments) {
+        if (!segment || typeof segment !== "object" || Array.isArray(segment)) return null;
+        const seg = segment as Record<string, unknown>;
+        if (typeof seg.offsetSec !== "number" || !Number.isFinite(seg.offsetSec)) return null;
+        if (typeof seg.durationSec !== "number" || !Number.isFinite(seg.durationSec)) return null;
+        segments.push({ offsetSec: seg.offsetSec, durationSec: seg.durationSec });
+      }
+      mutedSegments = segments;
+    }
+    return {
+      kind: "twitch-vod",
+      vodId: row.vodId,
+      broadcasterId: row.broadcasterId,
+      sessionStartedAtMs: row.sessionStartedAtMs,
+      vodCreatedAtMs: row.vodCreatedAtMs,
+      vodDurationSec: row.vodDurationSec,
+      mutedSegments,
+    };
+  }
+  return null;
 }
 
 function parseCleanup(value: unknown): CleanupEvent[] | null {
@@ -161,7 +222,9 @@ export function viewFromManifest(manifest: JobManifest): HighlightsRunView {
   const detail = manifest.steps[manifest.step]?.detail;
   return {
     runId: manifest.runId,
-    sourcePath: manifest.sourcePath,
+    sourcePath: sourcePathOf(manifest.source),
+    sourceName: sourceNameOf(manifest.source),
+    sourceKind: manifest.source.kind,
     createdAt: manifest.createdAt,
     step: manifest.step,
     status: manifest.report?.status ?? "running",
@@ -194,13 +257,12 @@ export class HighlightsJobStore {
     this.index = options.index ?? null;
   }
 
-  createRun(sourcePath: string, sourceStartMs: number): Promise<JobManifest> {
+  createRun(source: JobSource): Promise<JobManifest> {
     const now = this.now();
     const manifest: JobManifest = {
-      version: 1,
+      version: 2,
       runId: randomUUID(),
-      sourcePath,
-      sourceStartMs,
+      source,
       createdAt: now,
       updatedAt: now,
       step: "source",
@@ -325,7 +387,7 @@ export class HighlightsJobStore {
         reason: `The app stopped while the ${manifest.step} step was running.`,
         lastHeartbeat: manifest.heartbeat,
       };
-      const finished: FinishedManifest = { ...manifest, report };
+      const finished: FinishedManifest = { ...manifest, report, steps: closeClipsForSource(manifest.source, manifest.steps) };
       // The index row goes out first, the way the runner sends it, so that a
       // stop between the two writes leaves a run still marked running, which
       // the next load marks interrupted again, and never a run that ended

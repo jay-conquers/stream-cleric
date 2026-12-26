@@ -333,7 +333,7 @@ export interface HighlightsConnectionSummary {
 }
 
 /** Every pipeline step. This wave implements through `shortlist`; the rest exist in the type only. */
-export const HIGHLIGHT_STEPS = ["source", "transcribe", "scan", "shortlist", "render", "review", "upload"] as const;
+export const HIGHLIGHT_STEPS = ["source", "transcribe", "scan", "shortlist", "clips", "render", "review", "upload"] as const;
 
 export type HighlightStepId = (typeof HIGHLIGHT_STEPS)[number];
 
@@ -343,6 +343,7 @@ export const HIGHLIGHT_STEP_LABELS: Record<HighlightStepId, string> = {
   transcribe: "Transcribing",
   scan: "Scanning the audio",
   shortlist: "Building the shortlist",
+  clips: "Fetching clips from Twitch",
   render: "Rendering",
   review: "Review",
   upload: "Upload",
@@ -404,6 +405,8 @@ export interface HighlightsRunIndexRow {
   runId: string;
   /** The recording's file name, without its folder. */
   sourceName: string;
+  /** Which source kind the run analyzed, persisted so an old row still reads. */
+  sourceKind: "file" | "twitch-vod";
   status: Exclude<RunStatus, "running">;
   /** When the run was created. */
   startedAt: number;
@@ -454,13 +457,27 @@ export interface CleanupEvent {
   skipped: CleanupSkipped[];
 }
 
+/**
+ * Where a highlights run's media comes from. A file run analyzes a local
+ * recording; a twitch-vod run (arriving in CP-5) pulls clips from Twitch.
+ */
+export type JobSource =
+  | { kind: "file"; path: string; startMs: number }
+  | {
+      kind: "twitch-vod";
+      vodId: string;
+      broadcasterId: string;
+      sessionStartedAtMs: number;
+      vodCreatedAtMs: number;
+      vodDurationSec: number;
+      mutedSegments: { offsetSec: number; durationSec: number }[] | null;
+    };
+
 /** The `job.json` manifest written with the durable-write pattern. */
 export interface JobManifest {
-  version: 1;
+  version: 2;
   runId: string;
-  sourcePath: string;
-  /** Recording-relative zero for session signals (file birthtime/mtime or caller-supplied). */
-  sourceStartMs: number;
+  source: JobSource;
   createdAt: number;
   updatedAt: number;
   /** The step the runner is currently on. */
@@ -482,7 +499,12 @@ export interface JobManifest {
 /** The light summary the list endpoint returns (and the report the desk reads). */
 export interface HighlightsRunView {
   runId: string;
+  /** The source's file path for a file run; empty for a clip run. */
   sourcePath: string;
+  /** The source's display name, derived once from the manifest. */
+  sourceName: string;
+  /** Which source kind the run analyzes. */
+  sourceKind: "file" | "twitch-vod";
   createdAt: number;
   step: HighlightStepId;
   status: RunStatus;

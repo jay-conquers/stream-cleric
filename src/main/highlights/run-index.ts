@@ -28,6 +28,7 @@ import {
 import { readJson, tightenFile, writePrivateJson } from "../../shared/private-file";
 import { redactDeep } from "../../shared/redact";
 import { jsonObject } from "../../shared/record";
+import { sourceNameOf } from "./source";
 
 export const HIGHLIGHTS_RUN_INDEX_FILE = "highlights-index.json";
 
@@ -42,7 +43,8 @@ export type FinishedManifest = JobManifest & { report: RunReport };
 export function runIndexRow(run: FinishedManifest): HighlightsRunIndexRow {
   const row: HighlightsRunIndexRow = {
     runId: run.runId,
-    sourceName: path.basename(run.sourcePath),
+    sourceName: sourceNameOf(run.source),
+    sourceKind: run.source.kind,
     status: run.report.status,
     startedAt: run.createdAt,
     finishedAt: run.report.finishedAt,
@@ -130,6 +132,7 @@ function storedRow(input: unknown): HighlightsRunIndexRow | null {
   const out: HighlightsRunIndexRow = {
     runId: row.runId.slice(0, 255),
     sourceName: text(row.sourceName, NAME_MAX),
+    sourceKind: row.sourceKind === "twitch-vod" ? "twitch-vod" : "file",
     status: status as HighlightsRunIndexRow["status"],
     startedAt: time(row.startedAt),
     finishedAt: time(row.finishedAt),
@@ -155,6 +158,7 @@ function storedRow(input: unknown): HighlightsRunIndexRow | null {
 function sameRow(a: HighlightsRunIndexRow, b: HighlightsRunIndexRow): boolean {
   return a.status === b.status
     && a.sourceName === b.sourceName
+    && a.sourceKind === b.sourceKind
     && a.startedAt === b.startedAt
     && a.finishedAt === b.finishedAt
     && a.failedStep === b.failedStep
