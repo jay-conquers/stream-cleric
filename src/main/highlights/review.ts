@@ -58,6 +58,7 @@ export function buildReviewView(runId: string, runDir: string, review: Highlight
   const previews = listMp4(path.join(runDir, "previews"));
   const optionA = fs.existsSync(path.join(runDir, "thumbnails", "option-a.jpg")) ? path.join(runDir, "thumbnails", "option-a.jpg") : null;
   const optionB = fs.existsSync(path.join(runDir, "thumbnails", "option-b.jpg")) ? path.join(runDir, "thumbnails", "option-b.jpg") : null;
+  const vodThumbnailFiles = listVodThumbnailFiles(path.join(runDir, "thumbnails"));
   return {
     runId,
     state: review.state,
@@ -68,12 +69,36 @@ export function buildReviewView(runId: string, runDir: string, review: Highlight
     chosenThumbnail: review.chosenThumbnail ?? null,
     thumbnails: { "option-a": optionA, "option-b": optionB },
     chosenVodThumbnail: review.chosenVodThumbnail ?? null,
+    chosenVodThumbnails: review.chosenVodThumbnails ?? null,
+    ...(Object.keys(vodThumbnailFiles).length > 0 ? { vodThumbnailFiles } : {}),
     publishedAt: review.publishedAt ?? null,
     publishedVideoId: review.publishedVideoId ?? null,
     vodThumbnail: review.vodThumbnail ?? null,
     vodThumbnailNote: review.vodThumbnailNote ?? null,
+    vodThumbnails: review.vodThumbnails ?? null,
     reelThumbnail: review.reelThumbnail ?? null,
   };
+}
+
+/** Per-source VOD option files beside the shared reel options (#753 MS-7). */
+function listVodThumbnailFiles(dir: string): Record<string, { "option-a": string | null; "option-b": string | null }> {
+  const files: Record<string, { "option-a": string | null; "option-b": string | null }> = {};
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return files;
+  }
+  for (const name of names) {
+    const match = /^vod-(.+)-(option-a|option-b)\.jpg$/.exec(name);
+    if (!match) continue;
+    const key = match[1];
+    const option = match[2] as "option-a" | "option-b";
+    const row = files[key] ?? { "option-a": null, "option-b": null };
+    row[option] = name;
+    files[key] = row;
+  }
+  return files;
 }
 
 /**

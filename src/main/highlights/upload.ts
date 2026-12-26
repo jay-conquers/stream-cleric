@@ -17,6 +17,7 @@ import { enqueueDurableWrite } from "../../shared/durable-write";
 import type { HighlightPick } from "../../shared/highlights-selection";
 import type { HighlightsProposal } from "../../shared/highlights-proposal";
 import type { HighlightsReview } from "../../shared/highlights-review";
+import { normalizeSourceKey } from "../../shared/highlights-source-key";
 import type { YoutubeOwnVideo } from "../../shared/platform/youtube-api";
 import type {
   YoutubeUploadClient,
@@ -60,7 +61,33 @@ export interface UploadMetadataInput {
   vodUrl?: string;
   /** The stream/game name, added as a tag when the run carries it. */
   gameName?: string;
+  /**
+   * Every source's game name, for a multi-source run (#753 MS-7). When set it
+   * supersedes `gameName`; duplicates are dropped the same way.
+   */
+  gameNames?: readonly string[];
+  /**
+   * A multi-source run's per-source groups (#753 MS-7, design §8.2). When more
+   * than one source is present the description is grouped under their label
+   * lines; a single source (or none) keeps today's flat description exactly.
+   */
+  sources?: readonly UploadMetadataSource[];
 }
+
+/** One source's grouped description input (#753 MS-7). */
+export interface UploadMetadataSource {
+  /** The source's stable run key, used to match reasons by (key, range). */
+  key: string;
+  /** The heading line for this source. */
+  label: string;
+  /** This source's picks, in reel order, on its own timeline. */
+  picks: readonly HighlightPick[];
+  /** This source's full-VOD link, when one is known. Omitted → no link line. */
+  vodUrl?: string;
+}
+
+/** YouTube's description cap. */
+export const YOUTUBE_DESCRIPTION_MAX = 5000;
 
 /**
  * Assemble the upload metadata.
@@ -70,30 +97,109 @@ export interface UploadMetadataInput {
  *
  * Description: one line per pick (time range plus the pick's reason from the
  * selection data), then `Full VOD: <url>` when the VOD is known. No line is
- * invented when the VOD is unknown.
+ * invented when the VOD is unknown. A multi-source run groups each source's
+ * picks under that source's label line and resolves reasons by (source key,
+ * range), never by position.
  */
 export function buildUploadMetadata(input: UploadMetadataInput): YoutubeUploadMetadata {
   const draft = input.proposal.titling?.titles?.[0]?.trim();
   const title = (draft || input.review.reelTitleLine.trim() || input.sourceName).trim() || "Highlights";
 
-  const reasons = input.proposal.selection?.picks ?? [];
-  const lines = input.picks.map((pick, index) => {
-    const range = `${formatClipClock(pick.startSec)}–${formatClipClock(pick.endSec)}`;
-    const reason = reasons[index]?.reason?.trim();
-    return reason ? `${range} — ${reason}` : range;
-  });
-  if (input.vodUrl) lines.push(`Full VOD: ${input.vodUrl}`);
+  const sources = input.sources ?? [];
+  const single = sources.length === 1 ? sources[0] : undefined;
+  const description = sources.length > 1
+    ? buildGroupedDescription(sources, input.proposal)
+    : buildFlatDescription(single?.picks ?? input.picks, input.proposal, single?.vodUrl ?? input.vodUrl);
 
   return {
     title,
-    description: lines.join("\n"),
-    tags: buildTags(title, input.gameName),
+    description,
+    tags: buildTags(title, input.gameNames ?? input.gameName),
     categoryId: YOUTUBE_CATEGORY_GAMING,
   };
 }
 
-/** Deduped title words plus the stream/game name, within YouTube's tag limits. */
-export function buildTags(title: string, gameName?: string): string[] {
+/** Today's flat description, unchanged for single-source runs. Reasons stay positional. */
+function buildFlatDescription(picks: readonly HighlightPick[], proposal: HighlightsProposal, vodUrl?: string): string {
+  const reasons = proposal.selection?.picks ?? [];
+  const lines = picks.map((pick, index) => {
+    const range = `${formatClipClock(pick.startSec)}–${formatClipClock(pick.endSec)}`;
+    const reason = reasons[index]?.reason?.trim();
+    return reason ? `${range} — ${reason}` : range;
+  });
+  if (vodUrl) lines.push(`Full VOD: ${vodUrl}`);
+  return lines.join("\n");
+}
+
+interface DescriptionSection {
+  label: string;
+  picks: { range: string; reason: string }[];
+  vodUrl?: string;
+}
+
+/**
+ * The grouped description (design §8.2): each source's label line, its pick
+ * lines, then its full-VOD line. Reasons resolve by (source key, range).
+ * Truncation keeps every heading and VOD line: it drops reason text first,
+ * then whole pick lines from the longest sections (never the links).
+ */
+function buildGroupedDescription(sources: readonly UploadMetadataSource[], proposal: HighlightsProposal): string {
+  const proposed = proposal.selection?.picks ?? [];
+  const sections: DescriptionSection[] = sources.map((source) => ({
+    label: source.label,
+    picks: source.picks.map((pick) => {
+      const reason = proposed.find(
+        (candidate) => normalizeSourceKey(candidate.sourceKey) === normalizeSourceKey(source.key)
+          && candidate.startSec === pick.startSec
+          && candidate.endSec === pick.endSec,
+      )?.reason?.trim() ?? "";
+      return { range: `${formatClipClock(pick.startSec)}–${formatClipClock(pick.endSec)}`, reason };
+    }),
+    ...(source.vodUrl ? { vodUrl: source.vodUrl } : {}),
+  }));
+
+  let text = renderDescriptionSections(sections, true);
+  if (text.length <= YOUTUBE_DESCRIPTION_MAX) return text;
+  // Reasons go first; every pick keeps its range.
+  text = renderDescriptionSections(sections, false);
+  if (text.length <= YOUTUBE_DESCRIPTION_MAX) return text;
+  // Then whole pick lines, always from the longest section.
+  while (text.length > YOUTUBE_DESCRIPTION_MAX) {
+    const longest = longestSectionWithPicks(sections);
+    if (!longest) break;
+    longest.picks.pop();
+    text = renderDescriptionSections(sections, false);
+  }
+  return text;
+}
+
+function renderDescriptionSections(sections: readonly DescriptionSection[], withReasons: boolean): string {
+  return sections
+    .map((section) => {
+      const lines = [section.label];
+      for (const pick of section.picks) lines.push(withReasons && pick.reason ? `${pick.range} — ${pick.reason}` : pick.range);
+      if (section.vodUrl) lines.push(`Full VOD: ${section.vodUrl}`);
+      return lines.join("\n");
+    })
+    .join("\n\n");
+}
+
+function longestSectionWithPicks(sections: readonly DescriptionSection[]): DescriptionSection | null {
+  let longest: DescriptionSection | null = null;
+  let longestLength = -1;
+  for (const section of sections) {
+    if (section.picks.length === 0) continue;
+    const length = renderDescriptionSections([section], false).length;
+    if (length > longestLength) {
+      longest = section;
+      longestLength = length;
+    }
+  }
+  return longest;
+}
+
+/** Deduped title words plus every stream/game name, within YouTube's tag limits. */
+export function buildTags(title: string, gameName?: string | readonly string[]): string[] {
   const tags: string[] = [];
   const seen = new Set<string>();
   for (const word of titleWords(title)) {
@@ -103,11 +209,16 @@ export function buildTags(title: string, gameName?: string): string[] {
     seen.add(key);
     tags.push(tag);
   }
-  const game = (gameName ?? "").trim();
-  if (game) {
-    const tag = game.slice(0, 100);
+  const games = typeof gameName === "string" ? [gameName] : gameName ?? [];
+  for (const game of games) {
+    const name = game.trim();
+    if (!name) continue;
+    const tag = name.slice(0, 100);
     const key = tag.toLowerCase();
-    if (!seen.has(key)) tags.push(tag);
+    if (!seen.has(key)) {
+      seen.add(key);
+      tags.push(tag);
+    }
   }
   // Total across all tags may not exceed 500 characters.
   const out: string[] = [];

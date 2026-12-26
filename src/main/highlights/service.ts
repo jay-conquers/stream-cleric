@@ -23,6 +23,7 @@ import type {
   JobManifest,
   JobSource,
   RunReport,
+  RunSource,
   TranscriptionSetupProgress,
   TranscriptionSetupProgressView,
   TranscriptionSetupResult,
@@ -35,8 +36,8 @@ import { transcriptExcerptFor } from "../../shared/highlights-candidates";
 import { parsePicks, previewNameForPick, type HighlightsSelection, type HighlightPick } from "../../shared/highlights-selection";
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import type { PoolAvailability, PoolCollection, PoolEntry, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
-import { foldTitleLine, transitionReview, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView } from "../../shared/highlights-review";
-import { intermediateArgs, thumbnailOptionMidpoints } from "../../shared/highlights-render";
+import { foldTitleLine, transitionReview, vodThumbnailOptionFileName, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView, type VodThumbnailOutcome, type VodThumbnailResult } from "../../shared/highlights-review";
+import { intermediateArgs, thumbnailOptionMidpoints, type ThumbnailRecipe } from "../../shared/highlights-render";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
 import {
   buildSelectionPrompt,
@@ -69,7 +70,7 @@ import { fetchModelList } from "./models";
 import { HighlightsRunIndex } from "./run-index";
 import { HighlightsRunner } from "./runner";
 import { MediaRunner } from "./media";
-import { readCandidates } from "./candidates";
+import { readCandidates, resolveVodFrame } from "./candidates";
 import { primarySourceOf, sourceDisplayName, sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
 import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
 import type { HighlightsConnection, HighlightsConnections } from "./connections";
@@ -1746,6 +1747,11 @@ export class HighlightsService {
     if (!provider.connected()) throw new UploadRefusalError("not-connected", "Connect your YouTube account before publishing.");
     if (!provider.canUpload()) throw new UploadRefusalError("needs-allow", "Allow YouTube uploads on your account before publishing.");
 
+    // A multi-source run keeps the singular behavior wholly separate: grouped
+    // metadata, per-source identification, and per-source thumbnail outcomes
+    // (#753 MS-7). A single-source run takes exactly the HL6 path below.
+    if (manifest.sources.length > 1) return this.publishMulti(runId, dir, manifest, review, state, provider, reelPath);
+
     // 3. Identify the VOD (for the description link and the VOD thumbnail). A
     // failure here must not abort the publish: it is treated as not-identified.
     const identified = await this.identifyVodSafe(provider, dir, manifest);
@@ -1779,6 +1785,82 @@ export class HighlightsService {
     return { review: this.reviewView(runId, dir), ...(thumbnailError ? { thumbnailError } : {}) };
   }
 
+  /**
+   * The multi-source publish (#753 MS-7, design §8.2). The singular guard,
+   * in-flight claim, and videoId-before-thumbnails rule are unchanged; only
+   * the metadata and the thumbnail targets generalize. Per-source outcomes
+   * persist after each target, so a crash mid-publish keeps what was set.
+   */
+  private async publishMulti(
+    runId: string,
+    dir: string,
+    manifest: JobManifest,
+    review: HighlightsReview,
+    state: ReturnType<typeof transitionReview>,
+    provider: UploadsProvider,
+    reelPath: string,
+  ): Promise<HighlightsPublishResult> {
+    const sources = await this.identifySources(provider, dir, manifest);
+    const record = readUploadSessionRecord(dir);
+    const reelSize = fs.statSync(reelPath).size;
+    const videoId = record?.videoId ?? (await this.uploadReelMulti(provider, dir, manifest, review, sources, reelPath, reelSize, record));
+    const { reelThumbnail, outcomes, thumbnailError } = await this.publishThumbnailsMulti(provider, dir, review, videoId, sources);
+
+    // The publish record is written from a fresh read, as HL6 does; the
+    // per-source rows were already persisted incrementally above.
+    const fresh = readReview(dir);
+    await writeReview(dir, {
+      ...fresh,
+      state,
+      publishedAt: this.now(),
+      publishedVideoId: videoId,
+      reelThumbnail,
+      vodThumbnails: outcomes,
+    });
+    await clearUploadSession(dir);
+    return { review: this.reviewView(runId, dir), ...(thumbnailError ? { thumbnailError } : {}) };
+  }
+
+  /** Every source's identification, label, and full-VOD link, in manifest order. */
+  private async identifySources(provider: UploadsProvider, dir: string, manifest: JobManifest): Promise<SourceVodState[]> {
+    const states: SourceVodState[] = [];
+    for (let index = 0; index < manifest.sources.length; index += 1) {
+      const runSource = manifest.sources[index];
+      if (!runSource) continue;
+      const identification = await this.identifyVodForSource(provider, dir, manifest, runSource.key, runSource.source);
+      const vodUrl = runSource.source.kind === "twitch-vod"
+        ? twitchVodUrl(runSource.source.vodId)
+        : identification.kind === "identified"
+          ? youtubeWatchUrl(identification.videoId)
+          : undefined;
+      states.push({
+        key: runSource.key,
+        index,
+        source: runSource.source,
+        displayName: sourceDisplayName(runSource.source),
+        identification,
+        ...(vodUrl ? { vodUrl } : {}),
+      });
+    }
+    return states;
+  }
+
+  /** Identify one source's VOD from ITS OWN start and length; never a guess, never fatal. */
+  private async identifyVodForSource(provider: UploadsProvider, dir: string, manifest: JobManifest, key: string, source: JobSource): Promise<VodIdentification> {
+    const startMs = sourceStartMsOf(source);
+    const durationSec = source.kind === "twitch-vod"
+      ? source.vodDurationSec
+      : readProbeDurationSec(sourceArtifactDir(dir, manifest.sources, key));
+    if (durationSec <= 0) {
+      return { kind: "not-identified", reason: "The recording length is unknown, so the VOD was not chosen." };
+    }
+    try {
+      return await provider.identifyVod({ startMs, durationSec });
+    } catch (err) {
+      return { kind: "not-identified", reason: err instanceof Error ? err.message : "The VOD could not be identified." };
+    }
+  }
+
   /** Upload the reel, resuming a persisted session, and return the video id. */
   private async uploadReel(
     provider: UploadsProvider,
@@ -1805,7 +1887,47 @@ export class HighlightsService {
       vodUrl,
       gameName: source.kind === "twitch-vod" ? source.title : undefined,
     });
+    return this.uploadReelWithMetadata(provider, dir, metadata, reelPath, reelSize, record);
+  }
 
+  /** Build the grouped multi-source metadata and upload the reel. */
+  private async uploadReelMulti(
+    provider: UploadsProvider,
+    dir: string,
+    manifest: JobManifest,
+    review: HighlightsReview,
+    sources: readonly SourceVodState[],
+    reelPath: string,
+    reelSize: number,
+    record: ReturnType<typeof readUploadSessionRecord>,
+  ): Promise<string> {
+    const picks = readSelection(dir).picks;
+    const proposal = readRunProposal(dir);
+    const metadata = buildUploadMetadata({
+      sourceName: sourceNameOf(primarySourceOf(manifest)),
+      review,
+      proposal,
+      picks,
+      sources: sources.map((state) => ({
+        key: state.key,
+        label: `Stream ${state.index + 1}: ${state.displayName}`,
+        picks: picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === state.key),
+        ...(state.vodUrl ? { vodUrl: state.vodUrl } : {}),
+      })),
+      gameNames: sources.flatMap((state) => (state.source.kind === "twitch-vod" && state.source.title ? [state.source.title] : [])),
+    });
+    return this.uploadReelWithMetadata(provider, dir, metadata, reelPath, reelSize, record);
+  }
+
+  /** The resumable upload itself, shared by the singular and multi-source paths. */
+  private async uploadReelWithMetadata(
+    provider: UploadsProvider,
+    dir: string,
+    metadata: ReturnType<typeof buildUploadMetadata>,
+    reelPath: string,
+    reelSize: number,
+    record: ReturnType<typeof readUploadSessionRecord>,
+  ): Promise<string> {
     // A persisted session only resumes when its total bytes still match the
     // actual reel file; a mismatch means the session belongs to a different
     // file, so it is cleared and the upload starts fresh.
@@ -1914,6 +2036,115 @@ export class HighlightsService {
   }
 
   /**
+   * Set each identified source's VOD thumbnail from that source's own pick
+   * (#753 MS-7). Outcomes are recorded per source and persisted after every
+   * target, before the next one starts. Two sources that identify the same
+   * YouTube video share ONE `thumbnails.set`; a source with no pick is skipped
+   * and surfaced, never given the reel's image. No-pick is checked before
+   * not-identified.
+   */
+  private async publishThumbnailsMulti(
+    provider: UploadsProvider,
+    dir: string,
+    review: HighlightsReview,
+    videoId: string,
+    sources: readonly SourceVodState[],
+  ): Promise<{ reelThumbnail: "set" | "skipped-no-pick" | "failed"; outcomes: VodThumbnailResult[]; thumbnailError?: string }> {
+    const errors: string[] = [];
+    let reelThumbnail: "set" | "skipped-no-pick" | "failed" = "skipped-no-pick";
+    if (review.chosenThumbnail) {
+      const imagePath = path.join(dir, "thumbnails", `${review.chosenThumbnail}.jpg`);
+      if (fs.existsSync(imagePath)) {
+        try {
+          await provider.setThumbnail({ videoId, imagePath });
+          reelThumbnail = "set";
+        } catch (err) {
+          reelThumbnail = "failed";
+          errors.push(err instanceof Error ? err.message : "The reel thumbnail could not be set.");
+        }
+      } else {
+        reelThumbnail = "failed";
+        errors.push("The reel thumbnail file was missing.");
+      }
+    }
+
+    // Preserve outcomes already persisted by an earlier attempt. A source that
+    // was already set is not set again on resume.
+    const seeded = new Map((review.vodThumbnails ?? []).map((row) => [row.sourceKey, row] as const));
+    const outcomes: VodThumbnailResult[] = [...(review.vodThumbnails ?? [])];
+    const record = (row: VodThumbnailResult): void => {
+      const at = outcomes.findIndex((item) => item.sourceKey === row.sourceKey);
+      if (at >= 0) outcomes[at] = row;
+      else outcomes.push(row);
+    };
+    // A shared video that a prior attempt already set must not be set again.
+    const targetOutcomes = new Map<string, { outcome: VodThumbnailOutcome; note?: string }>();
+    for (const state of sources) {
+      const prior = seeded.get(state.key);
+      if (prior?.outcome === "set" && state.identification.kind === "identified") {
+        targetOutcomes.set(state.identification.videoId, { outcome: "set" });
+      }
+    }
+
+    for (const state of sources) {
+      const stream = `Stream ${state.index + 1}'s VOD`;
+      const chosen = review.chosenVodThumbnails?.[state.key];
+      const prior = seeded.get(state.key);
+      let outcome: VodThumbnailResult;
+      if (!chosen) {
+        // Precedence #1: no pick is surfaced per source before identification.
+        outcome = { sourceKey: state.key, outcome: "skipped-no-pick", note: `${stream}: no thumbnail pick — left as-is` };
+      } else if (prior?.outcome === "set") {
+        outcome = prior;
+      } else if (state.identification.kind !== "identified") {
+        outcome = { sourceKey: state.key, outcome: "skipped-not-identified", note: `${stream}: ${state.identification.reason}` };
+      } else {
+        const target = state.identification.videoId;
+        const shared = targetOutcomes.get(target);
+        if (shared) {
+          outcome = shared.outcome === "set"
+            ? { sourceKey: state.key, outcome: "set" }
+            : { sourceKey: state.key, outcome: "failed", ...(shared.note ? { note: `${stream}: ${shared.note}` } : {}) };
+        } else {
+          const imagePath = path.join(dir, "thumbnails", vodThumbnailOptionFileName(state.key, chosen));
+          if (fs.existsSync(imagePath)) {
+            try {
+              await provider.setThumbnail({ videoId: target, imagePath });
+              outcome = { sourceKey: state.key, outcome: "set" };
+              targetOutcomes.set(target, { outcome: "set" });
+            } catch (err) {
+              const message = err instanceof Error ? err.message : "The VOD thumbnail could not be set.";
+              errors.push(message);
+              outcome = { sourceKey: state.key, outcome: "failed", note: `${stream}: ${message}` };
+              targetOutcomes.set(target, { outcome: "failed", note: message });
+            }
+          } else {
+            const message = "The VOD thumbnail file was missing.";
+            errors.push(message);
+            outcome = { sourceKey: state.key, outcome: "failed", note: `${stream}: ${message}` };
+            targetOutcomes.set(target, { outcome: "failed", note: message });
+          }
+        }
+      }
+      record(outcome);
+      // Incremental durability: this target's outcome is on disk before the
+      // next source's work begins, so a crash never loses it.
+      await writeReview(dir, { ...readReview(dir), vodThumbnails: [...outcomes] });
+    }
+
+    // Only the current manifest's sources belong in the final record.
+    const order = new Map(sources.map((state, index) => [state.key, index] as const));
+    const final = outcomes
+      .filter((row) => order.has(row.sourceKey))
+      .sort((a, b) => (order.get(a.sourceKey) ?? 0) - (order.get(b.sourceKey) ?? 0));
+    return {
+      reelThumbnail,
+      outcomes: final,
+      ...(errors.length > 0 ? { thumbnailError: errors.join(" ") } : {}),
+    };
+  }
+
+  /**
    * The file a reveal should show: the reel inside a bundle this run exported,
    * falling back to the bundle's title file or a thumbnail. The name must be a
    * plain folder name directly under the saved export destination, so a
@@ -1977,25 +2208,88 @@ export class HighlightsService {
     const logoPath = typeof row.logoPath === "string" ? row.logoPath.trim() : "";
 
     const manifest = this.store.read(runId);
-    const sourcePath = manifest ? sourcePathOf(primarySourceOf(manifest)) : "";
     const picks = readSelection(dir).picks;
-    const candidates = readCandidateList(dir);
-
-    const { a, b } = thumbnailOptionMidpoints(picks, candidates);
     const fontPath = thumbnailFontPath();
     const thumbnailsDir = path.join(dir, "thumbnails");
     fs.mkdirSync(thumbnailsDir, { recursive: true });
-    const optionAPath = path.join(thumbnailsDir, "option-a.jpg");
-    const optionBPath = path.join(thumbnailsDir, "option-b.jpg");
     const recipe = (line1: string, line2: string) => ({ line1, line2, fontPath, logoPath: logoPath || null });
-    const optionA = await renderThumbnail(this.media, sourcePath, a, optionAPath, recipe(reelTitleLine, vodTitleLine));
-    if (!optionA.ok) throw new Error(optionA.message);
-    const optionB = await renderThumbnail(this.media, sourcePath, b, optionBPath, recipe(vodTitleLine, reelTitleLine));
-    if (!optionB.ok) throw new Error(optionB.message);
+
+    if (manifest && manifest.sources.length > 1) {
+      // Multi-source (#753 MS-7): the shared reel pair keeps today's names;
+      // each source gets its own pair from its own stream's frames.
+      await this.generateMultiSourceThumbnails(manifest, dir, picks, recipe, reelTitleLine, vodTitleLine);
+    } else {
+      const sourcePath = manifest ? sourcePathOf(primarySourceOf(manifest)) : "";
+      const candidates = readCandidateList(dir);
+      const { a, b } = thumbnailOptionMidpoints(picks, candidates);
+      const optionAPath = path.join(thumbnailsDir, "option-a.jpg");
+      const optionBPath = path.join(thumbnailsDir, "option-b.jpg");
+      const optionA = await renderThumbnail(this.media, sourcePath, a, optionAPath, recipe(reelTitleLine, vodTitleLine));
+      if (!optionA.ok) throw new Error(optionA.message);
+      const optionB = await renderThumbnail(this.media, sourcePath, b, optionBPath, recipe(vodTitleLine, reelTitleLine));
+      if (!optionB.ok) throw new Error(optionB.message);
+    }
 
     const review = readReview(dir);
     await writeReview(dir, { ...review, reelTitleLine, vodTitleLine });
     return this.reviewView(runId, dir, manifest?.steps.review.detail, manifest?.steps.render.detail);
+  }
+
+  /** Generate the shared reel pair and one source-qualified pair per source (#753 MS-7). */
+  private async generateMultiSourceThumbnails(
+    manifest: JobManifest,
+    dir: string,
+    picks: readonly HighlightPick[],
+    recipe: (line1: string, line2: string) => ThumbnailRecipe,
+    reelTitleLine: string,
+    vodTitleLine: string,
+  ): Promise<void> {
+    const thumbnailsDir = path.join(dir, "thumbnails");
+    // The reel's two shared outputs are today's pair, resolved against the
+    // source that owns each midpoint.
+    const { a, b } = thumbnailOptionMidpoints(picks, readCandidateList(dir));
+    const frameA = this.thumbnailFrameForMidpoint(manifest, dir, picks, a);
+    if (!frameA) throw new Error("The frames for the reel thumbnail could not be found in this run.");
+    const optionA = await renderThumbnail(this.media, frameA.source, frameA.offsetSec, path.join(thumbnailsDir, "option-a.jpg"), recipe(reelTitleLine, vodTitleLine));
+    if (!optionA.ok) throw new Error(optionA.message);
+    const frameB = this.thumbnailFrameForMidpoint(manifest, dir, picks, b);
+    if (!frameB) throw new Error("The frames for the reel thumbnail could not be found in this run.");
+    const optionB = await renderThumbnail(this.media, frameB.source, frameB.offsetSec, path.join(thumbnailsDir, "option-b.jpg"), recipe(vodTitleLine, reelTitleLine));
+    if (!optionB.ok) throw new Error(optionB.message);
+
+    for (const runSource of manifest.sources) {
+      const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
+      if (sourcePicks.length === 0) continue;
+      const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
+      const { a: sourceA, b: sourceB } = thumbnailOptionMidpoints(sourcePicks, readCandidateList(sourceDir));
+      const frameSA = this.thumbnailFrameForSource(manifest, dir, runSource, sourceA);
+      if (!frameSA) throw new Error(`The frames for Stream ${manifest.sources.indexOf(runSource) + 1}'s thumbnail could not be found.`);
+      const frameSB = this.thumbnailFrameForSource(manifest, dir, runSource, sourceB);
+      if (!frameSB) throw new Error(`The frames for Stream ${manifest.sources.indexOf(runSource) + 1}'s thumbnail could not be found.`);
+      const fileA = path.join(thumbnailsDir, vodThumbnailOptionFileName(runSource.key, "option-a"));
+      const fileB = path.join(thumbnailsDir, vodThumbnailOptionFileName(runSource.key, "option-b"));
+      const renderedA = await renderThumbnail(this.media, frameSA.source, frameSA.offsetSec, fileA, recipe(reelTitleLine, vodTitleLine));
+      if (!renderedA.ok) throw new Error(renderedA.message);
+      const renderedB = await renderThumbnail(this.media, frameSB.source, frameSB.offsetSec, fileB, recipe(vodTitleLine, reelTitleLine));
+      if (!renderedB.ok) throw new Error(renderedB.message);
+    }
+  }
+
+  /** Resolve a reel midpoint against the source of the pick that covers it. */
+  private thumbnailFrameForMidpoint(manifest: JobManifest, dir: string, picks: readonly HighlightPick[], midSec: number): SourceFrame | null {
+    const pick = picks.find((item) => midSec >= item.startSec && midSec <= item.endSec) ?? picks[0];
+    if (!pick) return null;
+    const runSource = sourceForKey(manifest.sources, normalizeSourceKey(pick.sourceKey));
+    if (!runSource) return null;
+    return this.thumbnailFrameForSource(manifest, dir, runSource, midSec);
+  }
+
+  /** One source's media and in-file offset for a timeline midpoint (MS-6's tile geometry for vod). */
+  private thumbnailFrameForSource(manifest: JobManifest, dir: string, runSource: RunSource, midSec: number): SourceFrame | null {
+    if (runSource.source.kind === "file") return { source: runSource.source.path, offsetSec: midSec };
+    const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
+    const frame = resolveVodFrame(sourceDir, midSec);
+    return frame ? { source: frame.file, offsetSec: frame.offsetSec } : null;
   }
 
   /** Persist the chosen thumbnail option. */
@@ -2008,14 +2302,24 @@ export class HighlightsService {
     return this.reviewView(runId, dir);
   }
 
-  /** Persist the distinct VOD-thumbnail pick (Jay's amendment, #433). */
-  async chooseVodThumbnail(runId: string, option: unknown): Promise<HighlightsReviewView> {
+  /** Persist the distinct VOD-thumbnail pick (Jay's amendment, #433), per source for a compilation (#753 MS-7). */
+  async chooseVodThumbnail(runId: string, option: unknown, sourceKey?: unknown): Promise<HighlightsReviewView> {
     this.requireRun(runId);
     if (option !== "option-a" && option !== "option-b") throw new Error("Choose one of the thumbnail options.");
     const dir = this.store.dirOf(runId);
     const review = readReview(dir);
     if (review.state === "published") throw new Error("This run is already published, so its thumbnails can no longer be changed.");
-    await writeReview(dir, { ...review, chosenVodThumbnail: option });
+    const manifest = this.store.read(runId);
+    if (manifest && manifest.sources.length > 1) {
+      const key = typeof sourceKey === "string" && sourceKey ? normalizeSourceKey(sourceKey) : "";
+      if (!key || !manifest.sources.some((runSource) => runSource.key === key)) {
+        throw new Error("Choose which stream's VOD this thumbnail is for.");
+      }
+      const picks: Record<string, "option-a" | "option-b"> = { ...review.chosenVodThumbnails, [key]: option };
+      await writeReview(dir, { ...review, chosenVodThumbnails: picks });
+    } else {
+      await writeReview(dir, { ...review, chosenVodThumbnail: option });
+    }
     return this.reviewView(runId, dir);
   }
 
@@ -2386,6 +2690,23 @@ export class HighlightsService {
       return null;
     }
   }
+}
+
+/** One source's publish-time VOD state (#753 MS-7). */
+interface SourceVodState {
+  key: string;
+  /** Zero-based manifest position, for the human "Stream N" label. */
+  index: number;
+  source: JobSource;
+  displayName: string;
+  identification: VodIdentification;
+  vodUrl?: string;
+}
+
+/** A frame's media source and in-file offset. */
+interface SourceFrame {
+  source: string;
+  offsetSec: number;
 }
 
 function readCandidateList(dir: string): ShortlistCandidate[] {

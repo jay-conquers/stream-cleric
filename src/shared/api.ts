@@ -516,8 +516,8 @@ export interface StreamClericApi {
   highlightsThumbnailGenerate(runId: string, input: { reelTitleLine: string; vodTitleLine: string; logoPath?: string }): Promise<HighlightsReviewView>;
   /** Persist the chosen thumbnail option. */
   highlightsThumbnailChoose(runId: string, option: "option-a" | "option-b"): Promise<HighlightsReviewView>;
-  /** Persist the distinct VOD-thumbnail pick (#433). */
-  highlightsThumbnailChooseVod(runId: string, option: "option-a" | "option-b"): Promise<HighlightsReviewView>;
+  /** Persist the distinct VOD-thumbnail pick (#433), per source for a compilation (#753 MS-7). */
+  highlightsThumbnailChooseVod(runId: string, option: "option-a" | "option-b", sourceKey?: string): Promise<HighlightsReviewView>;
   /** Copy a rendered run's bundle into the saved export folder. The run directory is only read. */
   highlightsExport(runId: string): Promise<HighlightsExportResult>;
   /** Publish a rendered run's reel to YouTube through the user's own connection (#433). */

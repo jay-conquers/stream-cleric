@@ -169,6 +169,31 @@ async function frameThumbnail(
 }
 
 /**
+ * Resolve a vod timeline midpoint to a covering ready tile's file and its
+ * in-file offset. This is the one tile-frame geometry the candidates view and
+ * the per-source thumbnail generator share (#753 MS-6, MS-7): the offset is
+ * the midpoint minus the clip's actual start (`vodOffsetSec − duration`). No
+ * covering ready tile means no frame.
+ */
+export function resolveVodFrame(sourceDir: string, midSec: number): { file: string; offsetSec: number; tileId: string } | null {
+  const map = readSegmentMap(sourceDir);
+  const covering = Object.entries(map.segments)
+    .flatMap(([id, record]) => {
+      const geometry = segmentGeometry(id);
+      return geometry ? [{ id, record, geometry }] : [];
+    })
+    .filter((item) => item.record.state === "ready" && typeof item.record.localFile === "string" && fs.existsSync(item.record.localFile))
+    .filter((item) => midSec >= item.geometry.startSec && midSec <= item.geometry.endSec)
+    .sort((a, b) => a.geometry.startSec - b.geometry.startSec)[0];
+  if (!covering || !covering.record.localFile) return null;
+  const computedDuration = Math.min(CLIP_MAX_SEC, covering.geometry.endSec - covering.geometry.startSec + 2 * CLIP_PAD_SEC);
+  const durationSec = covering.record.durationSec ?? computedDuration;
+  const clipStart = Math.round(covering.geometry.endSec + CLIP_PAD_SEC) - durationSec;
+  const offsetSec = Math.max(0, Math.min(durationSec, midSec - clipStart));
+  return { file: covering.record.localFile, offsetSec, tileId: covering.id };
+}
+
+/**
  * A vod candidate's frame from its covering downloaded tile. The in-file
  * offset is the midpoint minus the clip's actual start (`vodOffsetSec −
  * duration`), the same geometry `planPickMedia` uses to cut the pick. No
@@ -183,21 +208,9 @@ async function vodTileThumbnail(
   frames: string,
 ): Promise<HighlightsCandidateView["thumbnail"]> {
   const midSec = (candidate.startSec + candidate.endSec) / 2;
-  const map = readSegmentMap(sourceDir);
-  const covering = Object.entries(map.segments)
-    .flatMap(([id, record]) => {
-      const geometry = segmentGeometry(id);
-      return geometry ? [{ id, record, geometry }] : [];
-    })
-    .filter((item) => item.record.state === "ready" && typeof item.record.localFile === "string" && fs.existsSync(item.record.localFile))
-    .filter((item) => midSec >= item.geometry.startSec && midSec <= item.geometry.endSec)
-    .sort((a, b) => a.geometry.startSec - b.geometry.startSec)[0];
-  if (!covering || !covering.record.localFile) return null;
-  const computedDuration = Math.min(CLIP_MAX_SEC, covering.geometry.endSec - covering.geometry.startSec + 2 * CLIP_PAD_SEC);
-  const durationSec = covering.record.durationSec ?? computedDuration;
-  const clipStart = Math.round(covering.geometry.endSec + CLIP_PAD_SEC) - durationSec;
-  const offset = Math.max(0, Math.min(durationSec, midSec - clipStart));
-  const file = path.join(frames, `frame-${key}-tile-${covering.id}-${Math.round(midSec * 1000)}.jpg`);
+  const frame = resolveVodFrame(sourceDir, midSec);
+  if (!frame) return null;
+  const file = path.join(frames, `frame-${key}-tile-${frame.tileId}-${Math.round(midSec * 1000)}.jpg`);
   const cached = readBytes(file);
   if (cached) return { mime: "image/jpeg", bytes: cached };
   try {
@@ -206,7 +219,7 @@ async function vodTileThumbnail(
     return null;
   }
   try {
-    const result = await options.media.run("ffmpeg", frameExtractionArgs(covering.record.localFile, offset, file));
+    const result = await options.media.run("ffmpeg", frameExtractionArgs(frame.file, frame.offsetSec, file));
     if (!result.ok || result.code !== 0) {
       options.log?.(`could not extract a tile frame at ${midSec.toFixed(1)}s`);
       return null;
