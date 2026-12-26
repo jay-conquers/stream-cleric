@@ -13,12 +13,13 @@
 
 import { createHash } from "node:crypto";
 import type { ShortlistCandidate } from "../../shared/highlights-shortlist";
+import { normalizeSourceKey } from "../../shared/highlights-source-key";
 
 function shortHash(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 16);
 }
 
-/** A candidate's id: derived in the main process from the run id and the candidate's range. */
-export function candidateIdFor(runId: string, candidate: Pick<ShortlistCandidate, "startSec" | "endSec">): string {
-  return shortHash(`${runId}\n${candidate.startSec}\n${candidate.endSec}`);
+/** A candidate's id: derived in the main process from the run id, the source, and the candidate's range. */
+export function candidateIdFor(runId: string, candidate: Pick<ShortlistCandidate, "startSec" | "endSec" | "sourceKey">): string {
+  return shortHash(`${runId}\n${normalizeSourceKey(candidate.sourceKey)}\n${candidate.startSec}\n${candidate.endSec}`);
 }

@@ -9,11 +9,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { buildShortlist } from "../../shared/highlights-shortlist";
-import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence } from "../../shared/highlights-shortlist";
+import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence, ShortlistCandidate } from "../../shared/highlights-shortlist";
 import { mapSignalsToRecording, parseHighlightSignals, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
-import type { HighlightsSettings, JobManifest, JobSource, RunReport } from "../../shared/highlights";
+import type { HighlightsSettings, JobManifest, JobSource, RunReport, RunSource } from "../../shared/highlights";
 import { concatList, intermediateArgs } from "../../shared/highlights-render";
-import { snapPicksForRender, type SnapRange } from "../../shared/highlights-snap";
+import { snapPickRange, type SnapRange } from "../../shared/highlights-snap";
+import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import { HEARTBEAT_MS, closeClipsForSources, type HighlightsJobStore } from "./job-store";
 import type { MediaRunner } from "./media";
 import { transcriptionChunkArgs, transcriptionPrepArgs } from "./media";
@@ -21,7 +22,9 @@ import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./r
 import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
-import { formatYmd, primarySourceOf, sourceNameOf, sourcePathOf, sourceStartMsOf, sourceTitleOf } from "./source";
+import type { HighlightPick } from "../../shared/highlights-selection";
+import { formatYmd, primarySourceOf, sourceDisplayName, sourceNameOf, sourcePathOf, sourceStartMsOf, sourceTitleOf, sourcesOf } from "./source";
+import { sourceArtifactDir } from "./source-artifacts";
 import {
   CLIPS_CONFIRM_BUDGET_MS,
   CLIPS_DOWNLOAD_WINDOW_MS,
@@ -95,10 +98,12 @@ type WorkStep = "source" | "transcribe" | "scan" | "shortlist" | "clips" | "revi
 interface StepOutcome {
   artifact?: string;
   detail?: string;
-  /** The run's transcript is the honest empty shape: transcription was skipped, not silently absent. */
-  noTranscript?: boolean;
-  /** The clips step transcribed its media, so a prep's `noTranscript` flag should be cleared. */
-  clearNoTranscript?: boolean;
+  /**
+   * The run's transcript-degradation state, resolved by the transcribe and
+   * clips steps. `noTranscript` is true when every source lacks a transcript;
+   * `sources` lists the degraded source keys (empty clears the field).
+   */
+  transcript?: { noTranscript: boolean; sources: string[] };
 }
 
 /**
@@ -113,6 +118,22 @@ const TRANSCRIPTION_UNAVAILABLE_CODES: ReadonlySet<WhisperCode> = new Set(["stal
 /** The done step's detail, and the run log line's sentence, for a signals-only run. */
 const SIGNALS_ONLY_DETAIL = "Skipped: transcription unavailable — signals only.";
 const SIGNALS_ONLY_SUMMARY = "The run finished without a transcript (transcription was unavailable), so candidates were built from activity signals alone.";
+
+/** The done step's detail when only some sources degraded: names them, never the whole run. */
+function someDegradedDetail(names: string[]): string {
+  return `Transcription unavailable for ${names.join(", ")} — signals only for those sources.`;
+}
+
+/** Apply a step's transcript-degradation state onto the manifest, clearing fields when the state is empty. */
+function applyTranscriptState(manifest: JobManifest, transcript: StepOutcome["transcript"] | undefined): JobManifest {
+  if (!transcript) return manifest;
+  const next = { ...manifest };
+  if (transcript.noTranscript) next.noTranscript = true;
+  else delete next.noTranscript;
+  if (transcript.sources.length > 0) next.noTranscriptSources = transcript.sources;
+  else delete next.noTranscriptSources;
+  return next;
+}
 
 class StepError extends Error {
   /** The helper failure code this step failed with, when it has one. */
@@ -357,14 +378,13 @@ export class HighlightsRunner {
       // still-running manifest must not queue behind this write and undo it.
       await stopHeartbeat();
       const now = this.now();
-      const done: JobManifest = {
+      const base: JobManifest = {
         ...current,
         step,
         heartbeat: now,
         steps: { ...current.steps, [step]: { status: "done", startedAt: started, endedAt: now, ...(outcome.detail ? { detail: outcome.detail } : {}) } },
-        ...(outcome.noTranscript ? { noTranscript: true } : {}),
       };
-      if (outcome.clearNoTranscript) delete done.noTranscript;
+      const done = applyTranscriptState(base, outcome.transcript);
       if (step === "render" && outcome.artifact) done.report = this.renderReport(current, outcome.artifact);
       await this.store.write(done);
       this.log(`highlights step done: ${step}${outcome.detail ? `: ${outcome.detail}` : ""}`);
@@ -442,10 +462,11 @@ export class HighlightsRunner {
   private async runStep(manifest: JobManifest, step: WorkStep, runSignal: AbortSignal): Promise<{ manifest: JobManifest; artifact?: string }> {
     const started = this.now();
     const runId = manifest.runId;
-    // Per-step controller: the step's timeout (and a step failure) abort this
-    // so the step's child work (ffmpeg, the whisper helper) actually stops,
-    // rather than only rejecting the runner's promise. The run-level cancel
-    // signal is forwarded onto it too.
+    // Per-step controller: a step failure aborts this so the step's child work
+    // (ffmpeg, the whisper helper) actually stops, rather than only rejecting
+    // the runner's promise. The run-level cancel signal is forwarded onto it
+    // too. Each source's work runs under its OWN child controller (linked to
+    // this one), so the timeout budget re-arms per source.
     const stepController = new AbortController();
     const forwardRunAbort = () => stepController.abort();
     if (runSignal.aborted) stepController.abort();
@@ -463,18 +484,18 @@ export class HighlightsRunner {
     let stopHeartbeat: (() => Promise<void>) | null = null;
     try {
       stopHeartbeat = this.armHeartbeat(runId);
-      const outcome = await this.withTimeout(step, () => this.performStep(step, runId, stepController.signal), stepController);
+      const outcome = await this.performPrepStep(step, runId, stepController.signal);
       // Quiesce the heartbeat before the terminal write so a late tick cannot
       // overwrite the finished step record.
       await stopHeartbeat();
       const now = this.now();
-      const done: JobManifest = {
+      const base: JobManifest = {
         ...current,
         step,
         heartbeat: now,
         steps: { ...current.steps, [step]: { status: "done", startedAt: started, endedAt: now, ...(outcome.detail ? { detail: outcome.detail } : {}) } },
-        ...(outcome.noTranscript ? { noTranscript: true } : {}),
       };
+      const done = applyTranscriptState(base, outcome.transcript);
       await this.store.write(done);
       this.log(`highlights step done: ${step}${outcome.detail ? `: ${outcome.detail}` : ""}`);
       return { manifest: done, artifact: outcome.artifact };
@@ -497,6 +518,207 @@ export class HighlightsRunner {
     }
   }
 
+  /**
+   * The prep pipeline (source → transcribe → scan → shortlist), each step run
+   * per source. A source that fails (hard error or its own timeout) is recorded
+   * and the loop continues; after every source is attempted, the first failure
+   * is thrown so the step record and run report read as today. An abort is
+   * never recorded as a per-source failure — it stops the loop and lets the
+   * cancel path run.
+   */
+  private async performPrepStep(step: WorkStep, runId: string, signal: AbortSignal): Promise<StepOutcome> {
+    const manifest = this.store.read(runId);
+    if (!manifest) throw new StepError("That run could not be found.");
+    const dir = this.store.dirOf(runId);
+    if (step === "source") return this.performSourceStep(manifest, dir, signal);
+    if (step === "transcribe") return this.performTranscribeStep(manifest, dir, runId, signal);
+    if (step === "scan") return this.performScanStep(manifest, dir, signal);
+    return this.performShortlistStep(manifest, dir, signal);
+  }
+
+  /**
+   * Run one source's work, in manifest order, each under its own timeout. A
+   * source whose artifact already exists and parses (`isDone`) is skipped.
+   * Returns the completed sources' values in order; throws the first source
+   * failure after every source has been attempted (or the cancel error
+   * immediately on abort).
+   */
+  private async forEachSource<T>(
+    manifest: JobManifest,
+    step: WorkStep,
+    stepSignal: AbortSignal,
+    isDone: (runSource: RunSource, sourceDir: string) => boolean,
+    work: (runSource: RunSource, sourceDir: string) => Promise<T>,
+  ): Promise<Array<{ runSource: RunSource; value: T }>> {
+    const dir = this.store.dirOf(manifest.runId);
+    const results: Array<{ runSource: RunSource; value: T }> = [];
+    let firstFailure: Error | undefined;
+    for (const runSource of sourcesOf(manifest)) {
+      if (stepSignal.aborted) break;
+      const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
+      if (isDone(runSource, sourceDir)) continue;
+      const child = new AbortController();
+      const forwardAbort = () => child.abort();
+      if (stepSignal.aborted) child.abort();
+      else stepSignal.addEventListener("abort", forwardAbort, { once: true });
+      try {
+        const value = await this.withTimeout(step, () => work(runSource, sourceDir), child);
+        results.push({ runSource, value });
+      } catch (err) {
+        if (stepSignal.aborted) throw err;
+        if (!firstFailure) firstFailure = err instanceof Error ? err : new StepError(String(err));
+      } finally {
+        stepSignal.removeEventListener("abort", forwardAbort);
+      }
+    }
+    if (stepSignal.aborted) throw new StepError("Cancelled by the user.");
+    if (firstFailure) throw firstFailure;
+    return results;
+  }
+
+  private async performSourceStep(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<StepOutcome> {
+    await this.forEachSource(manifest, "source", signal,
+      (_runSource, sourceDir) => readDuration(path.join(sourceDir, "probe.json")) > 0,
+      (runSource, sourceDir) => this.performSourceWork(runSource, sourceDir),
+    );
+    return { artifact: path.join(sourceArtifactDir(dir, manifest.sources, manifest.sources[0].key), "probe.json") };
+  }
+
+  private async performSourceWork(runSource: RunSource, sourceDir: string): Promise<void> {
+    const source = runSource.source;
+    if (source.kind === "twitch-vod") {
+      // A clip run has no local recording: duration is the VOD's, and there is
+      // nothing to ffprobe. The probe artifact still carries the duration the
+      // downstream steps read.
+      writeArtifact(path.join(sourceDir, "probe.json"), {
+        durationMs: source.vodDurationSec * 1000,
+        width: null,
+        height: null,
+        fps: null,
+        hasAudio: false,
+        hasVideo: true,
+      });
+      return;
+    }
+    const probe = await this.media.probe(source.path);
+    if (!probe.ok) throw new StepError(probe.message);
+    if (probe.info.durationMs <= 0) throw new StepError("The recording has no duration.");
+    if (!probe.info.hasAudio) throw new StepError("The recording has no audio track.");
+    writeArtifact(path.join(sourceDir, "probe.json"), probe.info);
+  }
+
+  private async performTranscribeStep(manifest: JobManifest, dir: string, runId: string, signal: AbortSignal): Promise<StepOutcome> {
+    await this.forEachSource(manifest, "transcribe", signal,
+      (_runSource, sourceDir) => transcriptExists(path.join(sourceDir, "transcript.json")),
+      (runSource, sourceDir) => this.performTranscribeWork(runSource, sourceDir, runId, signal),
+    );
+    // Degradation state is derived from every source's transcript on disk, so a
+    // source skipped by resume counts the same as one just transcribed. The
+    // honest-empty shape (`noTranscript: true`) is the marker of "no transcript",
+    // not an empty `segments` list (a successful transcription can be empty).
+    const degradedSources: RunSource[] = [];
+    let allNoTranscript = true;
+    for (const runSource of sourcesOf(manifest)) {
+      const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
+      const transcript = readTranscriptFile(path.join(sourceDir, "transcript.json"));
+      const hasTranscript = transcript !== null && transcript.noTranscript !== true;
+      if (runSource.source.kind === "file" && !hasTranscript) degradedSources.push(runSource);
+      if (runSource.source.kind !== "twitch-vod" && hasTranscript) allNoTranscript = false;
+    }
+    const detail = degradedSources.length > 0
+      ? (allNoTranscript ? SIGNALS_ONLY_DETAIL : someDegradedDetail(degradedSources.map((rs) => sourceDisplayName(rs.source))))
+      : (allNoTranscript ? SIGNALS_ONLY_DETAIL : undefined);
+    return {
+      artifact: path.join(sourceArtifactDir(dir, manifest.sources, manifest.sources[0].key), "transcript.json"),
+      ...(detail ? { detail } : {}),
+      transcript: { noTranscript: allNoTranscript, sources: degradedSources.map((rs) => rs.key) },
+    };
+  }
+
+  private async performTranscribeWork(runSource: RunSource, sourceDir: string, runId: string, signal: AbortSignal): Promise<void> {
+    const source = runSource.source;
+    if (source.kind === "twitch-vod") {
+      // There is no media to transcribe for a clip run. This is the NORMAL
+      // prep outcome (design §6.1): the same signals-only shape a file run
+      // degrades to when transcription is unavailable.
+      writeArtifact(path.join(sourceDir, "transcript.json"), { segments: [], noTranscript: true });
+      return;
+    }
+    try {
+      await this.transcribeStep(source.path, runId, sourceDir, signal);
+    } catch (err) {
+      if (err instanceof StepError && err.code && TRANSCRIPTION_UNAVAILABLE_CODES.has(err.code)) {
+        const durationMs = readDuration(path.join(sourceDir, "probe.json"));
+        const usableSignals = readSignals(source.path, sourceStartMsOf(source), durationMs) !== undefined;
+        if (usableSignals) {
+          // Transcription cannot run on this machine, but the run's own
+          // activity signals can still seed an honest shortlist.
+          writeArtifact(path.join(sourceDir, "transcript.json"), { segments: [], noTranscript: true });
+          return;
+        }
+      }
+      throw err;
+    }
+  }
+
+  private async performScanStep(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<StepOutcome> {
+    await this.forEachSource(manifest, "scan", signal,
+      (_runSource, sourceDir) => readScan(path.join(sourceDir, "scan.json")) !== null,
+      (runSource, sourceDir) => this.performScanWork(runSource, sourceDir, signal),
+    );
+    return { artifact: path.join(sourceArtifactDir(dir, manifest.sources, manifest.sources[0].key), "scan.json") };
+  }
+
+  private async performScanWork(runSource: RunSource, sourceDir: string, signal: AbortSignal): Promise<void> {
+    const source = runSource.source;
+    if (source.kind === "twitch-vod") {
+      // No decoded WAV and no ffmpeg: a clip run's candidates come from the
+      // archived session's signals alone.
+      writeArtifact(path.join(sourceDir, "scan.json"), { peaks: [], silence: [], scenes: [] });
+      return;
+    }
+    const wav = path.join(sourceDir, "audio.wav");
+    const scanned = await scanSignals(this.media, source.path, wav, signal);
+    if (!scanned.ok) throw new StepError(scanned.message);
+    writeArtifact(path.join(sourceDir, "scan.json"), scanned.result);
+    // The source's WAV is reclaimed as soon as its scan completes (design §4.4);
+    // a later retry re-derives it through `scanSignals`' own ensure path.
+    fs.rmSync(wav, { force: true });
+  }
+
+  private async performShortlistStep(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<StepOutcome> {
+    const results = await this.forEachSource(manifest, "shortlist", signal,
+      () => false,
+      (runSource, sourceDir) => Promise.resolve(this.buildSourceCandidates(runSource, sourceDir)),
+    );
+    const candidates = results.flatMap((result) => result.value);
+    writeArtifact(path.join(dir, "candidates.json"), {
+      candidates,
+      quiet: candidates.length === 0,
+      ...(manifest.noTranscript ? { noTranscript: true } : {}),
+    });
+    return { artifact: path.join(dir, "candidates.json") };
+  }
+
+  private buildSourceCandidates(runSource: RunSource, sourceDir: string): ShortlistCandidate[] {
+    const source = runSource.source;
+    const transcript = readSegments(path.join(sourceDir, "transcript.json"));
+    const scan = readScan(path.join(sourceDir, "scan.json"));
+    const durationMs = readDuration(path.join(sourceDir, "probe.json"));
+    const signals = source.kind === "twitch-vod"
+      ? this.mappedSessionSignals(source, durationMs / 1000)
+      : readSignals(source.path, sourceStartMsOf(source), durationMs);
+    const candidates = buildShortlist({
+      loudness: scan?.peaks ?? [],
+      silence: scan?.silence ?? [],
+      scenes: scan?.scenes ?? [],
+      transcript,
+      signals,
+    });
+    const key = canonicalSourceKey(runSource.key);
+    return key ? candidates.map((candidate) => ({ ...candidate, sourceKey: key })) : candidates;
+  }
+
   private async performStep(step: WorkStep, runId: string, signal: AbortSignal): Promise<StepOutcome> {
     const manifest = this.store.read(runId);
     const primary = manifest ? primarySourceOf(manifest) : null;
@@ -509,101 +731,15 @@ export class HighlightsRunner {
       if (primary?.kind === "twitch-vod") {
         return { artifact: await this.renderClipPreviews(primary, dir, signal) };
       }
-      return { artifact: await this.renderPreviews(sourcePath, dir, signal) };
+      return { artifact: await this.renderPreviews(sourcePath, dir, manifest?.sources ?? [], signal) };
     }
     if (step === "render") {
       if (primary?.kind === "twitch-vod") {
         return { artifact: await this.renderClipFinal(primary, dir, signal) };
       }
-      return { artifact: await this.renderFinalStep(sourcePath, dir, signal) };
+      return { artifact: await this.renderFinalStep(sourcePath, dir, manifest?.sources ?? [], signal) };
     }
-    if (step === "source") {
-      if (primary?.kind === "twitch-vod") {
-        // A clip run has no local recording: duration is the VOD's, and there
-        // is nothing to ffprobe. The probe artifact still carries the duration
-        // the downstream steps read.
-        const artifact = path.join(dir, "probe.json");
-        writeArtifact(artifact, {
-          durationMs: primary.vodDurationSec * 1000,
-          width: null,
-          height: null,
-          fps: null,
-          hasAudio: false,
-          hasVideo: true,
-        });
-        return { artifact };
-      }
-      const probe = await this.media.probe(sourcePath);
-      if (!probe.ok) throw new StepError(probe.message);
-      if (probe.info.durationMs <= 0) throw new StepError("The recording has no duration.");
-      if (!probe.info.hasAudio) throw new StepError("The recording has no audio track.");
-      const artifact = path.join(dir, "probe.json");
-      writeArtifact(artifact, probe.info);
-      return { artifact };
-    }
-    if (step === "transcribe") {
-      if (primary?.kind === "twitch-vod") {
-        // There is no media to transcribe for a clip run. This is the NORMAL
-        // prep outcome (design §6.1): the same signals-only shape a file run
-        // degrades to when transcription is unavailable.
-        const artifact = path.join(dir, "transcript.json");
-        writeArtifact(artifact, { segments: [], noTranscript: true });
-        return { artifact, detail: SIGNALS_ONLY_DETAIL, noTranscript: true };
-      }
-      try {
-        return { artifact: await this.transcribeStep(sourcePath, runId, dir, signal) };
-      } catch (err) {
-        if (err instanceof StepError && err.code && TRANSCRIPTION_UNAVAILABLE_CODES.has(err.code)) {
-          const durationMs = readDuration(path.join(dir, "probe.json"));
-          const usableSignals = readSignals(sourcePath, primary ? sourceStartMsOf(primary) : 0, durationMs) !== undefined;
-          if (usableSignals) {
-            // Transcription cannot run on this machine, but the run's own
-            // activity signals can still seed an honest shortlist. The step
-            // ends done, so retryStep will not re-attempt transcription for
-            // this run; a user who fixes setup starts a fresh run.
-            const artifact = path.join(dir, "transcript.json");
-            writeArtifact(artifact, { segments: [], noTranscript: true });
-            return { artifact, detail: SIGNALS_ONLY_DETAIL, noTranscript: true };
-          }
-        }
-        throw err;
-      }
-    }
-    if (step === "scan") {
-      if (primary?.kind === "twitch-vod") {
-        // No decoded WAV and no ffmpeg: a clip run's candidates come from the
-        // archived session's signals alone.
-        const artifact = path.join(dir, "scan.json");
-        writeArtifact(artifact, { peaks: [], silence: [], scenes: [] });
-        return { artifact };
-      }
-      const wav = path.join(dir, "audio.wav");
-      const scanned = await scanSignals(this.media, sourcePath, wav, signal);
-      if (!scanned.ok) throw new StepError(scanned.message);
-      const artifact = path.join(dir, "scan.json");
-      writeArtifact(artifact, scanned.result);
-      return { artifact };
-    }
-    const transcript = readSegments(path.join(dir, "transcript.json"));
-    const scan = readScan(path.join(dir, "scan.json"));
-    const durationMs = readDuration(path.join(dir, "probe.json"));
-    const signals = primary?.kind === "twitch-vod"
-      ? this.mappedSessionSignals(primary, durationMs / 1000)
-      : readSignals(sourcePath, primary ? sourceStartMsOf(primary) : 0, durationMs);
-    const candidates = buildShortlist({
-      loudness: scan?.peaks ?? [],
-      silence: scan?.silence ?? [],
-      scenes: scan?.scenes ?? [],
-      transcript,
-      signals,
-    });
-    const artifact = path.join(dir, "candidates.json");
-    writeArtifact(artifact, {
-      candidates,
-      quiet: candidates.length === 0,
-      ...(manifest?.noTranscript ? { noTranscript: true } : {}),
-    });
-    return { artifact };
+    throw new StepError(`The ${step} step is not a post-prep step.`);
   }
 
   /**
@@ -675,20 +811,24 @@ export class HighlightsRunner {
   }
 
   /**
-   * The single place picks become render inputs. Snap to sentence boundaries
-   * here so the previews and the final reel always consume the same ranges.
+   * The single place picks become render inputs. Each pick snaps to sentence
+   * boundaries on ITS OWN source's transcript, silence, and duration (via the
+   * resolver and the pick's normalized source key), preserving pick order.
    */
-  private renderRanges(dir: string): SnapRange[] {
+  private renderRanges(dir: string, sources: RunSource[]): SnapRange[] {
     const picks = readSelection(dir).picks;
-    const transcript = readSegments(path.join(dir, "transcript.json"));
-    const scan = readScan(path.join(dir, "scan.json"));
-    const durationSec = readDuration(path.join(dir, "probe.json")) / 1000;
-    return snapPicksForRender(picks, transcript, scan?.silence ?? [], durationSec);
+    return picks.map((pick) => {
+      const sourceDir = sourceArtifactDir(dir, sources, normalizeSourceKey(pick.sourceKey));
+      const transcript = readSegments(path.join(sourceDir, "transcript.json"));
+      const scan = readScan(path.join(sourceDir, "scan.json"));
+      const durationSec = readDuration(path.join(sourceDir, "probe.json")) / 1000;
+      return snapPickRange(pick, transcript, scan?.silence ?? [], durationSec);
+    });
   }
 
   /** The `review` step: render each pick to a playable preview. */
-  private async renderPreviews(sourcePath: string, dir: string, signal: AbortSignal): Promise<string> {
-    const picks = this.renderRanges(dir);
+  private async renderPreviews(sourcePath: string, dir: string, sources: RunSource[], signal: AbortSignal): Promise<string> {
+    const picks = this.renderRanges(dir, sources);
     const previewsDir = path.join(dir, "previews");
     fs.mkdirSync(previewsDir, { recursive: true });
     for (let index = 0; index < picks.length; index += 1) {
@@ -703,8 +843,8 @@ export class HighlightsRunner {
   }
 
   /** The `render` step: reel (concat + two-pass loudnorm). */
-  private async renderFinalStep(sourcePath: string, dir: string, signal: AbortSignal): Promise<string> {
-    const picks = this.renderRanges(dir);
+  private async renderFinalStep(sourcePath: string, dir: string, sources: RunSource[], signal: AbortSignal): Promise<string> {
+    const picks = this.renderRanges(dir, sources);
     const reelDir = path.join(dir, "reel");
     fs.mkdirSync(reelDir, { recursive: true });
     const intermediates: string[] = [];
@@ -845,29 +985,79 @@ export class HighlightsRunner {
   }
 
   /**
-   * The clips phase (#443 CP-5): create → confirm → download → transcribe the
-   * run's picks' clips. Partial failure is a state, not an exception: failed
-   * segments leave their picks not-ready and the step still ends `done`. Only
-   * a refusal (no provider / not signed in / wrong channel) throws, which the
-   * service's startReview precondition has already caught by the time this
-   * runs; here it is the re-ensure guard.
+   * The clips phase (#443 CP-5), per source (#753 MS-2 §3): create → confirm →
+   * download → transcribe each twitch-vod source's picks. Partial failure is a
+   * state, not an exception: failed segments leave their picks not-ready and
+   * the step still ends `done`. Only a refusal (no provider / not signed in /
+   * wrong channel) throws, which the service's startReview precondition has
+   * already caught by the time this runs; here it is the re-ensure guard.
+   *
+   * Each source's transcribed segments land in its own `clip-transcript.json`
+   * (a single-source run's merged write is the root `transcript.json`, no extra
+   * file), and the merged root `transcript.json` is the per-source segments
+   * sorted by start. A source's clip-transcription failure degrades that source
+   * only (its key joins `noTranscriptSources`) and never fails the step.
    */
   private async performClipsStep(runId: string, dir: string, signal: AbortSignal): Promise<StepOutcome> {
     const manifest = this.store.read(runId);
     if (!manifest) throw new StepError("The clips step only runs for a Twitch VOD source.");
-    const source = primarySourceOf(manifest);
-    if (source.kind !== "twitch-vod") throw new StepError("The clips step only runs for a Twitch VOD source.");
+    const vodSources = sourcesOf(manifest).filter((runSource) => runSource.source.kind === "twitch-vod");
+    if (vodSources.length === 0) throw new StepError("The clips step only runs for a Twitch VOD source.");
+
+    const picks = readSelection(dir).picks;
+    const allSegments: ShortlistSegment[] = [];
+    const degraded = new Set<string>(manifest.noTranscriptSources ?? []);
+    const detailParts: string[] = [];
+
+    for (const runSource of vodSources) {
+      const source = runSource.source as Extract<JobSource, { kind: "twitch-vod" }>;
+      const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
+      const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
+      const result = await this.clipsForSource(source, sourceDir, sourcePicks, runId, signal);
+      if (manifest.sources.length <= 1) {
+        // Single-source: the merged write IS today's root transcript.json write.
+        writeArtifact(path.join(dir, "transcript.json"), { segments: result.segments });
+      } else {
+        writeArtifact(path.join(sourceDir, "clip-transcript.json"), { segments: result.segments });
+        allSegments.push(...result.segments);
+      }
+      if (result.transcriptionFailed) degraded.add(runSource.key);
+      else degraded.delete(runSource.key);
+      if (result.detail) detailParts.push(result.detail);
+    }
+
+    if (manifest.sources.length > 1) {
+      allSegments.sort((a, b) => a.start - b.start);
+      writeArtifact(path.join(dir, "transcript.json"), { segments: allSegments });
+    }
+
+    const degradedKeys = sourcesOf(manifest).filter((runSource) => degraded.has(runSource.key)).map((runSource) => runSource.key);
+    const noTranscript = sourcesOf(manifest).every((runSource) => degraded.has(runSource.key));
+    const detail = detailParts.length > 0 ? detailParts.join(" ") : undefined;
+    return {
+      ...(detail ? { detail } : {}),
+      transcript: { noTranscript, sources: degradedKeys },
+    };
+  }
+
+  /** Run create → confirm → download → transcribe for ONE twitch-vod source's picks. */
+  private async clipsForSource(
+    source: Extract<JobSource, { kind: "twitch-vod" }>,
+    sourceDir: string,
+    sourcePicks: HighlightPick[],
+    runId: string,
+    signal: AbortSignal,
+  ): Promise<{ segments: ShortlistSegment[]; detail?: string; transcriptionFailed: boolean }> {
     const provider = this.clips;
     const editorId = await resolveClipEditor(provider, source.broadcasterId);
     // `resolveClipEditor` guarantees `provider` is present (it throws otherwise).
     const clips = provider as ClipsProvider;
 
-    const picks = readSelection(dir).picks;
     const name = sourceTitleOf(source);
     const dateYmd = formatYmd(source.vodCreatedAtMs);
-    const tiles = planTiles(picks, source.vodDurationSec, name, dateYmd);
+    const tiles = planTiles(sourcePicks, source.vodDurationSec, name, dateYmd);
 
-    const map = readSegmentMap(dir);
+    const map = readSegmentMap(sourceDir);
     // Tiles whose persisted `ready` record was demoted to `failed` below: the
     // create phase must not silently resurrect one in the same ensure.
     const resetFailedTiles = new Set<string>();
@@ -905,21 +1095,21 @@ export class HighlightsRunner {
     // Persist the resets now: a reset-to-`failed` segment may produce no
     // downstream write in this ensure, and an unpersisted reset would leave
     // the corrupt `ready` record on disk.
-    if (resetAny) await writeSegmentMap(dir, map);
+    if (resetAny) await writeSegmentMap(sourceDir, map);
 
-    await this.ensureClips(clips, editorId, source, tiles, map, dir, runId, signal, resetFailedTiles);
+    await this.ensureClips(clips, editorId, source, tiles, map, sourceDir, runId, signal, resetFailedTiles);
 
     let detail: string | undefined;
-    let clearedNoTranscript = false;
+    let segments: ShortlistSegment[] = [];
+    let transcriptionFailed = false;
     try {
-      const segments = await this.transcribeClips(tiles, map, dir, signal);
-      writeArtifact(path.join(dir, "transcript.json"), { segments });
-      clearedNoTranscript = true;
+      segments = await this.transcribeClips(tiles, map, sourceDir, signal);
     } catch (err) {
-      // A transcription failure for clip media degrades: the run keeps
-      // `noTranscript: true` and the reason is in the step detail. It never
+      // A transcription failure for clip media degrades: the source keeps its
+      // no-transcript state and the reason is in the step detail. It never
       // fails the clips step's ready media.
       detail = err instanceof Error ? err.message : "Transcription failed.";
+      transcriptionFailed = true;
     }
 
     // The detail counts cover only the current picks' segments, not stale
@@ -927,7 +1117,7 @@ export class HighlightsRunner {
     const ready = tiles.filter((tile) => map.segments[tile.id]?.state === "ready").length;
     const failed = tiles.filter((tile) => map.segments[tile.id]?.state === "failed").length;
     if (failed > 0) detail = `${ready} clip(s) ready; ${failed} clip(s) could not be fetched${detail ? `. ${detail}` : ""}.`;
-    return { ...(detail ? { detail } : {}), ...(clearedNoTranscript ? { clearNoTranscript: true } : {}) };
+    return { segments, ...(detail ? { detail } : {}), transcriptionFailed };
   }
 
   /** Run the create → confirm → download state machine over the current tiles. */
@@ -1196,8 +1386,8 @@ export class HighlightsRunner {
     return all;
   }
 
-  private withTimeout(step: WorkStep, work: () => Promise<StepOutcome>, controller: AbortController): Promise<StepOutcome> {
-    return new Promise<StepOutcome>((resolve, reject) => {
+  private withTimeout<T>(step: WorkStep, work: () => Promise<T>, controller: AbortController): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
       if (controller.signal.aborted) {
         reject(new StepError("Cancelled by the user."));
         return;
@@ -1354,6 +1544,23 @@ function readSegments(file: string): ShortlistSegment[] {
   } catch {
     return [];
   }
+}
+
+/** A persisted transcript's segments plus its `noTranscript` flag, or null when absent or malformed. */
+function readTranscriptFile(file: string): { segments: ShortlistSegment[]; noTranscript?: boolean } | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { segments?: unknown; noTranscript?: unknown };
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.segments)) return null;
+    const segments = parsed.segments as ShortlistSegment[];
+    return { segments, ...(parsed.noTranscript === true ? { noTranscript: true } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a transcript artifact exists and parses (even the honest-empty shape). */
+function transcriptExists(file: string): boolean {
+  return readTranscriptFile(file) !== null;
 }
 
 /** A persisted chunk, or null when the file is absent or does not parse. */

@@ -456,7 +456,7 @@ export class HighlightsService {
     return readCandidates({
       runId,
       runDir: this.store.dirOf(runId),
-      sourcePath: sourcePathOf(primarySourceOf(manifest)),
+      sources: manifest.sources,
       media: this.media,
     });
   }
@@ -750,7 +750,7 @@ export class HighlightsService {
    */
   private async landSelection(dir: string, author: ProposalAuthor, picks: readonly ProposedPick[]): Promise<ProposeSelectionResult> {
     const now = this.now();
-    const selection = await writeSelection(dir, picks.map((pick) => ({ startSec: pick.startSec, endSec: pick.endSec })), now);
+    const selection = await writeSelection(dir, picks.map((pick) => ({ startSec: pick.startSec, endSec: pick.endSec, ...(pick.sourceKey ? { sourceKey: pick.sourceKey } : {}) })), now);
     const proposal = await writeSelectionProposal(
       dir,
       { ...proposalStamp(author), picks: picks.map((pick) => ({ ...pick })) },

@@ -32,7 +32,7 @@ export function readSelection(runDir: string): HighlightsSelection {
 export async function writeSelection(runDir: string, picks: readonly HighlightPick[], now = Date.now()): Promise<HighlightsSelection> {
   const selection: HighlightsSelection = {
     version: HIGHLIGHTS_SELECTION_VERSION,
-    picks: picks.map((pick) => ({ startSec: pick.startSec, endSec: pick.endSec })),
+    picks: picks.map((pick) => ({ startSec: pick.startSec, endSec: pick.endSec, ...(pick.sourceKey ? { sourceKey: pick.sourceKey } : {}) })),
     updatedAt: now,
   };
   await enqueueDurableWrite(selectionPath(runDir), Buffer.from(JSON.stringify(selection)));

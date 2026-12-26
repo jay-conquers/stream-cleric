@@ -5,6 +5,7 @@
  */
 
 import { MAX_CLIP_SEC, MIN_CLIP_SEC, type ShortlistCandidate } from "./highlights-shortlist";
+import { canonicalSourceKey, normalizeSourceKey } from "./highlights-source-key";
 
 export const HIGHLIGHTS_SELECTION_VERSION = 1;
 export const HIGHLIGHTS_SELECTION_FILE = "selection.json";
@@ -13,6 +14,8 @@ export const HIGHLIGHTS_SELECTION_FILE = "selection.json";
 export interface HighlightPick {
   startSec: number;
   endSec: number;
+  /** The source the pick names. Omitted for the primary source `s1`. */
+  sourceKey?: string;
 }
 
 /** The persisted `selection.json`. */
@@ -55,7 +58,8 @@ export function parsePick(value: unknown): HighlightPick | null {
   const row = value as Record<string, unknown>;
   if (!finite(row.startSec) || !finite(row.endSec)) return null;
   if (row.endSec <= row.startSec) return null;
-  return { startSec: round(row.startSec), endSec: round(row.endSec) };
+  const sourceKey = typeof row.sourceKey === "string" && row.sourceKey ? row.sourceKey : undefined;
+  return { startSec: round(row.startSec), endSec: round(row.endSec), ...(sourceKey ? { sourceKey } : {}) };
 }
 
 /** Validate the picks an IPC caller wants to save. Throws on a range that cannot be cut. */
@@ -85,7 +89,7 @@ function clamp(value: number, low: number, high: number): number {
  * A recording shorter than the minimum keeps its own length; that is the only
  * range the file can honestly offer.
  */
-export function clampPick(startSec: number, endSec: number, durationSec: number): HighlightPick {
+export function clampPick(startSec: number, endSec: number, durationSec: number, sourceKey?: string): HighlightPick {
   const ceiling = maxEnd(durationSec);
   let start = clamp(startSec, 0, ceiling);
   let end = clamp(endSec, start, ceiling);
@@ -98,7 +102,7 @@ export function clampPick(startSec: number, endSec: number, durationSec: number)
       end = ceiling;
     }
   }
-  return { startSec: round(start), endSec: round(end) };
+  return { startSec: round(start), endSec: round(end), ...(sourceKey ? { sourceKey } : {}) };
 }
 
 /**
@@ -111,11 +115,13 @@ export function clampPick(startSec: number, endSec: number, durationSec: number)
  */
 export function pickIndexForCandidate(candidate: ShortlistCandidate, picks: readonly HighlightPick[]): number {
   const candidateSpan = candidate.endSec - candidate.startSec;
+  const candidateKey = normalizeSourceKey(candidate.sourceKey);
   let best = -1;
   let bestOverlap = 0;
   for (let index = 0; index < picks.length; index += 1) {
     const pick = picks[index];
     if (!pick) continue;
+    if (normalizeSourceKey(pick.sourceKey) !== candidateKey) continue;
     const overlap = Math.min(candidate.endSec, pick.endSec) - Math.max(candidate.startSec, pick.startSec);
     if (overlap <= 0) continue;
     const needed = Math.min(candidateSpan, pick.endSec - pick.startSec) * 0.5;
@@ -131,7 +137,7 @@ export function pickIndexForCandidate(candidate: ShortlistCandidate, picks: read
 export function toggleCandidate(candidate: ShortlistCandidate, picks: readonly HighlightPick[], durationSec: number): HighlightPick[] {
   const index = pickIndexForCandidate(candidate, picks);
   if (index >= 0) return picks.filter((_, at) => at !== index);
-  return [...picks, clampPick(candidate.startSec, candidate.endSec, durationSec)];
+  return [...picks, clampPick(candidate.startSec, candidate.endSec, durationSec, canonicalSourceKey(candidate.sourceKey))];
 }
 
 /** Move one pick up or down in render order. */
@@ -156,9 +162,9 @@ export function nudgePick(pick: HighlightPick, edge: PickEdge, deltaSec: number,
   if (edge === "start") {
     const low = Math.max(0, pick.endSec - MAX_CLIP_SEC);
     const high = Math.max(low, pick.endSec - MIN_CLIP_SEC);
-    return { startSec: round(clamp(pick.startSec + deltaSec, low, high)), endSec: round(pick.endSec) };
+    return { startSec: round(clamp(pick.startSec + deltaSec, low, high)), endSec: round(pick.endSec), ...(pick.sourceKey ? { sourceKey: pick.sourceKey } : {}) };
   }
   const low = Math.min(ceiling, pick.startSec + MIN_CLIP_SEC);
   const high = Math.min(ceiling, pick.startSec + MAX_CLIP_SEC);
-  return { startSec: round(pick.startSec), endSec: round(clamp(pick.endSec + deltaSec, low, high)) };
+  return { startSec: round(pick.startSec), endSec: round(clamp(pick.endSec + deltaSec, low, high)), ...(pick.sourceKey ? { sourceKey: pick.sourceKey } : {}) };
 }
