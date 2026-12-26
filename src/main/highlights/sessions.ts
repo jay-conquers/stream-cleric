@@ -129,6 +129,12 @@ const INDEX_VERSION = 1;
 export interface SessionStoreOptions {
   configDir: string;
   now?: () => number;
+  /**
+   * An optional predicate marking a session as pinned (e.g. by a live pool
+   * entry). A pinned session is pruned exactly like a `runId` row: kept, and
+   * its signals file NOT deleted (§8.3).
+   */
+  isPinned?: (sessionId: string) => boolean;
 }
 
 /**
@@ -141,12 +147,14 @@ export class SessionStore {
   readonly dir: string;
   private readonly indexFile: string;
   private readonly clock: () => number;
+  private readonly isPinned: (sessionId: string) => boolean;
   private rows: SessionRow[] = [];
 
   constructor(options: SessionStoreOptions) {
     this.dir = path.join(options.configDir, "highlights", "sessions");
     this.indexFile = path.join(this.dir, "index.json");
     this.clock = options.now ?? Date.now;
+    this.isPinned = options.isPinned ?? (() => false);
     this.rows = readIndex(this.indexFile);
     tightenFile(this.indexFile);
   }
@@ -207,12 +215,12 @@ export class SessionStore {
     return path.join(this.dir, `${sessionId}.signals.json`);
   }
 
-  /** Drop the oldest sessions past the count, and anything older than the window. A runId row never goes. */
+  /** Drop the oldest sessions past the count, and anything older than the window. A runId or pinned row never goes. */
   private prune(): void {
     const now = this.clock();
-    const pinned = this.rows.filter((row) => row.runId !== undefined);
+    const pinned = this.rows.filter((row) => row.runId !== undefined || this.isPinned(row.sessionId));
     const rest = this.rows
-      .filter((row) => row.runId === undefined)
+      .filter((row) => row.runId === undefined && !this.isPinned(row.sessionId))
       .filter((row) => row.startedAtMs >= now - SESSION_RETENTION_MS)
       .sort((a, b) => b.startedAtMs - a.startedAtMs)
       .slice(0, SESSION_RETENTION_COUNT);

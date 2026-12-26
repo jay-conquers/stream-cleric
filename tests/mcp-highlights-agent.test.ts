@@ -489,7 +489,7 @@ describe("un-parking: submission, reassignment, discard and cancel", () => {
   it("takes the park away with a discarded run, and with a cancelled one", async () => {
     const h = harness({ settings: agentSettings() });
     await h.service.proposeSelection(RUN);
-    h.service.discardRun(RUN);
+    await h.service.discardRun(RUN);
     expect(fs.existsSync(h.runDir)).toBe(false);
     expect(h.service.pending()).toEqual([]);
 

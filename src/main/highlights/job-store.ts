@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { enqueueDurableWrite } from "../../shared/durable-write";
+import { enqueueDurableWrite, flushDurableWrites } from "../../shared/durable-write";
 import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type CleanupDeleted, type CleanupEvent, type CleanupSkipped, type HighlightsRunView, type HighlightStepId, type JobManifest, type JobSource, type RunReport, type RunSource, type StepRecord } from "../../shared/highlights";
 import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
 import { primarySourceOf, runSourceLabel, sourceNamesOf, sourcePathOf } from "./source";
@@ -287,17 +287,29 @@ export interface HighlightsJobStoreOptions {
   index?: HighlightsRunIndex;
 }
 
+/** Tombstones older than this are dropped on load (hygiene only; ids are UUIDs). */
+const TOMBSTONE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** The discarded-run tombstone file, beside the runs folder. */
+const TOMBSTONE_FILE = "discarded-runs.json";
+
 export class HighlightsJobStore {
   private readonly root: string;
   private readonly now: () => number;
   private readonly log: (message: string) => void;
   private readonly index: HighlightsRunIndex | null;
+  /** Discarded run ids → when they were discarded, so a late write or read no-ops. */
+  private readonly tombstones = new Map<string, number>();
+  private readonly tombstoneFile: string;
 
   constructor(options: HighlightsJobStoreOptions) {
     this.root = options.root;
     this.now = options.now ?? (() => Date.now());
     this.log = options.log ?? (() => undefined);
     this.index = options.index ?? null;
+    this.tombstoneFile = path.join(path.dirname(this.root), TOMBSTONE_FILE);
+    for (const [runId, at] of readTombstones(this.tombstoneFile)) {
+      if (this.now() - at <= TOMBSTONE_MAX_AGE_MS) this.tombstones.set(runId, at);
+    }
   }
 
   createRun(source: JobSource): Promise<JobManifest> {
@@ -316,6 +328,9 @@ export class HighlightsJobStore {
   }
 
   write(manifest: JobManifest): Promise<void> {
+    // A discarded run never writes again: the tombstone lands before the
+    // directory is removed, so a late in-flight step's write is a no-op.
+    if (this.tombstones.has(manifest.runId)) return Promise.resolve();
     const next = { ...manifest, updatedAt: this.now() };
     // A discard can remove this run's directory between the write's rename and
     // its final chmod. A vanished run directory means the owner deleted the
@@ -328,8 +343,27 @@ export class HighlightsJobStore {
     });
   }
 
-  /** Remove a run's directory, manifest, and every artifact it holds. */
-  discardRun(runId: string): void {
+  /** Record a run as discarded. The write lands synchronously, before the directory delete. */
+  tombstone(runId: string): void {
+    this.tombstones.set(runId, this.now());
+    const entries = [...this.tombstones.entries()].map(([id, at]) => ({ runId: id, at }));
+    try {
+      fs.mkdirSync(path.dirname(this.tombstoneFile), { recursive: true });
+      fs.writeFileSync(this.tombstoneFile, JSON.stringify({ entries }));
+    } catch {
+      // The in-memory tombstone still guards the write/read path even if the
+      // file could not be written; a later discard rewrites the file.
+    }
+  }
+
+  /**
+   * Remove a run's directory, manifest, and every artifact it holds. The
+   * tombstone lands first so a late write for the id no-ops, then the durable
+   * lane is flushed so no write is mid-rename when the directory is removed.
+   */
+  async discardRun(runId: string): Promise<void> {
+    this.tombstone(runId);
+    await flushDurableWrites();
     fs.rmSync(runDir(this.root, runId), { recursive: true, force: true });
   }
 
@@ -342,6 +376,7 @@ export class HighlightsJobStore {
   }
 
   read(runId: string): JobManifest | null {
+    if (this.tombstones.has(runId)) return null;
     try {
       const text = fs.readFileSync(manifestPath(this.root, runId), "utf8");
       return parseManifest(text);
@@ -444,5 +479,24 @@ export class HighlightsJobStore {
       reconciled += 1;
     }
     return reconciled;
+  }
+}
+
+/** Read the discarded-run tombstones: `{ runId, at }` entries, absent/corrupt reads empty. */
+function readTombstones(file: string): Array<[string, number]> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { entries?: unknown };
+    if (!Array.isArray(parsed.entries)) return [];
+    const out: Array<[string, number]> = [];
+    for (const item of parsed.entries) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const row = item as Record<string, unknown>;
+      if (typeof row.runId !== "string" || !row.runId) continue;
+      if (typeof row.at !== "number" || !Number.isFinite(row.at)) continue;
+      out.push([row.runId, row.at]);
+    }
+    return out;
+  } catch {
+    return [];
   }
 }
