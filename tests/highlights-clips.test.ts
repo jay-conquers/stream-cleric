@@ -343,13 +343,16 @@ describe("clips phase machinery (report-gated long step)", () => {
       },
     });
     void runner.startReview(manifest.runId);
-    for (let i = 0; i < 50; i += 1) {
-      if (store.read(manifest.runId)?.steps.clips.status === "running") break;
+    // The heartbeat tick is scheduled once the clips step is running.
+    for (let i = 0; i < 50 && ticks.length === 0; i += 1) {
       await new Promise((r) => setTimeout(r, 5));
     }
+    expect(ticks.length).toBeGreaterThan(0);
     clock = BASE + 10_000;
     ticks[0]?.();
-    await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 50 && store.read(manifest.runId)?.heartbeat !== BASE + 10_000; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
     expect(store.read(manifest.runId)?.heartbeat).toBe(BASE + 10_000);
   });
 });

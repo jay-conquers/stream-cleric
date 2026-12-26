@@ -1,0 +1,172 @@
+# RUN REPORT — #443 CP-5: the clips step (create → confirm → download → transcribe)
+
+Branch: `clip-pull/cp-5`. Not pushed, no PR.
+
+## Result
+
+A twitch-vod run entering review now runs a first-class clips phase under the
+existing review lock, before previews: its picks' media is created on Twitch,
+confirmed, downloaded, ffprobe-verified, and transcribed into the transcript
+artifact the render step consumes. The phase is a long-running step with
+heartbeat, progress, cancellation, and close-guard visibility, pinned by the
+design's acceptance test. Partial failure is a persisted state, not an
+exception; the approve gate refuses while any selected pick lacks ready media.
+The bound session snapshot gains the VOD's title for clip titles and CP-6's
+picker. File runs are untouched. Render-from-clip-media is NOT built (CP-6).
+
+## Files changed
+
+Source (11):
+
+- `src/main/highlights/clips.ts` (new) — the pure segmentation geometry
+  (`planTiles`, `clipTitle`, `formatClipClock`, `formatYmd`,
+  `durationWithinTolerance`, `clipPickStates`), the durable `clips.json` map
+  (`readSegmentMap`/`writeSegmentMap`), the `ClipsProvider` surface, the
+  token-user resolution (`resolveClipEditor`), and the https-only
+  `downloadClipUrl` helper. The named budgets live here in one place
+  (`CLIPS_CONFIRM_BUDGET_MS`, `CLIPS_DOWNLOAD_WINDOW_MS`, `CLIPS_POLL_INTERVAL_MS`).
+- `src/main/highlights/runner.ts` — `clips`/`fetchImpl`/`delayMs` deps; the
+  `clips` step (`performClipsStep` + the create/confirm/download state machine
+  + per-tile transcription); `startReview` runs `["clips","review"]` and
+  `renderFinal` runs `["clips","render"]` for a twitch-vod source; the
+  heartbeat and progress now refresh for any run with a running step
+  (`isHeartbeatLive`), and `cancel` finishes a run that still has a running
+  step rather than assuming a report means finished.
+- `src/main/highlights/service.ts` — `clips` option wired into the runner;
+  `startReview` precondition (token user vs broadcaster) before any create;
+  `assertClipsReady` approve gate; `clipMediaState`/`persistClipMedia`
+  (readiness + muted persisted into `review.json`); `startClipSession` carries
+  the binding title.
+- `src/main/highlights/job-state.ts` — `readActiveJob` counts a run in its
+  clips phase as active (the same read the close-guard uses).
+- `src/main/highlights/job-store.ts` — parses the optional `title` on a
+  twitch-vod source.
+- `src/main/highlights/sessions.ts` — the bound binding gains the VOD `title`;
+  the matcher fills it; `storedBinding` tolerates rows without it.
+- `src/main/highlights/source.ts` — `sourceTitleOf` (title falling back to the
+  VOD id).
+- `src/main/runtime.ts` — wires the `clips` provider to the broadcaster Helix
+  session (`tokenUserId` from the auth state, the three clip methods from
+  `helix`).
+- `src/main/twitch/helix.ts` — `HelixClip` gains a `state` field (parsed from
+  Twitch's `state`), which the confirm phase reads.
+- `src/shared/highlights.ts` — `JobSource` twitch-vod variant gains optional
+  `title`.
+- `src/shared/highlights-review.ts` — `HighlightsReview` gains an optional
+  `clips` section (`ClipPickState` per pick: `startSec`, `endSec`, `ready`,
+  `muted`), parsed additively.
+
+Tests (3 new + 3 changed):
+
+- `tests/highlights-clips-geometry.test.ts` (new, 13 tests) — table-driven
+  segmentation: single short pick, VOD start/end, two picks merging, a long
+  pick tiling, the duration cap, the coverage invariant, deterministic ids,
+  title/date/range formatting, duration tolerance, and `clipPickStates`.
+- `tests/highlights-clips.test.ts` (new, 15 tests) — the state machine
+  (create→confirm→download→ready; still-processing timeout; null-URL retries;
+  window expiry; portrait failure; duration mismatch; crash-resume from a
+  pre-written map with a create-count of 0), the machinery acceptance test
+  (clips phase counted active + cancellable + heartbeat refresh), the token-user
+  refusal (no create call), the no-provider refusal, readiness persistence +
+  approve refusal, approve-when-ready, re-ensure-after-pick-change, and the
+  muted flag.
+- `tests/highlights-sessions.test.ts` — bound title carried and omitted when
+  absent; the store tolerates a bound row without a title (2 new tests).
+- `tests/highlights-clip-session.test.ts` — the manifest source assertion gains
+  the `title`.
+- `tests/helix.test.ts` — the `HelixClip` field assertions gain `state`.
+
+## Disclosures (design decisions)
+
+1. **The step-runner shape.** The clips phase is a first-class `clips` step run
+   by the existing post-report machinery (`executePostStep`), with
+   `startReview`/`renderFinal` running a two-step sequence (`clips` then
+   `review`/`render`) under one controller for a twitch-vod source. Because
+   the phase runs after prep has already written the run's report, I relaxed
+   two report-gated guards rather than invent a parallel runner: `armHeartbeat`
+   now refreshes the heartbeat for any run with a `running` step (not only a
+   report-less run), and `noteProgress` no longer bails on a present report.
+   `cancel` now finishes a run that still has a running step (a report alone no
+   longer means "finished"), and `executePostStep`'s abort path lands the same
+   `cancelled` record, so cancel and the in-flight step's abort are idempotent —
+   the same shape prep cancellation already has.
+
+2. **Where readiness and the muted flag live.** Per-pick readiness and the
+   muted flag are persisted in `review.json` under an additive `clips` field
+   (`{ picks: [{ startSec, endSec, ready, muted }] }`), written when a
+   twitch-vod run enters review. The approve gate does NOT trust that persisted
+   value: it re-derives readiness live from the current picks + segment map
+   (`clipPickStates`), so a pick changed while the review is still `in-review`
+   is caught at approve and the user is told to review again. This is the
+   interpretation I chose for §5's "approve refuses while any selected pick
+   lacks ready media": readiness is a property of the current selection, not a
+   stale snapshot. `renderFinal` still re-ensures before rendering as a
+   defensive, idempotent second line.
+
+3. **What a twitch-vod `renderFinal` does after this batch.** It re-ensures the
+   clips (the `clips` step runs first, incrementally — ready segments are
+   untouched, a changed pick's new segments get created), then runs the
+   existing `render` step, which for a twitch-vod source has no local media
+   path and so fails with the existing "A clip could not be cut for the reel."
+   (ffmpeg on an empty source). The run stays `approved`; nothing fakes a
+   render. Render-from-clip-media is CP-6.
+
+4. **`HelixClip.state`.** The confirm phase needs Twitch's clip `state` to know
+   when a clip leaves processing, but CP-1's `HelixClip` dropped it. I added a
+   nullable `state` field parsed from the wire. Confirm treats `state ===
+   "ready"` as "left processing"; any other state (or a clip Twitch omits) is
+   "still processing".
+
+5. **Transcription is per unique tile, not literally per pick.** Adjacent picks
+   in a merged span share tiles, so I transcribe each unique ready tile once,
+   map its segments onto the VOD timeline (`vodOffsetSec − ffprobe duration` as
+   the clip's zero), and write the flat `transcript.json` the render step
+   consumes. This satisfies "concatenate per-pick transcripts in tile order"
+   without re-transcribing shared media.
+
+6. **A twitch-vod `review` step (previews) fails this batch.** Previews are cut
+   from local media; a clip run has none yet (render-from-clip-media is CP-6),
+   so the review step fails after the clips step succeeds. The clips step's
+   outcome is independent and correct.
+
+7. **Resume of failed segments.** A failed segment with a clip id but no local
+   file (confirm timeout, download window expiry, download network failure) is
+   resumed on a later ensure — confirm is idempotent, so it re-confirms (an
+   already-ready clip confirms instantly) and re-downloads under a fresh
+   window. A failed segment WITH a local file (portrait, duration mismatch) is
+   left failed: those failures are properties of the clip itself, so
+   re-processing would just re-fail.
+
+8. **The download window is per ensure-run.** `CLIPS_DOWNLOAD_WINDOW_MS` is
+   measured from a segment's first download request within one ensure pass and
+   is not persisted, so a later ensure starts a fresh window.
+
+## Gates
+
+- `npm run typecheck` — clean (0 errors).
+- `npm run typecheck:packages` — clean (0 errors).
+- `npm run lint` — 0 errors, 133 warnings (≤ 136 ratchet).
+- `npm test` — **3,584 passed / 0 failed** (317 files). Baseline was 3,554; the
+  30 new tests are the geometry, state-machine, machinery, service-surface, and
+  title-binding suites above. No waived flakes appeared this run.
+
+## Test coverage added (30 tests)
+
+- Geometry (table-driven): single short pick (one clip `[0,40]`), pick at VOD
+  start/end, two picks merging into one clip covering both, a long pick tiling
+  into two overlapping clips (2s tile overlap, 60s duration cap), the coverage
+  invariant for a mixed set, deterministic segment ids, title/date/range
+  formatting, the `max(2s, 10%)` duration tolerance, and `clipPickStates`.
+- State machine: the full happy path (create→confirm→download→ready, title per
+  Jay's ruling, transcript offset, `noTranscript` cleared); confirm budget
+  expiry ("still processing", created exactly once); null-URL retries inside
+  the window; download-window expiry; portrait failure; duration-mismatch
+  failure; crash-resume from a pre-written map with a create-count of 0.
+- Machinery: the clips phase counted active by the close-guard's read and
+  cancellable; the heartbeat refreshes during the phase despite the report.
+- Service surface: token-user refusal with no create call; no-provider refusal;
+  readiness persisted and approve refused while not ready; approve-when-ready;
+  re-ensure-after-pick-change creates only the new segment; muted flag on an
+  overlapping pick.
+- VOD title: bound match carries the title, omitted when the VOD has none, and
+  the store tolerates a bound row without one.
