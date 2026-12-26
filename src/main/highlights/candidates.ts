@@ -26,6 +26,7 @@ import { normalizeSourceKey, PRIMARY_SOURCE_KEY, canonicalSourceKey } from "../.
 import { pickIndexForCandidate } from "../../shared/highlights-selection";
 import type { JobManifest, RunSource } from "../../shared/highlights";
 import type { MediaRunner } from "./media";
+import { sourceDisplayName } from "./source";
 import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
 import { CLIP_MAX_SEC, CLIP_PAD_SEC, readSegmentMap } from "./clips";
 import { readSelection } from "./selection";
@@ -82,7 +83,7 @@ export async function readCandidates(options: ReadCandidatesOptions): Promise<Hi
   for (const runSource of options.sources) {
     const key = runSource.key;
     const sourceDir = sourceArtifactDir(options.runDir, options.sources, key);
-    const sourceName = sourceNameOf(runSource);
+    const sourceName = sourceDisplayName(runSource.source);
     // A multi-source run persists each source's own list (MS-2). Prefer it so
     // the groups stay truthful even if the merged root is missing or partial.
     const perSourceFile = path.join(sourceDir, "candidates.json");
@@ -225,10 +226,6 @@ function segmentGeometry(id: string): { startSec: number; endSec: number } | nul
   const endSec = Number(match[2]) / 1000;
   if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) return null;
   return { startSec, endSec };
-}
-
-function sourceNameOf(runSource: RunSource): string {
-  return runSource.source.kind === "file" ? path.basename(runSource.source.path) : runSource.source.title ?? runSource.source.vodId;
 }
 
 function roundSeconds(value: number): number {

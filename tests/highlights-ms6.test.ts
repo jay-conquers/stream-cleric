@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HighlightsService, type VideosProvider } from "../src/main/highlights/service";
 import { emptySteps } from "../src/main/highlights/job-store";
 import { planTiles } from "../src/main/highlights/clips";
+import { formatYmd } from "../src/main/highlights/source";
 import { asSettingsPatch } from "../src/main/ipc-args";
 import { defaultHighlights, highlightsFromPatch, type JobManifest, type JobSource, type RunSource } from "../src/shared/highlights";
 import { HIGHLIGHTS_SELECTION_FILE, previewNameForPick } from "../src/shared/highlights-selection";
@@ -422,6 +423,23 @@ describe("candidates groups (#753 MS-6 §4)", () => {
     expect(view.groups?.[0]?.pickedDurationSec).toBe(20);
     expect(view.groups?.[1]?.pickedCount).toBe(1);
     expect(view.groups?.[1]?.pickedDurationSec).toBe(20);
+  });
+
+  it("names a vod group by its date, never by the raw vodId", async () => {
+    const configDir = tempDir();
+    const file = fileSource(path.join(tempDir(), "recording.mp4"));
+    const vod = vodSource({ vodId: "2260000001" });
+    expect(vod.title).toBeUndefined();
+    writeRun(configDir, "vod-name", [{ key: "s1", source: file }, { key: "s2", source: vod }], [
+      { startSec: 10, endSec: 30 },
+      { startSec: 10, endSec: 30, sourceKey: "s2" },
+    ]);
+
+    const view = await makeService(configDir).candidates("vod-name");
+    expect(view.groups).toHaveLength(2);
+    expect(view.groups?.[0]?.name).toBe("recording.mp4");
+    expect(view.groups?.[1]?.name).toBe(formatYmd(BASE));
+    expect(view.groups?.[1]?.name).not.toBe("2260000001");
   });
 
   it("uses a fetched vod tile for a card frame and leaves an unfetched card without an image", async () => {
