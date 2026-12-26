@@ -53,6 +53,7 @@ import {
 } from "../../shared/highlights-proposal";
 import { fetchChatCompletion } from "../ask-service";
 import { parkStep, readAwaiting, unparkRun, unparkStep, unparkStepEverywhere } from "./awaiting";
+import { sweepAutoDelete } from "./auto-delete";
 import { candidateIdFor } from "./candidate-id";
 import { HighlightsJobStore, highlightsRoot, runsRoot, viewFromManifest } from "./job-store";
 import { fetchModelList } from "./models";
@@ -137,6 +138,8 @@ export class HighlightsService {
   private readonly configDir: string;
   /** The latest setup progress, for the settings row while the invoke is in flight. */
   private setupRun: TranscriptionSetupProgressView = { running: false, message: "" };
+  /** The shared log, for sweep failures and the like. */
+  private readonly log: (message: string) => void;
 
   constructor(options: HighlightsServiceOptions) {
     // One index for the runner and the job store: a run ends in the runner, or
@@ -157,6 +160,7 @@ export class HighlightsService {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.fetchModel = options.fetchModel ?? fetchWhisperModel;
     this.now = options.now ?? Date.now;
+    this.log = options.log ?? (() => undefined);
   }
 
   startRun(sourcePath: string): Promise<HighlightsRunView> {
@@ -850,7 +854,14 @@ export class HighlightsService {
     }
     if (!stat.isDirectory()) throw new Error("That export path is not a folder. Choose it again in the Highlights settings.");
     try {
-      return await copyRunBundle({ runDir: dir, destination, manifest, review, proposal: readRunProposal(dir) });
+      const result = await copyRunBundle({ runDir: dir, destination, manifest, review, proposal: readRunProposal(dir) });
+      // The export record is the durable "this run was exported" stamp the
+      // auto-delete sweep keys off. It lands only after the bundle landed, so
+      // a failed export writes nothing.
+      await writeReview(dir, { ...review, exportedAt: this.now(), exportBundle: result.bundleName });
+      // Retention 0 and the intermediates toggle both fire immediately.
+      await this.sweepCleanup();
+      return result;
     } catch (error) {
       if (error instanceof Error && error.message.includes("already taken")) throw error;
       throw new Error("The export could not be written to that folder. Nothing in the run was changed.");
@@ -964,6 +975,29 @@ export class HighlightsService {
   /** Watchdog: mark any non-terminal run as interrupted at app start (forced). */
   reconcileInterruptedRuns(): Promise<number> {
     return this.store.reconcileInterruptedRuns({ force: true });
+  }
+
+  /**
+   * The app-start entry (#444): mark any interrupted run, then run the
+   * auto-delete sweep once, so a run exported in a previous session is cleaned
+   * even if no export happened this session. The quit-drain path keeps calling
+   * `reconcileInterruptedRuns` alone, so a close never triggers a sweep.
+   */
+  async reconcileAtStartup(): Promise<number> {
+    const reconciled = await this.store.reconcileInterruptedRuns({ force: true });
+    await this.sweepCleanup();
+    return reconciled;
+  }
+
+  /** Run the auto-delete sweep with this service's own pieces. */
+  private sweepCleanup(): Promise<void> {
+    return sweepAutoDelete({
+      runsRoot: this.runsRootDir,
+      store: this.store,
+      settings: this.settings(),
+      now: this.now,
+      log: this.log,
+    });
   }
 }
 

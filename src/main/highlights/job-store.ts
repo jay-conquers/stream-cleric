@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { enqueueDurableWrite } from "../../shared/durable-write";
-import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type HighlightsRunView, type HighlightStepId, type JobManifest, type RunReport, type StepRecord } from "../../shared/highlights";
+import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type CleanupDeleted, type CleanupEvent, type CleanupSkipped, type HighlightsRunView, type HighlightStepId, type JobManifest, type RunReport, type StepRecord } from "../../shared/highlights";
 import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
 
 /** How often the runner touches the manifest heartbeat during a long step. */
@@ -63,6 +63,12 @@ export function parseManifest(text: string): JobManifest | null {
     if (!parsed) return null;
     report = parsed;
   }
+  let cleanup: CleanupEvent[] | undefined;
+  if (row.cleanup !== undefined) {
+    const parsed = parseCleanup(row.cleanup);
+    if (!parsed) return null;
+    cleanup = parsed;
+  }
   return {
     version: 1,
     runId: row.runId,
@@ -75,7 +81,38 @@ export function parseManifest(text: string): JobManifest | null {
     heartbeat: row.heartbeat,
     ...(row.noTranscript === true ? { noTranscript: true } : {}),
     report,
+    ...(cleanup ? { cleanup } : {}),
   };
+}
+
+function parseCleanup(value: unknown): CleanupEvent[] | null {
+  if (!Array.isArray(value)) return null;
+  const events: CleanupEvent[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const row = item as Record<string, unknown>;
+    if (typeof row.at !== "number" || !Number.isFinite(row.at)) return null;
+    if (!Array.isArray(row.deleted) || !Array.isArray(row.skipped)) return null;
+    const deleted: CleanupDeleted[] = [];
+    for (const d of row.deleted) {
+      if (!d || typeof d !== "object" || Array.isArray(d)) return null;
+      const dr = d as Record<string, unknown>;
+      if (typeof dr.path !== "string") return null;
+      if (typeof dr.sizeBytes !== "number" || !Number.isFinite(dr.sizeBytes)) return null;
+      if (dr.rule !== "intermediates" && dr.rule !== "source") return null;
+      deleted.push({ path: dr.path, sizeBytes: dr.sizeBytes, rule: dr.rule });
+    }
+    const skipped: CleanupSkipped[] = [];
+    for (const s of row.skipped) {
+      if (!s || typeof s !== "object" || Array.isArray(s)) return null;
+      const sr = s as Record<string, unknown>;
+      if (typeof sr.path !== "string") return null;
+      if (typeof sr.reason !== "string") return null;
+      skipped.push({ path: sr.path, reason: sr.reason });
+    }
+    events.push({ at: row.at, deleted, skipped });
+  }
+  return events;
 }
 
 function parseSteps(value: unknown): Record<HighlightStepId, StepRecord> | null {
@@ -132,6 +169,7 @@ export function viewFromManifest(manifest: JobManifest): HighlightsRunView {
     ...(detail ? { stepDetail: detail } : {}),
     ...(manifest.noTranscript ? { noTranscript: true } : {}),
     report: manifest.report,
+    ...(manifest.cleanup ? { cleanup: manifest.cleanup } : {}),
   };
 }
 

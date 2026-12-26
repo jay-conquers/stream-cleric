@@ -165,10 +165,30 @@ export interface HighlightsSettings {
    * verbatim apart from the length cap.
    */
   aiPreferences: string;
+  /**
+   * Delete a run's `previews/` folder automatically once the run has been
+   * exported (#444). Independent of `autoDeleteSource`: turning this on never
+   * turns the source deletion on.
+   */
+  autoDeleteIntermediates: boolean;
+  /**
+   * Delete a run's source recording automatically, `autoDeleteSourceRetentionDays`
+   * after it was exported (#444). Independent of `autoDeleteIntermediates`.
+   */
+  autoDeleteSource: boolean;
+  /**
+   * How many days the source recording is kept after export before
+   * `autoDeleteSource` removes it. Clamped to a whole number 0..365 on every
+   * write path; 0 deletes immediately on export.
+   */
+  autoDeleteSourceRetentionDays: number;
 }
 
 /** The longest AI preferences document the app stores. The merge enforces it on every write path. */
 export const HIGHLIGHTS_AI_PREFERENCES_MAX = 10_000;
+
+/** The longest a source recording can be kept after export, in days (#444). */
+export const HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX = 365;
 
 /**
  * What one Highlights control changed. A field left out keeps its saved
@@ -189,6 +209,9 @@ export function defaultHighlights(): HighlightsSettings {
     selectionModel: { connectionId: "", model: "" },
     titlingModel: { connectionId: "", model: "" },
     aiPreferences: "",
+    autoDeleteIntermediates: false,
+    autoDeleteSource: false,
+    autoDeleteSourceRetentionDays: 7,
   };
 }
 
@@ -209,6 +232,12 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
   // enforcement point (UI save, MCP write, and file load alike).
   const savedPreferences = typeof base.aiPreferences === "string" ? base.aiPreferences : fallback.aiPreferences;
   const aiPreferences = typeof row.aiPreferences === "string" ? row.aiPreferences.slice(0, HIGHLIGHTS_AI_PREFERENCES_MAX) : savedPreferences;
+  // The two auto-delete toggles are fully independent: a patch that turns one
+  // on never implies the other. Like `autoPrepare`, a non-boolean falls back to
+  // the saved value.
+  const autoDeleteIntermediates = typeof row.autoDeleteIntermediates === "boolean" ? row.autoDeleteIntermediates : base.autoDeleteIntermediates === true;
+  const autoDeleteSource = typeof row.autoDeleteSource === "boolean" ? row.autoDeleteSource : base.autoDeleteSource === true;
+  const autoDeleteSourceRetentionDays = retentionDaysFromPatch(row.autoDeleteSourceRetentionDays, base.autoDeleteSourceRetentionDays, fallback.autoDeleteSourceRetentionDays);
   // A brain is kept only when the patch or the saved value names one of the
   // three. Absence is kept too: it is how a file from before agent mode
   // says "the default", and only `highlightsBrainFor` can settle that.
@@ -224,6 +253,9 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
     selectionModel,
     titlingModel,
     aiPreferences,
+    autoDeleteIntermediates,
+    autoDeleteSource,
+    autoDeleteSourceRetentionDays,
     ...(selectionBrain ? { selectionBrain } : {}),
     ...(titlingBrain ? { titlingBrain } : {}),
   };
@@ -232,6 +264,13 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
 function brainFromPatch(value: unknown, saved: HighlightsBrain | undefined): HighlightsBrain | undefined {
   const named = HIGHLIGHTS_BRAINS.find((brain) => brain === value);
   return named ?? saved;
+}
+
+/** The retained-day count, clamped to a whole 0..365. A non-number keeps the saved value. */
+function retentionDaysFromPatch(value: unknown, saved: number, fallback: number): number {
+  const base = typeof saved === "number" && Number.isFinite(saved) ? saved : fallback;
+  const chosen = typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : base;
+  return Math.min(HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX, Math.max(0, chosen));
 }
 
 /**
@@ -390,6 +429,31 @@ export interface RunReport {
   lastHeartbeat?: number;
 }
 
+/**
+ * A file the auto-delete sweep removed (#444). `rule` names which setting the
+ * removal came from, so a later sweep can tell a run was already cleaned for
+ * that rule.
+ */
+export interface CleanupDeleted {
+  path: string;
+  sizeBytes: number;
+  rule: "intermediates" | "source";
+}
+
+/** A file the sweep could not remove, with the reason in plain words. */
+export interface CleanupSkipped {
+  path: string;
+  reason: string;
+}
+
+/** One auto-delete sweep's record, appended to the run manifest (#444). */
+export interface CleanupEvent {
+  /** When the sweep ran. */
+  at: number;
+  deleted: CleanupDeleted[];
+  skipped: CleanupSkipped[];
+}
+
 /** The `job.json` manifest written with the durable-write pattern. */
 export interface JobManifest {
   version: 1;
@@ -411,6 +475,8 @@ export interface JobManifest {
    */
   noTranscript?: boolean;
   report?: RunReport;
+  /** Auto-delete records, one per sweep that acted on this run (#444). */
+  cleanup?: CleanupEvent[];
 }
 
 /** The light summary the list endpoint returns (and the report the desk reads). */
@@ -427,6 +493,8 @@ export interface HighlightsRunView {
   /** The run degraded to activity signals because transcription was unavailable. */
   noTranscript?: boolean;
   report?: RunReport;
+  /** The auto-delete records, so the page can show what the sweep did (#444). */
+  cleanup?: CleanupEvent[];
   /**
    * The steps parked for the user's agent, each with when the run started
    * waiting (#539). Absent when no step is waiting. The run's own `step` and

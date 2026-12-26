@@ -96,6 +96,9 @@ describe("auto-prepare settings", () => {
       selectionModel: { connectionId: "", model: "" },
       titlingModel: { connectionId: "", model: "" },
       aiPreferences: "",
+      autoDeleteIntermediates: false,
+      autoDeleteSource: false,
+      autoDeleteSourceRetentionDays: 7,
     });
   });
 
