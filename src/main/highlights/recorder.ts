@@ -226,7 +226,9 @@ export class SessionSignalsRecorder {
     this.recording = false;
     const final = this.snapshot();
     await this.liveWrite.catch(() => undefined);
-    await this.removeLiveFile();
+    // A session that started during the await owns the live file now (the
+    // same guard stopSession keeps); removing it would orphan that session.
+    if (!this.recording) await this.removeLiveFile();
     return final;
   }
 

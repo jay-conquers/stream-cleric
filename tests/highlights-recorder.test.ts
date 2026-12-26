@@ -434,6 +434,24 @@ describe("stream-gated session operations (#443 CP-2)", () => {
     await expect(recorder.closeSession()).resolves.toBeNull();
   });
 
+  it("closeSession does not remove a new session's live file", async () => {
+    const dir = configDir();
+    const recorder = new SessionSignalsRecorder({ configDir: dir, now: () => 1_000 });
+    recorder.startSession(1_000);
+    recorder.noteEvent(1_100, "follow");
+
+    // Close A without awaiting, then open B before A's close settles: B owns
+    // the live file now, and A's close must not remove it (stopSession's guard).
+    const closing = recorder.closeSession();
+    recorder.startSession(5_000);
+    recorder.noteEvent(5_100, "raid", 3);
+    await closing;
+    // Let B's flush chain settle, then the live file must be B's session.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(fs.existsSync(livePath(dir))).toBe(true);
+    expect(readSignals(livePath(dir))?.startedAtMs).toBe(5_000);
+  });
+
   it("recovers a leftover live file and hands it over exactly once", async () => {
     const dir = configDir();
     const file = livePath(dir);
