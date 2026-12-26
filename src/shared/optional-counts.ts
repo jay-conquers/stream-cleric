@@ -76,6 +76,18 @@ export function youtubeUploadAuthScopes(saved: readonly string[]): string {
 }
 
 /**
+ * The members login requests force-ssl + members, and keeps the upload scope
+ * in the request when the saved token already has it — an allow-members login
+ * must never make a previously granted upload scope unusable. Mirrors
+ * `youtubeUploadAuthScopes` in the other direction.
+ */
+export function youtubeMembersAuthScopes(saved: readonly string[]): string {
+  const scopes = [YOUTUBE_OAUTH_SCOPE, YOUTUBE_MEMBERS_SCOPE];
+  if (saved.includes(YOUTUBE_UPLOAD_SCOPE)) scopes.push(YOUTUBE_UPLOAD_SCOPE);
+  return scopes.join(" ");
+}
+
+/**
  * A new token replaces the saved one only when it still has every scope the saved token had.
  * An empty saved list has nothing to drop.
  */

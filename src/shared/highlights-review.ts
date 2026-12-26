@@ -54,12 +54,12 @@ export interface HighlightsReview {
   publishedAt?: number;
   /** The uploaded video id, set when `publishedAt` is set (#433). */
   publishedVideoId?: string;
-  /** The VOD thumbnail outcome: set, or skipped with the honest reason (#433). */
-  vodThumbnail?: "set" | "skipped-no-pick" | "skipped-not-identified";
-  /** The surfaced reason when the VOD thumbnail was skipped (#433). */
+  /** The VOD thumbnail outcome: set, skipped with the honest reason, or a failed set (#433). */
+  vodThumbnail?: "set" | "skipped-no-pick" | "skipped-not-identified" | "failed";
+  /** The surfaced reason when the VOD thumbnail was skipped or failed (#433). */
   vodThumbnailNote?: string;
   /** The reel thumbnail outcome (#433). */
-  reelThumbnail?: "set" | "skipped-no-pick";
+  reelThumbnail?: "set" | "skipped-no-pick" | "failed";
 }
 
 export function defaultReview(updatedAt = 0): HighlightsReview {
@@ -164,9 +164,9 @@ export function parseReview(value: unknown): HighlightsReview | null {
   if (row.chosenVodThumbnail === "option-a" || row.chosenVodThumbnail === "option-b") review.chosenVodThumbnail = row.chosenVodThumbnail;
   if (typeof row.publishedAt === "number" && Number.isFinite(row.publishedAt)) review.publishedAt = row.publishedAt;
   if (typeof row.publishedVideoId === "string") review.publishedVideoId = row.publishedVideoId;
-  if (row.vodThumbnail === "set" || row.vodThumbnail === "skipped-no-pick" || row.vodThumbnail === "skipped-not-identified") review.vodThumbnail = row.vodThumbnail;
+  if (row.vodThumbnail === "set" || row.vodThumbnail === "skipped-no-pick" || row.vodThumbnail === "skipped-not-identified" || row.vodThumbnail === "failed") review.vodThumbnail = row.vodThumbnail;
   if (typeof row.vodThumbnailNote === "string") review.vodThumbnailNote = row.vodThumbnailNote;
-  if (row.reelThumbnail === "set" || row.reelThumbnail === "skipped-no-pick") review.reelThumbnail = row.reelThumbnail;
+  if (row.reelThumbnail === "set" || row.reelThumbnail === "skipped-no-pick" || row.reelThumbnail === "failed") review.reelThumbnail = row.reelThumbnail;
   return review;
 }
 
@@ -194,11 +194,11 @@ export interface HighlightsReviewView {
   /** The uploaded video id, when published (#433). */
   publishedVideoId?: string | null;
   /** The VOD thumbnail outcome (#433). */
-  vodThumbnail?: "set" | "skipped-no-pick" | "skipped-not-identified" | null;
-  /** The surfaced reason when the VOD thumbnail was skipped (#433). */
+  vodThumbnail?: "set" | "skipped-no-pick" | "skipped-not-identified" | "failed" | null;
+  /** The surfaced reason when the VOD thumbnail was skipped or failed (#433). */
   vodThumbnailNote?: string | null;
   /** The reel thumbnail outcome (#433). */
-  reelThumbnail?: "set" | "skipped-no-pick" | null;
+  reelThumbnail?: "set" | "skipped-no-pick" | "failed" | null;
   /** The review step's failure reason, when previews failed. */
   reviewError?: string;
   /** The render step's failure reason, when the final render failed. */

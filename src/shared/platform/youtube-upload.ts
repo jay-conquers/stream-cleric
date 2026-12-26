@@ -92,7 +92,21 @@ export class YoutubeUploadClient {
       confirmedBytes = 0;
       onProgress?.({ confirmedBytes, totalBytes: source.totalBytes, sessionUri });
     } else {
-      confirmedBytes = 0;
+      // A persisted session resumes from what the server already holds, never
+      // from byte 0 blind. The status query also surfaces completion (200/201)
+      // and expiry (404/410).
+      const status = await this.queryStatus(sessionUri, source.totalBytes);
+      if (status.kind === "completed") {
+        onProgress?.({ confirmedBytes: source.totalBytes, totalBytes: source.totalBytes, sessionUri });
+        return { ok: true, videoId: status.videoId };
+      }
+      if (status.kind === "session-expired") {
+        return { ok: false, kind: "session-expired", message: status.message };
+      }
+      if (status.kind === "error") {
+        return { ok: false, kind: "error", message: status.message };
+      }
+      confirmedBytes = status.confirmedBytes;
       onProgress?.({ confirmedBytes, totalBytes: source.totalBytes, sessionUri });
     }
 
@@ -107,9 +121,16 @@ export class YoutubeUploadClient {
       }
       if (result.status === "interrupted") {
         // Query the session for how much the server already holds, then resume.
-        const resumed = await this.resume(sessionUri, source.totalBytes);
+        const resumed = await this.queryStatus(sessionUri, source.totalBytes);
         if (resumed.kind === "session-expired") {
           return { ok: false, kind: "session-expired", message: resumed.message };
+        }
+        if (resumed.kind === "error") {
+          return { ok: false, kind: "error", message: resumed.message };
+        }
+        if (resumed.kind === "completed") {
+          onProgress?.({ confirmedBytes: source.totalBytes, totalBytes: source.totalBytes, sessionUri });
+          return { ok: true, videoId: resumed.videoId };
         }
         const next = resumed.confirmedBytes;
         if (next <= confirmedBytes) {
@@ -232,6 +253,7 @@ export class YoutubeUploadClient {
     }
     if (response.status === 200 || response.status === 201) {
       const videoId = await this.readVideoId(response);
+      if (!videoId) return { status: "error", message: "The upload finished but no video id could be read." };
       return { status: "complete", videoId };
     }
     if (response.status === 308) {
@@ -243,11 +265,21 @@ export class YoutubeUploadClient {
     return { status: "error", message: `YouTube refused the upload chunk (HTTP ${response.status}).` };
   }
 
-  /** Query how many bytes the server already holds, or detect a dead session. */
-  private async resume(
+  /**
+   * Query how many bytes the server already holds, or detect a completed or
+   * dead session. A network/fetch failure is a generic error (the persisted
+   * session survives for the next retry), never `session-expired`; only a 404
+   * or 410 means expired. A 200/201 means the upload already completed.
+   */
+  private async queryStatus(
     sessionUri: string,
     total: number,
-  ): Promise<{ kind: "confirmed"; confirmedBytes: number } | { kind: "session-expired"; message: string }> {
+  ): Promise<
+    | { kind: "completed"; videoId: string }
+    | { kind: "confirmed"; confirmedBytes: number }
+    | { kind: "session-expired"; message: string }
+    | { kind: "error"; message: string }
+  > {
     const fetchImpl = this.deps.fetchImpl ?? fetch;
     let response: Response;
     try {
@@ -260,10 +292,15 @@ export class YoutubeUploadClient {
         signal: AbortSignal.timeout(60_000),
       });
     } catch (err) {
-      return { kind: "session-expired", message: `The upload session could not be resumed: ${redact(err instanceof Error ? err.message : "network")}` };
+      return { kind: "error", message: `The upload session could not be resumed: ${redact(err instanceof Error ? err.message : "network")}` };
     }
     if (response.status === 404 || response.status === 410) {
       return { kind: "session-expired", message: "The upload session expired. It will be restarted." };
+    }
+    if (response.status === 200 || response.status === 201) {
+      const videoId = await this.readVideoId(response);
+      if (!videoId) return { kind: "error", message: "The upload finished but no video id could be read." };
+      return { kind: "completed", videoId };
     }
     const range = response.headers.get("range");
     const confirmedBytes = parseRangeEnd(range);

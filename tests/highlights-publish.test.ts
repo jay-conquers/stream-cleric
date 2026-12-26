@@ -18,6 +18,7 @@ import {
 } from "../src/main/highlights/upload";
 import { HighlightsService } from "../src/main/highlights/service";
 import { emptySteps } from "../src/main/highlights/job-store";
+import type { YoutubeUploadResult } from "../src/shared/platform/youtube-upload";
 import { defaultHighlights, type JobManifest } from "../src/shared/highlights";
 import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
 import type { HighlightsProposal } from "../src/shared/highlights-proposal";
@@ -206,18 +207,18 @@ describe("HighlightsService.publishRun", () => {
   });
 
   it("resumes with the persisted session URI", async () => {
-    const session = { version: 1, sessionUri: "https://upload.example/session", totalBytes: 100, updatedAt: 1 };
+    const session = { version: 1, sessionUri: "https://upload.example/session", totalBytes: 4, updatedAt: 1 };
     const { configDir, runId } = makeRun(review("rendered"), { uploadSession: session });
     const uploadFile = vi.fn<UploadsProvider["uploadFile"]>(async () => ({ ok: true, videoId: "video-1" }));
     const service = makeService(configDir, provider({ uploadFile }));
     await service.publishRun(runId);
     expect(uploadFile).toHaveBeenCalledTimes(1);
     const arg = uploadFile.mock.calls[0][0];
-    expect(arg.session).toEqual({ sessionUri: "https://upload.example/session", totalBytes: 100 });
+    expect(arg.session).toEqual({ sessionUri: "https://upload.example/session", totalBytes: 4 });
   });
 
   it("clears an expired session and retries one fresh session", async () => {
-    const session = { version: 1, sessionUri: "https://upload.example/expired", totalBytes: 100, updatedAt: 1 };
+    const session = { version: 1, sessionUri: "https://upload.example/expired", totalBytes: 4, updatedAt: 1 };
     const { configDir, runId, runDir } = makeRun(review("rendered"), { uploadSession: session });
     const uploadFile = vi.fn()
       .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" })
@@ -295,5 +296,115 @@ describe("HighlightsService.publishRun", () => {
 
   it("is a typed refusal error", () => {
     expect(new UploadRefusalError("needs-allow", "msg")).toMatchObject({ kind: "needs-allow" });
+  });
+
+  it("refuses a second publish for the same run while one is in flight", async () => {
+    const { configDir, runId } = makeRun(review("rendered"));
+    let resolveUpload!: (value: YoutubeUploadResult) => void;
+    const uploadFile = vi.fn<UploadsProvider["uploadFile"]>(
+      () => new Promise<YoutubeUploadResult>((resolve) => { resolveUpload = resolve; }),
+    );
+    const service = makeService(configDir, provider({ uploadFile }));
+    const first = service.publishRun(runId);
+    await expect(service.publishRun(runId)).rejects.toThrow(/already publishing\./);
+    resolveUpload({ ok: true, videoId: "video-1" });
+    await first;
+  });
+
+  it("resumes from a recorded video id without uploading again", async () => {
+    const record = { version: 1, sessionUri: "https://upload.example/session", totalBytes: 4, updatedAt: 1, videoId: "video-9" };
+    const { configDir, runId } = makeRun(review("rendered"), { uploadSession: record });
+    const uploadFile = vi.fn<UploadsProvider["uploadFile"]>();
+    const service = makeService(configDir, provider({ uploadFile }));
+    const result = await service.publishRun(runId);
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(result.review.state).toBe("published");
+    expect(result.review.publishedVideoId).toBe("video-9");
+  });
+
+  it("persists the publish from a fresh read, preserving a concurrent exportedAt stamp", async () => {
+    const { configDir, runId, runDir } = makeRun(review("rendered"));
+    let resolveUpload!: (value: YoutubeUploadResult) => void;
+    const uploadFile = vi.fn<UploadsProvider["uploadFile"]>(
+      () => new Promise<YoutubeUploadResult>((resolve) => { resolveUpload = resolve; }),
+    );
+    const service = makeService(configDir, provider({ uploadFile }));
+    const publishing = service.publishRun(runId);
+    await vi.waitFor(() => expect(uploadFile).toHaveBeenCalled());
+    // A concurrent export lands while the upload is in flight.
+    const reviewPath = path.join(runDir, "review.json");
+    fs.writeFileSync(reviewPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(reviewPath, "utf8")), exportedAt: 12345 }));
+    resolveUpload({ ok: true, videoId: "video-1" });
+    await publishing;
+    const saved = JSON.parse(fs.readFileSync(reviewPath, "utf8")) as { state?: string; exportedAt?: number };
+    expect(saved.state).toBe("published");
+    expect(saved.exportedAt).toBe(12345);
+  });
+
+  it("records a reel thumbnail failure as failed, without touching the VOD field", async () => {
+    const { configDir, runId } = makeRun(review("rendered", { chosenThumbnail: "option-a" }));
+    const setThumbnail = vi.fn(async ({ videoId }: { videoId: string; imagePath: string }) => {
+      if (videoId === "video-1") throw new Error("reel boom");
+      return undefined;
+    });
+    const service = makeService(configDir, provider({ setThumbnail }));
+    const result = await service.publishRun(runId);
+    expect(result.review.reelThumbnail).toBe("failed");
+    expect(result.review.vodThumbnail).toBe("skipped-no-pick");
+    expect(result.thumbnailError).toContain("reel boom");
+  });
+
+  it("records a VOD thumbnail failure as failed with a note, without touching the reel field", async () => {
+    const { configDir, runId } = makeRun(review("rendered", { chosenThumbnail: "option-a", chosenVodThumbnail: "option-b" }));
+    const setThumbnail = vi.fn(async ({ videoId }: { videoId: string; imagePath: string }) => {
+      if (videoId === "vod-9") throw new Error("vod boom");
+      return undefined;
+    });
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+    const service = makeService(configDir, provider({ setThumbnail, identifyVod }));
+    const result = await service.publishRun(runId);
+    expect(result.review.reelThumbnail).toBe("set");
+    expect(result.review.vodThumbnail).toBe("failed");
+    expect(result.review.vodThumbnailNote).toContain("vod boom");
+    expect(result.thumbnailError).toContain("vod boom");
+  });
+
+  it("records a missing reel thumbnail file as failed, never skipped-no-pick", async () => {
+    const { configDir, runId, runDir } = makeRun(review("rendered", { chosenThumbnail: "option-a" }));
+    fs.rmSync(path.join(runDir, "thumbnails", "option-a.jpg"));
+    const setThumbnail = vi.fn(async () => undefined);
+    const service = makeService(configDir, provider({ setThumbnail }));
+    const result = await service.publishRun(runId);
+    expect(result.review.reelThumbnail).toBe("failed");
+    expect(result.thumbnailError).toContain("missing");
+    expect(setThumbnail).not.toHaveBeenCalled();
+  });
+
+  it("records a missing VOD thumbnail file as failed with a note, never omitted", async () => {
+    const { configDir, runId, runDir } = makeRun(review("rendered", { chosenVodThumbnail: "option-b" }));
+    fs.rmSync(path.join(runDir, "thumbnails", "option-b.jpg"));
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+    const setThumbnail = vi.fn(async () => undefined);
+    const service = makeService(configDir, provider({ setThumbnail, identifyVod }));
+    const result = await service.publishRun(runId);
+    expect(result.review.vodThumbnail).toBe("failed");
+    expect(result.review.vodThumbnailNote).toContain("missing");
+    expect(setThumbnail).not.toHaveBeenCalled();
+  });
+
+  it("treats a thrown identifyVod as not-identified and continues the publish", async () => {
+    const { configDir, runId } = makeRun(review("rendered", { chosenVodThumbnail: "option-a" }));
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => { throw new Error("list boom"); });
+    const service = makeService(configDir, provider({ identifyVod }));
+    const result = await service.publishRun(runId);
+    expect(result.review.state).toBe("published");
+    expect(result.review.vodThumbnail).toBe("skipped-not-identified");
+    expect(result.review.vodThumbnailNote).toContain("list boom");
+  });
+
+  it("refuses to change the VOD thumbnail pick after the run is published", async () => {
+    const { configDir, runId } = makeRun(review("published", { publishedAt: 1, publishedVideoId: "v" }));
+    const service = makeService(configDir, provider());
+    await expect(service.chooseVodThumbnail(runId, "option-a")).rejects.toThrow(/already published/);
   });
 });

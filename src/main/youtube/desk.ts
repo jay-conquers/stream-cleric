@@ -4,7 +4,7 @@ import { YoutubeDataApi, isChatClosedError, isYoutubeNotLive, isYoutubeScopeErro
 import type { LiveStreamingViewers } from "../../shared/parsers/youtube";
 import { redactError } from "../../shared/redact";
 import { youtubeBroadcastScopeMissing, youtubeTitleBlock } from "../../shared/platform/youtube-broadcast";
-import { youtubeAuthScopes, youtubeTokenAcceptable, youtubeUploadAuthScopes } from "../../shared/optional-counts";
+import { youtubeAuthScopes, youtubeMembersAuthScopes, youtubeTokenAcceptable, youtubeUploadAuthScopes } from "../../shared/optional-counts";
 import { youtubeScopesCanQuery, youtubeScopesCanUpload } from "../../shared/platform/youtube-scope";
 import { YoutubeUploadClient } from "../../shared/platform/youtube-upload";
 import {
@@ -370,7 +370,7 @@ export class YoutubeDesk {
     const client = this.google();
     const scopes =
       purpose === "members"
-        ? youtubeAuthScopes(true)
+        ? youtubeMembersAuthScopes(this.sender()?.scopes ?? [])
         : purpose === "upload"
           ? youtubeUploadAuthScopes(this.sender()?.scopes ?? [])
           : youtubeAuthScopes(false);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { YOUTUBE_OAUTH_SCOPE, YOUTUBE_UPLOAD_SCOPE, youtubeScopesCanQuery, youtubeScopesCanUpload } from "../src/shared/platform/youtube-scope";
-import { YOUTUBE_MEMBERS_SCOPE, youtubeAuthScopes, youtubeUploadAuthScopes } from "../src/shared/optional-counts";
+import { YOUTUBE_MEMBERS_SCOPE, youtubeAuthScopes, youtubeMembersAuthScopes, youtubeUploadAuthScopes } from "../src/shared/optional-counts";
 import {
   parseRangeEnd,
   YOUTUBE_UPLOAD_CHUNK_BYTES,
@@ -34,6 +34,14 @@ describe("youtube upload scope helpers", () => {
   it("keeps the existing members auth scopes byte-identical", () => {
     expect(youtubeAuthScopes(false)).toBe(YOUTUBE_OAUTH_SCOPE);
     expect(youtubeAuthScopes(true)).toBe(`${YOUTUBE_OAUTH_SCOPE} ${YOUTUBE_MEMBERS_SCOPE}`);
+  });
+
+  it("members auth scopes keep a granted upload scope", () => {
+    expect(youtubeMembersAuthScopes([])).toBe(`${YOUTUBE_OAUTH_SCOPE} ${YOUTUBE_MEMBERS_SCOPE}`);
+    const withUpload = youtubeMembersAuthScopes([YOUTUBE_UPLOAD_SCOPE]);
+    expect(withUpload).toContain(YOUTUBE_OAUTH_SCOPE);
+    expect(withUpload).toContain(YOUTUBE_MEMBERS_SCOPE);
+    expect(withUpload).toContain(YOUTUBE_UPLOAD_SCOPE);
   });
 
   it("parses a resume Range header to the next byte", () => {
@@ -129,6 +137,83 @@ describe("youtube upload client", () => {
       });
       expect(result).toMatchObject({ ok: false, kind: "session-expired" });
     }
+  });
+
+  it("treats a network failure during the resume status query as a generic error, not expired", async () => {
+    const fetchImpl = fakeFetch(async (_url, init) => {
+      if (init?.method === "POST") return new Response("", { status: 200, headers: { Location: "https://upload.example/session" } });
+      throw new Error("network down");
+    });
+    const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl });
+    const result = await client.uploadVideo({
+      metadata: { title: "T", description: "", tags: [], categoryId: "20" },
+      source: fixedSource(10),
+      session: { sessionUri: "https://upload.example/session", totalBytes: 10 },
+    });
+    expect(result).toMatchObject({ ok: false, kind: "error" });
+  });
+
+  it("resolves a completed upload from a 200 status query to the video id, with no chunk PUT", async () => {
+    const methods: string[] = [];
+    const fetchImpl = fakeFetch(async (_url, init) => {
+      methods.push(init?.method ?? "GET");
+      return new Response(JSON.stringify({ id: "video-done" }), { status: 200 });
+    });
+    const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl });
+    const result = await client.uploadVideo({
+      metadata: { title: "T", description: "", tags: [], categoryId: "20" },
+      source: fixedSource(10),
+      session: { sessionUri: "https://upload.example/session", totalBytes: 10 },
+    });
+    expect(result).toEqual({ ok: true, videoId: "video-done" });
+    expect(methods).toEqual(["PUT"]);
+  });
+
+  it("resumes from the server-confirmed bytes reported by the status query", async () => {
+    const total = 100;
+    const confirmed = 40;
+    const ranges: string[] = [];
+    const fetchImpl = fakeFetch(async (_url, init) => {
+      const range = new Headers(init?.headers).get("content-range") ?? "";
+      ranges.push(range);
+      if (range.startsWith("bytes */")) {
+        return new Response("", { status: 308, headers: { Range: `bytes=0-${confirmed - 1}` } });
+      }
+      return new Response(JSON.stringify({ id: "video-4" }), { status: 200 });
+    });
+    const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl });
+    const result = await client.uploadVideo({
+      metadata: { title: "T", description: "", tags: [], categoryId: "20" },
+      source: fixedSource(total),
+      session: { sessionUri: "https://upload.example/session", totalBytes: total },
+    });
+    expect(result).toEqual({ ok: true, videoId: "video-4" });
+    const firstChunk = ranges.find((range) => range.startsWith("bytes ") && !range.includes("*"));
+    expect(firstChunk).toContain(`bytes ${confirmed}-`);
+  });
+
+  it("treats a completed status query with no readable video id as an error", async () => {
+    const fetchImpl = fakeFetch(async () => new Response("{}", { status: 200 }));
+    const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl });
+    const result = await client.uploadVideo({
+      metadata: { title: "T", description: "", tags: [], categoryId: "20" },
+      source: fixedSource(10),
+      session: { sessionUri: "https://upload.example/session", totalBytes: 10 },
+    });
+    expect(result).toMatchObject({ ok: false, kind: "error" });
+  });
+
+  it("treats a completed chunk with no readable video id as an error", async () => {
+    const fetchImpl = fakeFetch(async (_url, init) => {
+      if (init?.method === "POST") return new Response("", { status: 200, headers: { Location: "https://upload.example/session" } });
+      return new Response("{}", { status: 200 });
+    });
+    const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl });
+    const result = await client.uploadVideo({
+      metadata: { title: "T", description: "", tags: [], categoryId: "20" },
+      source: fixedSource(10),
+    });
+    expect(result).toMatchObject({ ok: false, kind: "error" });
   });
 
   it("posts thumbnails.set with the video id and image bytes, charging 50 units", async () => {

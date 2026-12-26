@@ -238,24 +238,57 @@ export interface UploadSessionRecord {
   sessionUri: string;
   totalBytes: number;
   updatedAt: number;
+  /** The uploaded video id, set the moment the upload completes (M1). */
+  videoId?: string;
+  /** The server-confirmed byte count, updated as chunks confirm (m3). */
+  confirmedBytes?: number;
 }
 
-/** Read a persisted upload session, or null when the file is missing or broken. */
-export function readUploadSession(runDir: string): YoutubeUploadSession | null {
+/** The fields the service persists as a session progresses. */
+export interface UploadSessionWrite {
+  sessionUri: string;
+  totalBytes: number;
+  confirmedBytes?: number;
+  videoId?: string;
+}
+
+/** Read a persisted upload session record, or null when the file is missing or broken. */
+export function readUploadSessionRecord(runDir: string): UploadSessionRecord | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(path.join(runDir, UPLOAD_SESSION_FILE), "utf8")) as Record<string, unknown>;
     if (!parsed || parsed.version !== UPLOAD_SESSION_VERSION) return null;
     if (typeof parsed.sessionUri !== "string" || !parsed.sessionUri) return null;
     if (typeof parsed.totalBytes !== "number" || !Number.isFinite(parsed.totalBytes)) return null;
-    return { sessionUri: parsed.sessionUri, totalBytes: parsed.totalBytes };
+    const record: UploadSessionRecord = {
+      version: UPLOAD_SESSION_VERSION,
+      sessionUri: parsed.sessionUri,
+      totalBytes: parsed.totalBytes,
+      updatedAt: typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0,
+    };
+    if (typeof parsed.videoId === "string" && parsed.videoId) record.videoId = parsed.videoId;
+    if (typeof parsed.confirmedBytes === "number" && Number.isFinite(parsed.confirmedBytes)) record.confirmedBytes = parsed.confirmedBytes;
+    return record;
   } catch {
     return null;
   }
 }
 
+/** Read a persisted upload session, or null when the file is missing or broken. */
+export function readUploadSession(runDir: string): YoutubeUploadSession | null {
+  const record = readUploadSessionRecord(runDir);
+  return record ? { sessionUri: record.sessionUri, totalBytes: record.totalBytes } : null;
+}
+
 /** Persist a resumable session as chunks confirm. */
-export function writeUploadSession(runDir: string, session: YoutubeUploadSession, now = Date.now()): Promise<void> {
-  const record: UploadSessionRecord = { version: UPLOAD_SESSION_VERSION, sessionUri: session.sessionUri, totalBytes: session.totalBytes, updatedAt: now };
+export function writeUploadSession(runDir: string, session: UploadSessionWrite, now = Date.now()): Promise<void> {
+  const record: UploadSessionRecord = {
+    version: UPLOAD_SESSION_VERSION,
+    sessionUri: session.sessionUri,
+    totalBytes: session.totalBytes,
+    updatedAt: now,
+    ...(session.videoId ? { videoId: session.videoId } : {}),
+    ...(session.confirmedBytes !== undefined ? { confirmedBytes: session.confirmedBytes } : {}),
+  };
   return enqueueDurableWrite(path.join(runDir, UPLOAD_SESSION_FILE), Buffer.from(JSON.stringify(record)));
 }
 
