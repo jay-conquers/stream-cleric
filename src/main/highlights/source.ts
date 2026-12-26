@@ -13,7 +13,6 @@
 
 import path from "node:path";
 import type { JobManifest, JobSource, RunSource } from "../../shared/highlights";
-import { formatYmd } from "./clips";
 
 /** The source's display name: the recording's file name, or the VOD id for a clip run. */
 export function sourceNameOf(source: JobSource): string {
@@ -33,6 +32,15 @@ export function sourcePathOf(source: JobSource): string {
 /** The recording-relative zero for signals: the file's start, else the session start. */
 export function sourceStartMsOf(source: JobSource): number {
   return source.kind === "file" ? source.startMs : source.sessionStartedAtMs;
+}
+
+/** `YYYY-MM-DD` from a millisecond timestamp (UTC, matching the VOD's createdAt). */
+export function formatYmd(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 /**

@@ -5,12 +5,12 @@ import {
   clipTitle,
   durationWithinTolerance,
   formatClipClock,
-  formatYmd,
   planTiles,
   segmentIdFor,
   type ClipTile,
   type SegmentMap,
 } from "../src/main/highlights/clips";
+import { formatYmd } from "../src/main/highlights/source";
 import type { HighlightPick } from "../src/shared/highlights-selection";
 
 const NAME = "Past Broadcast";

@@ -96,15 +96,6 @@ export function segmentIdFor(startSec: number, endSec: number): string {
   return `t${Math.round(startSec * 1000)}-${Math.round(endSec * 1000)}`;
 }
 
-/** `YYYY-MM-DD` from a millisecond timestamp (UTC, matching the VOD's createdAt). */
-export function formatYmd(ms: number): string {
-  const d = new Date(ms);
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
 /** `M:SS` on the VOD timeline, for a clip's padded fetch range. */
 export function formatClipClock(seconds: number): string {
   const whole = Math.max(0, Math.round(seconds));

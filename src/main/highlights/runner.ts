@@ -21,7 +21,7 @@ import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./r
 import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
-import { primarySourceOf, sourceNameOf, sourcePathOf, sourceStartMsOf, sourceTitleOf } from "./source";
+import { formatYmd, primarySourceOf, sourceNameOf, sourcePathOf, sourceStartMsOf, sourceTitleOf } from "./source";
 import {
   CLIPS_CONFIRM_BUDGET_MS,
   CLIPS_DOWNLOAD_WINDOW_MS,
@@ -29,7 +29,6 @@ import {
   clipReadinessRefusal,
   downloadClipUrl,
   durationWithinTolerance,
-  formatYmd,
   planPickMedia,
   planTiles,
   readSegmentMap,
