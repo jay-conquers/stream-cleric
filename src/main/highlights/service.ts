@@ -45,9 +45,11 @@ import {
   completionText,
   HIGHLIGHTS_LLM_TIMEOUT_MS,
   isAgentProposal,
+  MAX_PROPOSED_PICKS,
   parseSelectionReply,
   parseTitlingReply,
   proposalStamp,
+  SELECTION_PAD_SEC,
   validateSelectionPicks,
   validateTitlingLines,
   type HighlightsParked,
@@ -59,6 +61,7 @@ import {
   type ProposalAuthor,
   type SelectionPickFault,
   type SelectionPickInput,
+  type SelectionPromptSource,
   type TitlingLinesInput,
 } from "../../shared/highlights-proposal";
 import { fetchChatCompletion } from "../ask-service";
@@ -944,6 +947,51 @@ export class HighlightsService {
   }
 
   /**
+   * The compilation availability of every source the MCP `highlights_sources_read`
+   * lists (#753 MS-8, design §4.4): a file by whether its recording is on disk,
+   * a session by the same media vocabulary a pool entry uses. An agent can
+   * plan from these facts instead of discovering a missing source at assembly.
+   * Paths stay here; the MCP surface maps them back to source ids.
+   */
+  compilationAvailability(): {
+    files: { path: string; availability: PoolAvailability; reason?: string }[];
+    sessions: { sessionId: string; availability: PoolAvailability; reason?: string }[];
+  } {
+    const files = this.listSources().files.map((file) => (
+      fs.existsSync(file.path)
+        ? { path: file.path, availability: "ready" as const }
+        : { path: file.path, availability: "unavailable" as const, reason: "The recording is missing." }
+    ));
+    const sessions = this.sessions.list().map((row) => {
+      const binding = row.binding;
+      if (binding.kind !== "bound") {
+        const reason = binding.kind === "vod-missing"
+          ? binding.reason
+          : binding.kind === "ambiguous"
+            ? "Several VODs match this session."
+            : "This session has no VOD binding yet.";
+        return { sessionId: row.sessionId, availability: "unavailable" as const, reason };
+      }
+      if (row.runId) {
+        const manifest = this.store.read(row.runId);
+        const runSource = manifest?.sources.find((item) => item.source.kind === "twitch-vod" && item.source.vodId === binding.vodId);
+        if (manifest && runSource) {
+          const sourceDir = sourceArtifactDir(this.store.dirOf(row.runId), manifest.sources, runSource.key);
+          const map = readSegmentMap(sourceDir);
+          const fetched = Object.values(map.segments).some((record) => (
+            record.state === "ready" && typeof record.localFile === "string" && fs.existsSync(record.localFile)
+          ));
+          return fetched
+            ? { sessionId: row.sessionId, availability: "ready" as const }
+            : { sessionId: row.sessionId, availability: "awaiting-media" as const };
+        }
+      }
+      return { sessionId: row.sessionId, availability: "re-derivable" as const };
+    });
+    return { files, sessions };
+  }
+
+  /**
    * Probe the lengths of selected recordings for the picker footer's footage
    * estimate (#753 MS-6). A missing or unreadable file is 0 seconds, and each
    * probe is budgeted so a hung file never stalls the picker.
@@ -1116,26 +1164,78 @@ export class HighlightsService {
   async proposeSelection(runId: string): Promise<ProposeSelectionOutcome> {
     this.requireRun(runId);
     const dir = this.store.dirOf(runId);
+    const manifest = this.store.read(runId);
     const candidates = readCandidateList(dir);
-    if (candidates.length === 0) throw new Error("This run has no shortlist to choose from.");
+    const sources = manifest && manifest.sources.length > 1 ? this.selectionPromptSources(manifest, dir) : [];
+    const flat = sources.length > 0 ? sources.flatMap((source) => source.candidates) : candidates;
+    if (flat.length === 0) throw new Error("This run has no shortlist to choose from.");
     const brain = this.brains().selection;
     if (brain === "agent") return this.park(runId, "selection");
     if (brain === "none") throw new Error(highlightsAgentRefusal("none-brain", "selection"));
-    const manifest = this.store.read(runId);
     const target = this.modelTarget(this.settings().selectionModel, "Selection");
-    const transcript = readTranscript(dir);
+    // On a compilation the pick count follows the soft target, not the
+    // single-reel cap (#753 MS-8, Q9). With no target the old cap stays.
+    const targetMinutes = sources.length > 0 ? this.effectiveTargetMinutes(readReview(dir)) : 0;
+    const maxPicks = sources.length > 0 && targetMinutes > 0 ? flat.length : MAX_PROPOSED_PICKS;
     const prompt = buildSelectionPrompt({
-      candidates,
-      transcript,
+      candidates: flat,
+      transcript: readTranscript(dir),
       sourceName: manifest ? sourceNameOf(primarySourceOf(manifest)) : undefined,
       aiPreferences: this.settings().aiPreferences,
+      ...(sources.length > 0 ? { sources, targetMinutes } : {}),
     });
     const reply = await this.callModel(target.connection, target.model, prompt);
-    const picks = parseSelectionReply(reply, candidates);
+    const picks = sources.length > 0
+      ? parseSelectionReply(reply, flat, SELECTION_PAD_SEC, { sources, maxPicks })
+      : parseSelectionReply(reply, flat);
     if (picks.length === 0) {
       throw new Error("The model did not return a usable pick. The shortlist is unchanged.");
     }
     return this.landSelection(dir, { kind: "model", connectionLabel: target.connection.label, model: target.model }, picks);
+  }
+
+  /**
+   * A compilation's per-source prompt slices (#753 MS-8, Q9): the source's
+   * label, its own persisted candidate list, and its own transcript. A
+   * missing per-source list falls back to the merged root filtered by the
+   * source's key, so a hand-built run still gets grouped candidates.
+   */
+  private selectionPromptSources(manifest: JobManifest, dir: string): SelectionPromptSource[] {
+    const root = readCandidateList(dir);
+    const sources: SelectionPromptSource[] = [];
+    for (const runSource of manifest.sources) {
+      const key = runSource.key;
+      const canonical = canonicalSourceKey(key);
+      const sourceDir = sourceArtifactDir(dir, manifest.sources, key);
+      const perSourceFile = path.join(sourceDir, "candidates.json");
+      const own = fs.existsSync(perSourceFile)
+        ? readCandidateFile(perSourceFile)
+        : root.filter((candidate) => normalizeSourceKey(candidate.sourceKey) === key);
+      const candidates = own.map((candidate) => {
+        const copy = { ...candidate };
+        delete copy.sourceKey;
+        if (canonical) copy.sourceKey = canonical;
+        return copy;
+      });
+      if (candidates.length === 0) continue;
+      const clipTranscript = path.join(sourceDir, "clip-transcript.json");
+      const transcriptFile = runSource.source.kind === "twitch-vod" && fs.existsSync(clipTranscript)
+        ? clipTranscript
+        : path.join(sourceDir, "transcript.json");
+      sources.push({
+        key,
+        label: sourceDisplayName(runSource.source),
+        candidates,
+        transcript: readTranscriptSegments(transcriptFile),
+      });
+    }
+    return sources;
+  }
+
+  /** The most picks a proposal may land: a compilation with a target uses its whole candidate list. */
+  private proposalPickCap(manifest: JobManifest | null, dir: string, candidateCount: number): number {
+    if (!manifest || manifest.sources.length <= 1) return MAX_PROPOSED_PICKS;
+    return this.effectiveTargetMinutes(readReview(dir)) > 0 ? candidateCount : MAX_PROPOSED_PICKS;
   }
 
   /**
@@ -1232,7 +1332,9 @@ export class HighlightsService {
     let landed: ProposeSelectionResult | HighlightsProposal;
     if (step === "selection") {
       const ids = Array.isArray(row.candidateIds) ? row.candidateIds : [];
-      const checked = validateSelectionPicks(this.agentPickInputs(runId, dir, ids), readCandidateList(dir));
+      const candidates = readCandidateList(dir);
+      const maxPicks = this.proposalPickCap(this.store.read(runId), dir, candidates.length);
+      const checked = validateSelectionPicks(this.agentPickInputs(runId, dir, ids), candidates, SELECTION_PAD_SEC, maxPicks);
       const issue = checked.issues[0];
       if (issue) throw new Error(PICK_FAULT_MESSAGE[issue.fault]);
       if (checked.picks.length === 0) throw new Error("Name the moments to pick, in order.");

@@ -366,13 +366,13 @@ describe("mcp category flags", () => {
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant.")).toBe(true);
   });
 
-  it("keeps the P3-3 catalog counts: 36 reads, 8 local, 29 live, and 46 guarded", () => {
-    expect(READ_TOOL_NAMES).toHaveLength(36);
+  it("keeps the P3-3 catalog counts: 37 reads, 8 local, 31 live, and 48 guarded", () => {
+    expect(READ_TOOL_NAMES).toHaveLength(37);
     expect(LOCAL_TOOL_NAMES).toHaveLength(8);
-    expect(LIVE_TOOL_NAMES).toHaveLength(29);
-    expect(GUARDED_TOOL_NAMES).toHaveLength(47);
-    // 120 across the four classes, plus the two Ask-session tools.
-    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(120);
+    expect(LIVE_TOOL_NAMES).toHaveLength(31);
+    expect(GUARDED_TOOL_NAMES).toHaveLength(48);
+    // 124 across the four classes, plus the two Ask-session tools.
+    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(124);
   });
 
   it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {

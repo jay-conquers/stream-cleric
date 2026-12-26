@@ -108,6 +108,8 @@ export const MCP_REDEEM_COST_MAX = 10_000_000;
 export const MCP_HIGHLIGHTS_TITLE_LINE_MAX = 200;
 /** A candidate id: the same 16 hex characters the media reference uses, derived per run. */
 export const MCP_HIGHLIGHTS_CANDIDATE_ID = /^[a-f0-9]{16}$/;
+/** A recording's source id: the same 16 hex shape, derived from its path. */
+const MCP_HIGHLIGHTS_SOURCE_ID = /^[a-f0-9]{16}$/;
 /**
  * The bounds of the proposal artifact itself, which an agent's submission
  * is held to (#539): the most picks one proposal holds, the longest title or
@@ -186,6 +188,7 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   ask_profiles_save: "speech",
   ask_profiles_delete: "deletes",
   highlights_run_discard: "deletes",
+  highlights_pool_remove: "deletes",
   ask_memory_clear: "speech",
   highlights_selection_save: "highlights",
   highlights_preferences_save: "highlights",
@@ -351,6 +354,7 @@ export type McpCall =
   | McpAskTestCall
   | { tool: "highlights_run_start"; sourceId: string }
   | { tool: "highlights_run_start"; sessionId: string }
+  | { tool: "highlights_run_start"; sources: string[]; confirmDuplicateVod?: boolean }
   | { tool: "highlights_run_cancel"; runId: string }
   | { tool: "highlights_run_retry"; runId: string }
   | { tool: "highlights_run_discard"; runId: string }
@@ -359,8 +363,13 @@ export type McpCall =
   | { tool: "highlights_review_approve"; runId: string }
   | { tool: "highlights_review_reject"; runId: string }
   | { tool: "highlights_thumbnail_generate"; runId: string; reelTitleLine: string; vodTitleLine: string }
-  | { tool: "highlights_thumbnail_choose"; runId: string; option: "option-a" | "option-b" }
+  | { tool: "highlights_thumbnail_choose"; runId: string; option: "option-a" | "option-b"; target: "reel" }
+  | { tool: "highlights_thumbnail_choose"; runId: string; option: "option-a" | "option-b"; target: "vod"; sourceKey?: string }
   | { tool: "highlights_selection_save"; runId: string; candidateIds: string[] }
+  | { tool: "highlights_pool_save"; runId: string; collectionIds: string[] }
+  | { tool: "highlights_pool_remove"; poolId: string }
+  | { tool: "highlights_pool_remove"; collectionId: string }
+  | { tool: "highlights_compilation_start"; entryIds: string[] }
   | { tool: "highlights_preferences_save"; aiPreferences: string }
   | { tool: "highlights_propose_selection"; runId: string }
   | { tool: "highlights_titles_draft"; runId: string }
@@ -1090,6 +1099,8 @@ export interface McpConfirmDetail {
   personaName?: string;
   /** For a highlights model call: the connection label and model the run will use, when the app can resolve them. */
   modelTarget?: { connectionLabel: string; model: string };
+  /** For a compilation start (#753 MS-8): the source count and total duration, so the scope is visible. */
+  compilation?: { sourceCount: number; durationSec: number };
   /**
    * For a highlights step the assistant is about to run or submit for: the
    * brain that step uses right now (none, model, or the user's agent). The
@@ -1485,6 +1496,11 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to replace the shared blocked word list with ${noun}. ${bot} ${speech} ${ask}`;
     }
     case "highlights_run_start":
+      if ("sources" in call) {
+        const scope = call.sources.length === 1 ? "1 stream" : `${call.sources.length} streams`;
+        const length = detail?.compilation ? `, about ${durationPhrase(detail.compilation.durationSec)} long` : "";
+        return `${who} wants to start a compilation from ${scope}${length}.`;
+      }
       return "sessionId" in call
         ? `${who} wants to start a highlights run on the session "${highlightRunPhrase(detail?.name, call.sessionId)}".`
         : `${who} wants to start a highlights run on "${highlightRunPhrase(detail?.name, call.sourceId)}".`;
@@ -1556,8 +1572,31 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     }
     case "highlights_thumbnail_generate":
       return `${who} wants to generate the two thumbnail options for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" from the title lines "${faithfulDigest(scrubPublicText(call.reelTitleLine, 80), 60)}" and "${faithfulDigest(scrubPublicText(call.vodTitleLine, 80), 60)}".`;
-    case "highlights_thumbnail_choose":
-      return `${who} wants to choose thumbnail ${call.option === "option-a" ? "option A" : "option B"} for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
+    case "highlights_thumbnail_choose": {
+      const run = highlightRunPhrase(detail?.name, call.runId);
+      const option = call.option === "option-a" ? "option A" : "option B";
+      if (call.target === "vod") {
+        const stream = call.sourceKey ? ` for stream ${scrubPublicText(call.sourceKey, 20).replace(/^s/, "")}` : "";
+        return `${who} wants to choose VOD thumbnail ${option}${stream} for the highlights run "${run}".`;
+      }
+      return `${who} wants to choose thumbnail ${option} for the highlights run "${run}".`;
+    }
+    case "highlights_pool_save": {
+      const run = highlightRunPhrase(detail?.name, call.runId);
+      const tags = call.collectionIds.length === 0
+        ? ""
+        : ` and tag them with ${call.collectionIds.length === 1 ? "1 collection" : `${call.collectionIds.length} collections`}`;
+      return `${who} wants to save the current picks of the highlights run "${run}" to the compilation pool${tags}.`;
+    }
+    case "highlights_pool_remove":
+      return "poolId" in call
+        ? `${who} wants to remove the saved moment "${scrubPublicText(detail?.name ?? call.poolId, 120)}" from the compilation pool. Its copied media is deleted. This cannot be undone.`
+        : `${who} wants to remove the collection "${scrubPublicText(detail?.name ?? call.collectionId, 120)}" from the compilation pool. The saved moments in it keep their media and become unsorted.`;
+    case "highlights_compilation_start": {
+      const count = call.entryIds.length;
+      const scope = count === 1 ? "1 saved moment" : `${count} saved moments`;
+      return `${who} wants to assemble a compilation from ${scope} in the pool.`;
+    }
     case "highlights_export":
       // Names the run and the fact of export only: the destination is a saved
       // setting this surface never reads back, and nothing is published.
@@ -1713,6 +1752,17 @@ function count(value: number, unit: string): string {
   return value === 1 ? `1 ${unit}` : `${value} ${unit}s`;
 }
 
+/** A total duration in plain words: "2 hours 5 minutes", "7 minutes", "under a minute". */
+function durationPhrase(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  if (whole < 60) return "under a minute";
+  const minutes = Math.round(whole / 60);
+  if (minutes < 60) return count(minutes, "minute");
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? count(hours, "hour") : `${count(hours, "hour")} ${count(rest, "minute")}`;
+}
+
 /**
  * One highlights action that names a run by id. The id is shape-checked here;
  * the server resolves it against the saved runs before the dialog and again at
@@ -1730,11 +1780,39 @@ function planHighlightsRunTool(tool: "highlights_run_cancel" | "highlights_run_r
 /**
  * Start a run on one source from the recordings listing, or on one archived
  * session. Exactly one of `sourceId` or `sessionId` is accepted; both or
- * neither refuse. The ids are shape-checked here and resolved server-side
- * against the listing / the sessions at both checkpoints, so no filesystem
- * path is ever an argument.
+ * neither refuse. The compilation form takes an ordered `sources` list of
+ * source ids and session ids instead (#753 MS-8), with an optional explicit
+ * duplicate-VOD confirmation. The ids are shape-checked here and resolved
+ * server-side against the listing / the sessions at both checkpoints, so no
+ * filesystem path is ever an argument.
  */
 function planHighlightsRunStart(row: Record<string, unknown>): ActionPlan {
+  if (row.sources !== undefined) {
+    const extra = Object.keys(row).filter((key) => key !== "sources" && key !== "confirmDuplicateVod");
+    if (extra.length > 0) return refusedAction();
+    if (row.sourceId !== undefined || row.sessionId !== undefined) {
+      return incompleteAction("Name either one source or an ordered list of sources, not both.");
+    }
+    if (!Array.isArray(row.sources)) return incompleteAction("Name the streams to compile, in order.");
+    const sources: string[] = [];
+    for (const item of row.sources) {
+      if (typeof item !== "string") return incompleteAction("Name each stream by its source id or session id.");
+      const ref = item.trim();
+      if (!ref) return incompleteAction("Name each stream by its source id or session id.");
+      if (!/^\d+$/.test(ref) && !MCP_HIGHLIGHTS_SOURCE_ID.test(ref)) {
+        return incompleteAction("Name each stream by its source id or session id.");
+      }
+      if (!sources.includes(ref)) sources.push(ref);
+    }
+    if (sources.length === 0) return incompleteAction("Choose at least one stream to compile.");
+    if (row.confirmDuplicateVod !== undefined && typeof row.confirmDuplicateVod !== "boolean") {
+      return incompleteAction("confirmDuplicateVod must be true or false.");
+    }
+    return {
+      ok: true,
+      call: { tool: "highlights_run_start", sources, ...(row.confirmDuplicateVod === true ? { confirmDuplicateVod: true } : {}) },
+    };
+  }
   const extra = Object.keys(row).filter((key) => key !== "sourceId" && key !== "sessionId");
   if (extra.length > 0) return refusedAction();
   const hasSourceId = row.sourceId !== undefined;
@@ -1794,15 +1872,27 @@ function planHighlightsThumbnailGenerate(row: Record<string, unknown>): ActionPl
   return { ok: true, call: { tool: "highlights_thumbnail_generate", runId, reelTitleLine, vodTitleLine } };
 }
 
-/** Persist one of the two generated thumbnail options. */
+/** Persist one of the two generated thumbnail options, for the reel or for one source's VOD (#753 MS-8). */
 function planHighlightsThumbnailChoose(row: Record<string, unknown>): ActionPlan {
-  const extra = Object.keys(row).filter((key) => key !== "runId" && key !== "option");
+  const extra = Object.keys(row).filter((key) => key !== "runId" && key !== "option" && key !== "target" && key !== "sourceKey");
   if (extra.length > 0) return refusedAction();
   const runId = safeId(row.runId);
   if (runId === "refused") return refusedAction();
   if (!runId) return incompleteAction("That run could not be found.");
   if (row.option !== "option-a" && row.option !== "option-b") return incompleteAction("Choose option-a or option-b.");
-  return { ok: true, call: { tool: "highlights_thumbnail_choose", runId, option: row.option } };
+  const target = row.target === undefined ? "reel" : row.target;
+  if (target !== "reel" && target !== "vod") return incompleteAction("Choose the reel thumbnail or a stream's VOD thumbnail.");
+  if (target === "reel") {
+    if (row.sourceKey !== undefined) return incompleteAction("A source key only applies to a VOD thumbnail.");
+    return { ok: true, call: { tool: "highlights_thumbnail_choose", runId, option: row.option, target: "reel" } };
+  }
+  if (row.sourceKey === undefined) {
+    return { ok: true, call: { tool: "highlights_thumbnail_choose", runId, option: row.option, target: "vod" } };
+  }
+  const sourceKey = safeId(row.sourceKey);
+  if (sourceKey === "refused") return refusedAction();
+  if (!sourceKey) return incompleteAction("Name the stream the VOD thumbnail is for.");
+  return { ok: true, call: { tool: "highlights_thumbnail_choose", runId, option: row.option, target: "vod", sourceKey } };
 }
 
 /**
@@ -1829,6 +1919,68 @@ function planHighlightsSelectionSave(row: Record<string, unknown>): ActionPlan {
     if (candidateIds.length > 100) return incompleteAction("That is too many picks for one reel.");
   }
   return { ok: true, call: { tool: "highlights_selection_save", runId, candidateIds } };
+}
+
+/**
+ * Save a run's current picks to the compilation pool (#753 MS-8). The run id
+ * is shape-checked; its pick list is the run's own saved selection, never an
+ * argument. Collection ids tag the new entries and are shape-checked here;
+ * whether they exist is the app's own question, and the service tags with
+ * whatever it is given.
+ */
+function planHighlightsPoolSave(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "runId" && key !== "collectionIds");
+  if (extra.length > 0) return refusedAction();
+  const runId = safeId(row.runId);
+  if (runId === "refused") return refusedAction();
+  if (!runId) return incompleteAction("That run could not be found.");
+  if (row.collectionIds !== undefined && !Array.isArray(row.collectionIds)) {
+    return incompleteAction("Name the collections as a list of ids.");
+  }
+  const collectionIds: string[] = [];
+  for (const item of Array.isArray(row.collectionIds) ? row.collectionIds : []) {
+    const id = safeId(item);
+    if (id === "refused") return refusedAction();
+    if (!id) return incompleteAction("Name each collection by its id.");
+    if (!collectionIds.includes(id)) collectionIds.push(id);
+  }
+  return { ok: true, call: { tool: "highlights_pool_save", runId, collectionIds } };
+}
+
+/** Remove one pool entry or one collection (#753 MS-8). Exactly one id is accepted. */
+function planHighlightsPoolRemove(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "poolId" && key !== "collectionId");
+  if (extra.length > 0) return refusedAction();
+  const hasPool = row.poolId !== undefined;
+  const hasCollection = row.collectionId !== undefined;
+  if (hasPool === hasCollection) return incompleteAction("Name exactly one saved moment or collection to remove.");
+  if (hasPool) {
+    const poolId = safeId(row.poolId);
+    if (poolId === "refused") return refusedAction();
+    if (!poolId) return incompleteAction("That saved moment could not be found.");
+    return { ok: true, call: { tool: "highlights_pool_remove", poolId } };
+  }
+  const collectionId = safeId(row.collectionId);
+  if (collectionId === "refused") return refusedAction();
+  if (!collectionId) return incompleteAction("That collection could not be found.");
+  return { ok: true, call: { tool: "highlights_pool_remove", collectionId } };
+}
+
+/** Assemble a compilation from pool entry ids (#753 MS-8). The ids are shape-checked; the app resolves them. */
+function planHighlightsCompilationStart(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "entryIds");
+  if (extra.length > 0) return refusedAction();
+  if (!Array.isArray(row.entryIds)) return incompleteAction("Choose at least one saved moment to compile.");
+  const entryIds: string[] = [];
+  for (const item of row.entryIds) {
+    const id = safeId(item);
+    if (id === "refused") return refusedAction();
+    if (!id) return incompleteAction("Name each saved moment by its id.");
+    if (!entryIds.includes(id)) entryIds.push(id);
+  }
+  if (entryIds.length === 0) return incompleteAction("Choose at least one saved moment to compile.");
+  if (entryIds.length > 500) return incompleteAction("That is too many saved moments for one compilation.");
+  return { ok: true, call: { tool: "highlights_compilation_start", entryIds } };
 }
 
 /**
@@ -1860,12 +2012,14 @@ function planHighlightsPreferencesSave(row: Record<string, unknown>): ActionPlan
  * line is scrubbed and cut to the artifact's own line bound (the engine
  * caps a line, it never refuses one), and whether the content is any good is
  * left to the shared validator the service runs on the shaped content,
- * exactly as it runs on a model's reply. A repeated candidate, more picks
- * than a proposal holds, and more lines than the artifact keeps in a list
- * are refused here, with a sentence, because no validator verdict could tell
- * the agent what to change more plainly. The count is what keeps a call's
- * accepted content, which the audit record keeps, to the size the artifact
- * itself holds.
+ * exactly as it runs on a model's reply. A repeated candidate and more lines
+ * than the artifact keeps in a list are refused here, with a sentence,
+ * because no validator verdict could tell the agent what to change more
+ * plainly. The pick-count limit is not judged here: a compilation with a
+ * soft duration target may hold more picks than a single reel's cap (#753
+ * MS-8, Q9), and the run's own preflight applies the limit its sources and
+ * target define. The count is what keeps a call's accepted content, which the
+ * audit record keeps, to the size the artifact itself holds.
  */
 function planHighlightsProposal(
   tool: "highlights_proposal_submit" | "highlights_proposal_revise",
@@ -1893,7 +2047,6 @@ function planHighlightsProposal(
       candidateIds.push(item);
     }
     if (candidateIds.length === 0) return incompleteAction("Name the moments to pick, in order.");
-    if (candidateIds.length > MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX) return incompleteAction(`A proposal keeps at most ${MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX} picks.`);
     return { ok: true, call: { tool, runId, step, candidateIds } };
   }
   // Each list is capped by the lines that survive scrubbing, which are the lines the call carries on.
@@ -1991,6 +2144,9 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   }
   if (name === "highlights_thumbnail_choose") return planHighlightsThumbnailChoose(row);
   if (name === "highlights_selection_save") return planHighlightsSelectionSave(row);
+  if (name === "highlights_pool_save") return planHighlightsPoolSave(row);
+  if (name === "highlights_pool_remove") return planHighlightsPoolRemove(row);
+  if (name === "highlights_compilation_start") return planHighlightsCompilationStart(row);
   return { ok: false, refused: false, message: "That tool is not available." };
 }
 

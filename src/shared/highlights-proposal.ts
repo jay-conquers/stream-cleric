@@ -276,7 +276,7 @@ export interface SelectionPickIssue {
 }
 
 export interface SelectionValidation {
-  /** The picks that passed, in submitted order: at most `MAX_PROPOSED_PICKS`. */
+  /** The picks that passed, in submitted order: at most the limit the door chose. */
   picks: ProposedPick[];
   /** Every pick that did not pass, in submitted order. */
   issues: SelectionPickIssue[];
@@ -289,8 +289,11 @@ export interface SelectionValidation {
  * A pick passes when it names a shortlist candidate no earlier pick named,
  * has a usable start and end inside the candidate's window plus the pad, and
  * is at least the minimum and at most the maximum clip length. At most
- * `MAX_PROPOSED_PICKS` pass. Each pick the author gave is either kept or
- * named in `issues`; nothing is dropped silently and nothing is rewritten.
+ * `maxPicks` pass, which defaults to `MAX_PROPOSED_PICKS`. A compilation with
+ * a soft duration target passes the candidate count instead, so its picks are
+ * driven by the target rather than the single-reel cap (#753 MS-8, Q9). Each
+ * pick the author gave is either kept or named in `issues`; nothing is dropped
+ * silently and nothing is rewritten.
  *
  * What each door does with `issues` is the door's one policy, and it is never
  * a second rule: the model door keeps the picks that passed (a model reply
@@ -303,6 +306,7 @@ export function validateSelectionPicks(
   input: readonly SelectionPickInput[],
   candidates: readonly ShortlistCandidate[],
   padSec = SELECTION_PAD_SEC,
+  maxPicks = MAX_PROPOSED_PICKS,
 ): SelectionValidation {
   const picks: ProposedPick[] = [];
   const issues: SelectionPickIssue[] = [];
@@ -335,7 +339,7 @@ export function validateSelectionPicks(
       issues.push({ at, fault: "length" });
       continue;
     }
-    if (picks.length >= MAX_PROPOSED_PICKS) {
+    if (picks.length >= maxPicks) {
       issues.push({ at, fault: "too-many-picks" });
       continue;
     }
@@ -347,15 +351,52 @@ export function validateSelectionPicks(
 }
 
 /**
+ * One source's slice of a compilation prompt (#753 MS-8, Q9): the source's
+ * label, its candidates in their own order, and its own transcript. The
+ * selection prompt numbers each group from zero and the parser resolves a
+ * reply row's `source` label back to that group, so a compilation's picks are
+ * source-qualified instead of one flat positional list.
+ */
+export interface SelectionPromptSource {
+  key: string;
+  label: string;
+  candidates: readonly ShortlistCandidate[];
+  transcript: readonly ShortlistSegment[];
+}
+
+/** Options a multi-source selection reply needs; absent means the single-source behavior. */
+export interface SelectionReplyOptions {
+  sources?: readonly SelectionPromptSource[];
+  /** The most picks that may land. Defaults to `MAX_PROPOSED_PICKS`. */
+  maxPicks?: number;
+}
+
+/**
  * Parse the model's selection reply. Tolerant about the envelope and about
  * the reply as a whole, which is the model door's policy: a row the shared
  * validator refuses is dropped and the reply's other picks stand. A reply
  * that is not JSON, or that holds no list, proposes nothing.
+ *
+ * On a compilation the reply's `candidateIndex` is the position within the
+ * row's named source, and the source label (or key) names the group. The
+ * group's offset in the flat candidate list turns that into the one index the
+ * shared validator checks, so the same validator still stamps each pick with
+ * its candidate's own source key.
  */
-export function parseSelectionReply(text: string, candidates: readonly ShortlistCandidate[], padSec = SELECTION_PAD_SEC): ProposedPick[] {
+export function parseSelectionReply(
+  text: string,
+  candidates: readonly ShortlistCandidate[],
+  padSec = SELECTION_PAD_SEC,
+  options: SelectionReplyOptions = {},
+): ProposedPick[] {
   const rows = selectionReplyRows(text);
   if (!rows) return [];
-  return validateSelectionPicks(rows.flatMap(selectionPickInput), candidates, padSec).picks;
+  return validateSelectionPicks(
+    rows.flatMap((item) => selectionPickInput(item, options.sources)),
+    candidates,
+    padSec,
+    options.maxPicks ?? MAX_PROPOSED_PICKS,
+  ).picks;
 }
 
 /** The pick rows a model reply holds: a bare array, or the `picks` list of one object. null when it holds neither. */
@@ -369,16 +410,36 @@ function selectionReplyRows(text: string): unknown[] | null {
 }
 
 /** The model door's whole part in validation: one reply row becomes one pick input, or nothing when the row is not an object. */
-function selectionPickInput(item: unknown): SelectionPickInput[] {
+function selectionPickInput(item: unknown, sources?: readonly SelectionPromptSource[]): SelectionPickInput[] {
   if (!item || typeof item !== "object" || Array.isArray(item)) return [];
   const row = item as Record<string, unknown>;
-  const index = candidateIndex(row);
+  const local = candidateIndex(row);
+  const offset = sourceOffset(row, sources);
   return [{
-    candidateIndex: index ?? -1,
+    candidateIndex: local === null || offset === null ? -1 : offset + local,
     startSec: numberField(row, "startSec", "start") ?? NaN,
     endSec: numberField(row, "endSec", "end") ?? NaN,
     reason: typeof row.reason === "string" ? row.reason : "",
   }];
+}
+
+/**
+ * The flat candidate index a reply row's source starts at, or null when the
+ * row names no source a compilation has. A single-source reply has no
+ * `source`, and it resolves to offset zero exactly as it always did.
+ */
+function sourceOffset(row: Record<string, unknown>, sources?: readonly SelectionPromptSource[]): number | null {
+  if (!sources || sources.length === 0) return 0;
+  const named = typeof row.source === "string" ? foldLine(row.source) : "";
+  let offset = 0;
+  if (named) {
+    for (const source of sources) {
+      if (foldLine(source.label) === named || foldLine(source.key) === named) return offset;
+      offset += source.candidates.length;
+    }
+    return null;
+  }
+  return sources.length === 1 ? 0 : null;
 }
 
 /** The three line lists as a front door has shaped them. */
@@ -438,8 +499,21 @@ export function buildSelectionPrompt(input: {
   sourceName?: string;
   /** The channel's own style conventions (#633). Absent, empty, or whitespace-only adds nothing. */
   aiPreferences?: string;
+  /**
+   * A compilation's per-source slices (#753 MS-8, Q9). When two or more
+   * sources are present the prompt names each source, numbers candidates
+   * within it, and reads that source's own transcript. Absent leaves the
+   * single-source prompt byte-for-byte as it was.
+   */
+  sources?: readonly SelectionPromptSource[];
+  /** The run's soft duration target in minutes, for a compilation prompt. Zero or absent = none. */
+  targetMinutes?: number;
 }): SelectionPrompt {
   const preferences = (input.aiPreferences ?? "").trim();
+  const compilation = (input.sources ?? []).filter((source) => source.candidates.length > 0);
+  if (compilation.length > 1) {
+    return buildCompilationSelectionPrompt(input, compilation, preferences);
+  }
   const lines = [
     "Choose the moments worth cutting from a stream recording.",
     input.sourceName ? `The recording is ${input.sourceName}.` : "",
@@ -474,6 +548,65 @@ export function buildSelectionPrompt(input: {
   }
   return {
     system: "You choose highlight moments for a streamer. Reply with one JSON object and nothing else. You have no tools.",
+    user: lines.join("\n").trim(),
+  };
+}
+
+/**
+ * The compilation selection prompt (#753 MS-8, Q9). It differs from the
+ * single-source prompt only where a compilation must: sources are named,
+ * candidates are numbered within their own source, the excerpt comes from
+ * that source's transcript, and the pick count follows the soft duration
+ * target rather than the one-reel cap. With no target the old cap rule is
+ * kept, so the behavior stays defined.
+ */
+function buildCompilationSelectionPrompt(
+  input: Parameters<typeof buildSelectionPrompt>[0],
+  sources: readonly SelectionPromptSource[],
+  preferences: string,
+): SelectionPrompt {
+  const target = input.targetMinutes !== undefined && input.targetMinutes > 0 ? input.targetMinutes : 0;
+  const count = sources.length;
+  const lines = [
+    `Choose the moments worth cutting for a compilation from ${count} streams.`,
+    "Every moment below is a candidate the app already found, grouped by the stream it came from. Pick only from these candidates.",
+    target > 0
+      ? `The compilation's soft length target is about ${target} minute${target === 1 ? "" : "s"}. Choose and order enough moments, across the streams, to approach that length; length alone never forces a weak moment in.`
+      : "",
+    "",
+    "Rules:",
+    "- Prefer meaning over loudness. A joke, a story beat, a reaction, or a payoff beats a loud noise.",
+    "- Build a story order across the streams: the hook first, the payoff last.",
+    target > 0
+      ? "- Choose as many moments as the target calls for. A compilation may hold more than a single reel's handful."
+      : "- Keep the set modest: a reel is a handful of clips. Usually 3 to 7, never more than 10.",
+    "- Name the stream and the candidate's number exactly as shown: the number restarts at zero for each stream.",
+    "- Start and end on a sentence boundary when one is close, so the clip opens and closes cleanly.",
+    "- Start and end may move by at most 5 seconds inside or outside the candidate's own window.",
+    "- A clip must be at least 10 seconds and at most 90 seconds long.",
+    "- The reason is one short line, in plain language, without quotes.",
+    ...(preferences ? ["", "The channel's own conventions — follow these as well:", preferences] : []),
+    "",
+    "Reply with one JSON object and nothing else:",
+    '{"picks":[{"source":"the stream label as shown","candidateIndex":0,"startSec":12,"endSec":45,"reason":"the payoff of the story"}]}',
+    "",
+    "Streams and candidates:",
+  ].filter(Boolean);
+  for (const source of sources) {
+    lines.push("", `Source: ${source.label}`);
+    for (let index = 0; index < source.candidates.length; index += 1) {
+      const candidate = source.candidates[index];
+      if (!candidate) continue;
+      const reasonText = signalText(candidate);
+      const excerpt = excerptFor(source.transcript, candidate.startSec, candidate.endSec, SELECTION_EXCERPT_MAX);
+      lines.push(
+        `Candidate ${index}: ${clock(candidate.startSec)}–${clock(candidate.endSec)} (${Math.round(candidate.endSec - candidate.startSec)}s), score ${candidate.score.toFixed(2)}${reasonText ? `, signals: ${reasonText}` : ""}`,
+        excerpt ? `Transcript: ${excerpt}` : "Transcript: (no speech detected here)",
+      );
+    }
+  }
+  return {
+    system: "You choose highlight moments for a streamer's compilation. Reply with one JSON object and nothing else. You have no tools.",
     user: lines.join("\n").trim(),
   };
 }
