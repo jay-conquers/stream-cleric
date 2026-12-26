@@ -259,6 +259,7 @@ const api: StreamClericApi = {
   pollsGraphStyle: (style) => invoke("app:polls-graph-style", style),
   pollsRerun: (id) => invoke("app:polls-rerun", id),
   highlightsStartRun: (sourcePath) => invoke("app:highlights-start", sourcePath),
+  highlightsStartSession: (sessionId) => invoke("app:highlights-start-session", sessionId),
   highlightsTranscriptionState: () => invoke("app:highlights-transcription-state"),
   highlightsTranscriptionProgress: () => invoke("app:highlights-transcription-progress"),
   highlightsTranscriptionSetup: () => invoke("app:highlights-transcription-setup"),

@@ -252,6 +252,8 @@ export interface McpReadDesk {
   highlightsRun?(runId: string): unknown;
   /** The recordings listing. The folder and each file's path stay in the desk. */
   highlightsSources?(): unknown;
+  /** Every archived session, newest first, with bindings resolved (#443 CP-4). */
+  highlightsSessions?(): unknown;
   /** The persisted shortlist without frames, for candidate id resolution. */
   highlightsCandidateList?(runId: string): unknown;
   /** One run's shortlist with transcript excerpts and cached frames. */
@@ -281,6 +283,8 @@ export interface McpReadDesk {
   reviseHighlightsProposal?(runId: string, step: "selection" | "titling", content: unknown, label: string): Promise<unknown>;
   /** The same entries the window's highlights IPC calls reach. */
   startHighlightRun?(sourcePath: string): Promise<unknown>;
+  /** Start a highlights run from an archived session by its id (#443 CP-4). */
+  startHighlightSession?(sessionId: string): Promise<unknown>;
   cancelHighlightRun?(runId: string): Promise<unknown>;
   retryHighlightRun?(runId: string): Promise<unknown>;
   discardHighlightRun?(runId: string): unknown;
@@ -514,7 +518,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   ask_profiles_delete: "Delete an Ask profile. Its saved key and webhook secret go with it. This cannot be undone.",
   ask_memory_clear: "Clear one Ask profile's stored memory. The questions and facts it remembers are erased.",
   ask_test: "Run one Ask profile's answer pipeline in text only and return the answer. Nothing is spoken and nothing is posted. Confirmed in the app unless this token opts out. Needs the speech grant, because it uses the profile's stored memory.",
-  highlights_run_start: "Start a highlights run on one recording from the recordings folder, by its source id. No file path is accepted. Confirmed in the app unless this token opts out.",
+  highlights_run_start: "Start a highlights run on one recording from the recordings folder, by its source id, or on one archived session, by its session id. Exactly one of sourceId or sessionId is accepted; no file path is accepted. Confirmed in the app unless this token opts out.",
   highlights_run_cancel: "Cancel a running highlights run. A run that already ended refuses. Confirmed in the app unless this token opts out.",
   highlights_run_retry: "Retry the step a failed or interrupted highlights run stopped on. Any other status refuses. Confirmed in the app unless this token opts out.",
   highlights_run_discard: "Remove a finished highlights run and its folder. A running run must be cancelled first, and this cannot be undone.",
@@ -1795,6 +1799,44 @@ async function readHighlightSources(desk: McpReadDesk): Promise<HighlightSourceT
   }
 }
 
+/** One archived session row as the desk's resolved list holds it, or null when it is not there. */
+async function readHighlightSession(desk: McpReadDesk, sessionId: string): Promise<Record<string, unknown> | null> {
+  try {
+    const rows = await must(desk.highlightsSessions, "Highlights is still starting.")();
+    const list = Array.isArray(rows) ? rows : [];
+    const raw = list.find((item) => jsonObject(item)?.sessionId === sessionId);
+    return raw ? (jsonObject(raw) as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The refusal a session start names, or null when the session is bound and can start. Mirrors the service's own refusals. */
+async function sessionStartRefusal(desk: McpReadDesk, sessionId: string): Promise<string | null> {
+  try {
+    const session = await readHighlightSession(desk, sessionId);
+    if (!session) return "That session could not be found.";
+    const binding = jsonObject(session.binding);
+    if (!binding) return "This session has no VOD binding yet, so it cannot start a highlights run.";
+    if (binding.kind === "unbound") return "This session has no VOD binding yet, so it cannot start a highlights run.";
+    if (binding.kind === "vod-missing") {
+      return typeof binding.reason === "string" && binding.reason ? binding.reason : "No VOD found for this session.";
+    }
+    if (binding.kind === "ambiguous") return "Several VODs match this session. Choose the right one before starting a highlights run.";
+    return null;
+  } catch (err) {
+    return redactError(err) || "The sessions could not be read.";
+  }
+}
+
+/** The human label for one session row: its start time, else its id. */
+function sessionLabel(session: Record<string, unknown>): string {
+  const startedAtMs = session.startedAtMs;
+  if (typeof startedAtMs !== "number" || !Number.isFinite(startedAtMs)) return "";
+  const date = new Date(startedAtMs);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : "";
+}
+
 type HighlightCandidateTable = {
   ok: true;
   rows: { id: string; candidate: ShortlistCandidate }[];
@@ -2072,6 +2114,9 @@ async function highlightsProposalAudit(desk: McpReadDesk, runId: string, step: H
 async function highlightsPreflight(desk: McpReadDesk, call: McpCall): Promise<string | null> {
   switch (call.tool) {
     case "highlights_run_start": {
+      if ("sessionId" in call) {
+        return sessionStartRefusal(desk, call.sessionId);
+      }
       const table = await readHighlightSources(desk);
       if (!table.ok) return table.message;
       return table.files.some((file) => file.id === call.sourceId) ? null : "That recording is not in the recordings folder.";
@@ -2635,6 +2680,10 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
         return { name: row.name, ...(persona ? { personaName: persona.name } : {}) };
       }
       case "highlights_run_start": {
+        if ("sessionId" in call) {
+          const session = await readHighlightSession(desk, call.sessionId);
+          return session ? { name: sessionLabel(session) } : {};
+        }
         const table = await readHighlightSources(desk);
         const source = table.ok ? table.files.find((file) => file.id === call.sourceId) : undefined;
         return source ? { name: source.name } : {};
@@ -4198,6 +4247,14 @@ async function dispatch(
       return must(desk.testAskText, "Ask is still starting.")(call.id, call.question, call.personaId);
     }
     case "highlights_run_start": {
+      if ("sessionId" in call) {
+        // The session is re-resolved at dispatch the same way it was before
+        // the dialog: the binding or the VOD list may have changed while it
+        // was open. `startClipSession` re-applies every refusal.
+        const refusal = await sessionStartRefusal(desk, call.sessionId);
+        if (refusal) throw new Error(refusal);
+        return must(desk.startHighlightSession, "Highlights is still starting.")(call.sessionId);
+      }
       // Resolve the source id against the listing again: the file may have been
       // removed, or the folder changed, while the dialog was open.
       const table = await readHighlightSources(desk);

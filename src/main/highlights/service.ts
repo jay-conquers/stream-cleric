@@ -16,6 +16,7 @@ import type {
   HighlightsRunView,
   HighlightsSettings,
   HighlightsSourceListing,
+  JobSource,
   RunReport,
   TranscriptionSetupProgress,
   TranscriptionSetupProgressView,
@@ -161,11 +162,13 @@ export class HighlightsService {
     this.index = new HighlightsRunIndex({ dir: highlightsRoot(options.configDir) });
     this.runsRootDir = runsRoot(options.configDir);
     this.configDir = options.configDir;
+    this.now = options.now ?? Date.now;
+    this.sessions = new SessionStore({ configDir: options.configDir, now: this.now });
     this.store = new HighlightsJobStore({ root: this.runsRootDir, log: options.log, index: this.index });
     const media = options.media ?? new MediaRunner();
     const whisper = options.whisper ?? new WhisperHelper({ log: options.log });
     const runtime = options.runtime ?? new WhisperRuntime({ log: options.log });
-    this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings, index: this.index, log: options.log });
+    this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings, index: this.index, log: options.log, sessionSignals: (sessionId) => this.sessions.readSignals(sessionId) });
     this.media = media;
     this.runtime = runtime;
     this.settings = options.settings;
@@ -174,9 +177,7 @@ export class HighlightsService {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.fetchModel = options.fetchModel ?? fetchWhisperModel;
     this.videos = options.videos;
-    this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => undefined);
-    this.sessions = new SessionStore({ configDir: options.configDir, now: this.now });
   }
 
   startRun(sourcePath: string): Promise<HighlightsRunView> {
@@ -449,6 +450,15 @@ export class HighlightsService {
   saveSelection(runId: string, picks: unknown): Promise<HighlightsSelection> {
     this.requireRun(runId);
     const dir = this.store.dirOf(runId);
+    // Post-approval gate (#443 CP-4): once the cut is approved (or rendered),
+    // the picks are frozen — a change after approval would invalidate the
+    // approval the render was built from. The same gate serves both source
+    // kinds, and both transports route through it (the desk's manual-edit
+    // door and the MCP selection tool).
+    const state = readReview(dir).state;
+    if (state === "approved" || state === "rendered") {
+      throw new Error(`This cut is ${state}, so the picks can no longer be changed.`);
+    }
     const next = parsePicks(picks);
     const save = (): Promise<HighlightsSelection> => writeSelection(dir, next);
     // The author's claim is withdrawn before the new picks land, so a stop
@@ -1054,6 +1064,69 @@ export class HighlightsService {
   /** Read one archived session's signals file, or null when it is gone. */
   readSessionSignals(sessionId: string): Promise<HighlightSignals | null> {
     return Promise.resolve(this.sessions.readSignals(sessionId));
+  }
+
+  /**
+   * Start a highlights run from an archived session (#443 CP-4). The session
+   * is looked up through the same binding resolution `listSessions()` uses, so
+   * its binding state is the live one, never a stale cache. Refusals:
+   *
+   * - unknown id → not found;
+   * - `unbound` → the session has no VOD binding yet;
+   * - `vod-missing` → the store's honest reason;
+   * - `ambiguous` → several VODs match, a choice is needed (the picker is CP-6).
+   *
+   * A bound session becomes a draft run whose manifest source is the
+   * twitch-vod variant built from the binding's snapshot, and prep runs
+   * signals-only (see the runner). Starting a session whose run still exists
+   * returns that run instead of a second one; a recorded run that is gone is
+   * replaced and the link overwritten.
+   */
+  async startClipSession(sessionId: string): Promise<HighlightsRunView> {
+    const rows = await this.listSessions();
+    const row = rows.find((candidate) => candidate.sessionId === sessionId);
+    if (!row) throw new Error("That session could not be found.");
+    const binding = row.binding;
+    if (binding.kind === "unbound") {
+      throw new Error("This session has no VOD binding yet, so it cannot start a highlights run.");
+    }
+    if (binding.kind === "vod-missing") {
+      throw new Error(binding.reason);
+    }
+    if (binding.kind === "ambiguous") {
+      throw new Error("Several VODs match this session. Choose the right one before starting a highlights run.");
+    }
+    // Idempotent start: a session already pointing at a live run returns it.
+    if (row.runId) {
+      const existing = this.store.read(row.runId);
+      if (existing) return this.withAwaiting(viewFromManifest(existing), this.brains());
+    }
+    const broadcasterId = await this.broadcasterId();
+    if (!broadcasterId) {
+      throw new Error("The Twitch connection is not available, so this session cannot start a highlights run.");
+    }
+    const source: JobSource = {
+      kind: "twitch-vod",
+      vodId: binding.vodId,
+      broadcasterId,
+      sessionStartedAtMs: row.startedAtMs,
+      vodCreatedAtMs: binding.vodCreatedAtMs,
+      vodDurationSec: binding.vodDurationSec,
+      mutedSegments: binding.mutedSegments,
+    };
+    const manifest = await this.runner.startRunFromSource(source, (runId) => this.sessions.updateRunId(sessionId, runId));
+    return this.withAwaiting(viewFromManifest(manifest), this.brains());
+  }
+
+  /** The channel's own Twitch broadcaster id, or null when it cannot be read. Never throws. */
+  private async broadcasterId(): Promise<string | null> {
+    const provider = this.videos;
+    if (!provider) return null;
+    try {
+      return await provider.broadcasterId();
+    } catch {
+      return null;
+    }
   }
 
   /** One batched archived-VOD read, or null when it cannot be made. Never throws. */

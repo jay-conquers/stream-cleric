@@ -10,8 +10,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildShortlist } from "../../shared/highlights-shortlist";
 import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence } from "../../shared/highlights-shortlist";
-import { mapSignalsToRecording, parseHighlightSignals, signalsOverlapRecording } from "../../shared/highlights-signals";
-import type { HighlightsSettings, JobManifest, RunReport } from "../../shared/highlights";
+import { mapSignalsToRecording, parseHighlightSignals, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
+import type { HighlightsSettings, JobManifest, JobSource, RunReport } from "../../shared/highlights";
 import { concatList, intermediateArgs } from "../../shared/highlights-render";
 import { snapPicksForRender, type SnapRange } from "../../shared/highlights-snap";
 import { HEARTBEAT_MS, closeClipsForSource, type HighlightsJobStore } from "./job-store";
@@ -21,7 +21,7 @@ import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./r
 import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
-import { sourcePathOf, sourceStartMsOf } from "./source";
+import { sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
 import type { WhisperCode, WhisperHelper, WhisperProgress } from "./whisper-helper";
 import type { WhisperModelName } from "../../shared/whisper-release";
 
@@ -44,6 +44,11 @@ export interface HighlightsRunnerDeps {
   settings: () => HighlightsSettings;
   /** Recording-relative zero for signals. Default derives from the file's birth/mtime. */
   sourceStartMs?: (sourcePath: string) => number;
+  /**
+   * Read one archived session's signals, for a twitch-vod run's signals-only
+   * prep (#443 CP-4). null when the session or its signals file is gone.
+   */
+  sessionSignals?: (sessionId: string) => HighlightSignals | null;
   now?: () => number;
   schedule?: (ms: number, fn: () => void) => () => void;
   /** Live-hang budget for a single step. A step over this aborts its child and fails. */
@@ -104,6 +109,7 @@ export class HighlightsRunner {
   private readonly runtime: WhisperProvisioner | null;
   private readonly settings: () => HighlightsSettings;
   private readonly sourceStart: (sourcePath: string) => number;
+  private readonly sessionSignals: ((sessionId: string) => HighlightSignals | null) | null;
   private readonly now: () => number;
   private readonly schedule: (ms: number, fn: () => void) => () => void;
   private readonly stepTimeoutMs: number;
@@ -118,6 +124,7 @@ export class HighlightsRunner {
     this.runtime = deps.runtime ?? null;
     this.settings = deps.settings;
     this.sourceStart = deps.sourceStartMs ?? defaultSourceStart;
+    this.sessionSignals = deps.sessionSignals ?? null;
     this.now = deps.now ?? (() => Date.now());
     this.schedule = deps.schedule ?? defaultSchedule;
     this.stepTimeoutMs = deps.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
@@ -126,12 +133,22 @@ export class HighlightsRunner {
   }
 
   startRun(sourcePath: string): Promise<JobManifest> {
-    const controller = new AbortController();
     const startMs = this.sourceStart(sourcePath);
-    return this.store.createRun({ kind: "file", path: sourcePath, startMs }).then((manifest) => {
+    return this.startRunFromSource({ kind: "file", path: sourcePath, startMs });
+  }
+
+  /**
+   * Create and run a run from an arbitrary source (a file or a twitch-vod).
+   * `onCreated` runs with the new run id before prep begins, so a caller can
+   * record the link (e.g. a session row) while the run is still being created.
+   */
+  startRunFromSource(source: JobSource, onCreated?: (runId: string) => Promise<void> | void): Promise<JobManifest> {
+    const controller = new AbortController();
+    return this.store.createRun(source).then((manifest) => {
       this.controllers.set(manifest.runId, controller);
-      this.log(`highlights run started: ${manifest.runId} (${path.basename(sourcePath)})`);
-      return this.execute(manifest, controller.signal).finally(() => {
+      this.log(`highlights run started: ${manifest.runId} (${sourceNameOf(source)})`);
+      const prepared = onCreated ? Promise.resolve(onCreated(manifest.runId)) : Promise.resolve();
+      return prepared.then(() => this.execute(manifest, controller.signal)).finally(() => {
         this.controllers.delete(manifest.runId);
       });
     });
@@ -386,6 +403,21 @@ export class HighlightsRunner {
       return { artifact: await this.renderFinalStep(sourcePath, dir, signal) };
     }
     if (step === "source") {
+      if (manifest?.source.kind === "twitch-vod") {
+        // A clip run has no local recording: duration is the VOD's, and there
+        // is nothing to ffprobe. The probe artifact still carries the duration
+        // the downstream steps read.
+        const artifact = path.join(dir, "probe.json");
+        writeArtifact(artifact, {
+          durationMs: manifest.source.vodDurationSec * 1000,
+          width: null,
+          height: null,
+          fps: null,
+          hasAudio: false,
+          hasVideo: true,
+        });
+        return { artifact };
+      }
       const probe = await this.media.probe(sourcePath);
       if (!probe.ok) throw new StepError(probe.message);
       if (probe.info.durationMs <= 0) throw new StepError("The recording has no duration.");
@@ -395,6 +427,14 @@ export class HighlightsRunner {
       return { artifact };
     }
     if (step === "transcribe") {
+      if (manifest?.source.kind === "twitch-vod") {
+        // There is no media to transcribe for a clip run. This is the NORMAL
+        // prep outcome (design §6.1): the same signals-only shape a file run
+        // degrades to when transcription is unavailable.
+        const artifact = path.join(dir, "transcript.json");
+        writeArtifact(artifact, { segments: [], noTranscript: true });
+        return { artifact, detail: SIGNALS_ONLY_DETAIL, noTranscript: true };
+      }
       try {
         return { artifact: await this.transcribeStep(sourcePath, runId, dir, signal) };
       } catch (err) {
@@ -415,6 +455,13 @@ export class HighlightsRunner {
       }
     }
     if (step === "scan") {
+      if (manifest?.source.kind === "twitch-vod") {
+        // No decoded WAV and no ffmpeg: a clip run's candidates come from the
+        // archived session's signals alone.
+        const artifact = path.join(dir, "scan.json");
+        writeArtifact(artifact, { peaks: [], silence: [], scenes: [] });
+        return { artifact };
+      }
       const wav = path.join(dir, "audio.wav");
       const scanned = await scanSignals(this.media, sourcePath, wav, signal);
       if (!scanned.ok) throw new StepError(scanned.message);
@@ -425,7 +472,9 @@ export class HighlightsRunner {
     const transcript = readSegments(path.join(dir, "transcript.json"));
     const scan = readScan(path.join(dir, "scan.json"));
     const durationMs = readDuration(path.join(dir, "probe.json"));
-    const signals = readSignals(sourcePath, manifest ? sourceStartMsOf(manifest.source) : 0, durationMs);
+    const signals = manifest?.source.kind === "twitch-vod"
+      ? this.mappedSessionSignals(manifest.source, durationMs / 1000)
+      : readSignals(sourcePath, manifest ? sourceStartMsOf(manifest.source) : 0, durationMs);
     const candidates = buildShortlist({
       loudness: scan?.peaks ?? [],
       silence: scan?.silence ?? [],
@@ -440,6 +489,19 @@ export class HighlightsRunner {
       ...(manifest?.noTranscript ? { noTranscript: true } : {}),
     });
     return { artifact };
+  }
+
+  /**
+   * A twitch-vod run's signals, mapped onto the VOD timeline with the session
+   * start as the source zero — the CP-2 mapper, exactly as a file run maps its
+   * sidecar. The session id is the session's `startedAtMs` as a string.
+   */
+  private mappedSessionSignals(source: Extract<JobSource, { kind: "twitch-vod" }>, durationSec: number): { buckets: number[]; events: { atSec: number; kind: string; magnitude?: number }[] } | undefined {
+    const signals = this.sessionSignals?.(String(source.sessionStartedAtMs));
+    if (!signals) return undefined;
+    const sourceStartMs = sourceStartMsOf(source);
+    if (!signalsOverlapRecording(signals, sourceStartMs, durationSec)) return undefined;
+    return mapSignalsToRecording(signals, sourceStartMs);
   }
 
   private async transcribeStep(sourcePath: string, runId: string, dir: string, signal: AbortSignal): Promise<string> {

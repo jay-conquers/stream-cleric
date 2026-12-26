@@ -416,6 +416,8 @@ export interface StreamClericApi {
   pollsRerun(id: string): Promise<PollScreen>;
   /** Start a highlights run on a recording. Resolves with the run's id once the run is created; the run keeps going and its state is read back through the list. */
   highlightsStartRun(sourcePath: string): Promise<string>;
+  /** Start a highlights run from an archived session (#443 CP-4). Resolves with the run's id; the session must already be bound to a VOD. */
+  highlightsStartSession(sessionId: string): Promise<string>;
   /** The transcription setup row's live state. `hasToken` only; the token never comes back. */
   highlightsTranscriptionState(): Promise<TranscriptionSetupState>;
   /** The latest setup progress line while `highlightsTranscriptionSetup` is in flight. */

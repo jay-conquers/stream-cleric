@@ -350,6 +350,7 @@ export type McpCall =
   | McpBlockedTermsSetCall
   | McpAskTestCall
   | { tool: "highlights_run_start"; sourceId: string }
+  | { tool: "highlights_run_start"; sessionId: string }
   | { tool: "highlights_run_cancel"; runId: string }
   | { tool: "highlights_run_retry"; runId: string }
   | { tool: "highlights_run_discard"; runId: string }
@@ -1484,7 +1485,9 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to replace the shared blocked word list with ${noun}. ${bot} ${speech} ${ask}`;
     }
     case "highlights_run_start":
-      return `${who} wants to start a highlights run on "${highlightRunPhrase(detail?.name, call.sourceId)}".`;
+      return "sessionId" in call
+        ? `${who} wants to start a highlights run on the session "${highlightRunPhrase(detail?.name, call.sessionId)}".`
+        : `${who} wants to start a highlights run on "${highlightRunPhrase(detail?.name, call.sourceId)}".`;
     case "highlights_run_cancel":
       return `${who} wants to cancel the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
     case "highlights_run_retry":
@@ -1725,17 +1728,30 @@ function planHighlightsRunTool(tool: "highlights_run_cancel" | "highlights_run_r
 }
 
 /**
- * Start a run on one source from the recordings listing. The source id is
- * shape-checked here and resolved server-side against the listing at both
- * checkpoints, so no filesystem path is ever an argument.
+ * Start a run on one source from the recordings listing, or on one archived
+ * session. Exactly one of `sourceId` or `sessionId` is accepted; both or
+ * neither refuse. The ids are shape-checked here and resolved server-side
+ * against the listing / the sessions at both checkpoints, so no filesystem
+ * path is ever an argument.
  */
 function planHighlightsRunStart(row: Record<string, unknown>): ActionPlan {
-  const extra = Object.keys(row).filter((key) => key !== "sourceId");
+  const extra = Object.keys(row).filter((key) => key !== "sourceId" && key !== "sessionId");
   if (extra.length > 0) return refusedAction();
-  const sourceId = safeId(row.sourceId);
-  if (sourceId === "refused") return refusedAction();
-  if (!sourceId) return incompleteAction("That recording is not in the recordings folder.");
-  return { ok: true, call: { tool: "highlights_run_start", sourceId } };
+  const hasSourceId = row.sourceId !== undefined;
+  const hasSessionId = row.sessionId !== undefined;
+  if (hasSourceId === hasSessionId) {
+    return incompleteAction("Name exactly one of a source id or a session id to start a highlights run.");
+  }
+  if (hasSourceId) {
+    const sourceId = safeId(row.sourceId);
+    if (sourceId === "refused") return refusedAction();
+    if (!sourceId) return incompleteAction("That recording is not in the recordings folder.");
+    return { ok: true, call: { tool: "highlights_run_start", sourceId } };
+  }
+  const sessionId = safeId(row.sessionId);
+  if (sessionId === "refused") return refusedAction();
+  if (!sessionId) return incompleteAction("That session could not be found.");
+  return { ok: true, call: { tool: "highlights_run_start", sessionId } };
 }
 
 /** Start the review, with the optional title lines the review screen edits. */
