@@ -30,7 +30,7 @@ import { highlightsAgentRefusal, highlightsBrainFor } from "../../shared/highlig
 import { awaitingSteps, type HighlightsAwaiting } from "../../shared/highlights-awaiting";
 import type { HighlightsCandidatesView } from "../../shared/highlights-candidates";
 import { parsePicks, type HighlightsSelection } from "../../shared/highlights-selection";
-import { foldTitleLine, transitionReview, type HighlightsReviewPick, type HighlightsReviewView } from "../../shared/highlights-review";
+import { foldTitleLine, transitionReview, type HighlightsPublishResult, type HighlightsReviewPick, type HighlightsReviewView } from "../../shared/highlights-review";
 import { thumbnailOptionMidpoints } from "../../shared/highlights-render";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
 import {
@@ -65,12 +65,23 @@ import { HighlightsRunIndex } from "./run-index";
 import { HighlightsRunner } from "./runner";
 import { MediaRunner } from "./media";
 import { readCandidates } from "./candidates";
-import { sourceNameOf, sourcePathOf } from "./source";
+import { sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
 import type { HighlightsConnection, HighlightsConnections } from "./connections";
 import { copyRunBundle, HIGHLIGHTS_EXPORT_REEL, HIGHLIGHTS_EXPORT_THUMBNAILS, HIGHLIGHTS_EXPORT_TITLES } from "./export";
 import { readSelection, writeSelection } from "./selection";
 import { readProposal as readRunProposal, savePicksWithProposalWithdrawal, writeSelectionProposal, writeTitlingProposal } from "./proposal";
 import { buildReviewView, readReview, readRunMedia, writeReview } from "./review";
+import {
+  buildUploadMetadata,
+  clearUploadSession,
+  readProbeDurationSec,
+  readUploadSession,
+  twitchVodUrl,
+  UploadRefusalError,
+  writeUploadSession,
+  youtubeWatchUrl,
+  type UploadsProvider,
+} from "./upload";
 import { renderThumbnail } from "./render";
 import { thumbnailFontPath } from "./thumbnail-font";
 import { listSourceFiles } from "./sources";
@@ -104,6 +115,8 @@ export interface HighlightsServiceOptions {
   videos?: VideosProvider;
   /** The clips-provider seam for the twitch-vod clips phase (CP-5). No provider → clips refuse. */
   clips?: ClipsProvider;
+  /** The upload provider seam for the publish step (#433). No provider → publish refuses. */
+  uploads?: UploadsProvider;
   /**
    * Whether Twitch is connected with the clips scope (#443 CP-6). The picker's
    * sessions read uses it so rows are never presented as startable when a
@@ -160,6 +173,7 @@ export class HighlightsService {
   private readonly fetchModel: (request: WhisperModelFetchRequest) => Promise<WhisperModelFetchResult>;
   private readonly videos?: VideosProvider;
   private readonly clips?: ClipsProvider;
+  private readonly uploads?: UploadsProvider;
   private readonly clipsScope: () => boolean;
   /** Each connection's model IDs, read once a session (#456). */
   private readonly modelLists = new Map<string, Promise<string[]>>();
@@ -195,6 +209,7 @@ export class HighlightsService {
     this.fetchModel = options.fetchModel ?? fetchWhisperModel;
     this.videos = options.videos;
     this.clips = options.clips;
+    this.uploads = options.uploads;
     this.clipsScope = options.clipsScope ?? (() => options.clips !== undefined);
     this.log = options.log ?? (() => undefined);
   }
@@ -963,6 +978,121 @@ export class HighlightsService {
   }
 
   /**
+   * Publish the rendered reel to YouTube through the user's own connection
+   * (#433, Batch 1). Mirrors `exportRun`: a service action, not a runner step.
+   *
+   * The publish transition is guarded FIRST, before any network work, so a run
+   * that is not `rendered` refuses. The upload is resumable: a persisted
+   * session in `<runDir>/upload.json` is resumed, and a session-expired outcome
+   * clears it and starts one fresh session. The reel thumbnail and the distinct
+   * VOD thumbnail (Jay's amendment) are set from their own picks; a thumbnail
+   * failure after the video is uploaded does not roll back the publish.
+   */
+  async publishRun(runId: string): Promise<HighlightsPublishResult> {
+    const manifest = this.store.read(runId);
+    if (!manifest) throw new Error("That run could not be found.");
+    const dir = this.store.dirOf(runId);
+    const review = readReview(dir);
+    // 1. The guarded transition first — anything but `rendered` refuses.
+    const state = transitionReview(review.state, "publish");
+    const reelPath = path.join(dir, HIGHLIGHTS_EXPORT_REEL);
+    if (!fs.existsSync(reelPath)) {
+      throw new Error("The rendered reel is missing from this run, so there is nothing to publish.");
+    }
+    // 2. Provider refusals. The service never starts a login itself.
+    const provider = this.uploads;
+    if (!provider) throw new Error("YouTube upload is not available in this build.");
+    if (!provider.connected()) throw new UploadRefusalError("not-connected", "Connect your YouTube account before publishing.");
+    if (!provider.canUpload()) throw new UploadRefusalError("needs-allow", "Allow YouTube uploads on your account before publishing.");
+    // 3. Identify the VOD (for the description link and the VOD thumbnail).
+    const startMs = sourceStartMsOf(manifest.source);
+    const durationSec = manifest.source.kind === "twitch-vod" ? manifest.source.vodDurationSec : readProbeDurationSec(dir);
+    const identified =
+      durationSec > 0
+        ? await provider.identifyVod({ startMs, durationSec })
+        : { kind: "not-identified", reason: "The recording length is unknown, so the VOD was not chosen." } as const;
+    const vodUrl =
+      manifest.source.kind === "twitch-vod"
+        ? twitchVodUrl(manifest.source.vodId)
+        : identified.kind === "identified"
+          ? youtubeWatchUrl(identified.videoId)
+          : undefined;
+    const metadata = buildUploadMetadata({
+      sourceName: sourceNameOf(manifest.source),
+      review,
+      proposal: readRunProposal(dir),
+      picks: readSelection(dir).picks,
+      vodUrl,
+      gameName: manifest.source.kind === "twitch-vod" ? manifest.source.title : undefined,
+    });
+    // 4. Upload with the persisted session (resume when upload.json exists).
+    let sessionWrite: Promise<void> = Promise.resolve();
+    const persist = (progress: { sessionUri: string; totalBytes: number }): void => {
+      sessionWrite = writeUploadSession(dir, { sessionUri: progress.sessionUri, totalBytes: progress.totalBytes }, this.now());
+    };
+    let upload = await provider.uploadFile({
+      filePath: reelPath,
+      metadata,
+      session: readUploadSession(dir),
+      onProgress: persist,
+    });
+    if (!upload.ok && upload.kind === "session-expired") {
+      await clearUploadSession(dir);
+      upload = await provider.uploadFile({ filePath: reelPath, metadata, session: null, onProgress: persist });
+    }
+    if (!upload.ok) throw new Error(upload.message);
+    const videoId = upload.videoId;
+    // The last queued session write lands before the file is removed, so a
+    // success never leaves a stale upload.json behind.
+    await sessionWrite.catch(() => undefined);
+    await clearUploadSession(dir);
+    // 5. Reel thumbnail: the run's own pick, or an honest skip.
+    let reelThumbnail: "set" | "skipped-no-pick" = "skipped-no-pick";
+    let thumbnailError: string | undefined;
+    if (review.chosenThumbnail) {
+      const imagePath = path.join(dir, "thumbnails", `${review.chosenThumbnail}.jpg`);
+      if (fs.existsSync(imagePath)) {
+        try {
+          await provider.setThumbnail({ videoId, imagePath });
+          reelThumbnail = "set";
+        } catch (err) {
+          thumbnailError = err instanceof Error ? err.message : "The reel thumbnail could not be set.";
+        }
+      }
+    }
+    // 6. VOD thumbnail (Jay's amendment): the distinct pick, never the reel's.
+    let vodThumbnail: "set" | "skipped-no-pick" | "skipped-not-identified" | undefined;
+    let vodThumbnailNote: string | undefined;
+    if (!review.chosenVodThumbnail) {
+      vodThumbnail = "skipped-no-pick";
+    } else if (identified.kind !== "identified") {
+      vodThumbnail = "skipped-not-identified";
+      vodThumbnailNote = identified.reason;
+    } else {
+      const imagePath = path.join(dir, "thumbnails", `${review.chosenVodThumbnail}.jpg`);
+      if (fs.existsSync(imagePath)) {
+        try {
+          await provider.setThumbnail({ videoId: identified.videoId, imagePath });
+          vodThumbnail = "set";
+        } catch (err) {
+          thumbnailError = err instanceof Error ? err.message : "The VOD thumbnail could not be set.";
+        }
+      }
+    }
+    // 7. Persist the publish: state, ids, and the thumbnail outcomes.
+    await writeReview(dir, {
+      ...review,
+      state,
+      publishedAt: this.now(),
+      publishedVideoId: videoId,
+      reelThumbnail,
+      ...(vodThumbnail ? { vodThumbnail } : {}),
+      ...(vodThumbnailNote ? { vodThumbnailNote } : {}),
+    });
+    return { review: this.reviewView(runId, dir), ...(thumbnailError ? { thumbnailError } : {}) };
+  }
+
+  /**
    * The file a reveal should show: the reel inside a bundle this run exported,
    * falling back to the bundle's title file or a thumbnail. The name must be a
    * plain folder name directly under the saved export destination, so a
@@ -1054,6 +1184,16 @@ export class HighlightsService {
     const dir = this.store.dirOf(runId);
     const review = readReview(dir);
     await writeReview(dir, { ...review, chosenThumbnail: option });
+    return this.reviewView(runId, dir);
+  }
+
+  /** Persist the distinct VOD-thumbnail pick (Jay's amendment, #433). */
+  async chooseVodThumbnail(runId: string, option: unknown): Promise<HighlightsReviewView> {
+    this.requireRun(runId);
+    if (option !== "option-a" && option !== "option-b") throw new Error("Choose one of the thumbnail options.");
+    const dir = this.store.dirOf(runId);
+    const review = readReview(dir);
+    await writeReview(dir, { ...review, chosenVodThumbnail: option });
     return this.reviewView(runId, dir);
   }
 

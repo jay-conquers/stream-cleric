@@ -19,7 +19,7 @@ import type { HighlightsAwaiting } from "./highlights-awaiting";
 export const HIGHLIGHTS_REVIEW_VERSION = 1;
 export const HIGHLIGHTS_REVIEW_FILE = "review.json";
 
-export type ReviewState = "draft" | "in-review" | "approved" | "rendered";
+export type ReviewState = "draft" | "in-review" | "approved" | "rendered" | "published";
 
 /** Per-pick clip-media state (#443 CP-5): readiness for the approve gate, and the muted flag. */
 export interface ClipPickState {
@@ -48,6 +48,18 @@ export interface HighlightsReview {
   exportBundle?: string;
   /** The clip media state per pick, persisted when a twitch-vod run enters review (#443 CP-5). */
   clips?: { picks: ClipPickState[] };
+  /** The distinct VOD-thumbnail pick (Jay's amendment, #433). Absent until chosen. */
+  chosenVodThumbnail?: "option-a" | "option-b";
+  /** When the run was published, if ever (#433). Absent on a never-published run. */
+  publishedAt?: number;
+  /** The uploaded video id, set when `publishedAt` is set (#433). */
+  publishedVideoId?: string;
+  /** The VOD thumbnail outcome: set, or skipped with the honest reason (#433). */
+  vodThumbnail?: "set" | "skipped-no-pick" | "skipped-not-identified";
+  /** The surfaced reason when the VOD thumbnail was skipped (#433). */
+  vodThumbnailNote?: string;
+  /** The reel thumbnail outcome (#433). */
+  reelThumbnail?: "set" | "skipped-no-pick";
 }
 
 export function defaultReview(updatedAt = 0): HighlightsReview {
@@ -55,7 +67,7 @@ export function defaultReview(updatedAt = 0): HighlightsReview {
 }
 
 /** One guarded transition. `render` stands for the final-render phase completing. */
-export type ReviewTransition = "start" | "approve" | "reject" | "render";
+export type ReviewTransition = "start" | "approve" | "reject" | "render" | "publish";
 
 /** A refused transition. The message is the sentence the desk shows. */
 export class ReviewTransitionError extends Error {
@@ -79,9 +91,11 @@ export class ReviewTransitionError extends Error {
  *   in-review  --reject-->  draft
  *   approved   --reject-->  draft
  *   approved   --render-->  rendered
+ *   rendered   --publish--> published
  *
  * Everything else (approve before review, approve twice, render before
- * approval, render twice, reject a rendered run) refuses.
+ * approval, render twice, reject a rendered or published run, publish
+ * before render or twice) refuses.
  */
 export function transitionReview(state: ReviewState, action: ReviewTransition): ReviewState {
   switch (action) {
@@ -98,6 +112,10 @@ export function transitionReview(state: ReviewState, action: ReviewTransition): 
       if (state === "rendered") throw new ReviewTransitionError(state, action, "This run is already rendered.");
       if (state !== "approved") throw new ReviewTransitionError(state, action, "Approve the cut before rendering.");
       return "rendered";
+    case "publish":
+      if (state === "published") throw new ReviewTransitionError(state, action, "This run is already published.");
+      if (state !== "rendered") throw new ReviewTransitionError(state, action, "Render the reel before publishing.");
+      return "published";
   }
 }
 
@@ -106,7 +124,7 @@ export function parseReview(value: unknown): HighlightsReview | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
   if (row.version !== HIGHLIGHTS_REVIEW_VERSION) return null;
-  if (row.state !== "draft" && row.state !== "in-review" && row.state !== "approved" && row.state !== "rendered") return null;
+  if (row.state !== "draft" && row.state !== "in-review" && row.state !== "approved" && row.state !== "rendered" && row.state !== "published") return null;
   if (typeof row.updatedAt !== "number" || !Number.isFinite(row.updatedAt)) return null;
   const review: HighlightsReview = {
     version: 1,
@@ -141,6 +159,14 @@ export function parseReview(value: unknown): HighlightsReview | null {
       review.clips = { picks: parsed };
     }
   }
+  // The publish record and the thumbnail outcomes are optional and additive
+  // (#433), following the `exportedAt` precedent; an older file parses unchanged.
+  if (row.chosenVodThumbnail === "option-a" || row.chosenVodThumbnail === "option-b") review.chosenVodThumbnail = row.chosenVodThumbnail;
+  if (typeof row.publishedAt === "number" && Number.isFinite(row.publishedAt)) review.publishedAt = row.publishedAt;
+  if (typeof row.publishedVideoId === "string") review.publishedVideoId = row.publishedVideoId;
+  if (row.vodThumbnail === "set" || row.vodThumbnail === "skipped-no-pick" || row.vodThumbnail === "skipped-not-identified") review.vodThumbnail = row.vodThumbnail;
+  if (typeof row.vodThumbnailNote === "string") review.vodThumbnailNote = row.vodThumbnailNote;
+  if (row.reelThumbnail === "set" || row.reelThumbnail === "skipped-no-pick") review.reelThumbnail = row.reelThumbnail;
   return review;
 }
 
@@ -161,6 +187,18 @@ export interface HighlightsReviewView {
   outputs: { reel: string } | null;
   chosenThumbnail: "option-a" | "option-b" | null;
   thumbnails: { "option-a": string | null; "option-b": string | null };
+  /** The distinct VOD-thumbnail pick (#433). Absent (undefined) or null until chosen. */
+  chosenVodThumbnail?: "option-a" | "option-b" | null;
+  /** When the run was published, if ever (#433). */
+  publishedAt?: number | null;
+  /** The uploaded video id, when published (#433). */
+  publishedVideoId?: string | null;
+  /** The VOD thumbnail outcome (#433). */
+  vodThumbnail?: "set" | "skipped-no-pick" | "skipped-not-identified" | null;
+  /** The surfaced reason when the VOD thumbnail was skipped (#433). */
+  vodThumbnailNote?: string | null;
+  /** The reel thumbnail outcome (#433). */
+  reelThumbnail?: "set" | "skipped-no-pick" | null;
   /** The review step's failure reason, when previews failed. */
   reviewError?: string;
   /** The render step's failure reason, when the final render failed. */
@@ -190,4 +228,11 @@ export interface HighlightsReviewPick {
   preview: string | null;
   /** The clip transcript that overlaps this pick, when there is any. */
   transcript: string;
+}
+
+/** What a publish attempt returns (#433): the review view plus any thumbnail failure the video upload did not roll back. */
+export interface HighlightsPublishResult {
+  review: HighlightsReviewView;
+  /** A thumbnails.set failure surfaced after the video was already published. */
+  thumbnailError?: string;
 }

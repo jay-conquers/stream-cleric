@@ -1,11 +1,12 @@
 import { readBrandEnv } from "../../shared/brand";
 import { YOUTUBE_CLIENT_MISSING, youtubeSendStatus, type YoutubeSendStatus } from "../../shared/platform/youtube-send";
-import { YoutubeDataApi, isChatClosedError, isYoutubeNotLive, isYoutubeScopeError, type ChannelMemberRead, type ChannelSubscriberRead, type YoutubeLiveSnapshot } from "../../shared/platform/youtube-api";
+import { YoutubeDataApi, isChatClosedError, isYoutubeNotLive, isYoutubeScopeError, type ChannelMemberRead, type ChannelSubscriberRead, type YoutubeLiveSnapshot, type YoutubeOwnVideo } from "../../shared/platform/youtube-api";
 import type { LiveStreamingViewers } from "../../shared/parsers/youtube";
 import { redactError } from "../../shared/redact";
 import { youtubeBroadcastScopeMissing, youtubeTitleBlock } from "../../shared/platform/youtube-broadcast";
-import { youtubeAuthScopes, youtubeTokenAcceptable } from "../../shared/optional-counts";
-import { youtubeScopesCanQuery } from "../../shared/platform/youtube-scope";
+import { youtubeAuthScopes, youtubeTokenAcceptable, youtubeUploadAuthScopes } from "../../shared/optional-counts";
+import { youtubeScopesCanQuery, youtubeScopesCanUpload } from "../../shared/platform/youtube-scope";
+import { YoutubeUploadClient } from "../../shared/platform/youtube-upload";
 import {
   createYoutubeAuthRequest,
   exchangeYoutubeCode,
@@ -56,7 +57,7 @@ export function youtubeDesk(dir: string, deps?: { log?: Logger; fetchImpl?: type
 export class YoutubeDesk {
   private tokens: YoutubeBotTokens | null;
   private prompt: YoutubeAuthRequest | null = null;
-  private purpose: "desk" | "bot" | "members" | null = null;
+  private purpose: "desk" | "bot" | "members" | "upload" | null = null;
   private abort: AbortController | null = null;
   private failBot: ((err: Error) => void) | null = null;
   private note = "";
@@ -178,6 +179,41 @@ export class YoutubeDesk {
   /** Google login that adds the members scope. The saved token is replaced only when it keeps every current scope. */
   async allowMembers(): Promise<void> {
     await this.begin("members");
+  }
+
+  /**
+   * Google login that adds the upload scope (#433). The saved token is
+   * replaced only when it keeps every current scope (and force-ssl), the same
+   * rule as `allowMembers`. Requested only by the explicit allow-uploads action.
+   */
+  async allowUploads(): Promise<void> {
+    await this.begin("upload");
+  }
+
+  /** Whether a connected sender's scopes can upload (#433). */
+  uploadsCanUpload(): boolean {
+    const sender = this.sender();
+    return sender !== null && youtubeScopesCanUpload(sender.scopes);
+  }
+
+  /** Whether any sender is connected (#433). */
+  uploadsConnected(): boolean {
+    return this.sender() !== null;
+  }
+
+  /** An upload client bound to the desk's token handling. Raw tokens never leave the desk (#433). */
+  uploadsClient(): YoutubeUploadClient {
+    return new YoutubeUploadClient({
+      token: () => this.freshToken(),
+      fetchImpl: this.fetchImpl,
+      meter: sharedQuotaMeter(),
+    });
+  }
+
+  /** The channel's own uploads, for VOD identification (#433). Empty when nobody is signed in. */
+  async listMyVideos(): Promise<YoutubeOwnVideo[]> {
+    if (!this.sender()) return [];
+    return this.api().listMyVideos();
   }
 
   async concurrentViewers(videoId: string): Promise<LiveStreamingViewers | null> {
@@ -328,11 +364,17 @@ export class YoutubeDesk {
     return this.tokens ?? this.store.loadYoutubeTokens();
   }
 
-  private async begin(purpose: "desk" | "bot" | "members", onBot?: (tokens: YoutubeBotTokens) => void): Promise<void> {
+  private async begin(purpose: "desk" | "bot" | "members" | "upload", onBot?: (tokens: YoutubeBotTokens) => void): Promise<void> {
     if (this.abort) throw new Error("YouTube login is already waiting.");
     this.authBlock = null;
     const client = this.google();
-    const request = createYoutubeAuthRequest(client, undefined, undefined, youtubeAuthScopes(purpose === "members"));
+    const scopes =
+      purpose === "members"
+        ? youtubeAuthScopes(true)
+        : purpose === "upload"
+          ? youtubeUploadAuthScopes(this.sender()?.scopes ?? [])
+          : youtubeAuthScopes(false);
+    const request = createYoutubeAuthRequest(client, undefined, undefined, scopes);
     this.prompt = request;
     this.purpose = purpose;
     this.note = "Waiting for Google to approve YouTube.";
@@ -346,7 +388,7 @@ export class YoutubeDesk {
     client: YoutubeOAuthClient,
     request: YoutubeAuthRequest,
     controller: AbortController,
-    purpose: "desk" | "bot" | "members",
+    purpose: "desk" | "bot" | "members" | "upload",
     onBot?: (tokens: YoutubeBotTokens) => void,
   ): Promise<void> {
     try {
@@ -370,7 +412,7 @@ export class YoutubeDesk {
         title: identity.title,
       };
       if (!tokens.refreshToken) throw new Error("Google did not return a refresh token. Approve the prompt again.");
-      if (purpose === "members") {
+      if (purpose === "members" || purpose === "upload") {
         const saved = this.sender()?.scopes ?? [];
         if (!youtubeTokenAcceptable(saved, tokens.scopes)) {
           throw new Error("Google did not keep the permissions this login already had.");

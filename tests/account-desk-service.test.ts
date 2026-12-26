@@ -153,6 +153,9 @@ function harness(patch: Partial<AccountDeskDeps> = {}) {
     youtubeAllowMembers: vi.fn(async () => {
       youtube = deskState({ login: { verificationUri: "https://example.test/allow", expiresAt: 1 }, purpose: "members" });
     }),
+    youtubeAllowUploads: vi.fn(async () => {
+      youtube = deskState({ login: { verificationUri: "https://example.test/allow-uploads", expiresAt: 1 }, purpose: "upload" });
+    }),
     youtubeLoginForBot: vi.fn(async () => ({ accessToken: "ya29.token" })),
     enabledPlatforms: () => current.platforms.enabled,
     ircSetChannel: vi.fn(),

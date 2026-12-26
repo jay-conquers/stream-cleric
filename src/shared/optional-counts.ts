@@ -6,7 +6,7 @@
  */
 
 import { REQUIRED_SCOPES } from "./scopes";
-import { YOUTUBE_OAUTH_SCOPE } from "./platform/youtube-scope";
+import { YOUTUBE_OAUTH_SCOPE, YOUTUBE_UPLOAD_SCOPE } from "./platform/youtube-scope";
 import { asRecord } from "./record";
 import { LIVE_COUNT_MAX } from "./live-snapshot";
 
@@ -62,6 +62,17 @@ export function twitchDeviceScopes(allowSubs: boolean): string {
 /** The Google consent screen. Allow adds the members scope. Connect does not. */
 export function youtubeAuthScopes(allowMembers: boolean): string {
   return allowMembers ? `${YOUTUBE_OAUTH_SCOPE} ${YOUTUBE_MEMBERS_SCOPE}` : YOUTUBE_OAUTH_SCOPE;
+}
+
+/**
+ * The upload connect requests force-ssl + upload, and keeps the members scope
+ * in the request when the saved token already has it — a re-login must never
+ * narrow the grant. Requested only by the explicit allow-uploads action.
+ */
+export function youtubeUploadAuthScopes(saved: readonly string[]): string {
+  const scopes = [YOUTUBE_OAUTH_SCOPE, YOUTUBE_UPLOAD_SCOPE];
+  if (saved.includes(YOUTUBE_MEMBERS_SCOPE)) scopes.push(YOUTUBE_MEMBERS_SCOPE);
+  return scopes.join(" ");
 }
 
 /**

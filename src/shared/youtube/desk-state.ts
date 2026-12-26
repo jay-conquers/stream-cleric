@@ -8,7 +8,7 @@ export interface YoutubeDeskState {
   status: string;
   login: { verificationUri: string; expiresAt: number } | null;
   /** Which connect button is waiting on the Google redirect. */
-  purpose: "desk" | "bot" | "members" | null;
+  purpose: "desk" | "bot" | "members" | "upload" | null;
   /** Set only when this saved login cannot be used until the streamer reconnects. */
   reconnect: { message: string } | null;
 }

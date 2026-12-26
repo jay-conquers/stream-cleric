@@ -67,6 +67,12 @@ export function buildReviewView(runId: string, runDir: string, review: Highlight
     outputs: fs.existsSync(reel) ? { reel } : null,
     chosenThumbnail: review.chosenThumbnail ?? null,
     thumbnails: { "option-a": optionA, "option-b": optionB },
+    chosenVodThumbnail: review.chosenVodThumbnail ?? null,
+    publishedAt: review.publishedAt ?? null,
+    publishedVideoId: review.publishedVideoId ?? null,
+    vodThumbnail: review.vodThumbnail ?? null,
+    vodThumbnailNote: review.vodThumbnailNote ?? null,
+    reelThumbnail: review.reelThumbnail ?? null,
   };
 }
 

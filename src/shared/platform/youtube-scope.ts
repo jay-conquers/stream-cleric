@@ -2,6 +2,12 @@
 export const YOUTUBE_OAUTH_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";
 
 /**
+ * The scope a Highlights upload needs. It is requested only by the explicit
+ * "allow uploads" connect flow, never by a normal login (no silent widening).
+ */
+export const YOUTUBE_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
+
+/**
  * Viewer count, subscriber count, and the live list can run with the saved login.
  * An empty list is an older file that did not record scopes, so the call is still attempted.
  * A list that has no YouTube scope at all cannot succeed until the streamer reconnects.
@@ -14,5 +20,21 @@ export function youtubeScopesCanQuery(scopes: readonly string[]): boolean {
     if (value === "youtube" || value === "youtube.readonly" || value === "youtube.force-ssl") return true;
     if (value.includes("youtube.force-ssl") || value.includes("youtube.readonly")) return true;
     return /\/auth\/youtube$/.test(value);
+  });
+}
+
+/**
+ * Whether the saved scopes can upload. Mirrors `youtubeScopesCanQuery`: an
+ * empty list is an older file that did not record scopes, so the upload is
+ * still attempted. A list that has no upload scope refuses until the streamer
+ * runs the explicit allow-uploads connect.
+ */
+export function youtubeScopesCanUpload(scopes: readonly string[]): boolean {
+  if (scopes.length === 0) return true;
+  return scopes.some((scope) => {
+    const value = scope.trim();
+    if (!value) return false;
+    if (value === YOUTUBE_UPLOAD_SCOPE || value === "youtube.upload") return true;
+    return value.includes("youtube.upload");
   });
 }

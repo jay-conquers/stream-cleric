@@ -16,6 +16,7 @@ export function registerAccountIpc(deps: WindowIpc): void {
   on("app:youtube-connect", () => runtime.youtubeConnect());
   on("app:youtube-cancel", () => runtime.youtubeCancel());
   on("app:youtube-logout", () => runtime.youtubeLogout());
+  on("app:youtube-allow-uploads", () => runtime.youtubeAllowUploads());
   on("app:kick-desk", () => runtime.kickDeskState());
   on("app:kick-connect", () => runtime.kickConnect());
   on("app:kick-cancel", () => runtime.kickCancel());

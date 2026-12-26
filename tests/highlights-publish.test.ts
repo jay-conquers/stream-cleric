@@ -1,0 +1,299 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  buildTags,
+  buildUploadMetadata,
+  identifyVod,
+  readUploadSession,
+  twitchVodUrl,
+  UploadRefusalError,
+  VOD_DURATION_TOLERANCE_SEC,
+  VOD_WINDOW_AFTER_MS,
+  VOD_WINDOW_BEFORE_MS,
+  youtubeWatchUrl,
+  type UploadsProvider,
+  type VodIdentification,
+} from "../src/main/highlights/upload";
+import { HighlightsService } from "../src/main/highlights/service";
+import { emptySteps } from "../src/main/highlights/job-store";
+import { defaultHighlights, type JobManifest } from "../src/shared/highlights";
+import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
+import type { HighlightsProposal } from "../src/shared/highlights-proposal";
+import type { HighlightsReview } from "../src/shared/highlights-review";
+import { HIGHLIGHTS_EXPORT_REEL } from "../src/main/highlights/export";
+
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  dirs.length = 0;
+});
+
+function tempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-publish-"));
+  dirs.push(dir);
+  return dir;
+}
+
+function review(state: HighlightsReview["state"], extra: Partial<HighlightsReview> = {}): HighlightsReview {
+  return { version: 1, state, reelTitleLine: "Reel title", vodTitleLine: "VOD title", updatedAt: 1, ...extra };
+}
+
+function proposal(titles?: string[], picks?: { startSec: number; endSec: number; reason: string }[]): HighlightsProposal {
+  return {
+    version: 1,
+    ...(titles
+      ? { titling: { connectionLabel: "Ask", model: "m", createdAt: 1, titles, reelThumbnailLines: ["R"], vodThumbnailLines: ["V"] } }
+      : {}),
+    ...(picks
+      ? { selection: { connectionLabel: "Ask", model: "m", createdAt: 1, picks } }
+      : {}),
+  };
+}
+
+describe("upload metadata assembly", () => {
+  it("falls back from titling draft to reelTitleLine to source name", () => {
+    const sourceName = "stream.mp4";
+    const picks = [{ startSec: 10, endSec: 30 }];
+    const withDraft = buildUploadMetadata({ sourceName, review: review("rendered"), proposal: proposal(["Drafted title"]), picks });
+    expect(withDraft.title).toBe("Drafted title");
+    const withLine = buildUploadMetadata({ sourceName, review: review("rendered"), proposal: proposal(), picks });
+    expect(withLine.title).toBe("Reel title");
+    const noTitle = buildUploadMetadata({ sourceName, review: review("rendered", { reelTitleLine: "" }), proposal: proposal(), picks });
+    expect(noTitle.title).toBe(sourceName);
+  });
+
+  it("writes one description line per pick with its reason, plus the VOD link when known", () => {
+    const picks = [
+      { startSec: 10, endSec: 30 },
+      { startSec: 45, endSec: 70 },
+    ];
+    const meta = buildUploadMetadata({
+      sourceName: "stream.mp4",
+      review: review("rendered"),
+      proposal: proposal(undefined, [
+        { startSec: 10, endSec: 30, reason: "the payoff" },
+        { startSec: 45, endSec: 70, reason: "the hype" },
+      ]),
+      picks,
+      vodUrl: "https://www.twitch.tv/videos/123",
+    });
+    expect(meta.description).toContain("0:10–0:30 — the payoff");
+    expect(meta.description).toContain("0:45–1:10 — the hype");
+    expect(meta.description).toContain("Full VOD: https://www.twitch.tv/videos/123");
+  });
+
+  it("omits the VOD link when unknown", () => {
+    const meta = buildUploadMetadata({
+      sourceName: "stream.mp4",
+      review: review("rendered"),
+      proposal: proposal(),
+      picks: [{ startSec: 10, endSec: 30 }],
+    });
+    expect(meta.description).not.toContain("Full VOD");
+    expect(meta.categoryId).toBe("20");
+  });
+
+  it("caps tags to 100 chars each and 500 chars total, and dedupes title words", () => {
+    const long = "word".repeat(30);
+    const tags = buildTags(`${long} ${long} word`, "Elden Ring");
+    expect(tags[0]?.length).toBeLessThanOrEqual(100);
+    expect(tags.join("").length).toBeLessThanOrEqual(500);
+    // Deduped: the repeated long word appears once.
+    expect(tags.filter((tag) => tag === long.slice(0, 100))).toHaveLength(1);
+    expect(tags).toContain("word");
+    expect(tags).toContain("Elden Ring");
+  });
+});
+
+describe("VOD identification", () => {
+  it("identifies exactly one matching upload and never guesses", () => {
+    const startMs = 10_000;
+    const durationSec = 600;
+    const match = { videoId: "vod-1", publishedAtMs: startMs + 5 * 60_000, durationSec: 605 };
+    expect(identifyVod({ videos: [match], startMs, durationSec })).toEqual({ kind: "identified", videoId: "vod-1" });
+    // Outside the time window.
+    const tooLate = { videoId: "late", publishedAtMs: startMs + durationSec * 1000 + VOD_WINDOW_AFTER_MS + 1, durationSec: 600 };
+    expect(identifyVod({ videos: [tooLate], startMs, durationSec }).kind).toBe("not-identified");
+    // Outside the duration tolerance.
+    const tooLong = { videoId: "long", publishedAtMs: startMs, durationSec: durationSec + VOD_DURATION_TOLERANCE_SEC + 1 };
+    expect(identifyVod({ videos: [tooLong], startMs, durationSec }).kind).toBe("not-identified");
+    // Two matches → ambiguous.
+    const second = { videoId: "vod-2", publishedAtMs: startMs + 5 * 60_000, durationSec: 600 };
+    expect(identifyVod({ videos: [match, second], startMs, durationSec }).kind).toBe("not-identified");
+    expect(VOD_WINDOW_BEFORE_MS).toBe(15 * 60_000);
+    expect(VOD_WINDOW_AFTER_MS).toBe(6 * 60 * 60_000);
+  });
+
+  it("builds the twitch and youtube VOD links", () => {
+    expect(twitchVodUrl("123")).toBe("https://www.twitch.tv/videos/123");
+    expect(youtubeWatchUrl("abc")).toBe("https://www.youtube.com/watch?v=abc");
+  });
+});
+
+describe("HighlightsService.publishRun", () => {
+  function makeRun(reviewJson: HighlightsReview, extra: { uploadSession?: unknown } = {}): { configDir: string; runId: string; runDir: string } {
+    const configDir = tempDir();
+    const runId = "run-1";
+    const runDir = path.join(configDir, "highlights", "runs", runId);
+    fs.mkdirSync(runDir, { recursive: true });
+    const manifest: JobManifest = {
+      version: 2,
+      runId,
+      source: { kind: "file", path: "/recordings/stream.mp4", startMs: 1000 },
+      createdAt: 1_000,
+      updatedAt: 2_000,
+      step: "upload",
+      steps: emptySteps(),
+      heartbeat: 2_000,
+      report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: 2_000 },
+    };
+    fs.writeFileSync(path.join(runDir, "job.json"), JSON.stringify(manifest));
+    fs.writeFileSync(path.join(runDir, HIGHLIGHTS_SELECTION_FILE), JSON.stringify({ version: 1, picks: [{ startSec: 10, endSec: 30 }], updatedAt: 1 }));
+    fs.writeFileSync(path.join(runDir, "probe.json"), JSON.stringify({ durationMs: 60_000 }));
+    fs.writeFileSync(path.join(runDir, "review.json"), JSON.stringify(reviewJson));
+    fs.writeFileSync(path.join(runDir, HIGHLIGHTS_EXPORT_REEL), "reel");
+    fs.mkdirSync(path.join(runDir, "thumbnails"), { recursive: true });
+    fs.writeFileSync(path.join(runDir, "thumbnails", "option-a.jpg"), "a");
+    fs.writeFileSync(path.join(runDir, "thumbnails", "option-b.jpg"), "b");
+    if (extra.uploadSession) {
+      fs.writeFileSync(path.join(runDir, "upload.json"), JSON.stringify(extra.uploadSession));
+    }
+    return { configDir, runId, runDir };
+  }
+
+  function provider(overrides: Partial<UploadsProvider> = {}): UploadsProvider {
+    return {
+      connected: () => true,
+      canUpload: () => true,
+      uploadFile: async () => ({ ok: true, videoId: "video-1" }),
+      setThumbnail: async () => undefined,
+      identifyVod: async (): Promise<VodIdentification> => ({ kind: "not-identified", reason: "No upload matches this stream." }),
+      ...overrides,
+    };
+  }
+
+  function makeService(configDir: string, uploads: UploadsProvider): HighlightsService {
+    return new HighlightsService({ configDir, settings: () => defaultHighlights(), uploads });
+  }
+
+  it("refuses from every non-rendered state", async () => {
+    for (const state of ["draft", "in-review", "approved"] as const) {
+      const { configDir, runId } = makeRun(review(state));
+      const service = makeService(configDir, provider());
+      await expect(service.publishRun(runId)).rejects.toThrow(/Render the reel before publishing\./);
+    }
+  });
+
+  it("refuses a run that is already published", async () => {
+    const { configDir, runId } = makeRun(review("published", { publishedAt: 1, publishedVideoId: "v" }));
+    const service = makeService(configDir, provider());
+    await expect(service.publishRun(runId)).rejects.toThrow(/already published\./);
+  });
+
+  it("refuses with no provider, not connected, and needs-allow", async () => {
+    const { configDir, runId } = makeRun(review("rendered"));
+    const none = new HighlightsService({ configDir, settings: () => defaultHighlights() });
+    await expect(none.publishRun(runId)).rejects.toThrow(/not available in this build\./);
+
+    const notConnected = makeService(configDir, provider({ connected: () => false }));
+    await expect(notConnected.publishRun(runId)).rejects.toMatchObject({ kind: "not-connected" });
+
+    const needsAllow = makeService(configDir, provider({ canUpload: () => false }));
+    await expect(needsAllow.publishRun(runId)).rejects.toMatchObject({ kind: "needs-allow" });
+  });
+
+  it("resumes with the persisted session URI", async () => {
+    const session = { version: 1, sessionUri: "https://upload.example/session", totalBytes: 100, updatedAt: 1 };
+    const { configDir, runId } = makeRun(review("rendered"), { uploadSession: session });
+    const uploadFile = vi.fn<UploadsProvider["uploadFile"]>(async () => ({ ok: true, videoId: "video-1" }));
+    const service = makeService(configDir, provider({ uploadFile }));
+    await service.publishRun(runId);
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+    const arg = uploadFile.mock.calls[0][0];
+    expect(arg.session).toEqual({ sessionUri: "https://upload.example/session", totalBytes: 100 });
+  });
+
+  it("clears an expired session and retries one fresh session", async () => {
+    const session = { version: 1, sessionUri: "https://upload.example/expired", totalBytes: 100, updatedAt: 1 };
+    const { configDir, runId, runDir } = makeRun(review("rendered"), { uploadSession: session });
+    const uploadFile = vi.fn()
+      .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" })
+      .mockResolvedValueOnce({ ok: true as const, videoId: "video-1" });
+    const service = makeService(configDir, provider({ uploadFile }));
+    await service.publishRun(runId);
+    expect(uploadFile).toHaveBeenCalledTimes(2);
+    expect(uploadFile.mock.calls[1][0].session).toBeNull();
+    expect(readUploadSession(runDir)).toBeNull();
+  });
+
+  it("skips the reel thumbnail when no pick was made", async () => {
+    const { configDir, runId } = makeRun(review("rendered"));
+    const setThumbnail = vi.fn(async () => undefined);
+    const service = makeService(configDir, provider({ setThumbnail }));
+    const result = await service.publishRun(runId);
+    expect(setThumbnail).not.toHaveBeenCalled();
+    expect(result.review.reelThumbnail).toBe("skipped-no-pick");
+  });
+
+  it("sets the VOD thumbnail from the distinct VOD pick, never the reel pick", async () => {
+    const { configDir, runId } = makeRun(review("rendered", { chosenThumbnail: "option-a", chosenVodThumbnail: "option-b" }));
+    const setThumbnail = vi.fn(async () => undefined);
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+    const service = makeService(configDir, provider({ setThumbnail, identifyVod }));
+    const result = await service.publishRun(runId);
+    expect(result.review.vodThumbnail).toBe("set");
+    expect(result.review.reelThumbnail).toBe("set");
+    // The VOD set uses the VOD's own pick file, on the identified VOD id.
+    expect(setThumbnail).toHaveBeenCalledWith({ videoId: "vod-9", imagePath: expect.stringContaining("option-b.jpg") });
+    // The reel set uses the reel pick on the uploaded video id.
+    expect(setThumbnail).toHaveBeenCalledWith({ videoId: "video-1", imagePath: expect.stringContaining("option-a.jpg") });
+  });
+
+  it("skips the VOD thumbnail without a pick, with no set call", async () => {
+    const { configDir, runId } = makeRun(review("rendered", { chosenVodThumbnail: undefined }));
+    const setThumbnail = vi.fn(async () => undefined);
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+    const service = makeService(configDir, provider({ setThumbnail, identifyVod }));
+    const result = await service.publishRun(runId);
+    expect(result.review.vodThumbnail).toBe("skipped-no-pick");
+    expect(setThumbnail).not.toHaveBeenCalled();
+  });
+
+  it("skips the VOD thumbnail with the reason when a pick exists but the VOD is unidentified", async () => {
+    const { configDir, runId } = makeRun(review("rendered", { chosenVodThumbnail: "option-a" }));
+    const setThumbnail = vi.fn(async () => undefined);
+    const service = makeService(configDir, provider({ setThumbnail }));
+    const result = await service.publishRun(runId);
+    expect(result.review.vodThumbnail).toBe("skipped-not-identified");
+    expect(result.review.vodThumbnailNote).toBe("No upload matches this stream.");
+    expect(setThumbnail).not.toHaveBeenCalled();
+  });
+
+  it("persists the publish state and ids", async () => {
+    const { configDir, runId } = makeRun(review("rendered"));
+    const service = makeService(configDir, provider());
+    const result = await service.publishRun(runId);
+    expect(result.review.state).toBe("published");
+    expect(result.review.publishedVideoId).toBe("video-1");
+    expect(result.review.publishedAt).toBeTypeOf("number");
+  });
+
+  it("surfaces a thumbnail failure after the upload without rolling back the publish", async () => {
+    const { configDir, runId } = makeRun(review("rendered", { chosenThumbnail: "option-a" }));
+    const setThumbnail = vi.fn(async () => {
+      throw new Error("thumbnail boom");
+    });
+    const service = makeService(configDir, provider({ setThumbnail }));
+    const result = await service.publishRun(runId);
+    expect(result.review.state).toBe("published");
+    expect(result.review.publishedVideoId).toBe("video-1");
+    expect(result.thumbnailError).toContain("thumbnail boom");
+  });
+
+  it("is a typed refusal error", () => {
+    expect(new UploadRefusalError("needs-allow", "msg")).toMatchObject({ kind: "needs-allow" });
+  });
+});
