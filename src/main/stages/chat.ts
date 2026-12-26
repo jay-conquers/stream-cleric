@@ -61,6 +61,8 @@ import { describeAlertOverlay } from "../../shared/alert-overlay";
 import { EventAlerts } from "../event-alerts";
 import { SessionSignalsRecorder, signalFromStreamEvent } from "../highlights/recorder";
 import { HighlightsAutoPrepare } from "../highlights/auto-prepare";
+import { streamEdge } from "./stream-edge";
+import type { HighlightSignals } from "../../shared/highlights-signals";
 import { PresentationLock } from "../../shared/presentation-lock";
 import type { AskClip } from "../ask-service";
 import { fontCatalogBody, FontLibrary, serveInstalledFont } from "../font-library";
@@ -117,6 +119,12 @@ export class ChatOverlayEngine {
   private goalChain: Promise<void> = Promise.resolve();
   private readonly widgetTimers = new Map<string, { elapsedMs: number; running: boolean; at: number }>();
   private readonly signals: SessionSignalsRecorder;
+  /** The last OBS streaming level, for the live/stopped edge. Null before the first sight or after a disconnect. */
+  private prevStreaming: boolean | null = null;
+  /** Whether the open session was opened by the stream-live edge (so it is archived at stream-stop). */
+  private sessionStreamOpened = false;
+  /** Whether the open session has already been archived (stream-stop while recording). */
+  private sessionArchived = false;
   private autoPrepare: HighlightsAutoPrepare | null = null;
   private signalsChat: (() => void) | null = null;
   private signalsEvents: (() => void) | null = null;
@@ -261,6 +269,7 @@ export class ChatOverlayEngine {
   async start(): Promise<void> {
     await this.saving;
     await this.migrateSpeechFont();
+    this.handOverRecoveredSession();
     const server = this.ctx.server;
     const configDir = path.dirname(this.ctx.settings.file);
     const sendPage = (res: ServerResponse, html: string): void => {
@@ -451,10 +460,10 @@ export class ChatOverlayEngine {
         if (!connected) this.ctx.noteObsOutput?.(null);
         this.publishObs();
       },
-      onOutput: (output) => this.ctx.noteObsOutput?.(output),
-      onRecordStarted: () => this.startSignals(),
+      onOutput: (output) => this.handleObsOutput(output),
+      onRecordStarted: () => this.onRecordStarted(),
       onRecordStopped: (outputPath) => {
-        this.stopSignals(outputPath);
+        this.onRecordStopped(outputPath);
         this.autoPrepareOnRecordStopped(outputPath);
       },
       onStreamHealth: (sample) => this.ctx.noteObsStreamHealth?.(sample),
@@ -809,19 +818,87 @@ export class ChatOverlayEngine {
     this.ctx.server.sendLayout({ type: "timers", rows: this.timerRows() }, "all");
   }
 
-  /** A recording is on. A reconnect is still the same recording, so it does not reset the session. */
-  private startSignals(): void {
-    if (this.signals.isRecording()) return;
-    this.signals.startSession(this.signals.now());
+  /** The OBS output level: forward it, and derive the stream edge from `streaming`. */
+  private handleObsOutput(output: { streaming: boolean; recording: boolean } | null): void {
+    this.ctx.noteObsOutput?.(output);
+    if (!output) return; // A disconnect is not an edge; OBS reconnecting must not archive mid-stream.
+    const edge = streamEdge(this.prevStreaming, output.streaming);
+    this.prevStreaming = output.streaming;
+    if (edge === "live") this.onStreamLive();
+    else if (edge === "stopped") this.onStreamStopped(output.recording);
   }
 
-  private stopSignals(outputPath: string | null): void {
-    void this.signals.stopSession(outputPath);
+  /** The stream-live edge: open a session if none is open, and mark the session stream-opened. */
+  private onStreamLive(): void {
+    if (!this.signals.isRecording()) {
+      this.signals.startSession(this.signals.now());
+      this.sessionArchived = false;
+    }
+    this.sessionStreamOpened = true;
+  }
+
+  /** The stream-stop edge: archive (and close, when not recording) the stream-opened session. */
+  private onStreamStopped(recording: boolean): void {
+    if (!this.signals.isRecording()) {
+      this.sessionStreamOpened = false;
+      this.sessionArchived = false;
+      return;
+    }
+    if (!this.sessionStreamOpened) return; // A record-only session is never archived.
+    const endedAtMs = this.signals.now();
+    if (recording) {
+      // Archive a snapshot as of stream-stop; the in-memory session continues for the recording path.
+      if (!this.sessionArchived) {
+        const signals = this.signals.snapshotSignals();
+        if (signals) this.archiveSession(signals, endedAtMs);
+        this.sessionArchived = true;
+      }
+      return;
+    }
+    void this.signals.closeSession().then((signals) => {
+      if (signals) this.archiveSession(signals, endedAtMs);
+    });
+    this.sessionStreamOpened = false;
+    this.sessionArchived = false;
+  }
+
+  /** A recording started. Reconnect is still the same recording, so it does not reset the session. */
+  private onRecordStarted(): void {
+    if (this.signals.isRecording()) return;
+    this.signals.startSession(this.signals.now());
+    this.sessionStreamOpened = false;
+    this.sessionArchived = false;
+  }
+
+  /** A recording stopped. Streaming: snapshot beside-file, stay open. Offline: close, never archived. */
+  private onRecordStopped(outputPath: string | null): void {
+    if (this.prevStreaming === true) {
+      // Snapshot without closing; the session stays open for the stream.
+      if (outputPath) void this.signals.snapshotToFile(outputPath);
+      return;
+    }
+    // Record-only: beside-file at record-stop, closes at record-stop, never archived.
+    if (outputPath) void this.signals.stopSession(outputPath);
+    else void this.signals.closeSession();
+    this.sessionStreamOpened = false;
+    this.sessionArchived = false;
+  }
+
+  /** Hand a finished session to the highlights service; it never throws into chat. */
+  private archiveSession(signals: HighlightSignals, endedAtMs: number, opts: { recovered?: boolean } = {}): void {
+    void this.ctx.highlights?.().archiveSession(signals, endedAtMs, opts).catch(() => undefined);
+  }
+
+  /** Hand over a crash-leftover session once, at startup. */
+  private handOverRecoveredSession(): void {
+    void this.signals.consumeRecoveredSession().then((recovered) => {
+      if (recovered) this.archiveSession(recovered.signals, recovered.endedAtMs, { recovered: true });
+    });
   }
 
   /**
    * A marker in the live session signals, for the desk's MCP
-   * highlights_marker tool. A mark pressed while no recording is open is
+   * highlights_marker tool. A mark pressed while no live session is open is
    * silently dropped by the recorder, but an agent cannot see the button, so
    * the call reports that state instead of letting the agent assume it landed.
    */

@@ -73,6 +73,9 @@ import { WhisperHelper } from "./whisper-helper";
 import { WhisperRuntime } from "./whisper-runtime";
 import { fetchWhisperModel, type WhisperModelFetchRequest, type WhisperModelFetchResult } from "./whisper-fetch";
 import { readHfToken, writeHfToken } from "./whisper-keys";
+import { matchVod, SessionStore, type SessionRow } from "./sessions";
+import type { HighlightSignals } from "../../shared/highlights-signals";
+import type { ArchivedVideo } from "../twitch/helix";
 
 export interface HighlightsServiceOptions {
   configDir: string;
@@ -88,8 +91,16 @@ export interface HighlightsServiceOptions {
   fetchImpl?: typeof fetch;
   /** The setup-time model fetch. The default spawns the helper's `--fetch-model`; tests inject a fake. */
   fetchModel?: (request: WhisperModelFetchRequest) => Promise<WhisperModelFetchResult>;
+  /** The archived-VOD seam for session binding (Part 4). No provider → sessions stay unbound. */
+  videos?: VideosProvider;
   now?: () => number;
   log?: (message: string) => void;
+}
+
+/** The archived-VOD surface the service uses to resolve session bindings. */
+export interface VideosProvider {
+  broadcasterId(): Promise<string | null>;
+  getArchivedVideos(userId: string, first: number): Promise<ArchivedVideo[]>;
 }
 
 /** A service with no Ask connections refuses both model calls with a plain reason. */
@@ -122,6 +133,7 @@ export class HighlightsService {
   private readonly store: HighlightsJobStore;
   private readonly runner: HighlightsRunner;
   private readonly index: HighlightsRunIndex;
+  private readonly sessions: SessionStore;
   private readonly media: MediaRunner;
   private readonly runtime: WhisperRuntime;
   private readonly settings: () => HighlightsSettings;
@@ -129,6 +141,7 @@ export class HighlightsService {
   private readonly fetchCompletion: typeof fetchChatCompletion;
   private readonly fetchImpl: typeof fetch;
   private readonly fetchModel: (request: WhisperModelFetchRequest) => Promise<WhisperModelFetchResult>;
+  private readonly videos?: VideosProvider;
   /** Each connection's model IDs, read once a session (#456). */
   private readonly modelLists = new Map<string, Promise<string[]>>();
   private readonly now: () => number;
@@ -159,8 +172,10 @@ export class HighlightsService {
     this.fetchCompletion = options.fetchCompletion ?? fetchChatCompletion;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.fetchModel = options.fetchModel ?? fetchWhisperModel;
+    this.videos = options.videos;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => undefined);
+    this.sessions = new SessionStore({ configDir: options.configDir, now: this.now });
   }
 
   startRun(sourcePath: string): Promise<HighlightsRunView> {
@@ -998,6 +1013,54 @@ export class HighlightsService {
       now: this.now,
       log: this.log,
     });
+  }
+
+  /**
+   * Archive a finished live session (#443 CP-2). Writes its signals file,
+   * appends an `unbound` index row, and prunes. Returns the row so the caller
+   * can see the id it landed under.
+   */
+  archiveSession(signals: HighlightSignals, endedAtMs: number, opts?: { recovered?: boolean; streamId?: string | null }): Promise<SessionRow> {
+    return this.sessions.writeSession(signals, endedAtMs, opts);
+  }
+
+  /**
+   * Every archived session, newest first, with bindings resolved. `bound` rows
+   * are final; anything else is (re)resolved against one batched archived-VOD
+   * fetch. A negative result is returned but never cached, and a missing
+   * provider or broadcaster id leaves rows on their last binding state. Never
+   * throws because Twitch is unreachable.
+   */
+  async listSessions(): Promise<SessionRow[]> {
+    const rows = this.sessions.list();
+    const needing = rows.filter((row) => row.binding.kind !== "bound");
+    if (needing.length === 0) return rows;
+    const videos = await this.fetchArchivedVideos();
+    if (videos === null) return rows;
+    for (const row of needing) {
+      const match = matchVod({ startedAtMs: row.startedAtMs, endedAtMs: row.endedAtMs, streamId: row.streamId }, videos);
+      row.binding = match;
+      if (match.kind === "bound") await this.sessions.updateBinding(row.sessionId, match);
+    }
+    return rows;
+  }
+
+  /** Read one archived session's signals file, or null when it is gone. */
+  readSessionSignals(sessionId: string): Promise<HighlightSignals | null> {
+    return Promise.resolve(this.sessions.readSignals(sessionId));
+  }
+
+  /** One batched archived-VOD read, or null when it cannot be made. Never throws. */
+  private async fetchArchivedVideos(): Promise<ArchivedVideo[] | null> {
+    const provider = this.videos;
+    if (!provider) return null;
+    try {
+      const broadcasterId = await provider.broadcasterId();
+      if (!broadcasterId) return null;
+      return await provider.getArchivedVideos(broadcasterId, 100);
+    } catch {
+      return null;
+    }
   }
 }
 

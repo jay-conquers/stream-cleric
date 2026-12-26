@@ -455,7 +455,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   tts_resume: "Resume the speech queue after a pause.",
   alert_skip: "Skip the alert the overlay is playing.",
   alert_clear: "Clear the overlay alert queue.",
-  highlights_marker: "Mark this moment in the recording's highlights signals. Marks need an open recording.",
+  highlights_marker: "Mark this moment in the live session's highlights signals. Marks need a live session (streaming or recording).",
   chat_send: "Post a line through the bot on the named platforms. Confirmed in the app unless this token opts out.",
   chat_send_self: "Post a line in chat as the streamer, under the person's own name, not the bot's. Confirmed in the app unless the person has turned off this confirmation for the token in Settings.",
   chat_pin: "Pin one Twitch chat message, optionally for a number of seconds, or until it is unpinned. Pinning is reversible, so it needs no confirmation.",
@@ -543,8 +543,8 @@ const anyArgs = fromJsonSchema<Record<string, unknown>>({ type: "object", additi
 // answers it the same way and records the refusal (recordIncompleteReply).
 /** What an ask_reply with no question id or no text is answered, and what its record says. */
 const INCOMPLETE_REPLY = "That call is incomplete.";
-/** What a highlights_marker call is answered when no recording session is open. Nothing was written. */
-const NOT_RECORDING = "Not recording, so there is no session to mark.";
+/** What a highlights_marker call is answered when no live session is open. Nothing was written. */
+const NOT_RECORDING = "No live session is open (not streaming or recording), so there is nothing to mark.";
 /**
  * The note a redeem_create result carries. The app's create entry takes a
  * title, a cost, and optionally a prompt and a cooldown; the new reward has no

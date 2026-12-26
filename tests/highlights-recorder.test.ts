@@ -9,6 +9,7 @@ import {
   SessionSignalsRecorder,
   signalFromStreamEvent,
 } from "../src/main/highlights/recorder";
+import { signalsPathFor } from "../src/main/highlights/runner";
 import { sampleAlertEvent } from "../src/shared/alerts";
 import { flushDurableWrites } from "../src/shared/durable-write";
 import { parseHighlightSignals, type SignalKind } from "../src/shared/highlights-signals";
@@ -378,5 +379,99 @@ describe("alert event acceptance hook", () => {
       throw new Error("signals exploded");
     });
     expect(() => alerts.offer({ ...sampleAlertEvent("follow"), test: false })).not.toThrow();
+  });
+});
+
+describe("stream-gated session operations (#443 CP-2)", () => {
+  it("snapshots to a beside-recording file without closing the session", async () => {
+    const dir = configDir();
+    const recorder = new SessionSignalsRecorder({ configDir: dir, now: () => 1_000 });
+    recorder.startSession(1_000);
+    recorder.noteChatMessage(1_100);
+    recorder.noteEvent(1_200, "follow");
+
+    await recorder.snapshotToFile(path.join(dir, "recordings", "capture.mkv"));
+    const target = signalsPathFor(path.join(dir, "recordings", "capture.mkv"));
+    expect(readSignals(target)?.buckets).toEqual([1]);
+    expect(readSignals(target)?.events).toEqual([{ atMs: 1_200, kind: "follow" }]);
+    // The session stays open and the live file survives.
+    expect(recorder.isRecording()).toBe(true);
+    expect(recorder.startedAt()).toBe(1_000);
+
+    // A later stop still writes the full session.
+    await recorder.stopSession(path.join(dir, "recordings", "capture2.mkv"));
+    expect(readSignals(signalsPathFor(path.join(dir, "recordings", "capture2.mkv")))?.buckets).toEqual([1]);
+  });
+
+  it("snapshotSignals copies the session without closing it", () => {
+    const dir = configDir();
+    const recorder = new SessionSignalsRecorder({ configDir: dir, now: () => 1_000 });
+    recorder.startSession(1_000);
+    recorder.noteChatMessage(1_100);
+
+    const snapshot = recorder.snapshotSignals();
+    expect(snapshot).toMatchObject({ startedAtMs: 1_000, buckets: [1] });
+    expect(recorder.isRecording()).toBe(true);
+
+    // The copy is independent of later recording.
+    recorder.noteChatMessage(1_200);
+    expect(snapshot?.buckets).toEqual([1]);
+    expect(recorder.snapshotSignals()?.buckets).toEqual([2]);
+  });
+
+  it("closeSession returns the final signals and removes the live file", async () => {
+    const dir = configDir();
+    const recorder = new SessionSignalsRecorder({ configDir: dir, now: () => 1_000 });
+    recorder.startSession(1_000);
+    recorder.noteChatMessage(1_100);
+    recorder.noteEvent(1_200, "raid", 9);
+
+    const final = await recorder.closeSession();
+    expect(final).toMatchObject({ startedAtMs: 1_000, buckets: [1] });
+    expect(final?.events).toEqual([{ atMs: 1_200, kind: "raid", magnitude: 9 }]);
+    expect(recorder.isRecording()).toBe(false);
+    expect(fs.existsSync(livePath(dir))).toBe(false);
+    await expect(recorder.closeSession()).resolves.toBeNull();
+  });
+
+  it("closeSession does not remove a new session's live file", async () => {
+    const dir = configDir();
+    const recorder = new SessionSignalsRecorder({ configDir: dir, now: () => 1_000 });
+    recorder.startSession(1_000);
+    recorder.noteEvent(1_100, "follow");
+
+    // Close A without awaiting, then open B before A's close settles: B owns
+    // the live file now, and A's close must not remove it (stopSession's guard).
+    const closing = recorder.closeSession();
+    recorder.startSession(5_000);
+    recorder.noteEvent(5_100, "raid", 3);
+    await closing;
+    // Let B's flush chain settle, then the live file must be B's session.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(fs.existsSync(livePath(dir))).toBe(true);
+    expect(readSignals(livePath(dir))?.startedAtMs).toBe(5_000);
+  });
+
+  it("recovers a leftover live file and hands it over exactly once", async () => {
+    const dir = configDir();
+    const file = livePath(dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ version: 1, startedAtMs: 7, buckets: [3], events: [] }));
+    const mtime = fs.statSync(file).mtimeMs;
+
+    const recorder = new SessionSignalsRecorder({ configDir: dir, now: () => 2_000 });
+    const seen = recorder.recoveredSession();
+    expect(seen?.signals.startedAtMs).toBe(7);
+    expect(seen?.signals.buckets).toEqual([3]);
+    expect(seen?.endedAtMs).toBe(mtime);
+
+    // read-only peek does not consume it.
+    expect(fs.existsSync(file)).toBe(true);
+    expect(recorder.recoveredSession()).not.toBeNull();
+
+    const consumed = await recorder.consumeRecoveredSession();
+    expect(consumed?.signals.startedAtMs).toBe(7);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(await recorder.consumeRecoveredSession()).toBeNull();
   });
 });
