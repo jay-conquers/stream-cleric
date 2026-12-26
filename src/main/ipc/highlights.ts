@@ -14,8 +14,19 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
     if (typeof value !== "string" || !value) throw new Error("That run could not be found.");
     return value;
   };
+  const poolIdOf = (value: unknown): string => {
+    if (typeof value !== "string" || !value) throw new Error("That saved moment could not be found.");
+    return value;
+  };
+  const collectionIdOf = (value: unknown): string => {
+    if (typeof value !== "string" || !value) throw new Error("That collection could not be found.");
+    return value;
+  };
+  const stringList = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item !== "") : [];
 
   on("app:highlights-sources", () => service.listSources());
+  on("app:highlights-source-durations", (paths) => service.sourceDurations(paths));
   // The "Past streams" picker's session read (#443 CP-6): bindings resolved,
   // plus whether clips can be made right now.
   on("app:highlights-sessions", () => service.listSessionViews());
@@ -41,6 +52,26 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
     if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("That session could not be found.");
     return service.startClipSession(sessionId.trim()).then((run) => run.runId);
   });
+  // The compilation start door (#753 MS-6): one service-level start for any
+  // mix of recordings and archived sessions. A duplicate VOD refuses unless
+  // the desk's explicit confirmation rides along.
+  on("app:highlights-start-compilation", (input) => service.startCompilation(input).then((run) => run.runId));
+  on("app:highlights-assemble", (input) => {
+    const entryIds = input && typeof input === "object" && !Array.isArray(input) ? (input as { entryIds?: unknown }).entryIds : undefined;
+    return service.assembleFromPool(stringList(entryIds)).then((run) => run.runId);
+  });
+  on("app:highlights-pool-material", () => service.listPoolMaterial());
+  on("app:highlights-pool-state", (id) => service.poolStateForRun(runId(id)));
+  on("app:highlights-pool-save", (id, collectionIds) => service.saveRunToPool(runId(id), stringList(collectionIds)));
+  on("app:highlights-pool-remove-run", (id) => service.removeRunFromPool(runId(id)));
+  on("app:highlights-pool-delete-entry", (value) => service.deletePoolEntry(poolIdOf(value)));
+  on("app:highlights-pool-create-collection", (name) => service.createPoolCollection(name));
+  on("app:highlights-pool-rename-collection", (value, name) => service.renamePoolCollection(collectionIdOf(value), name));
+  on("app:highlights-pool-delete-collection", (value) => service.deletePoolCollection(collectionIdOf(value)));
+  on("app:highlights-pool-set-entry-collections", (value, collectionIds) => service.setPoolEntryCollections(poolIdOf(value), stringList(collectionIds)));
+  on("app:highlights-pool-make-self-contained", (value) => service.makePoolEntrySelfContained(poolIdOf(value)));
+  on("app:highlights-order-by-stream-date", (id) => service.orderSelectionByStreamDate(runId(id)));
+  on("app:highlights-review-target", (id, minutes) => service.saveReviewTargetDuration(runId(id), minutes));
   // Transcription setup (#655): resolve the environment and the model now, so a
   // job never reaches the network. The token goes in; only its presence comes back.
   on("app:highlights-transcription-state", () => service.transcriptionSetupState());

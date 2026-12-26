@@ -10,7 +10,7 @@ import { HighlightsRunner } from "../src/main/highlights/runner";
 import type { MediaRunner } from "../src/main/highlights/media";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
 import { defaultHighlights, type JobManifest, type JobSource, type RunSource } from "../src/shared/highlights";
-import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
+import { HIGHLIGHTS_SELECTION_FILE, previewNameForPick } from "../src/shared/highlights-selection";
 import type { ClipDownload, HelixClip } from "../src/main/twitch/helix";
 
 const dirs: string[] = [];
@@ -224,7 +224,7 @@ describe("§7.2 both multi-source concat sites use the normalized recipe", () =>
     const rendered = await runner.renderFinal(manifest.runId);
     expect(rendered.steps.render.status).toBe("done");
 
-    const previewPart = argsForOutput(calls, "preview-0-part-0");
+    const previewPart = argsForOutput(calls, "preview-s1-0-part-0");
     const reelPart = argsForOutput(calls, "pick-0-part-0");
     expect(previewPart).toBeDefined();
     expect(reelPart).toBeDefined();
@@ -269,13 +269,14 @@ describe("§7.3 failure atomicity on the multi-source path", () => {
     const { store, manifest, dir } = await twoFileRun(root, [{ startSec: 10, endSec: 30 }]);
     const previews = path.join(dir, "previews");
     fs.mkdirSync(previews, { recursive: true });
-    fs.writeFileSync(path.join(previews, "preview-0.mp4"), "OLD-PREVIEW");
-    const { media } = fakeMedia({ fail: (args) => args.some((arg) => arg.includes("preview-0.mp4.tmp")) });
+    const previewName = previewNameForPick(undefined, 10, 30);
+    fs.writeFileSync(path.join(previews, previewName), "OLD-PREVIEW");
+    const { media } = fakeMedia({ fail: (args) => args.some((arg) => arg.includes(`${previewName}.tmp`)) });
     const runner = new HighlightsRunner({ store, media, whisper: fakeWhisper(), settings: () => defaultHighlights(), now: () => BASE });
 
     const reviewed = await runner.startReview(manifest.runId);
     expect(reviewed.steps.review.status).toBe("failed");
-    expect(fs.readFileSync(path.join(previews, "preview-0.mp4"), "utf8")).toBe("OLD-PREVIEW");
+    expect(fs.readFileSync(path.join(previews, previewName), "utf8")).toBe("OLD-PREVIEW");
   });
 
   it("a failing segment's step detail names its pick and source", async () => {

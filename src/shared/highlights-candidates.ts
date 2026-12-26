@@ -19,9 +19,30 @@ export interface HighlightsCandidateView extends ShortlistCandidate {
 
 export interface HighlightsCandidatesView {
   runId: string;
-  /** Recording length in seconds. Zero means the probe did not record one. */
+  /** Recording length in seconds. Zero means the probe did not record one. Multi-source runs read each group's own duration. */
   durationSec: number;
+  /** The flat merged list, in manifest order (single-source runs keep exactly this shape). */
   candidates: HighlightsCandidateView[];
+  /** Per-source groups, in manifest order (multi-source runs only; #753 MS-6, design §6.1). */
+  groups?: HighlightsCandidateGroup[];
+}
+
+/** One source's group of candidate cards (#753 MS-6, design §6.1). */
+export interface HighlightsCandidateGroup {
+  /** The source key, normalized (`s1`, `s2`, …). */
+  key: string;
+  /** The source's display name. */
+  name: string;
+  kind: "file" | "twitch-vod";
+  /** This source's OWN length in seconds (the MS-2 deferred per-source duration). */
+  durationSec: number;
+  /** This source's transcription degraded, so its list came from activity signals. */
+  degraded: boolean;
+  candidates: HighlightsCandidateView[];
+  /** How many of this source's candidates are currently picked. */
+  pickedCount: number;
+  /** The picked time belonging to this source, in seconds. */
+  pickedDurationSec: number;
 }
 
 export type CandidateBadgeId = "loudness" | "chat" | "events" | "keywords";

@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HighlightsAgentStep, HighlightsBrain, HighlightsConnectionSummary, HighlightsExportResult, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSessionRow, HighlightsSessionsListing, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing, TranscriptionSetupState } from "../../shared/highlights";
-import { HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX, HIGHLIGHTS_BRAIN_LABELS, HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsBrainFor, highlightsObsNotice } from "../../shared/highlights";
+import type { CompilationStartInput, HighlightsAgentStep, HighlightsBrain, HighlightsConnectionSummary, HighlightsExportResult, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSessionRow, HighlightsSessionsListing, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing, TranscriptionSetupState } from "../../shared/highlights";
+import { HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX, HIGHLIGHTS_BRAIN_LABELS, HIGHLIGHTS_TARGET_DURATION_MAX, HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsBrainFor, highlightsObsNotice } from "../../shared/highlights";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
 import {
   candidateBadges,
   formatCandidateRange,
   formatClock,
+  formatDuration,
+  type HighlightsCandidateGroup,
   type HighlightsCandidateView,
   type HighlightsCandidatesView,
 } from "../../shared/highlights-candidates";
+import type { PoolCollection, PoolEntryState, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
+import { normalizeSourceKey } from "../../shared/highlights-source-key";
 import {
   nudgePick,
   pickIndexForCandidate,
@@ -61,6 +65,30 @@ function formatWhen(at: number): string {
   } catch {
     return "";
   }
+}
+
+/** `H:MM` for the picker footer's footage estimate. */
+function formatFootage(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  return `${Math.floor(whole / 3600)}:${String(Math.floor((whole % 3600) / 60)).padStart(2, "0")}`;
+}
+
+/** A source kind's plain label. */
+function sourceKindLabel(kind: "file" | "twitch-vod" | "multi"): string {
+  if (kind === "file") return "Recording";
+  if (kind === "twitch-vod") return "Past stream";
+  return "Compilation";
+}
+
+/** The over/under line against a soft target. Nothing ever refuses a pick for length. */
+function targetLine(pickedSec: number, targetMinutes: number): string {
+  if (targetMinutes <= 0) return "No target set.";
+  const targetSec = targetMinutes * 60;
+  const diff = pickedSec - targetSec;
+  if (Math.abs(diff) < 30) return `On target (${targetMinutes} min).`;
+  return diff > 0
+    ? `${formatDuration(diff)} over the ${targetMinutes} min target.`
+    : `${formatDuration(-diff)} under the ${targetMinutes} min target.`;
 }
 
 function bytesToDataUrl(thumbnail: { mime: string; bytes: Uint8Array }): string {
@@ -318,8 +346,37 @@ function ModelHelp({
   );
 }
 
-/** One source file row. Clicking it chooses the recording the next run analyzes. */
-function SourceRow({ file, selected, onSelect }: { file: HighlightsSourceFile; selected: boolean; onSelect: () => void }) {
+/** One source file row. Clicking it chooses the recording the next run analyzes; in multi-select it is a checkbox. */
+function SourceRow({ file, selected, multi, onSelect, onToggle }: {
+  file: HighlightsSourceFile;
+  selected: boolean;
+  multi?: boolean;
+  onSelect: () => void;
+  onToggle?: () => void;
+}) {
+  const body = (
+    <span className="setup-step-copy">
+      <strong>{file.name}</strong>
+      <span className="count">{formatSize(file.sizeBytes)} · {formatWhen(file.modifiedAt)}</span>
+    </span>
+  );
+  const badges = (
+    <>
+      {file.hasSignals ? (
+        <span className="chip" data-testid={`highlight-signals-${file.name}`}>Session signals</span>
+      ) : null}
+      {!multi && selected ? <span className="chip">Selected</span> : null}
+    </>
+  );
+  if (multi) {
+    return (
+      <label className="check-row" data-testid={`highlight-source-${file.name}`}>
+        <input type="checkbox" checked={selected} onChange={() => onToggle?.()} />
+        {body}
+        {badges}
+      </label>
+    );
+  }
   return (
     <button
       type="button"
@@ -327,34 +384,41 @@ function SourceRow({ file, selected, onSelect }: { file: HighlightsSourceFile; s
       aria-pressed={selected}
       onClick={onSelect}
     >
-      <span className="setup-step-copy">
-        <strong>{file.name}</strong>
-        <span className="count">{formatSize(file.sizeBytes)} · {formatWhen(file.modifiedAt)}</span>
-      </span>
-      {file.hasSignals ? (
-        <span className="chip" data-testid={`highlight-signals-${file.name}`}>Session signals</span>
-      ) : null}
-      {selected ? <span className="chip">Selected</span> : null}
+      {body}
+      {badges}
     </button>
   );
 }
 
 /** One archived past-stream row. A bound row starts (or opens) a clip run; negative rows are not startable. */
-function PastStreamRow({ session, busy, onStart, onOpen }: {
+function PastStreamRow({ session, busy, multi, selected, onStart, onOpen, onToggle }: {
   session: HighlightsSessionRow;
   busy: boolean;
+  multi?: boolean;
+  selected?: boolean;
   onStart: () => void;
   onOpen: () => void;
+  onToggle?: () => void;
 }) {
   const dateLabel = `Stream · ${formatWhen(session.vodCreatedAtMs ?? session.startedAtMs)}`;
   const label = session.state === "bound" && session.title ? session.title : dateLabel;
   const startable = session.state === "bound";
   return (
     <li data-testid={`highlight-session-${session.sessionId}`}>
-      <span className="setup-step-copy">
-        <strong>{label}</strong>
-        <span className="count">Streamed {formatWhen(session.startedAtMs)}</span>
-      </span>
+      {multi ? (
+        <label className="check-row">
+          <input type="checkbox" checked={selected === true} disabled={!startable} onChange={() => onToggle?.()} />
+          <span className="setup-step-copy">
+            <strong>{label}</strong>
+            <span className="count">Streamed {formatWhen(session.startedAtMs)}</span>
+          </span>
+        </label>
+      ) : (
+        <span className="setup-step-copy">
+          <strong>{label}</strong>
+          <span className="count">Streamed {formatWhen(session.startedAtMs)}</span>
+        </span>
+      )}
       {session.state === "bound" ? (
         <span className="chip" data-testid={`highlight-session-state-${session.sessionId}`}>
           {session.runId ? "Started" : "Ready to start"}
@@ -375,12 +439,12 @@ function PastStreamRow({ session, busy, onStart, onOpen }: {
           No VOD is matched to this stream yet.
         </span>
       ) : null}
-      {startable && session.runId ? (
+      {!multi && startable && session.runId ? (
         <button type="button" className="ghost" data-testid={`highlight-session-open-${session.sessionId}`} onClick={onOpen}>
           Open run
         </button>
       ) : null}
-      {startable && !session.runId ? (
+      {!multi && startable && !session.runId ? (
         <button type="button" className="primary" data-testid={`highlight-session-start-${session.sessionId}`} disabled={busy} onClick={onStart}>
           {busy ? "Starting…" : "Make highlights"}
         </button>
@@ -553,7 +617,271 @@ export function HighlightCandidateCard({
   );
 }
 
-/** One preview segment, fetched as bytes and played through a blob URL. */
+/** One source's candidate group (#753 MS-6, design §6.1). The picked cards and the top of the shortlist show first; the rest expand inline. */
+function CandidateGroupSection({
+  group,
+  picks,
+  rejected,
+  expanded,
+  onToggleExpand,
+  onPick,
+  onReject,
+}: {
+  group: HighlightsCandidateGroup;
+  picks: readonly HighlightPick[];
+  rejected: readonly string[];
+  expanded: boolean;
+  onToggleExpand: () => void;
+  onPick: (candidate: HighlightsCandidateView) => void;
+  onReject: (candidate: HighlightsCandidateView) => void;
+}) {
+  const visible = group.candidates
+    .filter((candidate) => !rejected.includes(`${candidate.startSec}-${candidate.endSec}`))
+    .map((candidate) => ({ candidate, picked: pickIndexForCandidate(candidate, picks) >= 0 }));
+  const shown = expanded ? visible : visible.filter((item, index) => item.picked || index < 3);
+  const hidden = visible.length - shown.length;
+  return (
+    <section className="dash-panel" data-testid={`highlight-candidates-group-${group.key}`}>
+      <header className="dash-panel-head">
+        <h4>{group.name}</h4>
+        <span className="chip">{sourceKindLabel(group.kind)}</span>
+        {group.durationSec > 0 ? <span className="count">{formatClock(group.durationSec)}</span> : null}
+        {group.degraded ? (
+          <span className="chip" data-testid={`highlight-candidates-group-degraded-${group.key}`}>Signals only</span>
+        ) : null}
+        <span className="count" data-testid={`highlight-candidates-group-subtotal-${group.key}`}>
+          {group.candidates.length} candidates · {group.pickedCount} picked · {formatDuration(group.pickedDurationSec)}
+        </span>
+      </header>
+      <ul className="tts-list">
+        {shown.map(({ candidate, picked }) => (
+          <HighlightCandidateCard
+            key={`${group.key}-${candidate.startSec}-${candidate.endSec}`}
+            candidate={candidate}
+            picked={picked}
+            onPick={() => onPick(candidate)}
+            onReject={() => onReject(candidate)}
+          />
+        ))}
+      </ul>
+      {hidden > 0 ? (
+        <button type="button" className="ghost" data-testid={`highlight-candidates-more-${group.key}`} onClick={onToggleExpand}>
+          {hidden} more candidate{hidden === 1 ? "" : "s"} in this stream
+        </button>
+      ) : null}
+      {expanded && visible.length > 3 ? (
+        <button type="button" className="ghost" data-testid={`highlight-candidates-fewer-${group.key}`} onClick={onToggleExpand}>
+          Show fewer
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+/** One pool entry row in the browser: source label, range, duration, availability, and a checkbox. */
+function PoolEntryRow({
+  state,
+  checked,
+  onToggle,
+  onDelete,
+  onSelfContained,
+  busy,
+}: {
+  state: PoolEntryState;
+  checked: boolean;
+  onToggle: () => void;
+  onDelete: () => void;
+  onSelfContained: () => void;
+  busy: boolean;
+}) {
+  const { entry, availability, reason } = state;
+  const duration = entry.origin.endSec - entry.origin.startSec;
+  return (
+    <li data-testid={`highlights-pool-entry-${entry.poolId}`}>
+      <label className="check-row">
+        <input type="checkbox" checked={checked} onChange={onToggle} />
+        <span className="setup-step-copy">
+          <strong>{entry.origin.runLabel}</strong>
+          <span className="count">{formatCandidateRange(entry.origin.startSec, entry.origin.endSec)}</span>
+        </span>
+      </label>
+      <span className="chips">
+        <span className="chip" data-testid={`highlights-pool-availability-${entry.poolId}`}>{availability}</span>
+        {entry.origin.source.kind === "file" ? <span className="chip">{formatDuration(duration)}</span> : null}
+      </span>
+      {reason ? <span className="form-note">{reason}</span> : null}
+      <div className="tts-item-actions">
+        {entry.origin.source.kind === "file" && availability !== "ready-copied" ? (
+          <button type="button" className="ghost" data-testid={`highlights-pool-self-contained-${entry.poolId}`} disabled={busy} onClick={onSelfContained}>
+            Make self-contained
+          </button>
+        ) : null}
+        <button type="button" className="ghost" data-testid={`highlights-pool-delete-${entry.poolId}`} disabled={busy} onClick={onDelete}>
+          Remove
+        </button>
+      </div>
+    </li>
+  );
+}
+
+/**
+ * The compilation pool browser (Doors A/B, design §4.4/§6.4), beside the
+ * source picker. Entries are grouped by collection with Unsorted last; checked
+ * entries assemble a new run.
+ */
+function PoolBrowser({
+  material,
+  error,
+  checked,
+  busy,
+  onRefresh,
+  onToggle,
+  onStart,
+  onDelete,
+  onSelfContained,
+  onCreateCollection,
+  onRenameCollection,
+  onDeleteCollection,
+  onTagEntry,
+}: {
+  material: PoolMaterial | null;
+  error: string;
+  checked: readonly string[];
+  busy: string;
+  onRefresh: () => void;
+  onToggle: (poolId: string) => void;
+  onStart: () => void;
+  onDelete: (poolId: string) => void;
+  onSelfContained: (poolId: string) => void;
+  onCreateCollection: (name: string) => void;
+  onRenameCollection: (collectionId: string, name: string) => void;
+  onDeleteCollection: (collectionId: string) => void;
+  onTagEntry: (poolId: string, collectionIds: string[]) => void;
+}) {
+  const [newCollection, setNewCollection] = useState("");
+  const collections = material?.collections ?? [];
+  const entries = material?.entries ?? [];
+  const checkedEntries = entries.filter((state) => checked.includes(state.entry.poolId));
+  const unavailable = checkedEntries.find((state) => state.availability === "unavailable");
+  const groups: { id: string; name: string; entries: PoolEntryState[] }[] = [
+    ...collections.map((collection) => ({
+      id: collection.collectionId,
+      name: collection.name,
+      entries: entries.filter((state) => state.entry.collectionIds.includes(collection.collectionId)),
+    })),
+    { id: "", name: "Unsorted", entries: entries.filter((state) => state.entry.collectionIds.length === 0) },
+  ];
+  return (
+    <section className="dash-panel" data-testid="highlights-pool">
+      <header className="dash-panel-head">
+        <h3>Saved moments</h3>
+        <button type="button" className="ghost" data-testid="highlights-pool-refresh" onClick={onRefresh}>Refresh</button>
+      </header>
+      {error ? <p className="form-note" data-testid="highlights-pool-error">{error}</p> : null}
+      <div className="tts-item-actions">
+        <input
+          data-testid="highlights-pool-new-collection"
+          placeholder="New collection"
+          value={newCollection}
+          onChange={(event) => setNewCollection(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              onCreateCollection(newCollection);
+              setNewCollection("");
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="ghost"
+          data-testid="highlights-pool-create-collection"
+          disabled={!newCollection.trim()}
+          onClick={() => {
+            onCreateCollection(newCollection);
+            setNewCollection("");
+          }}
+        >
+          Create collection
+        </button>
+      </div>
+      {entries.length === 0 ? (
+        <p className="form-note" data-testid="highlights-pool-empty">
+          Save a run&apos;s picks to build a compilation later.
+        </p>
+      ) : (
+        groups.filter((group) => group.entries.length > 0).map((group) => (
+          <div key={group.id || "unsorted"} data-testid={`highlights-pool-group-${group.id || "unsorted"}`}>
+            <header className="dash-panel-head">
+              <h4>{group.name}</h4>
+              {group.id ? (
+                <div className="tts-item-actions">
+                  <input
+                    data-testid={`highlights-pool-rename-${group.id}`}
+                    defaultValue={group.name}
+                    onBlur={(event) => {
+                      const name = event.currentTarget.value.trim();
+                      if (name && name !== group.name) onRenameCollection(group.id, name);
+                    }}
+                  />
+                  <button type="button" className="ghost" data-testid={`highlights-pool-delete-collection-${group.id}`} onClick={() => onDeleteCollection(group.id)}>
+                    Delete collection
+                  </button>
+                </div>
+              ) : null}
+            </header>
+            <ul className="tts-list">
+              {group.entries.map((state) => (
+                <div key={state.entry.poolId}>
+                  <PoolEntryRow
+                    state={state}
+                    checked={checked.includes(state.entry.poolId)}
+                    onToggle={() => onToggle(state.entry.poolId)}
+                    onDelete={() => onDelete(state.entry.poolId)}
+                    onSelfContained={() => onSelfContained(state.entry.poolId)}
+                    busy={busy === state.entry.poolId}
+                  />
+                  {collections.length > 0 ? (
+                    <span className="chips" data-testid={`highlights-pool-tags-${state.entry.poolId}`}>
+                      {collections.map((collection) => (
+                        <label key={collection.collectionId} className="check-row">
+                          <input
+                            type="checkbox"
+                            checked={state.entry.collectionIds.includes(collection.collectionId)}
+                            onChange={(event) => {
+                              const next = event.currentTarget.checked
+                                ? [...state.entry.collectionIds, collection.collectionId]
+                                : state.entry.collectionIds.filter((id) => id !== collection.collectionId);
+                              onTagEntry(state.entry.poolId, next);
+                            }}
+                          />
+                          {collection.name}
+                        </label>
+                      ))}
+                    </span>
+                  ) : null}
+                </div>
+              ))}
+            </ul>
+          </div>
+        ))
+      )}
+      <div className="tts-item-actions">
+        <button type="button" className="primary" data-testid="highlights-pool-start" disabled={checkedEntries.length === 0 || Boolean(unavailable) || busy !== ""} onClick={onStart}>
+          Start compilation
+        </button>
+        <span className="count" data-testid="highlights-pool-checked-count">
+          {checkedEntries.length} selected
+        </span>
+      </div>
+      {unavailable ? (
+        <p className="form-note" data-testid="highlights-pool-unavailable">
+          {unavailable.reason ?? "That saved moment is unavailable."}
+        </p>
+      ) : null}
+    </section>
+  );
+}
 function ReviewPreview({ runId, name }: { runId: string; name: string }) {
   const [url, setUrl] = useState("");
   useEffect(() => {
@@ -630,6 +958,7 @@ function vodThumbnailLine(outcome: HighlightsReviewView["vodThumbnail"], note: H
 /** The review/approval surface for a run that has picks. */
 function HighlightReviewSection({
   runId,
+  runView,
   noTranscript,
   proposal,
   onProposal,
@@ -639,6 +968,8 @@ function HighlightReviewSection({
   onRendered,
 }: {
   runId: string;
+  /** The run's row, for the pool's collection proposal and source labels. */
+  runView: HighlightsRunView | null;
   /** The run degraded to activity signals because transcription was unavailable. */
   noTranscript: boolean;
   proposal: HighlightsProposal | null;
@@ -661,11 +992,23 @@ function HighlightReviewSection({
   const [exportError, setExportError] = useState("");
   const [publishError, setPublishError] = useState("");
   const [publishThumbnailError, setPublishThumbnailError] = useState("");
+  // Door A (#753 MS-6): the checkbox is derived from the run's live pool
+  // entries; checking saves, "Save again" shows when the picks changed, and
+  // unchecking asks first when copied media would be deleted.
+  const [poolState, setPoolState] = useState<PoolRunState | null>(null);
+  const [poolCollections, setPoolCollections] = useState<PoolCollection[]>([]);
+  const [poolChoiceOpen, setPoolChoiceOpen] = useState(false);
+  const [poolCollectionDraft, setPoolCollectionDraft] = useState("");
+  const [newPoolCollection, setNewPoolCollection] = useState("");
+  const [poolError, setPoolError] = useState("");
+  const [poolRemoveConfirm, setPoolRemoveConfirm] = useState(false);
+  const [targetMinutes, setTargetMinutes] = useState("");
 
   const apply = useCallback((view: HighlightsReviewView) => {
     setReview(view);
     setReelLine(view.reelTitleLine);
     setVodLine(view.vodTitleLine);
+    setTargetMinutes(view.targetDurationMinutes !== undefined && view.targetDurationMinutes > 0 ? String(view.targetDurationMinutes) : "");
     setReviewError("");
   }, []);
 
@@ -680,6 +1023,93 @@ function HighlightReviewSection({
   useEffect(() => {
     load();
   }, [load]);
+
+  const loadPool = useCallback(() => {
+    const bridge = api();
+    if (!bridge || !bridge.highlightsPoolState || !bridge.highlightsPoolMaterial) return;
+    void Promise.all([bridge.highlightsPoolState(runId), bridge.highlightsPoolMaterial()]).then(([state, material]) => {
+      setPoolState(state);
+      setPoolCollections(material.collections);
+      setPoolError("");
+    }).catch((err: unknown) => {
+      setPoolError(plainIpcError(err, "The saved moments could not be read."));
+    });
+  }, [runId]);
+
+  useEffect(() => {
+    loadPool();
+  }, [loadPool]);
+
+  function saveToPool(collectionIds: string[]): void {
+    const bridge = api();
+    if (!bridge || !bridge.highlightsPoolSave) return;
+    setPoolError("");
+    setBusy("pool");
+    void bridge.highlightsPoolSave(runId, collectionIds).then(() => {
+      setPoolChoiceOpen(false);
+      setPoolCollectionDraft("");
+      loadPool();
+    }).catch((err: unknown) => {
+      setPoolError(plainIpcError(err, "The picks could not be saved for a future compilation."));
+    }).finally(() => setBusy(""));
+  }
+
+  function confirmPoolSave(): void {
+    const name = newPoolCollection.trim();
+    if (!name) {
+      saveToPool(poolCollectionDraft ? [poolCollectionDraft] : []);
+      return;
+    }
+    const bridge = api();
+    if (!bridge?.highlightsPoolCreateCollection || !bridge.highlightsPoolSave) return;
+    setBusy("pool");
+    void bridge.highlightsPoolCreateCollection(name).then((collection) => {
+      return bridge.highlightsPoolSave!(runId, [collection.collectionId]);
+    }).then(() => {
+      setPoolChoiceOpen(false);
+      setNewPoolCollection("");
+      setPoolCollectionDraft("");
+      loadPool();
+    }).catch((err: unknown) => {
+      setPoolError(plainIpcError(err, "The picks could not be saved for a future compilation."));
+    }).finally(() => setBusy(""));
+  }
+
+  function togglePoolSaved(checked: boolean): void {
+    const bridge = api();
+    if (!bridge) return;
+    if (checked) {
+      const proposed = poolCollections.find((collection) => (
+        runView !== null && (collection.name === runView.sourceName || runView.sourceNames.includes(collection.name))
+      ));
+      if (proposed) setPoolCollectionDraft(proposed.collectionId);
+      if (poolCollections.length > 0) setPoolChoiceOpen(true);
+      else saveToPool([]);
+      return;
+    }
+    if (poolState?.hasCopiedMedia) {
+      setPoolRemoveConfirm(true);
+      return;
+    }
+    if (!bridge.highlightsPoolRemoveRun) return;
+    setBusy("pool");
+    void bridge.highlightsPoolRemoveRun(runId).then(loadPool).catch((err: unknown) => {
+      setPoolError(plainIpcError(err, "The saved moments could not be removed."));
+    }).finally(() => setBusy(""));
+  }
+
+  function saveTarget(value: string): void {
+    const bridge = api();
+    if (!bridge || !bridge.highlightsReviewTarget) return;
+    const numeric = value.trim() === "" ? null : Number(value);
+    setBusy("target");
+    void bridge.highlightsReviewTarget(runId, numeric !== null && Number.isFinite(numeric) ? Math.trunc(numeric) : null).then((view) => {
+      apply(view);
+      setTargetMinutes(view.targetDurationMinutes !== undefined && view.targetDurationMinutes > 0 ? String(view.targetDurationMinutes) : "");
+    }).catch((err: unknown) => {
+      setReviewError(plainIpcError(err, "The target duration could not be saved."));
+    }).finally(() => setBusy(""));
+  }
 
   useEffect(() => {
     if (review?.state === "rendered") onRendered?.();
@@ -809,6 +1239,30 @@ function HighlightReviewSection({
   const optionA = review.thumbnails["option-a"];
   const optionB = review.thumbnails["option-b"];
 
+  function reviewPickRow(pick: NonNullable<HighlightsReviewView["picks"]>[number]) {
+    return (
+      <li key={pick.index} data-testid={`highlight-clip-pick-${pick.index}`}>
+        <span className="chips">
+          <strong>{formatClock(pick.startSec)} – {formatClock(pick.endSec)}</strong>
+          {pick.sourceKey ? <span className="chip" data-testid={`highlight-clip-pick-source-${pick.index}`}>{pick.sourceKey}</span> : null}
+          {pick.muted ? (
+            <span className="chip" data-testid={`highlight-clip-pick-muted-${pick.index}`}>Muted on stream</span>
+          ) : null}
+        </span>
+        {pick.preview ? (
+          <ReviewPreview key={pick.preview} runId={runId} name={pick.preview} />
+        ) : !pick.ready ? (
+          <p className="form-note" data-testid={`highlight-clip-pick-not-ready-${pick.index}`}>
+            {pick.reason ?? "The clip media is not ready yet."}
+          </p>
+        ) : null}
+        {pick.transcript ? (
+          <p className="form-note" data-testid={`highlight-clip-pick-transcript-${pick.index}`}>{pick.transcript}</p>
+        ) : null}
+      </li>
+    );
+  }
+
   return (
     <section className="dash-panel" data-testid="highlight-review">
       <header className="dash-panel-head">
@@ -819,6 +1273,102 @@ function HighlightReviewSection({
         <span className="count" data-testid="highlight-review-state">{stateLabel[review.state]}</span>
       </header>
 
+      <div data-testid="highlight-review-duration">
+        <span className="count" data-testid="highlight-review-picked-duration">
+          Total picked: {formatDuration(review.pickedDurationSec ?? 0)}
+        </span>
+        <span className="count" data-testid="highlight-review-target-line">
+          {targetLine(review.pickedDurationSec ?? 0, review.targetDurationMinutes ?? 0)}
+        </span>
+        {review.sourceSummaries && review.sourceSummaries.length > 1 ? (
+          <span className="chips" data-testid="highlight-review-source-subtotals">
+            {review.sourceSummaries.map((summary) => (
+              <span key={summary.key} className="chip">
+                {summary.name} · {formatDuration(summary.pickedDurationSec)}
+              </span>
+            ))}
+          </span>
+        ) : null}
+        {review.oneStreamDominant ? (
+          <p className="form-note" data-testid="highlight-review-dominance-note">
+            Over 80% of this reel comes from one stream. That is fine, but it may read as one stream&apos;s highlights rather than a compilation.
+          </p>
+        ) : null}
+        <label className="stacked-field" title="A soft target for the reel's length. It never stops a pick.">
+          Target duration (minutes)
+          <input
+            type="number"
+            min={0}
+            max={HIGHLIGHTS_TARGET_DURATION_MAX}
+            data-testid="highlight-target-duration"
+            value={targetMinutes}
+            placeholder="No target"
+            onChange={(event) => setTargetMinutes(event.currentTarget.value)}
+            onBlur={(event) => saveTarget(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                saveTarget(event.currentTarget.value);
+              }
+            }}
+          />
+        </label>
+      </div>
+
+      {poolState ? (
+        <div data-testid="highlight-pool-save-group">
+          <label className="check-row" title="Save this run's current picks as moments you can compile later.">
+            <input
+              type="checkbox"
+              data-testid="highlight-pool-save"
+              checked={poolState.saved}
+              onChange={(event) => togglePoolSaved(event.currentTarget.checked)}
+            />
+            Save this run&apos;s picks for a future compilation
+          </label>
+          {poolState.saved && poolState.picksChanged ? (
+            <button type="button" className="ghost" data-testid="highlight-pool-save-again" disabled={busy !== ""} onClick={() => saveToPool([])}>
+              Picks changed since they were saved — Save again
+            </button>
+          ) : null}
+          {poolChoiceOpen ? (
+            <div className="tts-card-settings" data-testid="highlight-pool-collection-choice">
+              <label className="stacked-field">
+                Collection
+                <select
+                  data-testid="highlight-pool-collection-select"
+                  value={poolCollectionDraft}
+                  onChange={(event) => setPoolCollectionDraft(event.currentTarget.value)}
+                >
+                  <option value="">Unsorted</option>
+                  {poolCollections.map((collection) => (
+                    <option key={collection.collectionId} value={collection.collectionId}>{collection.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="stacked-field">
+                Or a new collection
+                <input
+                  data-testid="highlight-pool-new-collection-name"
+                  value={newPoolCollection}
+                  placeholder="New collection name"
+                  onChange={(event) => setNewPoolCollection(event.currentTarget.value)}
+                />
+              </label>
+              <div className="tts-item-actions">
+                <button type="button" className="primary" data-testid="highlight-pool-collection-confirm" disabled={busy !== ""} onClick={confirmPoolSave}>
+                  Save picks
+                </button>
+                <button type="button" className="ghost" data-testid="highlight-pool-collection-cancel" onClick={() => setPoolChoiceOpen(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {poolError ? <p className="form-error" data-testid="highlight-pool-error">{poolError}</p> : null}
+        </div>
+      ) : null}
+
       {reviewError ? <p className="form-error" data-testid="highlight-review-error">{reviewError}</p> : null}
 
       {review.state === "draft" ? (
@@ -828,28 +1378,23 @@ function HighlightReviewSection({
       ) : null}
 
       {review.picks && review.picks.length > 0 && review.state !== "draft" ? (
-        <ul className="hits" data-testid="highlight-clip-picks">
-          {review.picks.map((pick) => (
-            <li key={pick.index} data-testid={`highlight-clip-pick-${pick.index}`}>
-              <span className="chips">
-                <strong>{formatClock(pick.startSec)} – {formatClock(pick.endSec)}</strong>
-                {pick.muted ? (
-                  <span className="chip" data-testid={`highlight-clip-pick-muted-${pick.index}`}>Muted on stream</span>
-                ) : null}
-              </span>
-              {pick.preview ? (
-                <ReviewPreview key={pick.preview} runId={runId} name={pick.preview} />
-              ) : !pick.ready ? (
-                <p className="form-note" data-testid={`highlight-clip-pick-not-ready-${pick.index}`}>
-                  {pick.reason ?? "The clip media is not ready yet."}
-                </p>
-              ) : null}
-              {pick.transcript ? (
-                <p className="form-note" data-testid={`highlight-clip-pick-transcript-${pick.index}`}>{pick.transcript}</p>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+        review.sourceSummaries && review.sourceSummaries.length > 1 ? (
+          <div data-testid="highlight-clip-picks">
+            {review.sourceSummaries.map((summary) => {
+              const rows = review.picks!.filter((pick) => normalizeSourceKey(pick.sourceKey) === summary.key);
+              return (
+                <details key={summary.key} open className="more-disclosure" data-testid={`highlight-clip-picks-group-${summary.key}`}>
+                  <summary>{summary.name} · {rows.length} pick{rows.length === 1 ? "" : "s"} · {formatDuration(summary.pickedDurationSec)}</summary>
+                  <ul className="hits">{rows.map((pick) => reviewPickRow(pick))}</ul>
+                </details>
+              );
+            })}
+          </div>
+        ) : (
+          <ul className="hits" data-testid="highlight-clip-picks">
+            {review.picks.map((pick) => reviewPickRow(pick))}
+          </ul>
+        )
       ) : review.previews.length > 0 ? (
         <div className="highlight-previews" data-testid="highlight-previews">
           {review.previews.map((name) => <ReviewPreview key={name} runId={runId} name={name} />)}
@@ -1062,6 +1607,25 @@ function HighlightReviewSection({
           </div>
         ) : null}
       </div>
+
+      {poolRemoveConfirm ? (
+        <ConfirmDialog
+          title="Remove this run from the compilation pool?"
+          message="This run's saved moments were copied for a future compilation, so removing them deletes those copied clips. It cannot be undone."
+          confirmLabel="Remove saved moments"
+          danger
+          onConfirm={() => {
+            setPoolRemoveConfirm(false);
+            const bridge = api();
+            if (!bridge?.highlightsPoolRemoveRun) return;
+            setBusy("pool");
+            void bridge.highlightsPoolRemoveRun(runId).then(loadPool).catch((err: unknown) => {
+              setPoolError(plainIpcError(err, "The saved moments could not be removed."));
+            }).finally(() => setBusy(""));
+          }}
+          onCancel={() => setPoolRemoveConfirm(false)}
+        />
+      ) : null}
     </section>
   );
 }
@@ -1109,6 +1673,20 @@ export function HighlightsView({
   const [proposal, setProposal] = useState<HighlightsProposal | null>(null);
   const [proposeError, setProposeError] = useState("");
   const [obs, setObs] = useState<ObsConnectionPublic | null>(null);
+  // Door C (#753 MS-6): a multi-select layer over BOTH picker groups.
+  const [multiSelect, setMultiSelect] = useState(false);
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
+  const [fileDurations, setFileDurations] = useState<Record<string, number>>({});
+  const [startingCompilation, setStartingCompilation] = useState(false);
+  const [compilationConfirm, setCompilationConfirm] = useState(false);
+  // Doors A/B (#753 MS-6): the pool browser and its checked entries.
+  const [poolMaterial, setPoolMaterial] = useState<PoolMaterial | null>(null);
+  const [poolError, setPoolError] = useState("");
+  const [poolChecked, setPoolChecked] = useState<string[]>([]);
+  const [poolBusyId, setPoolBusyId] = useState("");
+  const [poolVersion, setPoolVersion] = useState(0);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const folderInput = useRef<HTMLInputElement | null>(null);
   const selectedRunRef = useRef<string | null>(null);
   const selectionSeq = useRef(0);
@@ -1335,6 +1913,37 @@ export function HighlightsView({
     loadSessions();
   }, [loadSessions]);
 
+  // Probe selected recordings' lengths for the picker footer (budgeted in main).
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge?.highlightsSourceDurations || selectedPaths.length === 0) return;
+    let cancelled = false;
+    void bridge.highlightsSourceDurations(selectedPaths).then((durations) => {
+      if (!cancelled) setFileDurations((current) => ({ ...current, ...durations }));
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPaths]);
+
+  // The pool browser's read model (Doors A/B).
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge?.highlightsPoolMaterial) return;
+    let cancelled = false;
+    void bridge.highlightsPoolMaterial().then((material) => {
+      if (!cancelled) {
+        setPoolMaterial(material);
+        setPoolError("");
+      }
+    }).catch((err: unknown) => {
+      if (!cancelled) setPoolError(plainIpcError(err, "The saved moments could not be read."));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [poolVersion]);
+
   const loadShortlist = useCallback((runId: string) => {
     const bridge = api();
     if (!bridge) return;
@@ -1465,6 +2074,20 @@ export function HighlightsView({
     });
   }
 
+  /** Clamp the typed target minutes and save only when it changed (#753 MS-6). */
+  function saveTargetDuration(raw: string, input: HTMLInputElement): void {
+    const parsed = Number(raw);
+    const saved = highlights.targetDurationMinutes;
+    const next = raw.trim() === "" || !Number.isFinite(parsed)
+      ? 0
+      : Math.min(HIGHLIGHTS_TARGET_DURATION_MAX, Math.max(0, Math.trunc(parsed)));
+    input.value = next > 0 ? String(next) : "";
+    if (next === saved) return;
+    void onSaveHighlights({ targetDurationMinutes: next }).catch((err: unknown) => {
+      setError(plainIpcError(err, "The target duration could not be saved."));
+    });
+  }
+
   async function browseExport(): Promise<void> {
     const bridge = api();
     if (!bridge) return;
@@ -1536,6 +2159,138 @@ export function HighlightsView({
       setStartingSession("");
       setError(plainIpcError(err, "The past stream could not be started."));
     });
+  }
+
+  /** Toggle one value in a selection list. */
+  function toggleIn(list: readonly string[], value: string): string[] {
+    return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+  }
+
+  /** The selected past-stream rows, in picker order. */
+  const selectedSessionRows = (sessions?.sessions ?? []).filter((session) => selectedSessionIds.includes(session.sessionId));
+  const selectedVodIds = selectedSessionRows.map((session) => session.vodId).filter((vodId): vodId is string => Boolean(vodId));
+  const duplicateVodSelected = new Set(selectedVodIds).size !== selectedVodIds.length;
+  const selectedFootageSec = selectedPaths.reduce((total, filePath) => total + (fileDurations[filePath] ?? 0), 0)
+    + selectedSessionRows.reduce((total, session) => total + (session.durationSec ?? 0), 0);
+  const selectedStreamCount = selectedPaths.length + selectedSessionIds.length;
+
+  /**
+   * The Door C start: one confirmation states the scope plainly — stream
+   * count, total footage, and, when past streams are included, that picked
+   * moments create real public clips the app cannot delete.
+   */
+  function startCompilation(): void {
+    const bridge = api();
+    if (!bridge?.highlightsStartCompilation) return;
+    const input: CompilationStartInput = {
+      recordings: selectedPaths,
+      sessions: selectedSessionIds,
+      ...(duplicateVodSelected ? { confirmDuplicateVod: true } : {}),
+    };
+    setStartingCompilation(true);
+    setError("");
+    void bridge.highlightsStartCompilation(input).then((runId) => {
+      setStartingCompilation(false);
+      setCompilationConfirm(false);
+      setSelectedRunId(runId);
+      setSelectedPaths([]);
+      setSelectedSessionIds([]);
+      setMultiSelect(false);
+    }).catch((err: unknown) => {
+      setStartingCompilation(false);
+      setCompilationConfirm(false);
+      setError(plainIpcError(err, "The compilation could not be started."));
+    });
+  }
+
+  /** Assemble the checked pool entries through the same start door. */
+  function startPoolCompilation(): void {
+    const bridge = api();
+    if (!bridge?.highlightsAssemble) return;
+    setPoolBusyId("assemble");
+    setError("");
+    void bridge.highlightsAssemble({ entryIds: poolChecked }).then((runId) => {
+      setPoolBusyId("");
+      setPoolChecked([]);
+      setSelectedRunId(runId);
+      setPoolVersion((value) => value + 1);
+    }).catch((err: unknown) => {
+      setPoolBusyId("");
+      setPoolError(plainIpcError(err, "The compilation could not be assembled."));
+    });
+  }
+
+  function togglePoolChecked(poolId: string): void {
+    setPoolChecked((current) => toggleIn(current, poolId));
+  }
+
+  function deletePoolEntry(poolId: string): void {
+    const bridge = api();
+    if (!bridge?.highlightsPoolDeleteEntry) return;
+    setPoolBusyId(poolId);
+    void bridge.highlightsPoolDeleteEntry(poolId).then(() => {
+      setPoolChecked((current) => current.filter((id) => id !== poolId));
+      setPoolVersion((value) => value + 1);
+    }).catch((err: unknown) => {
+      setPoolError(plainIpcError(err, "That saved moment could not be removed."));
+    }).finally(() => setPoolBusyId(""));
+  }
+
+  function makePoolEntrySelfContained(poolId: string): void {
+    const bridge = api();
+    if (!bridge?.highlightsPoolMakeSelfContained) return;
+    setPoolBusyId(poolId);
+    void bridge.highlightsPoolMakeSelfContained(poolId).then(() => {
+      setPoolVersion((value) => value + 1);
+    }).catch((err: unknown) => {
+      setPoolError(plainIpcError(err, "That moment could not be made self-contained."));
+    }).finally(() => setPoolBusyId(""));
+  }
+
+  function createPoolCollection(name: string): void {
+    const bridge = api();
+    if (!bridge?.highlightsPoolCreateCollection || !name.trim()) return;
+    void bridge.highlightsPoolCreateCollection(name.trim()).then(() => setPoolVersion((value) => value + 1)).catch((err: unknown) => {
+      setPoolError(plainIpcError(err, "The collection could not be created."));
+    });
+  }
+
+  function renamePoolCollection(collectionId: string, name: string): void {
+    const bridge = api();
+    if (!bridge?.highlightsPoolRenameCollection) return;
+    void bridge.highlightsPoolRenameCollection(collectionId, name).then(() => setPoolVersion((value) => value + 1)).catch((err: unknown) => {
+      setPoolError(plainIpcError(err, "The collection could not be renamed."));
+    });
+  }
+
+  function deletePoolCollection(collectionId: string): void {
+    const bridge = api();
+    if (!bridge?.highlightsPoolDeleteCollection) return;
+    void bridge.highlightsPoolDeleteCollection(collectionId).then(() => setPoolVersion((value) => value + 1)).catch((err: unknown) => {
+      setPoolError(plainIpcError(err, "The collection could not be deleted."));
+    });
+  }
+
+  function tagPoolEntry(poolId: string, collectionIds: string[]): void {
+    const bridge = api();
+    if (!bridge?.highlightsPoolSetEntryCollections) return;
+    void bridge.highlightsPoolSetEntryCollections(poolId, collectionIds).then(() => setPoolVersion((value) => value + 1)).catch((err: unknown) => {
+      setPoolError(plainIpcError(err, "That saved moment's collection tags could not be changed."));
+    });
+  }
+
+  function orderByStreamDate(): void {
+    const bridge = api();
+    if (!bridge?.highlightsOrderByStreamDate || !selectedRunId) return;
+    const runId = selectedRunId;
+    setBusy("order");
+    void bridge.highlightsOrderByStreamDate(runId).then((saved) => {
+      if (selectedRunRef.current !== runId) return;
+      setSelection(saved);
+      setSelectionRunId(runId);
+    }).catch((err: unknown) => {
+      setError(plainIpcError(err, "The picks could not be ordered by stream date."));
+    }).finally(() => setBusy(""));
   }
 
   function cancelRun(runId: string): void {
@@ -1644,9 +2399,71 @@ export function HighlightsView({
     savePicks(selectedRunId, reorderPick(picks, index, direction));
   }
 
+  /** Move a pick to an arbitrary position, used when a drag crosses a source-group boundary. */
+  function movePickTo(from: number, to: number): void {
+    if (!selectedRunId || from === to || from < 0 || from >= picks.length) return;
+    const next = [...picks];
+    const [moved] = next.splice(from, 1);
+    if (!moved) return;
+    next.splice(Math.max(0, Math.min(to, next.length)), 0, moved);
+    savePicks(selectedRunId, next);
+  }
+
   function nudge(index: number, edge: "start" | "end", deltaSec: number): void {
     if (!selectedRunId) return;
     savePicks(selectedRunId, picks.map((pick, at) => (at === index ? nudgePick(pick, edge, deltaSec, durationSec) : pick)));
+  }
+
+  // The source labels for grouped picks (#753 MS-6). A multi-source run's
+  // candidate groups carry each source's own display name; a run whose
+  // shortlist is not loaded falls back to the run row's source names.
+  const sourceLabelByKey = new Map<string, string>();
+  if (activeCandidates?.groups) {
+    for (const group of activeCandidates.groups) sourceLabelByKey.set(group.key, group.name);
+  } else if (selectedRun) {
+    selectedRun.sourceNames.forEach((name, index) => sourceLabelByKey.set(`s${index + 1}`, name));
+  }
+  const multiPicks = (activeCandidates?.groups?.length ?? 0) > 1 || (selectedRun?.sourceCount ?? 1) > 1;
+  const totalPickedSec = picks.reduce((total, pick) => total + Math.max(0, pick.endSec - pick.startSec), 0);
+  const dominantSource = multiPicks && activeCandidates?.groups && activeCandidates.groups.length > 0
+    ? activeCandidates.groups.reduce((best, group) => (group.pickedDurationSec > best.pickedDurationSec ? group : best), activeCandidates.groups[0])
+    : null;
+  const oneStreamDominant = Boolean(dominantSource && totalPickedSec > 0 && dominantSource.pickedDurationSec > totalPickedSec * 0.8);
+
+  function pickRow(pick: HighlightPick, index: number, sourceLabel?: string) {
+    return (
+      <li
+        key={`${index}-${pick.startSec}-${pick.sourceKey ?? ""}`}
+        data-testid={`highlight-pick-${index}`}
+        draggable={multiPicks}
+        onDragStart={(event) => {
+          event.dataTransfer.setData("text/plain", String(index));
+        }}
+        onDragOver={(event) => {
+          if (multiPicks) event.preventDefault();
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          const from = Number(event.dataTransfer.getData("text/plain"));
+          if (Number.isInteger(from)) movePickTo(from, index);
+        }}
+      >
+        <span>{index + 1}. {formatCandidateRange(pick.startSec, pick.endSec)}</span>
+        {sourceLabel ? <span className="chip" data-testid={`highlight-pick-source-${index}`}>{sourceLabel}</span> : null}
+        {reasonForPick(proposal, pick) ? <span className="form-note" data-testid={`highlight-pick-reason-${index}`}>{reasonForPick(proposal, pick)}</span> : null}
+        <details className="more-disclosure">
+          <summary>Adjust clip</summary>
+          <div className="tts-item-actions">
+            <button type="button" className="ghost" data-testid={`highlight-pick-up-${index}`} disabled={index === 0} onClick={() => movePick(index, -1)}>Up</button>
+            <button type="button" className="ghost" data-testid={`highlight-pick-down-${index}`} disabled={index === picks.length - 1} onClick={() => movePick(index, 1)}>Down</button>
+            <button type="button" className="ghost" data-testid={`highlight-pick-in-earlier-${index}`} onClick={() => nudge(index, "start", -5)}>In −5s</button>
+            <button type="button" className="ghost" data-testid={`highlight-pick-in-later-${index}`} onClick={() => nudge(index, "start", 5)}>In +5s</button>
+            <button type="button" className="ghost" data-testid={`highlight-pick-out-earlier-${index}`} onClick={() => nudge(index, "end", -5)}>Out −5s</button>
+            <button type="button" className="ghost" data-testid={`highlight-pick-out-later-${index}`} onClick={() => nudge(index, "end", 5)}>Out +5s</button>
+          </div>
+        </details>
+      </li>
+    );
   }
 
   // The source listing arrives newest first. The list opens on the newest few
@@ -1871,6 +2688,29 @@ export function HighlightsView({
             value={highlights.aiPreferences}
             onSave={(nextText) => void savePreferences(nextText)}
           />
+          <div className="highlight-advanced-group" data-testid="highlights-advanced-target">
+            <h4>Compilation target</h4>
+            <label className="stacked-field" title="A soft target for a compilation reel's length. It never refuses a pick; the review shows over or under.">
+              Target duration (minutes)
+              <input
+                key={highlights.targetDurationMinutes}
+                type="number"
+                min={0}
+                max={HIGHLIGHTS_TARGET_DURATION_MAX}
+                data-testid="highlights-target-duration-setting"
+                defaultValue={highlights.targetDurationMinutes > 0 ? String(highlights.targetDurationMinutes) : ""}
+                placeholder="No target"
+                onBlur={(event) => saveTargetDuration(event.currentTarget.value, event.currentTarget)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    saveTargetDuration(event.currentTarget.value, event.currentTarget);
+                  }
+                }}
+              />
+            </label>
+            <span className="form-note">Zero or empty means no target. A run can override it on the review.</span>
+          </div>
           {connections === null || connectionsError ? null : (
             <ModelHelp
               connections={connections}
@@ -1920,6 +2760,20 @@ export function HighlightsView({
       <section className="dash-panel" data-testid="highlights-sources">
         <header className="dash-panel-head">
           <h3>Recordings</h3>
+          <button
+            type="button"
+            className="ghost"
+            data-testid="highlights-multi-select-toggle"
+            aria-pressed={multiSelect}
+            onClick={() => {
+              setMultiSelect((current) => !current);
+              setSelectedPaths([]);
+              setSelectedSessionIds([]);
+              setSelectedSource("");
+            }}
+          >
+            {multiSelect ? "Select one stream" : "Select several streams"}
+          </button>
           <button type="button" className="ghost" data-testid="highlights-refresh-sources" onClick={loadSources}>Refresh</button>
         </header>
         {!highlights.sourceFolder.trim() ? (
@@ -1941,7 +2795,13 @@ export function HighlightsView({
             <ul className="hits">
               {visibleSources.map((file) => (
                 <li key={file.path}>
-                  <SourceRow file={file} selected={selectedSource === file.path} onSelect={() => setSelectedSource(file.path)} />
+                  <SourceRow
+                    file={file}
+                    selected={multiSelect ? selectedPaths.includes(file.path) : selectedSource === file.path}
+                    multi={multiSelect}
+                    onSelect={() => setSelectedSource(file.path)}
+                    onToggle={() => setSelectedPaths((current) => toggleIn(current, file.path))}
+                  />
                 </li>
               ))}
             </ul>
@@ -1956,16 +2816,20 @@ export function HighlightsView({
                 {showAllSources ? "Show fewer" : `Show all ${sourceFiles.length} recordings`}
               </button>
             ) : null}
-            <button
-              type="button"
-              className="primary"
-              data-testid="highlights-start"
-              disabled={!selectedSource || starting}
-              onClick={startRun}
-            >
-              {starting ? "Starting…" : "Analyze recording"}
-            </button>
-            {!selectedSource ? <p className="form-note">Choose a recording above.</p> : null}
+            {!multiSelect ? (
+              <>
+                <button
+                  type="button"
+                  className="primary"
+                  data-testid="highlights-start"
+                  disabled={!selectedSource || starting}
+                  onClick={startRun}
+                >
+                  {starting ? "Starting…" : "Analyze recording"}
+                </button>
+                {!selectedSource ? <p className="form-note">Choose a recording above.</p> : null}
+              </>
+            ) : null}
           </>
         )}
       </section>
@@ -1997,13 +2861,54 @@ export function HighlightsView({
                 key={session.sessionId}
                 session={session}
                 busy={startingSession === session.sessionId}
+                multi={multiSelect}
+                selected={selectedSessionIds.includes(session.sessionId)}
                 onStart={() => startSession(session)}
                 onOpen={() => startSession(session)}
+                onToggle={() => setSelectedSessionIds((current) => toggleIn(current, session.sessionId))}
               />
             ))}
           </ul>
         )}
       </section>
+
+      {multiSelect ? (
+        <div className="dash-panel" data-testid="highlights-picker-footer">
+          <p className="form-note">
+            {selectedStreamCount} stream{selectedStreamCount === 1 ? "" : "s"} selected · about {formatFootage(selectedFootageSec)} of footage
+          </p>
+          {duplicateVodSelected ? (
+            <p className="form-error" data-testid="highlights-duplicate-vod-warning">
+              This stream appears twice. The same moments would be offered once, and its clips would be fetched under both sources.
+            </p>
+          ) : null}
+          <button
+            type="button"
+            className="primary"
+            data-testid="highlights-start-compilation"
+            disabled={selectedStreamCount === 0 || startingCompilation}
+            onClick={() => setCompilationConfirm(true)}
+          >
+            {startingCompilation ? "Starting…" : "Start compilation"}
+          </button>
+        </div>
+      ) : null}
+
+      <PoolBrowser
+        material={poolMaterial}
+        error={poolError}
+        checked={poolChecked}
+        busy={poolBusyId}
+        onRefresh={() => setPoolVersion((value) => value + 1)}
+        onToggle={togglePoolChecked}
+        onStart={startPoolCompilation}
+        onDelete={deletePoolEntry}
+        onSelfContained={makePoolEntrySelfContained}
+        onCreateCollection={createPoolCollection}
+        onRenameCollection={renamePoolCollection}
+        onDeleteCollection={deletePoolCollection}
+        onTagEntry={tagPoolEntry}
+      />
 
       <section className="dash-panel" data-testid="highlights-shortlist">
         <header className="dash-panel-head">
@@ -2065,38 +2970,81 @@ export function HighlightsView({
             {picks.length === 0 ? (
               <p className="form-note" data-testid="highlights-no-picks">No picks yet. Pick the moments worth cutting below.</p>
             ) : null}
-            <ul className="tts-list">
-              {visibleCandidates.map((candidate) => (
-                <HighlightCandidateCard
-                  key={`${candidate.startSec}-${candidate.endSec}`}
-                  candidate={candidate}
-                  picked={pickIndexForCandidate(candidate, picks) >= 0}
-                  onPick={() => pickCandidate(candidate)}
-                  onReject={() => rejectCandidate(candidate)}
+            {activeCandidates?.groups && activeCandidates.groups.length > 1 ? (
+              activeCandidates.groups.map((group) => (
+                <CandidateGroupSection
+                  key={group.key}
+                  group={group}
+                  picks={picks}
+                  rejected={rejected}
+                  expanded={expandedGroups[group.key] === true}
+                  onToggleExpand={() => setExpandedGroups((current) => ({ ...current, [group.key]: !current[group.key] }))}
+                  onPick={pickCandidate}
+                  onReject={rejectCandidate}
                 />
-              ))}
-            </ul>
-            {visibleCandidates.length === 0 ? (
-              <div className="alerts-empty" data-testid="highlights-all-rejected">
-                <p className="form-note">Every card was rejected.</p>
-                <button
-                  type="button"
-                  className="ghost"
-                  data-testid="highlights-reset-rejections"
-                  onClick={() => {
-                    if (!selectedRunId) return;
-                    const runId = selectedRunId;
-                    setRejectedByRun((current) => ({ ...current, [runId]: [] }));
-                  }}
-                >
-                  Show them again
-                </button>
-              </div>
-            ) : null}
+              ))
+            ) : (
+              <ul className="tts-list">
+                {visibleCandidates.map((candidate) => (
+                  <HighlightCandidateCard
+                    key={`${candidate.startSec}-${candidate.endSec}`}
+                    candidate={candidate}
+                    picked={pickIndexForCandidate(candidate, picks) >= 0}
+                    onPick={() => pickCandidate(candidate)}
+                    onReject={() => rejectCandidate(candidate)}
+                  />
+                ))}
+              </ul>
+            )}
+            {activeCandidates?.groups && activeCandidates.groups.length > 1
+              ? !activeCandidates.groups.some((group) => group.candidates.some((candidate) => !rejected.includes(`${candidate.startSec}-${candidate.endSec}`)))
+                ? (
+                  <div className="alerts-empty" data-testid="highlights-all-rejected">
+                    <p className="form-note">Every card was rejected.</p>
+                    <button
+                      type="button"
+                      className="ghost"
+                      data-testid="highlights-reset-rejections"
+                      onClick={() => {
+                        if (!selectedRunId) return;
+                        const runId = selectedRunId;
+                        setRejectedByRun((current) => ({ ...current, [runId]: [] }));
+                      }}
+                    >
+                      Show them again
+                    </button>
+                  </div>
+                ) : null
+              : visibleCandidates.length === 0 ? (
+                <div className="alerts-empty" data-testid="highlights-all-rejected">
+                  <p className="form-note">Every card was rejected.</p>
+                  <button
+                    type="button"
+                    className="ghost"
+                    data-testid="highlights-reset-rejections"
+                    onClick={() => {
+                      if (!selectedRunId) return;
+                      const runId = selectedRunId;
+                      setRejectedByRun((current) => ({ ...current, [runId]: [] }));
+                    }}
+                  >
+                    Show them again
+                  </button>
+                </div>
+              ) : null}
             {picks.length > 0 ? (
               <div data-testid="highlight-picks">
                 <header className="dash-panel-head">
                   <p className="dash-slot-label">Picks · {picks.length}</p>
+                  <span className="count" data-testid="highlight-picks-duration">Total {formatDuration(totalPickedSec)}</span>
+                  {oneStreamDominant ? (
+                    <span className="form-note" data-testid="highlight-picks-dominance-note">Over 80% of the reel comes from one stream.</span>
+                  ) : null}
+                  {multiPicks ? (
+                    <button type="button" className="ghost" data-testid="highlight-order-by-date" disabled={busy === "order"} onClick={orderByStreamDate}>
+                      {busy === "order" ? "Ordering…" : "Order by stream date"}
+                    </button>
+                  ) : null}
                 </header>
                 {proposal?.selection ? (
                   <p className="form-note" data-testid="highlights-proposal-source">
@@ -2105,28 +3053,31 @@ export function HighlightsView({
                       : `Proposed with ${proposal.selection.connectionLabel} · ${proposal.selection.model}. Edit the picks as you like.`}
                   </p>
                 ) : null}
-                <ol className="tts-list">
-                  {picks.map((pick, index) => {
-                    const reason = reasonForPick(proposal, pick);
+                {multiPicks && activeCandidates?.groups ? (
+                  activeCandidates.groups.map((group) => {
+                    const indices = picks
+                      .map((pick, index) => ({ pick, index }))
+                      .filter((item) => normalizeSourceKey(item.pick.sourceKey) === group.key);
                     return (
-                      <li key={`${index}-${pick.startSec}`} data-testid={`highlight-pick-${index}`}>
-                        <span>{index + 1}. {formatCandidateRange(pick.startSec, pick.endSec)}</span>
-                        {reason ? <span className="form-note" data-testid={`highlight-pick-reason-${index}`}>{reason}</span> : null}
-                        <details className="more-disclosure">
-                          <summary>Adjust clip</summary>
-                          <div className="tts-item-actions">
-                            <button type="button" className="ghost" data-testid={`highlight-pick-up-${index}`} disabled={index === 0} onClick={() => movePick(index, -1)}>Up</button>
-                            <button type="button" className="ghost" data-testid={`highlight-pick-down-${index}`} disabled={index === picks.length - 1} onClick={() => movePick(index, 1)}>Down</button>
-                            <button type="button" className="ghost" data-testid={`highlight-pick-in-earlier-${index}`} onClick={() => nudge(index, "start", -5)}>In −5s</button>
-                            <button type="button" className="ghost" data-testid={`highlight-pick-in-later-${index}`} onClick={() => nudge(index, "start", 5)}>In +5s</button>
-                            <button type="button" className="ghost" data-testid={`highlight-pick-out-earlier-${index}`} onClick={() => nudge(index, "end", -5)}>Out −5s</button>
-                            <button type="button" className="ghost" data-testid={`highlight-pick-out-later-${index}`} onClick={() => nudge(index, "end", 5)}>Out +5s</button>
-                          </div>
-                        </details>
-                      </li>
+                      <details key={group.key} open className="more-disclosure" data-testid={`highlight-picks-group-${group.key}`}>
+                        <summary>
+                          {group.name} · {indices.length} pick{indices.length === 1 ? "" : "s"} · {formatDuration(group.pickedDurationSec)}
+                        </summary>
+                        {indices.length > 0 ? (
+                          <ol className="tts-list">
+                            {indices.map((item) => pickRow(item.pick, item.index, group.name))}
+                          </ol>
+                        ) : (
+                          <p className="form-note">No picks from this stream yet.</p>
+                        )}
+                      </details>
                     );
-                  })}
-                </ol>
+                  })
+                ) : (
+                  <ol className="tts-list">
+                    {picks.map((pick, index) => pickRow(pick, index))}
+                  </ol>
+                )}
               </div>
             ) : null}
             <p className="form-note">Clip length stays between 10 and 90 seconds. Picks save as you change them.</p>
@@ -2138,6 +3089,7 @@ export function HighlightsView({
         <HighlightReviewSection
           key={selectedRunId}
           runId={selectedRunId}
+          runView={selectedRun}
           noTranscript={selectedRun?.noTranscript === true}
           proposal={proposal}
           onProposal={setProposal}
@@ -2145,6 +3097,16 @@ export function HighlightsView({
           canDraftTitlesWithAgent={brains.titling === "agent"}
           exportFolder={highlights.exportFolder}
           onRendered={noteReelRendered}
+        />
+      ) : null}
+
+      {compilationConfirm ? (
+        <ConfirmDialog
+          title="Start this compilation?"
+          message={`${selectedStreamCount} stream${selectedStreamCount === 1 ? "" : "s"} · about ${formatFootage(selectedFootageSec)} of footage.${selectedSessionIds.length > 0 ? " Picked moments from past streams create real, public Twitch clips that the app cannot delete." : ""}${duplicateVodSelected ? " This stream appears twice; confirm to include both copies." : ""}`}
+          confirmLabel={startingCompilation ? "Starting…" : "Start compilation"}
+          onConfirm={startCompilation}
+          onCancel={() => setCompilationConfirm(false)}
         />
       ) : null}
 

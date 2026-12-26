@@ -22,7 +22,7 @@ import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./r
 import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
-import type { HighlightPick } from "../../shared/highlights-selection";
+import { previewNameForPick, type HighlightPick } from "../../shared/highlights-selection";
 import { formatYmd, sourceDisplayName, sourceNameOf, sourceStartMsOf, sourceTitleOf, sourcesOf } from "./source";
 import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
 import {
@@ -205,6 +205,30 @@ export class HighlightsRunner {
   startRun(sourcePath: string): Promise<JobManifest> {
     const startMs = this.sourceStart(sourcePath);
     return this.startRunFromSource({ kind: "file", path: sourcePath, startMs });
+  }
+
+  /** The file source a start door would build for a recording path (the one derivation of its start time). */
+  fileSourceFor(sourcePath: string): Extract<JobSource, { kind: "file" }> {
+    return { kind: "file", path: sourcePath, startMs: this.sourceStart(sourcePath) };
+  }
+
+  /**
+   * Create and run a compilation from an ordered source list (#753 MS-6). The
+   * first source is the primary; prep is exactly the single-source pipeline,
+   * looped per source. `onCreated` runs with the new run id before prep begins,
+   * so a caller can record session membership or seed the run's selection.
+   */
+  startRunFromSources(sources: JobSource[], onCreated?: (runId: string) => Promise<void> | void): Promise<JobManifest> {
+    if (sources.length === 0) return Promise.reject(new Error("Choose at least one stream to compile."));
+    const controller = new AbortController();
+    return this.store.createRunFromSources(sources).then((manifest) => {
+      this.controllers.set(manifest.runId, controller);
+      this.log(`highlights run started: ${manifest.runId} (${sources.map(sourceNameOf).join(", ")})`);
+      const prepared = onCreated ? Promise.resolve(onCreated(manifest.runId)) : Promise.resolve();
+      return prepared.then(() => this.execute(manifest, controller.signal)).finally(() => {
+        this.controllers.delete(manifest.runId);
+      });
+    });
   }
 
   /**
@@ -711,21 +735,53 @@ export class HighlightsRunner {
   }
 
   private async performShortlistStep(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<StepOutcome> {
+    const multi = manifest.sources.length > 1;
     const results = await this.forEachSource(manifest, "shortlist", signal,
-      () => false,
+      (_runSource, sourceDir) => multi && fs.existsSync(path.join(sourceDir, "candidates.json")),
       (runSource, sourceDir) => Promise.resolve(this.buildSourceCandidates(runSource, sourceDir)),
     );
-    const candidates = results.flatMap((result) => result.value);
-    // Multi-source runs also persist each source's own tagged candidate list
-    // (design §5), which MS-6's assembly reuses; single-source keeps the
-    // root-only shape.
-    if (manifest.sources.length > 1) {
-      for (const result of results) {
-        const sourceDir = sourceArtifactDir(dir, manifest.sources, result.runSource.key);
+    const computed = new Map(results.map((result) => [result.runSource.key, result.value]));
+    const candidates: ShortlistCandidate[] = [];
+    // A duplicate-VOD compilation (#753 MS-6, design §8.3): two sources may bind
+    // the same VOD. Their candidate lists describe the same moments, so the
+    // merged shortlist proposes each (vodId, range) once. Deliberate user picks
+    // are untouched — this only shapes what the shortlist offers.
+    const seenByVod = new Map<string, Set<string>>();
+    for (const runSource of manifest.sources) {
+      const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
+      const raw = computed.get(runSource.key) ?? (multi ? readCandidateFile(path.join(sourceDir, "candidates.json")) : []);
+      const key = canonicalSourceKey(runSource.key);
+      const tagged = multi
+        ? raw.map((candidate) => {
+          const copy = { ...candidate };
+          delete copy.sourceKey;
+          if (key) copy.sourceKey = key;
+          return copy;
+        })
+        : raw;
+      // Multi-source runs also persist each source's own tagged candidate list
+      // (design §5), which MS-6's assembly reuses; single-source keeps the
+      // root-only shape.
+      if (multi) {
         writeArtifact(path.join(sourceDir, "candidates.json"), {
-          candidates: result.value,
-          quiet: result.value.length === 0,
+          candidates: tagged,
+          quiet: tagged.length === 0,
         });
+      }
+      if (runSource.source.kind === "twitch-vod") {
+        let seen = seenByVod.get(runSource.source.vodId);
+        if (!seen) {
+          seen = new Set<string>();
+          seenByVod.set(runSource.source.vodId, seen);
+        }
+        for (const candidate of tagged) {
+          const range = `${candidate.startSec}-${candidate.endSec}`;
+          if (seen.has(range)) continue;
+          seen.add(range);
+          candidates.push(candidate);
+        }
+      } else {
+        candidates.push(...tagged);
       }
     }
     writeArtifact(path.join(dir, "candidates.json"), {
@@ -974,22 +1030,27 @@ export class HighlightsRunner {
     const planByIndex = new Map(plans.map((plan) => [plan.index, plan]));
     const previewsDir = path.join(dir, "previews");
     fs.mkdirSync(previewsDir, { recursive: true });
-    // A preview left from an earlier, larger pick set would not belong to this cut.
-    const current = new Set(picks.map((_pick, index) => `preview-${index}.mp4`));
+    // Previews are named by pick identity, not position (#753 MS-6, design
+    // §6.2), so reordering the reel never mislabels one. A preview left from
+    // an earlier pick set would not belong to this cut.
+    const names = picks.map((pick) => previewNameForPick(pick.sourceKey, pick.startSec, pick.endSec));
+    const current = new Set(names);
     for (const name of fs.readdirSync(previewsDir)) {
-      if (/^preview-\d+\.mp4$/.test(name) && !current.has(name)) {
+      if (/^preview-.*\.mp4$/.test(name) && !current.has(name)) {
         await fs.promises.rm(path.join(previewsDir, name), { force: true }).catch(() => undefined);
       }
     }
     for (let index = 0; index < picks.length; index += 1) {
-      const out = path.join(previewsDir, `preview-${index}.mp4`);
+      const name = names[index];
+      if (!name) continue;
+      const out = path.join(previewsDir, name);
       const plan = planByIndex.get(index);
       if (plan) {
         if (!plan.ready) {
           await fs.promises.rm(out, { force: true }).catch(() => undefined);
           continue;
         }
-        await this.cutClipRanges(plan.ranges, out, path.join(previewsDir, "parts"), `preview-${index}`, signal, "A preview could not be rendered.", {
+        await this.cutClipRanges(plan.ranges, out, path.join(previewsDir, "parts"), `preview-${plan.sourceKey ?? "s1"}-${index}`, signal, "A preview could not be rendered.", {
           spec,
           label: this.pickLabel(manifest.sources, plan.sourceKey, picks[index]),
         });
@@ -1908,6 +1969,16 @@ function readCandidates(file: string): number {
     return Array.isArray(parsed.candidates) ? parsed.candidates.length : 0;
   } catch {
     return 0;
+  }
+}
+
+/** A persisted per-source candidate list, or an empty list when absent or malformed. */
+function readCandidateFile(file: string): ShortlistCandidate[] {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { candidates?: ShortlistCandidate[] };
+    return Array.isArray(parsed.candidates) ? parsed.candidates : [];
+  } catch {
+    return [];
   }
 }
 

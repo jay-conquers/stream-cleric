@@ -5,16 +5,31 @@
  * Frames are decoration. A missing recording, an ffmpeg failure, or an
  * unreadable cache file leaves `thumbnail` null and the card renders without
  * an image. Nothing here turns a thumbnail problem into a page error.
+ *
+ * Multi-source runs (#753 MS-6, design §6.1) additionally group the cards by
+ * source, each group carrying its OWN probe duration, signals-only state, and
+ * picked subtotal. A vod source's frame comes from its covering downloaded tile
+ * at the in-file offset, exactly as the render plans resolve it; an unfetched
+ * vod source simply has no image.
  */
 
 import fs from "node:fs";
 import path from "node:path";
-import { transcriptExcerptFor, type HighlightsCandidateView, type HighlightsCandidatesView } from "../../shared/highlights-candidates";
+import {
+  transcriptExcerptFor,
+  type HighlightsCandidateGroup,
+  type HighlightsCandidateView,
+  type HighlightsCandidatesView,
+} from "../../shared/highlights-candidates";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
 import { normalizeSourceKey, PRIMARY_SOURCE_KEY, canonicalSourceKey } from "../../shared/highlights-source-key";
-import type { RunSource } from "../../shared/highlights";
+import { pickIndexForCandidate } from "../../shared/highlights-selection";
+import type { JobManifest, RunSource } from "../../shared/highlights";
 import type { MediaRunner } from "./media";
+import { sourceDisplayName } from "./source";
 import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
+import { CLIP_MAX_SEC, CLIP_PAD_SEC, readSegmentMap } from "./clips";
+import { readSelection } from "./selection";
 
 /** Width of every frame thumbnail. Height follows the recording's aspect ratio. */
 export const FRAME_WIDTH = 320;
@@ -45,6 +60,8 @@ export interface ReadCandidatesOptions {
   runDir: string;
   sources: RunSource[];
   media: MediaRunner;
+  /** The manifest, when the caller has it; supplies the per-source degraded flags. */
+  manifest?: JobManifest;
   log?: (message: string) => void;
 }
 
@@ -52,20 +69,73 @@ export async function readCandidates(options: ReadCandidatesOptions): Promise<Hi
   const candidates = parseCandidates(readJson(path.join(options.runDir, "candidates.json")));
   const durationSec = readDurationSec(path.join(options.runDir, "probe.json"));
   const frames = path.join(options.runDir, "frames");
+  const multi = options.sources.length > 1;
   const views: HighlightsCandidateView[] = [];
   for (const candidate of candidates) {
     const key = normalizeSourceKey(candidate.sourceKey);
-    const source = sourceForKey(options.sources, key);
+    views.push(await candidateView(options, candidate, key, frames));
+  }
+  if (!multi) {
+    return { runId: options.runId, durationSec, candidates: views };
+  }
+  const picks = readSelection(options.runDir).picks;
+  const groups: HighlightsCandidateGroup[] = [];
+  for (const runSource of options.sources) {
+    const key = runSource.key;
     const sourceDir = sourceArtifactDir(options.runDir, options.sources, key);
-    const segments = parseSegments(readJson(path.join(sourceDir, "transcript.json")));
-    const sourcePath = source?.source.kind === "file" ? source.source.path : "";
-    views.push({
-      ...candidate,
-      transcript: transcriptExcerptFor(segments, candidate.startSec, candidate.endSec),
-      thumbnail: sourcePath ? await frameThumbnail(options, candidate, key, sourcePath, frames) : null,
+    const sourceName = sourceDisplayName(runSource.source);
+    // A multi-source run persists each source's own list (MS-2). Prefer it so
+    // the groups stay truthful even if the merged root is missing or partial.
+    const perSourceFile = path.join(sourceDir, "candidates.json");
+    const own = fs.existsSync(perSourceFile)
+      ? parseCandidates(readJson(perSourceFile)).map((candidate) => {
+        const copy = { ...candidate };
+        delete copy.sourceKey;
+        const canonical = canonicalSourceKey(key);
+        if (canonical) copy.sourceKey = canonical;
+        return copy;
+      })
+      : candidates.filter((candidate) => normalizeSourceKey(candidate.sourceKey) === key);
+    const groupViews: HighlightsCandidateView[] = [];
+    for (const candidate of own) {
+      groupViews.push(await candidateView(options, candidate, key, frames));
+    }
+    const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === key);
+    groups.push({
+      key,
+      name: sourceName,
+      kind: runSource.source.kind,
+      durationSec: readDurationSec(path.join(sourceDir, "probe.json")),
+      degraded: (options.manifest?.noTranscriptSources ?? []).includes(key),
+      candidates: groupViews,
+      pickedCount: groupViews.filter((candidate) => pickIndexForCandidate(candidate, sourcePicks) >= 0).length,
+      pickedDurationSec: roundSeconds(sourcePicks.reduce((total, pick) => total + Math.max(0, pick.endSec - pick.startSec), 0)),
     });
   }
-  return { runId: options.runId, durationSec, candidates: views };
+  return { runId: options.runId, durationSec, candidates: views.length > 0 ? views : groups.flatMap((group) => group.candidates), groups };
+}
+
+/** One candidate's card, resolving its frame against its own source. */
+async function candidateView(
+  options: ReadCandidatesOptions,
+  candidate: ShortlistCandidate,
+  key: string,
+  frames: string,
+): Promise<HighlightsCandidateView> {
+  const source = sourceForKey(options.sources, key);
+  const sourceDir = sourceArtifactDir(options.runDir, options.sources, key);
+  const segments = parseSegments(readJson(path.join(sourceDir, "transcript.json")));
+  let thumbnail: HighlightsCandidateView["thumbnail"] = null;
+  if (source?.source.kind === "file") {
+    thumbnail = await frameThumbnail(options, candidate, key, source.source.path, frames);
+  } else if (source?.source.kind === "twitch-vod") {
+    thumbnail = await vodTileThumbnail(options, candidate, key, sourceDir, frames);
+  }
+  return {
+    ...candidate,
+    transcript: transcriptExcerptFor(segments, candidate.startSec, candidate.endSec),
+    thumbnail,
+  };
 }
 
 async function frameThumbnail(
@@ -96,6 +166,70 @@ async function frameThumbnail(
   }
   const bytes = readBytes(file);
   return bytes ? { mime: "image/jpeg", bytes } : null;
+}
+
+/**
+ * A vod candidate's frame from its covering downloaded tile. The in-file
+ * offset is the midpoint minus the clip's actual start (`vodOffsetSec −
+ * duration`), the same geometry `planPickMedia` uses to cut the pick. No
+ * covering ready tile means no image, exactly as an unfetched clip run's cards
+ * read today.
+ */
+async function vodTileThumbnail(
+  options: ReadCandidatesOptions,
+  candidate: ShortlistCandidate,
+  key: string,
+  sourceDir: string,
+  frames: string,
+): Promise<HighlightsCandidateView["thumbnail"]> {
+  const midSec = (candidate.startSec + candidate.endSec) / 2;
+  const map = readSegmentMap(sourceDir);
+  const covering = Object.entries(map.segments)
+    .flatMap(([id, record]) => {
+      const geometry = segmentGeometry(id);
+      return geometry ? [{ id, record, geometry }] : [];
+    })
+    .filter((item) => item.record.state === "ready" && typeof item.record.localFile === "string" && fs.existsSync(item.record.localFile))
+    .filter((item) => midSec >= item.geometry.startSec && midSec <= item.geometry.endSec)
+    .sort((a, b) => a.geometry.startSec - b.geometry.startSec)[0];
+  if (!covering || !covering.record.localFile) return null;
+  const computedDuration = Math.min(CLIP_MAX_SEC, covering.geometry.endSec - covering.geometry.startSec + 2 * CLIP_PAD_SEC);
+  const durationSec = covering.record.durationSec ?? computedDuration;
+  const clipStart = Math.round(covering.geometry.endSec + CLIP_PAD_SEC) - durationSec;
+  const offset = Math.max(0, Math.min(durationSec, midSec - clipStart));
+  const file = path.join(frames, `frame-${key}-tile-${covering.id}-${Math.round(midSec * 1000)}.jpg`);
+  const cached = readBytes(file);
+  if (cached) return { mime: "image/jpeg", bytes: cached };
+  try {
+    fs.mkdirSync(frames, { recursive: true });
+  } catch {
+    return null;
+  }
+  try {
+    const result = await options.media.run("ffmpeg", frameExtractionArgs(covering.record.localFile, offset, file));
+    if (!result.ok || result.code !== 0) {
+      options.log?.(`could not extract a tile frame at ${midSec.toFixed(1)}s`);
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  const bytes = readBytes(file);
+  return bytes ? { mime: "image/jpeg", bytes } : null;
+}
+
+/** A tile id (`t<startMs>-<endMs>`) back to its coverage geometry; null for any other shape. */
+function segmentGeometry(id: string): { startSec: number; endSec: number } | null {
+  const match = /^t(\d+)-(\d+)$/.exec(id);
+  if (!match) return null;
+  const startSec = Number(match[1]) / 1000;
+  const endSec = Number(match[2]) / 1000;
+  if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) return null;
+  return { startSec, endSec };
+}
+
+function roundSeconds(value: number): number {
+  return Math.round(value * 1000) / 1000;
 }
 
 function readBytes(file: string): Uint8Array | null {

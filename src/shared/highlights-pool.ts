@@ -113,3 +113,13 @@ export interface PoolMaterial {
   runs: PoolRunRow[];
   sessions: PoolSessionRow[];
 }
+
+/** The Door A checkbox's derived state for one run (#753 MS-6): the flag IS "this run has live pool entries". */
+export interface PoolRunState {
+  saved: boolean;
+  entryCount: number;
+  /** The run's current selection differs from the picks its entries saved. */
+  picksChanged: boolean;
+  /** At least one entry carries copied media (so unchecking asks first). */
+  hasCopiedMedia: boolean;
+}
