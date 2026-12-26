@@ -6,14 +6,14 @@ Kick chat arrives through a relay you run. Hosted Kick is not available yet.
 
 ## Downloads
 
-[v0.44.0](https://github.com/jay-conquers/stream-cleric/releases/tag/v0.44.0) is the current public release. Installers are named `StreamCleric-<version>`.
+[v0.45.0](https://github.com/jay-conquers/stream-cleric/releases/tag/v0.45.0) is the current public release. Installers are named `StreamCleric-<version>`.
 
 | Platform | File |
 |---|---|
-| Linux x64 | [StreamCleric-0.44.0.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.44.0/StreamCleric-0.44.0.AppImage) |
-| Windows x64 (NSIS) | [StreamCleric-0.44.0-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.44.0/StreamCleric-0.44.0-win-x64.exe) |
-| macOS Apple Silicon (arm64) | [StreamCleric-0.44.0-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.44.0/StreamCleric-0.44.0-mac-arm64.dmg) |
-| Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.44.0/SHA256SUMS.txt) |
+| Linux x64 | [StreamCleric-0.45.0.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.45.0/StreamCleric-0.45.0.AppImage) |
+| Windows x64 (NSIS) | [StreamCleric-0.45.0-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.45.0/StreamCleric-0.45.0-win-x64.exe) |
+| macOS Apple Silicon (arm64) | [StreamCleric-0.45.0-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.45.0/StreamCleric-0.45.0-mac-arm64.dmg) |
+| Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.45.0/SHA256SUMS.txt) |
 
 macOS is Apple Silicon only. An Intel Mac build is not produced.
 
@@ -31,9 +31,9 @@ sha256sum -c SHA256SUMS.txt       # Linux
 shasum -a 256 -c SHA256SUMS.txt   # macOS
 ```
 
-On Windows, `Get-FileHash .\StreamCleric-0.44.0-win-x64.exe -Algorithm SHA256` should match that file's line. Letter case does not matter.
+On Windows, `Get-FileHash .\StreamCleric-0.45.0-win-x64.exe -Algorithm SHA256` should match that file's line. Letter case does not matter.
 
-On Linux, `chmod +x StreamCleric-0.44.0.AppImage` and run it. If FUSE 2 is missing, install `fuse2`, or start with `APPIMAGE_EXTRACT_AND_RUN=1`.
+On Linux, `chmod +x StreamCleric-0.45.0.AppImage` and run it. If FUSE 2 is missing, install `fuse2`, or start with `APPIMAGE_EXTRACT_AND_RUN=1`.
 
 ## Features
 
@@ -249,7 +249,7 @@ npm run build:win
 npm run build:mac
 ```
 
-`npm run lint` checks the TypeScript, React, and Electron sources for problems typecheck does not catch. `npm run build:appimage` writes `release/StreamCleric-0.44.0.AppImage` on Linux. `npm run build:win` packages the unsigned x64 NSIS installer on Windows. `npm run build:mac` packages the unsigned Apple Silicon DMG on macOS. `npm run dev` starts Vite and Electron from source. Tests do not contact Twitch, YouTube, Kick, or Rumble.
+`npm run lint` checks the TypeScript, React, and Electron sources for problems typecheck does not catch. `npm run build:appimage` writes `release/StreamCleric-0.45.0.AppImage` on Linux. `npm run build:win` packages the unsigned x64 NSIS installer on Windows. `npm run build:mac` packages the unsigned Apple Silicon DMG on macOS. `npm run dev` starts Vite and Electron from source. Tests do not contact Twitch, YouTube, Kick, or Rumble.
 
 After an AppImage build, `./scripts/install-local.sh` copies it to `~/Applications/StreamCleric.AppImage` and writes `stream-cleric.desktop`.
 
