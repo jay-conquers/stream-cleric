@@ -733,6 +733,30 @@ describe("downloadClipUrl redirect and transfer enforcement", () => {
     expect(fs.existsSync(`${dest}.partial`)).toBe(false);
   });
 
+  // The interrupt must beat the cancelled read: the injected clock pinned at 0
+  // never crosses the deadline, so only the real timer firing (and its
+  // rejection landing ahead of the reader cancel's `{done:true}`) can fail the
+  // transfer. On the unfixed ordering the cancelled read wins and renames the
+  // partial into place.
+  it("fails a stalled read when the deadline timer fires before the transfer clock crosses the deadline", async () => {
+    for (let i = 0; i < 25; i += 1) {
+      const dir = tempDir();
+      const dest = path.join(dir, "clip.mp4");
+      let pulls = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(ctrl) {
+          pulls += 1;
+          if (pulls === 1) ctrl.enqueue(new Uint8Array([1]));
+        },
+      });
+      const fetchImpl = (async () => new Response(body, { status: 200 })) as typeof fetch;
+      const result = await downloadClipUrl(fetchImpl, "https://start.example/clip", dest, { signal: new AbortController().signal, deadlineMs: 20, now: () => 0 });
+      expect(result).toEqual({ ok: false, reason: "The clip download did not finish in time.", permanent: true });
+      expect(fs.existsSync(dest)).toBe(false);
+      expect(fs.existsSync(`${dest}.partial`)).toBe(false);
+    }
+  });
+
   // SB2 Fix 3: an abort landing as the final read completes still fails the
   // transfer instead of renaming the partial into place.
   it("does not rename the partial when the abort lands on the final read", async () => {
