@@ -12,9 +12,11 @@
  * helper and are never written to `clips.json` or the manifest.
  */
 
+import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { enqueueDurableWrite } from "../../shared/durable-write";
+import { redactText } from "../../shared/redact";
 import type { HighlightPick } from "../../shared/highlights-selection";
 import type { ClipDownload, HelixClip } from "../twitch/helix";
 
@@ -231,9 +233,23 @@ export function readSegmentMap(runDir: string): SegmentMap {
   }
 }
 
-/** Write the segment map through the durable-write pattern. */
+/**
+ * Write the segment map through the durable-write pattern. Every `reason`
+ * string is passed through the URL-in-text scrubber before it is serialized,
+ * so a provider error echoing a signed download URL never persists it into
+ * `clips.json` (defense in depth on top of the Helix layer's token redaction).
+ */
 export function writeSegmentMap(runDir: string, map: SegmentMap): Promise<void> {
-  return enqueueDurableWrite(path.join(runDir, CLIPS_MAP_FILE), Buffer.from(JSON.stringify(map)));
+  const sanitized: SegmentMap = {
+    version: 1,
+    segments: Object.fromEntries(
+      Object.entries(map.segments).map(([id, record]) => [
+        id,
+        record.reason === undefined ? record : { ...record, reason: redactText(record.reason) },
+      ]),
+    ),
+  };
+  return enqueueDurableWrite(path.join(runDir, CLIPS_MAP_FILE), Buffer.from(JSON.stringify(sanitized)));
 }
 
 function parseSegment(value: unknown): SegmentRecord | null {
@@ -261,32 +277,145 @@ export async function resolveClipEditor(provider: ClipsProvider | undefined, bro
 /**
  * Download one clip's signed URL to a file in the run dir. The URL is used
  * once, in memory, and never persisted. Only https is accepted; redirects are
- * followed by the injected fetch. Writes to a `.partial` then renames, so a
- * crash never leaves a half-written clip that looks valid.
+ * followed manually (at most {@link MAX_DOWNLOAD_REDIRECTS} hops) with every
+ * hop validated as an absolute https URL to a host that is not loopback,
+ * link-local, or a private IP literal. Writes to a `.partial` then renames, so
+ * a crash never leaves a half-written clip that looks valid.
+ *
+ * The transfer enforces the segment's window deadline and the step's abort
+ * signal between every chunk: a transfer that overruns the deadline, or is
+ * aborted, deletes its partial file and returns a named failure. A segment can
+ * only be marked ready by a transfer that completed inside its window while
+ * not aborted.
  */
-export async function downloadClipUrl(fetchImpl: typeof fetch, url: string, destFile: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-  if (!url.toLowerCase().startsWith("https://")) return { ok: false, reason: "The clip download URL is not https." };
-  const partial = `${destFile}.partial`;
-  try {
-    const response = await fetchImpl(url);
-    if (!response.ok || !response.body) return { ok: false, reason: `The clip download returned HTTP ${response.status}.` };
-    fs.mkdirSync(path.dirname(destFile), { recursive: true });
-    await fs.promises.rm(partial, { force: true });
-    const handle = await fs.promises.open(partial, "w");
-    try {
-      const reader = response.body.getReader();
-      for (;;) {
-        const step = await reader.read();
-        if (step.done) break;
-        await handle.write(step.value);
-      }
-    } finally {
-      await handle.close();
-    }
-    await fs.promises.rename(partial, destFile);
-    return { ok: true };
-  } catch {
-    await fs.promises.rm(partial, { force: true }).catch(() => undefined);
-    return { ok: false, reason: "The clip download failed." };
+export async function downloadClipUrl(
+  fetchImpl: typeof fetch,
+  url: string,
+  destFile: string,
+  controls: ClipDownloadControls,
+): Promise<ClipDownloadResult> {
+  if (!url.toLowerCase().startsWith("https://")) {
+    return { ok: false, reason: "The clip download URL is not https.", permanent: true };
   }
+  const now = controls.now ?? Date.now;
+  const partial = `${destFile}.partial`;
+  let currentUrl = url;
+  try {
+    for (let redirects = 0; ; redirects += 1) {
+      if (redirects > MAX_DOWNLOAD_REDIRECTS) {
+        return { ok: false, reason: "The clip download redirected too many times.", permanent: true };
+      }
+      if (controls.signal.aborted) {
+        return { ok: false, reason: "The clip download was cancelled.", permanent: false };
+      }
+      if (now() >= controls.deadlineMs) {
+        return { ok: false, reason: "The clip download did not finish in time.", permanent: true };
+      }
+      const response = await fetchImpl(currentUrl, { redirect: "manual" });
+      if (response.status >= 300 && response.status < 400) {
+        const next = validateDownloadRedirect(response.headers.get("location"));
+        if (!next.ok) return { ok: false, reason: next.reason, permanent: true };
+        currentUrl = next.url;
+        continue;
+      }
+      if (!response.ok || !response.body) {
+        return { ok: false, reason: `The clip download returned HTTP ${response.status}.`, permanent: false };
+      }
+      fs.mkdirSync(path.dirname(destFile), { recursive: true });
+      await fs.promises.rm(partial, { force: true });
+      const handle = await fs.promises.open(partial, "w");
+      try {
+        const reader = response.body.getReader();
+        for (;;) {
+          if (controls.signal.aborted) {
+            await reader.cancel().catch(() => undefined);
+            throw new ClipTransferAborted();
+          }
+          if (now() >= controls.deadlineMs) {
+            await reader.cancel().catch(() => undefined);
+            throw new ClipTransferTimedOut();
+          }
+          const step = await reader.read();
+          if (step.done) break;
+          await handle.write(step.value);
+        }
+      } finally {
+        await handle.close();
+      }
+      await fs.promises.rename(partial, destFile);
+      return { ok: true };
+    }
+  } catch (err) {
+    await fs.promises.rm(partial, { force: true }).catch(() => undefined);
+    if (err instanceof ClipTransferAborted) {
+      return { ok: false, reason: "The clip download was cancelled.", permanent: false };
+    }
+    if (err instanceof ClipTransferTimedOut) {
+      return { ok: false, reason: "The clip download did not finish in time.", permanent: true };
+    }
+    return { ok: false, reason: "The clip download failed.", permanent: false };
+  }
+}
+
+/** The most redirect hops `downloadClipUrl` will follow before refusing. */
+export const MAX_DOWNLOAD_REDIRECTS = 5;
+
+/** A download attempt's outcome. `permanent` marks a refusal that must not be retried for the full window. */
+export type ClipDownloadResult =
+  | { ok: true }
+  | { ok: false; reason: string; permanent: boolean };
+
+/** The enforcement a download transfer obeys: the step's abort signal and the segment's window deadline. */
+export interface ClipDownloadControls {
+  /** The step's abort signal. An abort cancels the transfer and deletes the partial. */
+  signal: AbortSignal;
+  /** The segment's window deadline, as an absolute timestamp. */
+  deadlineMs: number;
+  /** Clock for deadline checks; defaults to `Date.now`. Tests inject a fake to match the runner's clock. */
+  now?: () => number;
+}
+
+class ClipTransferAborted extends Error {}
+class ClipTransferTimedOut extends Error {}
+
+/** Validate one redirect hop's `Location`: absolute https, to a non-local/non-private host. */
+function validateDownloadRedirect(location: string | null): { ok: true; url: string } | { ok: false; reason: string } {
+  if (!location) return { ok: false, reason: "The clip download redirected without a destination." };
+  let parsed: URL;
+  try {
+    parsed = new URL(location);
+  } catch {
+    return { ok: false, reason: "The clip download redirected to an invalid URL." };
+  }
+  if (parsed.protocol !== "https:") return { ok: false, reason: "The clip download redirected to a non-https URL." };
+  if (isRestrictedDownloadHost(parsed.hostname)) {
+    return { ok: false, reason: "The clip download redirected to a private or local address." };
+  }
+  return { ok: true, url: parsed.href };
+}
+
+/** Loopback, link-local, or private-IP-literal hosts a clip download must not be redirected to. */
+function isRestrictedDownloadHost(hostname: string): boolean {
+  let host = hostname.toLowerCase();
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  host = host.replace(/\.$/, "");
+  if (host === "localhost") return true;
+  const ipVersion = net.isIP(host);
+  if (ipVersion === 4) {
+    const parts = host.split(".").map((part) => Number(part));
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+    const [a, b] = parts;
+    if (a === 127) return true; // loopback 127.0.0.0/8
+    if (a === 10) return true; // private 10/8
+    if (a === 172 && b >= 16 && b <= 31) return true; // private 172.16/12
+    if (a === 192 && b === 168) return true; // private 192.168/16
+    if (a === 169 && b === 254) return true; // link-local 169.254/16
+    return false;
+  }
+  if (ipVersion === 6) {
+    if (host === "::1") return true; // loopback
+    // link-local fe80::/10 (first hextet fe80–febf)
+    return host.startsWith("fe8") || host.startsWith("fe9") || host.startsWith("fea") || host.startsWith("feb");
+  }
+  return false;
 }

@@ -172,3 +172,86 @@ Tests (3 new + 3 changed):
   overlapping pick.
 - VOD title: bound match carries the title, omitted when the VOD has none, and
   the store tolerates a bound row without one.
+
+---
+
+## SB1 — Ember audit fix round (send-back)
+
+The independent Ember audit (`AUDIT-CP5.md`) returned FAIL with 2 Major and 4
+Minor findings plus 2 nits. Every finding is fixed below, each with a test that
+fails without its fix.
+
+### Per-finding disposition
+
+1. **Major 1 — download redirects followed unrestricted (clips.ts).** FIXED.
+   `downloadClipUrl` now fetches with `redirect: "manual"` and follows hops
+   itself, capped at `MAX_DOWNLOAD_REDIRECTS` (5). Each hop's `Location` must be
+   an absolute https URL whose host is not loopback, link-local, or a private IP
+   literal (`localhost`, `127/8`, `::1`, `10/8`, `172.16/12`, `192.168/16`,
+   `169.254/16`, `fe80::/10`); a failing hop refuses with a named reason.
+   Tests: an https-hop chain succeeds; hops to http, `127.0.0.1`, and
+   `192.168.1.5` each refuse; too many hops refuses.
+
+2. **Major 2 — concurrent re-ensure duplicates creates (runner.ts).** FIXED.
+   Chose **join** over refuse: `startReview`/`renderFinal` now funnel through a
+   new `runPostSequence`, which returns the in-flight sequence's promise when one
+   already exists for the run (an `inFlight` map beside the existing
+   `controllers` map), so a second overlapping invoke resolves with the first's
+   outcome instead of starting a second clips phase. Test: two concurrent
+   `renderFinal` calls → `createCount === 1` and one id per segment.
+
+3. **Minor 3 — poll errors fail the whole step (runner.ts).** FIXED.
+   `getClipsById`/`getClipDownloads` are now guarded: a thrown provider error
+   marks the affected segments `failed` with a reason naming the failure class
+   ("The clip could not be confirmed — Twitch returned an error." / "The clip
+   could not be downloaded — Twitch returned an error."), and the clips step
+   ends `done` with the partial state recorded. Tests for both polls.
+
+4. **Minor 4 — unbounded, unabortable transfer (clips.ts/runner.ts).** FIXED.
+   `downloadClipUrl` takes the step's abort signal and the segment's window
+   deadline (plus the runner's clock, so tests share it); the read loop checks
+   both between chunks and aborts the transfer — deleting the partial — when
+   either fires. A segment can only be marked ready by a transfer that completed
+   inside its window while unaborted. Tests: a slow-drip body + short deadline,
+   and an abort mid-transfer.
+
+5. **Minor 5 — persisted `ready` trusted without revalidation (runner.ts).**
+   FIXED. On ensure, a segment recorded `ready` whose `localFile` no longer
+   exists is reset to `confirmed` (clip id kept, `localFile`/`durationSec`
+   dropped) so it re-downloads — re-download only, never re-create. Test:
+   pre-write a ready segment, delete its file, ensure → file re-downloaded,
+   `createCount === 0`.
+
+6. **Minor 6 — failure reasons mislabel outcomes (runner.ts).** FIXED. A
+   permanent download refusal (non-https URL, redirect validation failure,
+   window expiry) fails the segment immediately with its real reason — no
+   full-window retry, never "did not finish in time". An aborted confirm loop no
+   longer stamps untouched segments "still processing": only a budget expiry
+   does. Tests for both.
+
+7. **Nit 7 — persisted reasons sanitized (clips.ts).** FIXED. `writeSegmentMap`
+   runs every `reason` through the shared `redactText` scrubber, so a provider
+   error echoing a signed URL never persists it into `clips.json`. Test: a
+   create error carrying a signed URL persists with no `https://`/`sig=`/secret.
+
+8. **Nit 8 — detail counts stale segments (runner.ts).** FIXED. The clips step's
+   ready/failed counts iterate the current tiles only. Test: a stale failed
+   segment does not appear in the step detail.
+
+### Files changed
+
+- `src/main/highlights/clips.ts` — manual redirect validation,
+  `ClipDownloadResult`/`ClipDownloadControls`, bounded + abortable transfer,
+  reason sanitization on `writeSegmentMap`.
+- `src/main/highlights/runner.ts` — `runPostSequence` in-flight join, ready
+  revalidation, poll-error handling, permanent-refusal handling, abort-aware
+  confirm stamping, per-tile detail counts.
+- `tests/highlights-clips.test.ts` — 15 new tests.
+
+### Gates
+
+- `npm run typecheck` — clean.
+- `npm run typecheck:packages` — clean.
+- `npm run lint` — 0 errors, 134 warnings (≤ 136 ratchet).
+- `npm test` — 3,598/3,599, sole failure the waived `widget-registry` browser
+  timeout.

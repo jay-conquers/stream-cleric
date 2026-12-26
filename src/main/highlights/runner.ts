@@ -39,6 +39,7 @@ import {
 } from "./clips";
 import type { WhisperCode, WhisperHelper, WhisperProgress } from "./whisper-helper";
 import type { WhisperModelName } from "../../shared/whisper-release";
+import type { ClipDownload, HelixClip } from "../twitch/helix";
 
 /**
  * The presence seam the runner needs. `WhisperRuntime` satisfies it. Job time
@@ -142,6 +143,14 @@ export class HighlightsRunner {
   private readonly fetchImpl: typeof fetch;
   private readonly delayMs: (ms: number, signal: AbortSignal) => Promise<void>;
   private readonly controllers = new Map<string, AbortController>();
+  /**
+   * In-flight post-step sequences per run (#443 CP-5 Major 2). A second
+   * `startReview`/`renderFinal` for a run already running a sequence joins the
+   * in-flight sequence (resolving with its outcome) instead of starting a
+   * second one, so a segment can never be created twice by two overlapping
+   * clips phases.
+   */
+  private readonly inFlight = new Map<string, Promise<JobManifest>>();
 
   constructor(deps: HighlightsRunnerDeps) {
     this.store = deps.store;
@@ -250,14 +259,9 @@ export class HighlightsRunner {
    * long-running phase of the review call, before previews.
    */
   startReview(runId: string): Promise<JobManifest> {
-    const manifest = this.store.read(runId);
-    if (!manifest) return Promise.reject(new Error("That run could not be found."));
-    const controller = new AbortController();
-    this.controllers.set(runId, controller);
-    const steps: Array<"clips" | "review"> = manifest.source.kind === "twitch-vod" ? ["clips", "review"] : ["review"];
-    return this.runPostSteps(runId, manifest, steps, controller.signal).finally(() => {
-      this.controllers.delete(runId);
-    });
+    return this.runPostSequence(runId, (manifest) =>
+      manifest.source.kind === "twitch-vod" ? ["clips", "review"] : ["review"],
+    );
   }
 
   /**
@@ -268,14 +272,36 @@ export class HighlightsRunner {
    * rendering (a pick changed after review still gets its media).
    */
   renderFinal(runId: string): Promise<JobManifest> {
+    return this.runPostSequence(runId, (manifest) =>
+      manifest.source.kind === "twitch-vod" ? ["clips", "render"] : ["render"],
+    );
+  }
+
+  /**
+   * Run a post-step sequence under one controller, joining any sequence
+   * already in flight for the run (#443 CP-5 Major 2). The chosen shape is
+   * "join": the concurrent call resolves with the in-flight sequence's
+   * outcome rather than refusing, because the two entry points
+   * (`startReview`, `renderFinal`) are idempotent transitions the service
+   * already guards sequentially.
+   */
+  private runPostSequence(runId: string, stepsFor: (manifest: JobManifest) => Array<"clips" | "review" | "render">): Promise<JobManifest> {
+    const existing = this.inFlight.get(runId);
+    if (existing) return existing;
     const manifest = this.store.read(runId);
     if (!manifest) return Promise.reject(new Error("That run could not be found."));
     const controller = new AbortController();
     this.controllers.set(runId, controller);
-    const steps: Array<"clips" | "render"> = manifest.source.kind === "twitch-vod" ? ["clips", "render"] : ["render"];
-    return this.runPostSteps(runId, manifest, steps, controller.signal).finally(() => {
+    const steps = stepsFor(manifest);
+    const promise = this.runPostSteps(runId, manifest, steps, controller.signal).finally(() => {
       this.controllers.delete(runId);
     });
+    this.inFlight.set(runId, promise);
+    void promise.then(
+      () => this.inFlight.delete(runId),
+      () => this.inFlight.delete(runId),
+    );
+    return promise;
   }
 
   /** Run a sequence of post-report steps under one controller. */
@@ -695,7 +721,18 @@ export class HighlightsRunner {
 
     const map = readSegmentMap(dir);
     for (const tile of tiles) {
-      if (!map.segments[tile.id]) map.segments[tile.id] = { state: "pending" };
+      const existing = map.segments[tile.id];
+      if (!existing) {
+        map.segments[tile.id] = { state: "pending" };
+        continue;
+      }
+      // A segment persisted `ready` whose local file is gone must be
+      // re-downloaded (it has a clip id — re-download only, never re-create).
+      if (existing.state === "ready" && existing.localFile !== undefined && !fs.existsSync(existing.localFile)) {
+        existing.state = "confirmed";
+        delete existing.localFile;
+        delete existing.durationSec;
+      }
     }
 
     await this.ensureClips(clips, editorId, source, tiles, map, dir, runId, signal);
@@ -713,8 +750,10 @@ export class HighlightsRunner {
       detail = err instanceof Error ? err.message : "Transcription failed.";
     }
 
-    const ready = Object.values(map.segments).filter((record) => record.state === "ready").length;
-    const failed = Object.values(map.segments).filter((record) => record.state === "failed").length;
+    // The detail counts cover only the current picks' segments, not stale
+    // segments left over from an earlier pick set.
+    const ready = tiles.filter((tile) => map.segments[tile.id]?.state === "ready").length;
+    const failed = tiles.filter((tile) => map.segments[tile.id]?.state === "failed").length;
     if (failed > 0) detail = `${ready} clip(s) ready; ${failed} clip(s) could not be fetched${detail ? `. ${detail}` : ""}.`;
     return { ...(detail ? { detail } : {}), ...(clearedNoTranscript ? { clearNoTranscript: true } : {}) };
   }
@@ -783,7 +822,19 @@ export class HighlightsRunner {
     let remaining = needing;
     while (remaining.length > 0 && this.now() < deadline && !signal.aborted) {
       await this.noteProgress(runId, "clips", `Confirming ${remaining.length} clip(s)…`);
-      const clips = await provider.getClipsById(remaining.map((entry) => entry.record.clipId as string));
+      let clips: HelixClip[];
+      try {
+        clips = await provider.getClipsById(remaining.map((entry) => entry.record.clipId as string));
+      } catch {
+        // A poll error marks the affected segments failed and the step completes
+        // with the partial state recorded — never a whole-step failure.
+        for (const entry of remaining) {
+          entry.record.state = "failed";
+          entry.record.reason = "The clip could not be confirmed — Twitch returned an error.";
+          await writeSegmentMap(dir, map);
+        }
+        return;
+      }
       const byId = new Map(clips.map((clip) => [clip.id, clip]));
       const next: typeof remaining = [];
       for (const entry of remaining) {
@@ -798,10 +849,14 @@ export class HighlightsRunner {
       if (next.length === remaining.length) await this.delayMs(CLIPS_POLL_INTERVAL_MS, signal);
       remaining = next;
     }
-    for (const entry of remaining) {
-      entry.record.state = "failed";
-      entry.record.reason = "The clip is still processing.";
-      await writeSegmentMap(dir, map);
+    // Only a budget expiry stamps the still-processing reason. An aborted loop
+    // leaves segments the loop never resolved at their prior state.
+    if (!signal.aborted) {
+      for (const entry of remaining) {
+        entry.record.state = "failed";
+        entry.record.reason = "The clip is still processing.";
+        await writeSegmentMap(dir, map);
+      }
     }
   }
 
@@ -829,16 +884,30 @@ export class HighlightsRunner {
     while (remaining.length > 0 && !signal.aborted) {
       const nowMs = this.now();
       await this.noteProgress(runId, "clips", `Downloading ${remaining.length} clip(s)…`);
-      const rows = await provider.getClipDownloads({
-        editorId,
-        broadcasterId: source.broadcasterId,
-        clipIds: remaining.map((entry) => entry.record.clipId as string),
-      });
+      let rows: ClipDownload[];
+      try {
+        rows = await provider.getClipDownloads({
+          editorId,
+          broadcasterId: source.broadcasterId,
+          clipIds: remaining.map((entry) => entry.record.clipId as string),
+        });
+      } catch {
+        // A poll error marks the affected segments failed and the step completes
+        // with the partial state recorded — never a whole-step failure.
+        for (const entry of remaining) {
+          entry.record.state = "failed";
+          entry.record.reason = "The clip could not be downloaded — Twitch returned an error.";
+          await writeSegmentMap(dir, map);
+        }
+        return;
+      }
       const byId = new Map(rows.map((row) => [row.clipId, row]));
       const next: typeof remaining = [];
       for (const entry of remaining) {
+        if (signal.aborted) break;
         if (!windowStart.has(entry.tile.id)) windowStart.set(entry.tile.id, nowMs);
         const startMs = windowStart.get(entry.tile.id) as number;
+        const deadlineMs = startMs + CLIPS_DOWNLOAD_WINDOW_MS;
         if (nowMs - startMs >= CLIPS_DOWNLOAD_WINDOW_MS) {
           entry.record.state = "failed";
           entry.record.reason = "The clip download did not finish in time.";
@@ -852,11 +921,21 @@ export class HighlightsRunner {
           continue;
         }
         const destFile = path.join(dir, "clips", `${entry.tile.id}.mp4`);
-        const downloaded = await downloadClipUrl(this.fetchImpl, url, destFile);
+        const downloaded = await downloadClipUrl(this.fetchImpl, url, destFile, { signal, deadlineMs, now: this.now });
         if (!downloaded.ok) {
-          next.push(entry);
+          if (downloaded.permanent) {
+            // A permanent refusal (non-https URL, redirect validation failure,
+            // window expiry) fails the segment immediately with its real reason,
+            // never retried for the full window.
+            entry.record.state = "failed";
+            entry.record.reason = downloaded.reason;
+            await writeSegmentMap(dir, map);
+          } else if (!signal.aborted) {
+            next.push(entry);
+          }
           continue;
         }
+        if (signal.aborted) break;
         const probe = await this.media.probe(destFile);
         if (!probe.ok) {
           entry.record.state = "failed";

@@ -9,6 +9,7 @@ import { readActiveJob } from "../src/main/highlights/job-state";
 import { HighlightsService, type ClipsProvider } from "../src/main/highlights/service";
 import {
   CLIPS_MAP_FILE,
+  downloadClipUrl,
   readSegmentMap,
 } from "../src/main/highlights/clips";
 import { readReview } from "../src/main/highlights/review";
@@ -445,5 +446,328 @@ describe("clips step service surface", () => {
     await service.startReview(manifest.runId);
     const review = readReview(store.dirOf(manifest.runId));
     expect(review.clips?.picks).toEqual([{ startSec: 10, endSec: 30, ready: true, muted: true }]);
+  });
+});
+
+function redirect(location: string): Response {
+  return new Response(null, { status: 302, headers: { location } });
+}
+
+function downloadControls(): { signal: AbortSignal; deadlineMs: number; now: () => number } {
+  return { signal: new AbortController().signal, deadlineMs: Number.POSITIVE_INFINITY, now: () => 0 };
+}
+
+describe("downloadClipUrl redirect and transfer enforcement", () => {
+  it("follows a chain of https redirect hops and writes the body", async () => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    const fetchImpl = (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u === "https://start.example/clip") return redirect("https://cdn.example/a");
+      if (u === "https://cdn.example/a") return redirect("https://cdn.example/b");
+      if (u === "https://cdn.example/b") return new Response("clip-bytes", { status: 200 });
+      throw new Error(`unexpected ${u}`);
+    }) as typeof fetch;
+    const result = await downloadClipUrl(fetchImpl, "https://start.example/clip", dest, downloadControls());
+    expect(result).toEqual({ ok: true });
+    expect(fs.readFileSync(dest, "utf8")).toBe("clip-bytes");
+  });
+
+  it("refuses a redirect hop to a non-https URL", async () => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    const fetchImpl = (async () => redirect("http://cdn.example/a")) as typeof fetch;
+    const result = await downloadClipUrl(fetchImpl, "https://start.example/clip", dest, downloadControls());
+    expect(result).toEqual({ ok: false, reason: "The clip download redirected to a non-https URL.", permanent: true });
+    expect(fs.existsSync(dest)).toBe(false);
+  });
+
+  it("refuses a redirect hop to loopback 127.0.0.1", async () => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    const fetchImpl = (async () => redirect("https://127.0.0.1/x")) as typeof fetch;
+    const result = await downloadClipUrl(fetchImpl, "https://start.example/clip", dest, downloadControls());
+    expect(result).toEqual({ ok: false, reason: "The clip download redirected to a private or local address.", permanent: true });
+    expect(fs.existsSync(dest)).toBe(false);
+  });
+
+  it("refuses a redirect hop to a private IP literal", async () => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    const fetchImpl = (async () => redirect("https://192.168.1.5/x")) as typeof fetch;
+    const result = await downloadClipUrl(fetchImpl, "https://start.example/clip", dest, downloadControls());
+    expect(result).toEqual({ ok: false, reason: "The clip download redirected to a private or local address.", permanent: true });
+    expect(fs.existsSync(dest)).toBe(false);
+  });
+
+  it("refuses after too many redirect hops", async () => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    const fetchImpl = (async () => redirect("https://hop.example/x")) as typeof fetch;
+    const result = await downloadClipUrl(fetchImpl, "https://start.example/clip", dest, downloadControls());
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe("The clip download redirected too many times.");
+    expect(fs.existsSync(dest)).toBe(false);
+  });
+
+  it("aborts a transfer that overruns its window deadline and deletes the partial", async () => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    let t = 0;
+    const chunks = [new Uint8Array([1]), new Uint8Array([2])];
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const chunk = chunks.shift();
+        if (!chunk) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(chunk);
+        t += 1000; // each chunk read advances the clock past the deadline
+      },
+    });
+    const fetchImpl = (async () => new Response(body, { status: 200 })) as typeof fetch;
+    const result = await downloadClipUrl(fetchImpl, "https://start.example/clip", dest, { signal: new AbortController().signal, deadlineMs: 500, now: () => t });
+    expect(result).toEqual({ ok: false, reason: "The clip download did not finish in time.", permanent: true });
+    expect(fs.existsSync(dest)).toBe(false);
+    expect(fs.existsSync(`${dest}.partial`)).toBe(false);
+  });
+
+  it("aborts a transfer on the step's abort signal and deletes the partial", async () => {
+    const dir = tempDir();
+    const dest = path.join(dir, "clip.mp4");
+    const controller = new AbortController();
+    const chunks = [new Uint8Array([1]), new Uint8Array([2]), new Uint8Array([3])];
+    const body = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        const chunk = chunks.shift();
+        if (!chunk) {
+          ctrl.close();
+          return;
+        }
+        ctrl.enqueue(chunk);
+        controller.abort(); // abort after the first chunk is read
+      },
+    });
+    const fetchImpl = (async () => new Response(body, { status: 200 })) as typeof fetch;
+    const result = await downloadClipUrl(fetchImpl, "https://start.example/clip", dest, { signal: controller.signal, deadlineMs: Number.POSITIVE_INFINITY, now: () => 0 });
+    expect(result).toEqual({ ok: false, reason: "The clip download was cancelled.", permanent: false });
+    expect(fs.existsSync(dest)).toBe(false);
+    expect(fs.existsSync(`${dest}.partial`)).toBe(false);
+  });
+});
+
+describe("clips step SB1 fixes", () => {
+  const waitFor = async (condition: () => boolean): Promise<void> => {
+    const deadline = Date.now() + 10_000;
+    while (!condition() && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+
+  it("joins concurrent render invokes so a segment is created exactly once", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+    });
+    const [a, b] = await Promise.all([runner.renderFinal(manifest.runId), runner.renderFinal(manifest.runId)]);
+    expect(a).toBe(b);
+    expect(clips.createCount()).toBe(1);
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    const records = Object.values(map.segments);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ clipId: "clip-1", state: "ready" });
+  });
+
+  it("marks segments failed when the confirm poll errors, and the step still ends done", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    const provider: ClipsProvider = {
+      ...clips.provider,
+      getClipsById: async () => {
+        throw new Error("boom");
+      },
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: provider,
+      fetchImpl: fakeFetch(),
+    });
+    const final = await runner.startReview(manifest.runId);
+    expect(final.steps.clips.status).toBe("done");
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    expect(Object.values(map.segments)[0]).toMatchObject({ clipId: "clip-1", state: "failed", reason: "The clip could not be confirmed — Twitch returned an error." });
+  });
+
+  it("marks segments failed when the download poll errors", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    const provider: ClipsProvider = {
+      ...clips.provider,
+      getClipDownloads: async () => {
+        throw new Error("boom");
+      },
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: provider,
+      fetchImpl: fakeFetch(),
+    });
+    const final = await runner.startReview(manifest.runId);
+    expect(final.steps.clips.status).toBe("done");
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    expect(Object.values(map.segments)[0]).toMatchObject({ clipId: "clip-1", state: "failed", reason: "The clip could not be downloaded — Twitch returned an error." });
+  });
+
+  it("re-downloads a ready segment whose local file is gone, without re-creating", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const runDir = store.dirOf(manifest.runId);
+    const destFile = path.join(runDir, "clips", "t5000-35000.mp4");
+    fs.writeFileSync(path.join(runDir, CLIPS_MAP_FILE), JSON.stringify({
+      version: 1,
+      segments: { "t5000-35000": { clipId: "clip-1", state: "ready", localFile: destFile, durationSec: 40 } },
+    }));
+    // The local file is deliberately absent.
+    const clips = fakeClips();
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+    });
+    await runner.startReview(manifest.runId);
+    expect(clips.createCount()).toBe(0);
+    expect(fs.existsSync(destFile)).toBe(true);
+    const map = readSegmentMap(runDir);
+    expect(Object.values(map.segments)[0]).toMatchObject({ clipId: "clip-1", state: "ready" });
+  });
+
+  it("fails a segment immediately on a non-https download URL with its real reason", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips({ landscapeUrl: () => "http://insecure.example/clip.mp4" });
+    let clock = BASE;
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => clock,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+      delayMs: async (ms) => {
+        clock += ms;
+      },
+    });
+    await runner.startReview(manifest.runId);
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    expect(Object.values(map.segments)[0]).toMatchObject({ clipId: "clip-1", state: "failed", reason: "The clip download URL is not https." });
+  });
+
+  it("does not stamp still-processing when the confirm loop is aborted", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    const provider: ClipsProvider = {
+      ...clips.provider,
+      getClipsById: async () => [],
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: provider,
+      fetchImpl: fakeFetch(),
+      delayMs: async (_ms, signal) => {
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, 5);
+          signal.addEventListener("abort", () => {
+            clearTimeout(t);
+            resolve();
+          }, { once: true });
+        });
+      },
+    });
+    const pending = runner.startReview(manifest.runId);
+    await waitFor(() => readSegmentMap(store.dirOf(manifest.runId)).segments["t5000-35000"]?.clipId === "clip-1");
+    const cancelled = await runner.cancel(manifest.runId);
+    expect(cancelled.report?.status).toBe("cancelled");
+    await pending;
+    // Flush the abandoned confirm loop so any (incorrect) stamp would have landed.
+    await new Promise((r) => setTimeout(r, 30));
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    expect(map.segments["t5000-35000"]?.state).toBe("created");
+    expect(map.segments["t5000-35000"]?.reason).toBeUndefined();
+  });
+
+  it("scrubs URL-shaped substrings from persisted failure reasons", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    const provider: ClipsProvider = {
+      ...clips.provider,
+      createClipFromVod: async () => {
+        throw new Error("create failed: https://downloads.twitch.tv/signed.mp4?sig=abc123secret");
+      },
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: provider,
+      fetchImpl: fakeFetch(),
+    });
+    await runner.startReview(manifest.runId);
+    const raw = fs.readFileSync(path.join(store.dirOf(manifest.runId), CLIPS_MAP_FILE), "utf8");
+    expect(raw).not.toContain("https://");
+    expect(raw).not.toContain("sig=");
+    expect(raw).not.toContain("abc123secret");
+  });
+
+  it("clips step detail counts only the current picks' segments", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    fs.writeFileSync(path.join(store.dirOf(manifest.runId), CLIPS_MAP_FILE), JSON.stringify({
+      version: 1,
+      segments: { "stale-999": { state: "failed", reason: "stale segment from an earlier pick set" } },
+    }));
+    const clips = fakeClips();
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+    });
+    const final = await runner.startReview(manifest.runId);
+    expect(final.steps.clips.detail).toBeUndefined();
   });
 });
