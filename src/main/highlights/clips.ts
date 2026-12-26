@@ -18,6 +18,7 @@ import path from "node:path";
 import { enqueueDurableWrite } from "../../shared/durable-write";
 import { redactText } from "../../shared/redact";
 import type { HighlightPick } from "../../shared/highlights-selection";
+import { canonicalSourceKey } from "../../shared/highlights-source-key";
 import type { ClipDownload, HelixClip } from "../twitch/helix";
 
 /** Seconds of pad added to each side of a pick to form its fetch span. */
@@ -82,6 +83,10 @@ export interface SegmentRecord {
   localFile?: string;
   /** The clip's ffprobe-measured duration in seconds, set when `ready`. */
   durationSec?: number;
+  /** The clip's ffprobe-measured width in pixels, set when `ready` (MS-4; feeds the render spec). */
+  width?: number | null;
+  /** The clip's ffprobe-measured height in pixels, set when `ready` (MS-4; feeds the render spec). */
+  height?: number | null;
   /** Why a `failed` segment failed. */
   reason?: string;
 }
@@ -185,6 +190,8 @@ export interface ClipPickState {
   endSec: number;
   ready: boolean;
   muted: boolean;
+  /** The pick's source, canonical form (omitted for the primary `s1`). */
+  sourceKey?: string;
 }
 
 /** Whether a pick's range overlaps any of the source VOD's muted segments. */
@@ -212,7 +219,8 @@ export function clipPickStates(
       return record?.state === "ready" && Boolean(record.clipId) && Boolean(record.localFile);
     });
     const muted = pickOverlapsMuted(pick, mutedSegments);
-    return { startSec: pick.startSec, endSec: pick.endSec, ready, muted };
+    const sourceKey = canonicalSourceKey(pick.sourceKey);
+    return { startSec: pick.startSec, endSec: pick.endSec, ready, muted, ...(sourceKey ? { sourceKey } : {}) };
   });
 }
 
@@ -237,6 +245,8 @@ export interface PickMediaPlan {
   index: number;
   startSec: number;
   endSec: number;
+  /** The pick's source, canonical form (omitted for the primary `s1`). */
+  sourceKey?: string;
   ranges: MediaRange[];
   /** True when every range is backed by a ready segment and its file is present. */
   ready: boolean;
@@ -289,10 +299,12 @@ export function planPickMedia(
     if (ranges.length === 0 && !reason) reason = "The clip media for this moment is missing.";
     else if (next < pick.endSec - epsilon && !reason) reason = "The clip media does not cover this moment.";
     const ready = ranges.length > 0 && !reason;
+    const sourceKey = canonicalSourceKey(pick.sourceKey);
     return {
       index,
       startSec: pick.startSec,
       endSec: pick.endSec,
+      ...(sourceKey ? { sourceKey } : {}),
       ranges,
       ready,
       ...(ready ? {} : { reason: reason || "The clip media is not ready yet." }),
@@ -369,6 +381,8 @@ function parseSegment(value: unknown): SegmentRecord | null {
   if (typeof row.clipId === "string") record.clipId = row.clipId;
   if (typeof row.localFile === "string") record.localFile = row.localFile;
   if (typeof row.durationSec === "number" && Number.isFinite(row.durationSec)) record.durationSec = row.durationSec;
+  if (typeof row.width === "number" && Number.isFinite(row.width)) record.width = row.width;
+  if (typeof row.height === "number" && Number.isFinite(row.height)) record.height = row.height;
   if (typeof row.reason === "string") record.reason = row.reason;
   return record;
 }

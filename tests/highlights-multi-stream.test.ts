@@ -279,9 +279,10 @@ describe("multi-stream prep (MS-2)", () => {
     const failed = await runPrep(store, runner, [{ key: "s1", source: fileSource("a.mp4") }, { key: "s2", source: b }]);
     expect(failed.report?.failedStep).toBe("scan");
     const dir = store.dirOf(failed.runId);
-    // Source 1's scan completed, so its wav is already gone; source 2's scan failed (wav lingers).
+    // Source 1's scan completed, so its wav is already gone; source 2's scan
+    // failed, but the terminal write reclaims EVERY source's prep WAV (§5).
     expect(fs.existsSync(path.join(dir, "sources", "s1", "audio.wav"))).toBe(false);
-    expect(fs.existsSync(path.join(dir, "sources", "s2", "audio.wav"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "sources", "s2", "audio.wav"))).toBe(false);
 
     failScan = false;
     const retried = await runner.retryStep(failed.runId);
