@@ -72,9 +72,9 @@ function writeRun(configDir: string, runId: string, options: RunOptions = {}): s
   const runDir = path.join(runsRoot(configDir), runId);
   fs.mkdirSync(runDir, { recursive: true });
   const manifest: JobManifest = {
-    version: 2,
+    version: 3,
     runId,
-    source: { kind: "file", path: options.sourcePath ?? `/recordings/${runId}.mp4`, startMs: 0 },
+    sources: [{ key: "s1", source: { kind: "file", path: options.sourcePath ?? `/recordings/${runId}.mp4`, startMs: 0 } }],
     createdAt: 1_000,
     updatedAt: 2_000,
     step: "render",
@@ -371,15 +371,18 @@ describe("source cleanup — published siblings and VOD runs (regressions)", () 
       // Rewrite the manifest source as a twitch-vod source: there is no
       // local recording file for the sweep to delete.
       const manifest = readManifest(configDir, runId);
-      manifest.source = {
-        kind: "twitch-vod",
-        vodId: `vod-${runId}`,
-        broadcasterId: "1234",
-        sessionStartedAtMs: 0,
-        vodCreatedAtMs: 0,
-        vodDurationSec: 3600,
-        mutedSegments: null,
-      };
+      manifest.sources = [{
+        key: "s1",
+        source: {
+          kind: "twitch-vod",
+          vodId: `vod-${runId}`,
+          broadcasterId: "1234",
+          sessionStartedAtMs: 0,
+          vodCreatedAtMs: 0,
+          vodDurationSec: 3600,
+          mutedSegments: null,
+        },
+      }];
       fs.writeFileSync(path.join(runDir, "job.json"), JSON.stringify(manifest));
     }
 

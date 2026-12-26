@@ -65,6 +65,42 @@ describe("readActiveJob", () => {
     expect(readActiveJob(runs, index)).toEqual({ runId: manifest.runId, sourceName: "rec.mp4", step: "source" });
   });
 
+  it("counts a run whose render step is running as active, even under a finished report", async () => {
+    const { runs, index, store } = rig();
+    const manifest = await store.createRun({ kind: "file", path: "/recordings/rec.mp4", startMs: 0 });
+    // Prep already reported and is in the index, but the render step (a
+    // post-report step) is still going, so the run is active.
+    await store.write({
+      ...manifest,
+      step: "render",
+      report: { status: "success", summary: "Prep done.", artifacts: {}, finishedAt: 2_000 },
+      steps: { ...manifest.steps, render: { status: "running", startedAt: 2_000 } },
+    });
+    await index.record({
+      runId: manifest.runId,
+      sourceName: "rec.mp4",
+      sourceKind: "file",
+      status: "success",
+      startedAt: 1_000,
+      finishedAt: 2_000,
+    });
+
+    expect(readActiveJob(runs, index)).toMatchObject({ runId: manifest.runId, step: "render" });
+  });
+
+  it("keeps a reported run with nothing running inactive", async () => {
+    const { runs, index, store } = rig();
+    const manifest = await store.createRun({ kind: "file", path: "/recordings/rec.mp4", startMs: 0 });
+    await store.write({
+      ...manifest,
+      step: "render",
+      report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: 2_000 },
+      steps: { ...manifest.steps, render: { status: "done", startedAt: 1_000, endedAt: 2_000 } },
+    });
+
+    expect(readActiveJob(runs, index)).toBeNull();
+  });
+
   it("returns null when every run has finished", async () => {
     const { runs, index, store } = rig();
     const manifest = await store.createRun({ kind: "file", path: "/recordings/rec.mp4", startMs: 0 });

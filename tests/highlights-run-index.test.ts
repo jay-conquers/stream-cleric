@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { HighlightsJobStore, HEARTBEAT_STALE_MS, emptySteps, highlightsRoot, runsRoot } from "../src/main/highlights/job-store";
 import type { MediaRunner } from "../src/main/highlights/media";
-import { HighlightsRunIndex, HIGHLIGHTS_RUN_INDEX_FILE } from "../src/main/highlights/run-index";
+import { HighlightsRunIndex, HIGHLIGHTS_RUN_INDEX_FILE, runIndexRow, type FinishedManifest } from "../src/main/highlights/run-index";
 import { HighlightsRunner } from "../src/main/highlights/runner";
 import { HighlightsService } from "../src/main/highlights/service";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
@@ -145,6 +145,60 @@ describe("highlights run index store", () => {
       startedAt: 1,
       finishedAt: 2,
     }]);
+  });
+
+  it("records a multi-source row with kind multi and a sourceCount, and compares it", async () => {
+    const dir = tmp();
+    const index = new HighlightsRunIndex({ dir });
+    const manifest: FinishedManifest = {
+      version: 3,
+      runId: "run-multi",
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/stream.mp4", startMs: 0 } },
+        { key: "s2", source: { kind: "twitch-vod", vodId: "v1", broadcasterId: "b", sessionStartedAtMs: 1, vodCreatedAtMs: 2, vodDurationSec: 300, mutedSegments: null } },
+      ],
+      createdAt: 1_000,
+      updatedAt: 2_000,
+      step: "render",
+      steps: emptySteps(),
+      heartbeat: 2_000,
+      report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: 2_000 },
+    };
+    const row = runIndexRow(manifest);
+    expect(row.sourceKind).toBe("multi");
+    expect(row.sourceCount).toBe(2);
+    expect(row.sourceName).toBe("stream.mp4 + 1 more streams");
+
+    await index.record(row);
+    expect(saved(index).rows[0]).toMatchObject({ sourceKind: "multi", sourceCount: 2, sourceName: "stream.mp4 + 1 more streams" });
+
+    // Recording the same row again is not a write: sourceCount is compared too.
+    let writes = 0;
+    setDurablePerformer(async (request) => {
+      writes += 1;
+      await writeAtomically(request.file, request.data);
+    });
+    await index.record(row);
+    expect(writes).toBe(0);
+  });
+
+  it("keeps sourceCount only when it is a positive integer, and reads a row without one as absent", () => {
+    const dir = tmp();
+    writeIndexFile(dir, {
+      version: 1,
+      rows: [
+        { runId: "a", sourceName: "x.mp4", sourceKind: "multi", sourceCount: 2, status: "success", startedAt: 1, finishedAt: 2 },
+        { runId: "b", sourceName: "y.mp4", sourceKind: "multi", sourceCount: 0, status: "success", startedAt: 1, finishedAt: 2 },
+        { runId: "c", sourceName: "z.mp4", sourceKind: "multi", sourceCount: "2", status: "success", startedAt: 1, finishedAt: 2 },
+        { runId: "d", sourceName: "w.mp4", sourceKind: "multi", status: "success", startedAt: 1, finishedAt: 2 },
+      ],
+    });
+    const index = new HighlightsRunIndex({ dir });
+    const rows = index.rows();
+    expect(rows.find((item) => item.runId === "a")).toMatchObject({ sourceKind: "multi", sourceCount: 2 });
+    expect(rows.find((item) => item.runId === "b")).not.toHaveProperty("sourceCount");
+    expect(rows.find((item) => item.runId === "c")).not.toHaveProperty("sourceCount");
+    expect(rows.find((item) => item.runId === "d")).not.toHaveProperty("sourceCount");
   });
 
   it("drops the rows it cannot read, and keeps the newest row for a run the file names twice", () => {
@@ -505,9 +559,9 @@ describe("highlights run index", () => {
     const runDir = path.join(runsRoot(dir), runId);
     fs.mkdirSync(runDir, { recursive: true });
     const manifest: JobManifest = {
-      version: 2,
+      version: 3,
       runId,
-      source: { kind: "file", path: "/recordings/crashed.mp4", startMs: 0 },
+      sources: [{ key: "s1", source: { kind: "file", path: "/recordings/crashed.mp4", startMs: 0 } }],
       createdAt: 5_000,
       updatedAt: 5_000,
       step: "scan",

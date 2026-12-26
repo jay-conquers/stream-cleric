@@ -53,9 +53,9 @@ function makeRun(): { configDir: string; runId: string } {
   const runDir = path.join(configDir, "highlights", "runs", runId);
   fs.mkdirSync(runDir, { recursive: true });
   const manifest: JobManifest = {
-    version: 2,
+    version: 3,
     runId,
-    source: { kind: "file", path: "/recordings/stream.mp4", startMs: 0 },
+    sources: [{ key: "s1", source: { kind: "file", path: "/recordings/stream.mp4", startMs: 0 } }],
     createdAt: 1_000,
     updatedAt: 2_000,
     step: "shortlist",

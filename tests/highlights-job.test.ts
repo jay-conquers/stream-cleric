@@ -57,14 +57,14 @@ describe("highlights job store", () => {
   it("creates a run with every step pending and no report", async () => {
     const store = makeStore(tempDir(), 1_000);
     const manifest = await store.createRun({ kind: "file", path: "/tmp/rec.mp4", startMs: 500 });
-    expect(manifest.version).toBe(2);
+    expect(manifest.version).toBe(3);
     expect(manifest.report).toBeUndefined();
     for (const record of Object.values(manifest.steps)) {
       expect(record.status).toBe("pending");
     }
     const read = store.read(manifest.runId);
     expect(read?.runId).toBe(manifest.runId);
-    expect(read?.source).toEqual({ kind: "file", path: "/tmp/rec.mp4", startMs: 500 });
+    expect(read?.sources).toEqual([{ key: "s1", source: { kind: "file", path: "/tmp/rec.mp4", startMs: 500 } }]);
   });
 
   it("round-trips a manifest and rejects a corrupted one", async () => {
