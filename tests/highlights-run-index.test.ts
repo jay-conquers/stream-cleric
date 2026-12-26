@@ -413,7 +413,7 @@ describe("highlights run index", () => {
     const final = await runner.startRun("/recordings/rec.mp4");
     expect(fs.existsSync(store.dirOf(final.runId))).toBe(true);
 
-    store.discardRun(final.runId);
+    await store.discardRun(final.runId);
 
     expect(fs.existsSync(store.dirOf(final.runId))).toBe(false);
     expect(store.listRuns().runs).toEqual([]);
@@ -547,7 +547,7 @@ describe("highlights run index", () => {
     expect(run.status).toBe("success");
     expect(service.runIndex()).toEqual([expect.objectContaining({ runId: run.runId, sourceName: "rec.mp4", status: "success" })]);
 
-    service.discardRun(run.runId);
+    await service.discardRun(run.runId);
     const again = make();
     expect(again.listRuns()).toEqual([]);
     expect(again.runIndex()).toEqual(service.runIndex());

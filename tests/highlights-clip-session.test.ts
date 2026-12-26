@@ -178,7 +178,7 @@ describe("startClipSession", () => {
     const { service } = await archiveBoundSession(dir);
 
     const first = await service.startClipSession(SESSION_ID);
-    service.discardRun(first.runId);
+    await service.discardRun(first.runId);
 
     const second = await service.startClipSession(SESSION_ID);
     expect(second.runId).not.toBe(first.runId);

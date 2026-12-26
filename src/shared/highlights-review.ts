@@ -44,6 +44,12 @@ export interface HighlightsReview {
   chosenThumbnail?: "option-a" | "option-b";
   /** When the run was last exported, if ever (#444). Absent on a never-exported run. */
   exportedAt?: number;
+  /**
+   * When the run was FIRST exported, if ever (#444 / #753 MS-3). Set only when
+   * absent at export time, so a re-export never moves it; the source retention
+   * window runs from `firstExportedAt ?? exportedAt`.
+   */
+  firstExportedAt?: number;
   /** The export bundle's folder name, set when `exportedAt` is set (#444). */
   exportBundle?: string;
   /** The clip media state per pick, persisted when a twitch-vod run enters review (#443 CP-5). */
@@ -137,6 +143,7 @@ export function parseReview(value: unknown): HighlightsReview | null {
   // The export record is optional and additive: an older file without it parses
   // unchanged, and a run exported since keeps its stamp on the next read.
   if (typeof row.exportedAt === "number" && Number.isFinite(row.exportedAt)) review.exportedAt = row.exportedAt;
+  if (typeof row.firstExportedAt === "number" && Number.isFinite(row.firstExportedAt)) review.firstExportedAt = row.firstExportedAt;
   if (typeof row.exportBundle === "string") review.exportBundle = row.exportBundle;
   // The clip-media state is optional and additive (CP-5); an older file reads
   // with no `clips` section.

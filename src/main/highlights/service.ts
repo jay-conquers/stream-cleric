@@ -6,6 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import type {
   HighlightsAgentStep,
   HighlightsBrain,
@@ -29,7 +30,10 @@ import type {
 import { highlightsAgentRefusal, highlightsBrainFor } from "../../shared/highlights";
 import { awaitingSteps, type HighlightsAwaiting } from "../../shared/highlights-awaiting";
 import type { HighlightsCandidatesView } from "../../shared/highlights-candidates";
-import { parsePicks, type HighlightsSelection } from "../../shared/highlights-selection";
+import { transcriptExcerptFor } from "../../shared/highlights-candidates";
+import { parsePicks, type HighlightsSelection, type HighlightPick } from "../../shared/highlights-selection";
+import { normalizeSourceKey } from "../../shared/highlights-source-key";
+import type { PoolAvailability, PoolEntry, PoolMaterial } from "../../shared/highlights-pool";
 import { foldTitleLine, transitionReview, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewView } from "../../shared/highlights-review";
 import { thumbnailOptionMidpoints } from "../../shared/highlights-render";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
@@ -65,7 +69,8 @@ import { HighlightsRunIndex } from "./run-index";
 import { HighlightsRunner } from "./runner";
 import { MediaRunner } from "./media";
 import { readCandidates } from "./candidates";
-import { primarySourceOf, sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
+import { primarySourceOf, sourceDisplayName, sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
+import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
 import type { HighlightsConnection, HighlightsConnections } from "./connections";
 import { copyRunBundle, HIGHLIGHTS_EXPORT_REEL, HIGHLIGHTS_EXPORT_THUMBNAILS, HIGHLIGHTS_EXPORT_TITLES } from "./export";
 import { readSelection, writeSelection } from "./selection";
@@ -93,8 +98,9 @@ import { readHfToken, writeHfToken } from "./whisper-keys";
 import { matchVod, SessionStore, type SessionRow } from "./sessions";
 import type { HighlightSignals } from "../../shared/highlights-signals";
 import type { ArchivedVideo } from "../twitch/helix";
-import { clipPickStates, clipReadinessRefusal, pickOverlapsMuted, planPickMedia, readSegmentMap, resolveClipEditor, type ClipsProvider } from "./clips";
+import { clipPickStates, clipReadinessRefusal, pickOverlapsMuted, planPickMedia, planTiles, readSegmentMap, resolveClipEditor, type ClipTile, type ClipsProvider, type PickMediaPlan, type SegmentMap } from "./clips";
 import type { ClipPickState } from "../../shared/highlights-review";
+import { HighlightsPoolStore } from "./pool";
 
 export type { ClipsProvider } from "./clips";
 
@@ -165,6 +171,7 @@ export class HighlightsService {
   private readonly runner: HighlightsRunner;
   private readonly index: HighlightsRunIndex;
   private readonly sessions: SessionStore;
+  private readonly pool: HighlightsPoolStore;
   private readonly media: MediaRunner;
   private readonly runtime: WhisperRuntime;
   private readonly settings: () => HighlightsSettings;
@@ -197,7 +204,8 @@ export class HighlightsService {
     this.runsRootDir = runsRoot(options.configDir);
     this.configDir = options.configDir;
     this.now = options.now ?? Date.now;
-    this.sessions = new SessionStore({ configDir: options.configDir, now: this.now });
+    this.pool = new HighlightsPoolStore({ configDir: options.configDir, now: this.now });
+    this.sessions = new SessionStore({ configDir: options.configDir, now: this.now, isPinned: (sessionId) => this.pool.isSessionPinned(sessionId) });
     this.store = new HighlightsJobStore({ root: this.runsRootDir, log: options.log, index: this.index });
     const media = options.media ?? new MediaRunner();
     const whisper = options.whisper ?? new WhisperHelper({ log: options.log });
@@ -360,12 +368,177 @@ export class HighlightsService {
   /**
    * Remove a terminal run's directory and manifest. A running run must be
    * cancelled first, so an in-flight runner never writes into a deleted dir.
+   * A run with a report but a post-report step still running is cancelled (the
+   * in-flight step quiesces) before the discard.
    */
-  discardRun(runId: string): void {
+  async discardRun(runId: string): Promise<void> {
     const manifest = this.store.read(runId);
     if (!manifest) throw new Error("That run could not be found.");
     if (!manifest.report) throw new Error("Cancel this run before discarding it.");
-    this.store.discardRun(runId);
+    const hasRunningStep = Object.values(manifest.steps).some((record) => record.status === "running");
+    if (hasRunningStep) {
+      await this.runner.cancel(runId);
+    }
+    await this.store.discardRun(runId);
+  }
+
+  /**
+   * Save the run's CURRENT selection as pool entries, replacing any existing
+   * entries with `origin.runId === runId` (a re-save is a replace, never a
+   * duplicate pile). This is the operation the renderer checkbox calls (MS-6);
+   * the confirmed collection ids arrive as a parameter.
+   */
+  async saveRunToPool(runId: string, collectionIds: string[] = []): Promise<{ saved: number }> {
+    const manifest = this.store.read(runId);
+    if (!manifest) throw new Error("That run could not be found.");
+    const dir = this.store.dirOf(runId);
+    const selection = readSelection(dir);
+    const proposal = readRunProposal(dir);
+    const now = this.now();
+    const vodMedia = this.vodMediaByKey(runId, manifest);
+
+    // §5.1: a saved moment must never vanish silently at a save boundary. An
+    // unknown source key is a refused save with a named reason, not a silent
+    // drop — so validate every pick before copying or replacing anything.
+    const knownKeys = new Set(manifest.sources.map((runSource) => runSource.key));
+    const unknownPick = selection.picks.find((pick) => !knownKeys.has(normalizeSourceKey(pick.sourceKey)));
+    if (unknownPick) {
+      throw new Error("One of the picks names a source that is not part of this run, so nothing was saved.");
+    }
+
+    const entries: PoolEntry[] = [];
+    const copyJobs: { poolId: string; files: { from: string; to: string }[] }[] = [];
+    for (const pick of selection.picks) {
+      const key = normalizeSourceKey(pick.sourceKey);
+      const runSource = sourceForKey(manifest.sources, key)!;
+      const source = runSource.source;
+      const sourceDir = sourceArtifactDir(dir, manifest.sources, key);
+
+      const origin: PoolEntry["origin"] = {
+        runId,
+        runLabel: sourceDisplayName(source),
+        source,
+        startSec: pick.startSec,
+        endSec: pick.endSec,
+      };
+      const reason = this.pickReason(proposal, pick);
+      if (reason !== undefined) origin.reason = reason;
+      // A vod source's real clip transcript lives in `clip-transcript.json`
+      // (MS-2's per-source clips layout); `transcript.json` is the prep step's
+      // honest-empty transcript for a multi-source run. File sources keep
+      // reading `transcript.json`.
+      const transcriptFile = source.kind === "twitch-vod" && fs.existsSync(path.join(sourceDir, "clip-transcript.json"))
+        ? path.join(sourceDir, "clip-transcript.json")
+        : path.join(sourceDir, "transcript.json");
+      const excerpt = transcriptExcerptFor(readTranscriptSegments(transcriptFile), pick.startSec, pick.endSec);
+      if (excerpt) origin.transcript = excerpt;
+
+      const entry: PoolEntry = {
+        poolId: randomUUID(),
+        createdAt: now,
+        origin,
+        collectionIds: [...collectionIds],
+      };
+
+      if (source.kind === "twitch-vod") {
+        const media = vodMedia.get(key);
+        const pickIndex = media?.picks.findIndex((p) => p.startSec === pick.startSec && p.endSec === pick.endSec && normalizeSourceKey(p.sourceKey) === key);
+        if (media && pickIndex !== undefined && pickIndex >= 0) {
+          const plan = media.plans[pickIndex];
+          if (plan && plan.ready) {
+            const built = this.buildVodTiles(media, plan);
+            entry.tiles = built.tiles;
+            copyJobs.push({ poolId: entry.poolId, files: built.files });
+          } else {
+            const coveringTiles = media.tiles.filter((tile) => tile.picks.includes(pickIndex));
+            const clipRefs = this.buildClipRefs(media, coveringTiles);
+            if (clipRefs.length > 0) entry.origin.clipRefs = clipRefs;
+          }
+        }
+      }
+
+      entries.push(entry);
+    }
+
+    // Copy the ready media first (into fresh pool ids), then replace the old
+    // entries: a failed copy leaves the old entries intact rather than losing
+    // them. Re-save is a replace, never a duplicate pile.
+    for (const job of copyJobs) {
+      await this.pool.copyTileFiles(job.poolId, job.files);
+    }
+    await this.pool.removeEntriesForRun(runId);
+    await this.pool.addEntries(entries);
+    return { saved: entries.length };
+  }
+
+  /** The derived checkbox state (§4.2): the flag IS "this run has live pool entries". */
+  poolStateForRun(runId: string): { saved: boolean; entryCount: number; picksChanged: boolean; hasCopiedMedia: boolean } {
+    const manifest = this.store.read(runId);
+    const entries = this.pool.entriesForRun(runId);
+    const entryCount = entries.length;
+    const saved = entryCount > 0;
+    const hasCopiedMedia = entries.some((entry) => entry.tiles !== undefined && entry.tiles.length > 0);
+    let picksChanged = false;
+    if (manifest) {
+      const current = readSelection(this.store.dirOf(runId)).picks.map((pick) => ({
+        key: normalizeSourceKey(pick.sourceKey),
+        startSec: pick.startSec,
+        endSec: pick.endSec,
+      }));
+      const savedPicks = entries.map((entry) => ({
+        key: this.sourceKeyForEntry(manifest, entry.origin.source),
+        startSec: entry.origin.startSec,
+        endSec: entry.origin.endSec,
+      }));
+      picksChanged = current.length !== savedPicks.length
+        || current.some((pick, index) => {
+          const savedPick = savedPicks[index];
+          return !savedPick || pick.key !== savedPick.key || pick.startSec !== savedPick.startSec || pick.endSec !== savedPick.endSec;
+        });
+    }
+    return { saved, entryCount, picksChanged, hasCopiedMedia };
+  }
+
+  /** Remove every pool entry saved from a run (copied media deleted, pins decremented). */
+  async removeRunFromPool(runId: string): Promise<void> {
+    await this.pool.removeEntriesForRun(runId);
+  }
+
+  /** Remove one pool entry (copied media deleted, pin decremented). */
+  async removePoolEntry(poolId: string): Promise<void> {
+    await this.pool.removeEntry(poolId);
+  }
+
+  /** The pool browser's read model (design §4.4), computed live at read time. */
+  async listPoolMaterial(): Promise<PoolMaterial> {
+    const { entries, collections } = this.pool.list();
+    const entryStates = entries.map((entry) => this.entryState(entry));
+
+    const runs: PoolMaterial["runs"] = [];
+    for (const view of this.store.listRuns().runs) {
+      const manifest = this.store.read(view.runId);
+      if (!manifest) continue;
+      const hasPoolEntries = entries.some((entry) => entry.origin.runId === view.runId);
+      const availability = this.runAvailability(manifest);
+      runs.push({
+        runId: view.runId,
+        label: view.sourceName,
+        sourceNames: view.sourceNames,
+        createdAt: view.createdAt,
+        hasPoolEntries,
+        availability: availability.availability,
+        ...(availability.reason ? { reason: availability.reason } : {}),
+      });
+    }
+
+    const listedRunIds = new Set(runs.map((run) => run.runId));
+    const sessions: PoolMaterial["sessions"] = [];
+    for (const row of this.sessions.list()) {
+      if (row.runId && listedRunIds.has(row.runId)) continue;
+      sessions.push({ sessionId: row.sessionId, startedAtMs: row.startedAtMs, startable: true });
+    }
+
+    return { entries: entryStates, collections, runs, sessions };
   }
 
   /** Step-level retry for a failed or interrupted run. Completed steps are skipped. */
@@ -857,6 +1030,173 @@ export class HighlightsService {
     const dir = this.store.dirOf(runId);
     const review = readReview(dir);
     await writeReview(dir, { ...review, clips: { picks: this.clipMediaState(manifest) } });
+    // The clips phase is the completion point for awaiting pool entries: once
+    // the run's clip media is persisted, retry the tile copy for its entries.
+    await this.completePoolMedia(runId);
+  }
+
+  /**
+   * Retry the tile copy for a run's awaiting pool entries, once its clips phase
+   * has completed. Each entry with `origin.runId === runId` and no `tiles` is
+   * re-derived from the source's current segment map; on success it gains its
+   * `tiles` in one index write for the batch. Failures stay awaiting and are
+   * logged, never thrown into the review flow. Public so the completion hook
+   * (`persistClipMedia`) and the tests reach it directly.
+   */
+  async completePoolMedia(runId: string): Promise<void> {
+    const manifest = this.store.read(runId);
+    if (!manifest) return;
+    const awaiting = this.pool.entriesForRun(runId).filter((entry) => entry.tiles === undefined || entry.tiles.length === 0);
+    if (awaiting.length === 0) return;
+    const vodMedia = this.vodMediaByKey(runId, manifest);
+    const completed: { poolId: string; tiles: NonNullable<PoolEntry["tiles"]> }[] = [];
+    for (const entry of awaiting) {
+      if (entry.origin.source.kind !== "twitch-vod") continue;
+      const key = this.sourceKeyForEntry(manifest, entry.origin.source);
+      const media = vodMedia.get(key);
+      if (!media) continue;
+      const pickIndex = media.picks.findIndex((p) => p.startSec === entry.origin.startSec && p.endSec === entry.origin.endSec);
+      if (pickIndex < 0) continue;
+      const plan = media.plans[pickIndex];
+      if (!plan || !plan.ready) continue;
+      const built = this.buildVodTiles(media, plan);
+      try {
+        await this.pool.copyTileFiles(entry.poolId, built.files);
+        completed.push({ poolId: entry.poolId, tiles: built.tiles });
+      } catch (err) {
+        this.log(`could not complete pool entry media for ${entry.poolId}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (completed.length > 0) await this.pool.updateEntryTiles(completed);
+  }
+
+  /** The per-source clip-media geometry for a run's current selection, keyed by source key. */
+  private vodMediaByKey(runId: string, manifest: JobManifest): Map<string, { tiles: ClipTile[]; plans: PickMediaPlan[]; map: SegmentMap; picks: HighlightPick[] }> {
+    const dir = this.store.dirOf(runId);
+    const selection = readSelection(dir);
+    const result = new Map<string, { tiles: ClipTile[]; plans: PickMediaPlan[]; map: SegmentMap; picks: HighlightPick[] }>();
+    for (const runSource of manifest.sources) {
+      if (runSource.source.kind !== "twitch-vod") continue;
+      const source = runSource.source;
+      const sourcePicks = selection.picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
+      const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
+      const map = readSegmentMap(sourceDir);
+      result.set(runSource.key, {
+        tiles: planTiles(sourcePicks, source.vodDurationSec, "", ""),
+        plans: planPickMedia(sourcePicks, source.vodDurationSec, map),
+        map,
+        picks: sourcePicks,
+      });
+    }
+    return result;
+  }
+
+  /** Build one ready pick's tiles manifest and the (source → pool) copy list. */
+  private buildVodTiles(media: { tiles: ClipTile[]; map: SegmentMap }, plan: PickMediaPlan): { tiles: NonNullable<PoolEntry["tiles"]>; files: { from: string; to: string }[] } {
+    const tiles: NonNullable<PoolEntry["tiles"]> = [];
+    const files: { from: string; to: string }[] = [];
+    for (const range of plan.ranges) {
+      if (!range.file) continue;
+      const tile = media.tiles.find((item) => item.id === range.segmentId);
+      const record = media.map.segments[range.segmentId];
+      const poolFile = path.basename(range.file);
+      const durationSec = record?.durationSec ?? tile?.durationSec ?? 0;
+      tiles.push({
+        poolFile,
+        clipId: record?.clipId ?? "",
+        coverageStartSec: tile?.startSec ?? 0,
+        coverageEndSec: tile?.endSec ?? 0,
+        clipStartSec: (tile?.vodOffsetSec ?? 0) - durationSec,
+        durationSec,
+      });
+      files.push({ from: range.file, to: poolFile });
+    }
+    return { tiles, files };
+  }
+
+  /** The clip ids an unready pick can still re-fetch from, from its covering tiles. */
+  private buildClipRefs(media: { map: SegmentMap }, coveringTiles: ClipTile[]): { clipId: string; vodOffsetSec: number; durationSec: number }[] {
+    const refs: { clipId: string; vodOffsetSec: number; durationSec: number }[] = [];
+    for (const tile of coveringTiles) {
+      const record = media.map.segments[tile.id];
+      if (!record?.clipId) continue;
+      refs.push({ clipId: record.clipId, vodOffsetSec: tile.vodOffsetSec, durationSec: record.durationSec ?? tile.durationSec });
+    }
+    return refs;
+  }
+
+  /** The proposal's one-line reason for a pick, when the (source key, range) matches. */
+  private pickReason(proposal: HighlightsProposal, pick: HighlightPick): string | undefined {
+    const key = normalizeSourceKey(pick.sourceKey);
+    return proposal.selection?.picks.find((p) => normalizeSourceKey(p.sourceKey) === key && p.startSec === pick.startSec && p.endSec === pick.endSec)?.reason;
+  }
+
+  /** The manifest source key whose descriptor matches an entry's snapshot source. */
+  private sourceKeyForEntry(manifest: JobManifest, source: JobSource): string {
+    for (const runSource of manifest.sources) {
+      if (sameSourceIdentity(runSource.source, source)) return runSource.key;
+    }
+    return "s1";
+  }
+
+  /** One entry's live availability, computed at read time (design §4.4). */
+  private entryState(entry: PoolEntry): { entry: PoolEntry; availability: PoolAvailability; reason?: string } {
+    const source = entry.origin.source;
+    if (source.kind === "file") {
+      if (fs.existsSync(source.path)) return { entry, availability: "ready" };
+      return { entry, availability: "unavailable", reason: "The recording is missing." };
+    }
+    if (entry.tiles !== undefined && entry.tiles.length > 0) {
+      const mediaDir = path.join(this.pool.mediaRoot, entry.poolId);
+      const missing = entry.tiles.some((tile) => !fs.existsSync(path.join(mediaDir, tile.poolFile)));
+      if (!missing) return { entry, availability: "ready-copied" };
+      const canReFetch = entry.tiles.some((tile) => tile.clipId) || (entry.origin.clipRefs ?? []).some((ref) => ref.clipId);
+      if (canReFetch) return { entry, availability: "re-derivable" };
+      return { entry, availability: "unavailable", reason: "The copied clip media is missing and cannot be re-fetched." };
+    }
+    // No tiles: a vod entry whose media has not been copied yet.
+    const runExists = this.store.read(entry.origin.runId) !== null;
+    if (runExists) {
+      if (this.vodEntryMediaReady(entry)) return { entry, availability: "ready" };
+      return { entry, availability: "awaiting-media" };
+    }
+    const canReFetch = (entry.origin.clipRefs ?? []).some((ref) => ref.clipId)
+      || this.sessions.readSignals(String(source.sessionStartedAtMs)) !== null;
+    if (canReFetch) return { entry, availability: "re-derivable" };
+    return { entry, availability: "unavailable", reason: "The clip media can no longer be re-fetched." };
+  }
+
+  /** Whether a vod entry's pick has fully-ready media in its origin run's current segment map. */
+  private vodEntryMediaReady(entry: PoolEntry): boolean {
+    const manifest = this.store.read(entry.origin.runId);
+    if (!manifest) return false;
+    const key = this.sourceKeyForEntry(manifest, entry.origin.source);
+    const runSource = sourceForKey(manifest.sources, key);
+    if (!runSource || runSource.source.kind !== "twitch-vod") return false;
+    const dir = this.store.dirOf(manifest.runId);
+    const sourceDir = sourceArtifactDir(dir, manifest.sources, key);
+    const map = readSegmentMap(sourceDir);
+    const sourcePicks = readSelection(dir).picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === key);
+    const plans = planPickMedia(sourcePicks, runSource.source.vodDurationSec, map);
+    const index = sourcePicks.findIndex((pick) => pick.startSec === entry.origin.startSec && pick.endSec === entry.origin.endSec);
+    return index >= 0 && plans[index]?.ready === true;
+  }
+
+  /** A run's own media availability, in the same vocabulary as a pool entry. */
+  private runAvailability(manifest: JobManifest): { availability: PoolAvailability; reason?: string } {
+    let hasReDerivable = false;
+    for (const runSource of manifest.sources) {
+      const source = runSource.source;
+      if (source.kind === "file") {
+        if (!fs.existsSync(source.path)) return { availability: "unavailable", reason: "The recording is missing." };
+        continue;
+      }
+      const sourceDir = sourceArtifactDir(this.store.dirOf(manifest.runId), manifest.sources, runSource.key);
+      const map = readSegmentMap(sourceDir);
+      const fetched = Object.values(map.segments).some((record) => record.state === "ready" && record.clipId && record.localFile && fs.existsSync(record.localFile));
+      if (!fetched) hasReDerivable = true;
+    }
+    return hasReDerivable ? { availability: "re-derivable" } : { availability: "ready" };
   }
 
   /** The review screen's view: state, previews, outputs, and thumbnail options. */
@@ -975,7 +1315,12 @@ export class HighlightsService {
       // review, so a publish that landed during the copy is never overwritten
       // by the stale snapshot read at the top.
       const fresh = readReview(dir);
-      await writeReview(dir, { ...fresh, exportedAt: this.now(), exportBundle: result.bundleName });
+      await writeReview(dir, {
+        ...fresh,
+        exportedAt: this.now(),
+        firstExportedAt: fresh.firstExportedAt ?? this.now(),
+        exportBundle: result.bundleName,
+      });
       // Retention 0 and the intermediates toggle both fire immediately.
       await this.sweepCleanup();
       return result;
@@ -1366,6 +1711,7 @@ export class HighlightsService {
       settings: this.settings(),
       now: this.now,
       log: this.log,
+      poolIndexPath: this.pool.indexPath,
     });
   }
 
@@ -1536,6 +1882,13 @@ function readTranscriptSegments(file: string): ShortlistSegment[] {
   } catch {
     return [];
   }
+}
+
+/** Source identity (§8.1): two file sources are the same when their paths are equal; two twitch-vod sources when their vodIds are equal. */
+function sameSourceIdentity(a: JobSource, b: JobSource): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "file") return a.path === (b as Extract<JobSource, { kind: "file" }>).path;
+  return a.vodId === (b as Extract<JobSource, { kind: "twitch-vod" }>).vodId;
 }
 
 /** The transcript text overlapping one pick, joined as the review's snippet. */

@@ -106,7 +106,7 @@ describe("highlights job store", () => {
     fs.writeFileSync(path.join(store.dirOf(manifest.runId), "audio.wav"), "fake");
     expect(store.read(manifest.runId)).not.toBeNull();
 
-    store.discardRun(manifest.runId);
+    await store.discardRun(manifest.runId);
 
     expect(fs.existsSync(store.dirOf(manifest.runId))).toBe(false);
     expect(store.listRuns().runs).toEqual([]);

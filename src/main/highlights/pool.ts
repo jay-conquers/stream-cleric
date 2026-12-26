@@ -1,0 +1,389 @@
+/**
+ * The compilation pool store (#753 Batch MS-3, design §4.1).
+ *
+ * The pool is the persistent shelf a streamer saves picks into. The index is
+ * one private file at `<highlightsRoot>/pool/pool.json` — the service is its
+ * only writer — and copied clip media lives under
+ * `<highlightsRoot>/pool/media/<poolId>/`. A missing or corrupt index reads as
+ * an empty pool, never as a crash.
+ *
+ * Session pins are kept in the index (§4.1/§8.3): an entry whose origin source
+ * is a Twitch VOD pins the session `String(source.sessionStartedAtMs)` for as
+ * long as the entry lives, so the session prune never removes a session a pool
+ * entry still needs.
+ */
+
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type { JobSource } from "../../shared/highlights";
+import type { PoolCollection, PoolEntry } from "../../shared/highlights-pool";
+import { readJson, tightenFile, writePrivateJson } from "../../shared/private-file";
+import { jsonObject } from "../../shared/record";
+import { highlightsRoot } from "./job-store";
+
+const INDEX_VERSION = 1;
+
+export interface HighlightsPoolStoreOptions {
+  configDir: string;
+  now?: () => number;
+}
+
+interface PoolIndex {
+  version: 1;
+  entries: PoolEntry[];
+  collections: PoolCollection[];
+  sessionPins: Record<string, number>;
+}
+
+export class HighlightsPoolStore {
+  /** The pool index file, read fresh by the auto-delete sweep. */
+  readonly indexPath: string;
+  /** The copied-media root: `<highlightsRoot>/pool/media`. */
+  readonly mediaRoot: string;
+  private readonly clock: () => number;
+  private entries: PoolEntry[] = [];
+  private collections: PoolCollection[] = [];
+  private sessionPins: Record<string, number> = {};
+
+  constructor(options: HighlightsPoolStoreOptions) {
+    this.indexPath = path.join(highlightsRoot(options.configDir), "pool", "pool.json");
+    this.mediaRoot = path.join(highlightsRoot(options.configDir), "pool", "media");
+    this.clock = options.now ?? Date.now;
+    const loaded = readIndex(readJson(this.indexPath));
+    this.entries = loaded.entries;
+    this.collections = loaded.collections;
+    this.sessionPins = loaded.sessionPins;
+    tightenFile(this.indexPath);
+  }
+
+  /** Every entry and collection, each a copy. */
+  list(): { entries: PoolEntry[]; collections: PoolCollection[] } {
+    return {
+      entries: this.entries.map(cloneEntry),
+      collections: this.collections.map((collection) => ({ ...collection })),
+    };
+  }
+
+  /** The live entries saved from one run, in order. */
+  entriesForRun(runId: string): PoolEntry[] {
+    return this.entries.filter((entry) => entry.origin.runId === runId).map(cloneEntry);
+  }
+
+  /** Add entries (their poolIds already set), pinning any Twitch VOD session. */
+  async addEntries(entries: PoolEntry[]): Promise<void> {
+    for (const entry of entries) {
+      this.entries.push(cloneEntry(entry));
+      if (entry.origin.source.kind === "twitch-vod") {
+        this.bumpPin(String(entry.origin.source.sessionStartedAtMs), 1);
+      }
+    }
+    await this.save();
+  }
+
+  /** Remove one entry: unpin its session and delete its copied media. */
+  async removeEntry(poolId: string): Promise<void> {
+    const removed = this.entries.find((entry) => entry.poolId === poolId);
+    this.entries = this.entries.filter((entry) => entry.poolId !== poolId);
+    if (removed?.origin.source.kind === "twitch-vod") {
+      this.bumpPin(String(removed.origin.source.sessionStartedAtMs), -1);
+    }
+    this.removeMediaDir(poolId);
+    await this.save();
+  }
+
+  /** Remove every entry saved from a run (re-save replacement or a discard's pool removal). */
+  async removeEntriesForRun(runId: string): Promise<void> {
+    const removed = this.entries.filter((entry) => entry.origin.runId === runId);
+    this.entries = this.entries.filter((entry) => entry.origin.runId !== runId);
+    for (const entry of removed) {
+      if (entry.origin.source.kind === "twitch-vod") {
+        this.bumpPin(String(entry.origin.source.sessionStartedAtMs), -1);
+      }
+      this.removeMediaDir(entry.poolId);
+    }
+    await this.save();
+  }
+
+  /** Create a named collection. */
+  async createCollection(name: string): Promise<PoolCollection> {
+    const collection: PoolCollection = { collectionId: randomUUID(), name, createdAt: this.clock() };
+    this.collections.push(collection);
+    await this.save();
+    return { ...collection };
+  }
+
+  /** Rename a collection. A missing id is a no-op. */
+  async renameCollection(collectionId: string, name: string): Promise<void> {
+    const collection = this.collections.find((item) => item.collectionId === collectionId);
+    if (!collection) return;
+    collection.name = name;
+    await this.save();
+  }
+
+  /** Delete a collection, untagging its entries. Media is untouched. */
+  async deleteCollection(collectionId: string): Promise<void> {
+    this.collections = this.collections.filter((item) => item.collectionId !== collectionId);
+    for (const entry of this.entries) {
+      entry.collectionIds = entry.collectionIds.filter((id) => id !== collectionId);
+    }
+    await this.save();
+  }
+
+  /** Set one entry's collection tags. A missing id is a no-op. */
+  async setEntryCollections(poolId: string, collectionIds: string[]): Promise<void> {
+    const entry = this.entries.find((item) => item.poolId === poolId);
+    if (!entry) return;
+    entry.collectionIds = [...collectionIds];
+    await this.save();
+  }
+
+  /** Land the copied tiles for a batch of awaiting entries, in one index write (§4.2). */
+  async updateEntryTiles(updates: { poolId: string; tiles: NonNullable<PoolEntry["tiles"]> }[]): Promise<void> {
+    let changed = false;
+    for (const update of updates) {
+      const entry = this.entries.find((item) => item.poolId === update.poolId);
+      if (entry) {
+        entry.tiles = update.tiles;
+        changed = true;
+      }
+    }
+    if (changed) await this.save();
+  }
+
+  /** Whether a session is pinned by any live pool entry. */
+  isSessionPinned(sessionId: string): boolean {
+    return (this.sessionPins[sessionId] ?? 0) > 0;
+  }
+
+  /** The recording paths referenced by live file-source entries (used by §4's sweep protection). */
+  protectedRecordingPaths(): Set<string> {
+    const paths = new Set<string>();
+    for (const entry of this.entries) {
+      if (entry.origin.source.kind === "file" && entry.origin.source.path) {
+        paths.add(entry.origin.source.path);
+      }
+    }
+    return paths;
+  }
+
+  /**
+   * Copy a ready plan's tile files into `pool/media/<poolId>/`, crash-atomically:
+   * copy into a staging directory, then rename it into place. The index write
+   * that lands the entry follows, so a crash before the rename leaves only a
+   * staging directory, never a half-copied entry.
+   */
+  async copyTileFiles(poolId: string, files: { from: string; to: string }[]): Promise<void> {
+    const mediaDir = path.join(this.mediaRoot, poolId);
+    const staging = path.join(this.mediaRoot, `.staging-${poolId}`);
+    await fs.promises.rm(staging, { recursive: true, force: true });
+    await fs.promises.rm(mediaDir, { recursive: true, force: true });
+    await fs.promises.mkdir(staging, { recursive: true });
+    for (const file of files) {
+      await fs.promises.copyFile(file.from, path.join(staging, file.to));
+    }
+    await fs.promises.rename(staging, mediaDir);
+  }
+
+  private bumpPin(sessionId: string, delta: number): void {
+    const next = (this.sessionPins[sessionId] ?? 0) + delta;
+    if (next <= 0) delete this.sessionPins[sessionId];
+    else this.sessionPins[sessionId] = next;
+  }
+
+  private removeMediaDir(poolId: string): void {
+    try {
+      fs.rmSync(path.join(this.mediaRoot, poolId), { recursive: true, force: true });
+    } catch {
+      // Best-effort: a failed delete leaves an orphan media dir, never a crash.
+    }
+  }
+
+  private save(): Promise<void> {
+    const index: PoolIndex = { version: INDEX_VERSION, entries: this.entries, collections: this.collections, sessionPins: this.sessionPins };
+    return writePrivateJson(this.indexPath, index).catch(() => undefined);
+  }
+}
+
+/** The recording paths the pool index protects, read fresh from disk at sweep start (§4). */
+export function readProtectedRecordingPaths(indexPath: string): Set<string> {
+  const row = jsonObject(readJson(indexPath));
+  if (!row || row.version !== INDEX_VERSION || !Array.isArray(row.entries)) return new Set<string>();
+  const paths = new Set<string>();
+  for (const item of row.entries) {
+    const entry = jsonObject(item);
+    const origin = jsonObject(entry?.origin);
+    const source = jsonObject(origin?.source);
+    if (source?.kind === "file" && typeof source.path === "string" && source.path) {
+      paths.add(source.path);
+    }
+  }
+  return paths;
+}
+
+function cloneEntry(entry: PoolEntry): PoolEntry {
+  return JSON.parse(JSON.stringify(entry)) as PoolEntry;
+}
+
+function readIndex(input: unknown): PoolIndex {
+  const row = jsonObject(input);
+  if (!row || row.version !== INDEX_VERSION) return { version: 1, entries: [], collections: [], sessionPins: {} };
+  const entries: PoolEntry[] = [];
+  if (Array.isArray(row.entries)) {
+    for (const item of row.entries) {
+      const entry = storedEntry(item);
+      if (entry) entries.push(entry);
+    }
+  }
+  const collections: PoolCollection[] = [];
+  if (Array.isArray(row.collections)) {
+    for (const item of row.collections) {
+      const collection = storedCollection(item);
+      if (collection) collections.push(collection);
+    }
+  }
+  const sessionPins: Record<string, number> = {};
+  const pins = jsonObject(row.sessionPins);
+  if (pins) {
+    for (const [sessionId, value] of Object.entries(pins)) {
+      if (typeof value === "number" && Number.isFinite(value) && value > 0) sessionPins[sessionId] = value;
+    }
+  }
+  return { version: 1, entries, collections, sessionPins };
+}
+
+function storedCollection(input: unknown): PoolCollection | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  if (typeof row.collectionId !== "string" || !row.collectionId) return null;
+  if (typeof row.name !== "string") return null;
+  const createdAt = finiteTime(row.createdAt);
+  if (createdAt === null) return null;
+  return { collectionId: row.collectionId, name: row.name, createdAt };
+}
+
+function storedEntry(input: unknown): PoolEntry | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  if (typeof row.poolId !== "string" || !row.poolId) return null;
+  const createdAt = finiteTime(row.createdAt);
+  if (createdAt === null) return null;
+  const origin = jsonObject(row.origin);
+  if (!origin) return null;
+  if (typeof origin.runId !== "string" || !origin.runId) return null;
+  if (typeof origin.runLabel !== "string") return null;
+  const source = storedSource(jsonObject(origin.source));
+  if (!source) return null;
+  const startSec = finiteNumber(origin.startSec);
+  const endSec = finiteNumber(origin.endSec);
+  if (startSec === null || endSec === null || endSec <= startSec) return null;
+  const entry: PoolEntry = {
+    poolId: row.poolId,
+    createdAt,
+    origin: {
+      runId: origin.runId,
+      runLabel: origin.runLabel,
+      source,
+      startSec,
+      endSec,
+    },
+    collectionIds: stringList(row.collectionIds) ?? [],
+  };
+  if (typeof origin.reason === "string") entry.origin.reason = origin.reason;
+  if (typeof origin.transcript === "string") entry.origin.transcript = origin.transcript;
+  const clipRefs = storedClipRefs(origin.clipRefs);
+  if (clipRefs && clipRefs.length > 0) entry.origin.clipRefs = clipRefs;
+  if (typeof row.mediaFile === "string" && row.mediaFile) entry.mediaFile = row.mediaFile;
+  const tiles = storedTiles(row.tiles);
+  if (tiles && tiles.length > 0) entry.tiles = tiles;
+  return entry;
+}
+
+function storedSource(input: Record<string, unknown> | null): JobSource | null {
+  if (!input) return null;
+  if (input.kind === "file") {
+    if (typeof input.path !== "string") return null;
+    const startMs = finiteNumber(input.startMs);
+    if (startMs === null) return null;
+    return { kind: "file", path: input.path, startMs };
+  }
+  if (input.kind === "twitch-vod") {
+    if (typeof input.vodId !== "string" || !input.vodId) return null;
+    if (typeof input.broadcasterId !== "string" || !input.broadcasterId) return null;
+    const sessionStartedAtMs = finiteNumber(input.sessionStartedAtMs);
+    const vodCreatedAtMs = finiteNumber(input.vodCreatedAtMs);
+    const vodDurationSec = finiteNumber(input.vodDurationSec);
+    if (sessionStartedAtMs === null || vodCreatedAtMs === null || vodDurationSec === null) return null;
+    const mutedSegments = storedMutedSegments(input.mutedSegments);
+    return {
+      kind: "twitch-vod",
+      vodId: input.vodId,
+      broadcasterId: input.broadcasterId,
+      sessionStartedAtMs,
+      vodCreatedAtMs,
+      vodDurationSec,
+      mutedSegments,
+      ...(typeof input.title === "string" && input.title ? { title: input.title } : {}),
+    };
+  }
+  return null;
+}
+
+function storedMutedSegments(value: unknown): { offsetSec: number; durationSec: number }[] | null {
+  if (value === null || value === undefined) return null;
+  if (!Array.isArray(value)) return null;
+  const out: { offsetSec: number; durationSec: number }[] = [];
+  for (const item of value) {
+    const segment = jsonObject(item);
+    const offsetSec = finiteNumber(segment?.offsetSec);
+    const durationSec = finiteNumber(segment?.durationSec);
+    if (offsetSec === null || durationSec === null) return null;
+    out.push({ offsetSec, durationSec });
+  }
+  return out;
+}
+
+function storedClipRefs(value: unknown): { clipId: string; vodOffsetSec: number; durationSec: number }[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: { clipId: string; vodOffsetSec: number; durationSec: number }[] = [];
+  for (const item of value) {
+    const row = jsonObject(item);
+    if (!row || typeof row.clipId !== "string" || !row.clipId) return null;
+    const vodOffsetSec = finiteNumber(row.vodOffsetSec);
+    const durationSec = finiteNumber(row.durationSec);
+    if (vodOffsetSec === null || durationSec === null) return null;
+    out.push({ clipId: row.clipId, vodOffsetSec, durationSec });
+  }
+  return out;
+}
+
+function storedTiles(value: unknown): PoolEntry["tiles"] | null {
+  if (!Array.isArray(value)) return null;
+  const out: NonNullable<PoolEntry["tiles"]> = [];
+  for (const item of value) {
+    const row = jsonObject(item);
+    if (!row || typeof row.poolFile !== "string" || !row.poolFile) return null;
+    if (typeof row.clipId !== "string") return null;
+    const coverageStartSec = finiteNumber(row.coverageStartSec);
+    const coverageEndSec = finiteNumber(row.coverageEndSec);
+    const clipStartSec = finiteNumber(row.clipStartSec);
+    const durationSec = finiteNumber(row.durationSec);
+    if (coverageStartSec === null || coverageEndSec === null || clipStartSec === null || durationSec === null) return null;
+    out.push({ poolFile: row.poolFile, clipId: row.clipId, coverageStartSec, coverageEndSec, clipStartSec, durationSec });
+  }
+  return out;
+}
+
+function stringList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  if (value.some((item) => typeof item !== "string")) return null;
+  return value as string[];
+}
+
+function finiteTime(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.round(value)) : null;
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}

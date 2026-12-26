@@ -133,18 +133,18 @@ describe("highlights approval gating", () => {
 });
 
 describe("highlights run lifecycle", () => {
-  it("discards a terminal run and removes its directory", () => {
+  it("discards a terminal run and removes its directory", async () => {
     const { configDir, runId } = makeRun();
     const service = makeService(configDir);
     const runDir = path.join(configDir, "highlights", "runs", runId);
 
-    service.discardRun(runId);
+    await service.discardRun(runId);
 
     expect(fs.existsSync(runDir)).toBe(false);
     expect(service.listRuns()).toEqual([]);
   });
 
-  it("refuses to discard a running run", () => {
+  it("refuses to discard a running run", async () => {
     const { configDir, runId } = makeRun();
     const runDir = path.join(configDir, "highlights", "runs", runId);
     const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "job.json"), "utf8")) as Record<string, unknown>;
@@ -152,14 +152,14 @@ describe("highlights run lifecycle", () => {
     fs.writeFileSync(path.join(runDir, "job.json"), JSON.stringify(manifest));
     const service = makeService(configDir);
 
-    expect(() => service.discardRun(runId)).toThrow(/cancel/i);
+    await expect(service.discardRun(runId)).rejects.toThrow(/cancel/i);
     expect(fs.existsSync(runDir)).toBe(true);
   });
 
-  it("refuses to discard an unknown run", () => {
+  it("refuses to discard an unknown run", async () => {
     const { configDir } = makeRun();
     const service = makeService(configDir);
-    expect(() => service.discardRun("missing")).toThrow("That run could not be found.");
+    await expect(service.discardRun("missing")).rejects.toThrow("That run could not be found.");
   });
 });
 
