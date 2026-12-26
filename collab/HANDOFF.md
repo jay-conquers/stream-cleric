@@ -2463,3 +2463,30 @@ One shared free-text **AI preferences** field for Highlights, with Jay's three r
 
 ### Provenance
 Built by DeepSeek V4 Flash via OpenCode under coordinator brief BRIEF-633.md; one run, no send-backs, $0.1948 at the binding meter. Coordinator audited the full diff and re-ran all gates independently. Run report: RUN-REPORT-633.md.
+
+## Close-guard for running Highlights jobs (#640)
+
+Jay's ask: closing the app mid-job used to kill the run silently — and the moment auto-prep starts (right after a stream ends) is exactly the moment a streamer closes the app. Now a close or quit over a running Highlights job asks first, and an OS shutdown marks the run and gets out of the way.
+
+### What changed
+- **The guard** (`src/main/highlights/close-guard.ts`, new): an Electron-free `createCloseGuard` in the quit-saves / close-prompt shape, with injected deps (read the active job, ask, mark interrupted). No active job -> the close falls through to the existing unsaved-draft prompt, unchanged. Active job -> Keep working cancels the close and leaves the run alone; Close anyway remembers the approved run id and still consults the draft prompt (a different question). A throwing prompt reads as Close anyway (the close-prompt rule: a prompt must not trap the quit); a throwing read reads as no job.
+- **The read**: `ActiveJob` gains `sourceName` (the recording basename — the way the Highlights page names a run), and `readActiveJob` is consumed by the close path it was built for in HF-3. The wiring builds a fresh `HighlightsRunIndex` per check: the read stays read-only and never constructs the service.
+- **The dialog** (`src/main/index.ts`): native `dialog.showMessageBox` (the character-voice precedent), parented to the desk window when one is alive. Message "Highlights is still running"; detail names the recording and the stage (`HIGHLIGHT_STEP_LABELS` plus the step's own detail line) and the consequence: the run stops where it is, shows as interrupted, and can be picked back up from Highlights next launch. Buttons exactly ["Keep working", "Close anyway"], defaultId and cancelId both 0 — closing is never the default.
+- **The marking**: the quit drain calls `guard.settleOnQuit()` after the final saves flush and before the log flush, in a try/catch that logs. It marks only when the quit actually drains, and only if the user-approved run is still the active one — a finished run or a different run is never marked on a stale approval. The marking itself is `runtime.highlights().reconcileInterruptedRuns()`: the SAME interrupted record the startup watchdog writes for a crash-orphaned run. One reconcile path, no second mechanism, no new report shape.
+- **OS shutdown**: `powerMonitor` "shutdown" and the window's "session-end" event latch the guard's shutdown flag and allow the close prompt — no dialog ever on that path; the marking starts at the event, and `settleOnQuit` completes it in the drain if a quit follows.
+
+### Design resolutions (the issue left these open)
+- Deliberate quit uses the same interrupted marking as a crash (brief resolution, consistent with the issue text).
+- Resume vs restart unchanged: interrupted runs already retry/resume through the existing machinery, and the dialog copy says exactly that.
+- Scope guards held: no change to auto-prep triggers, no keep-running-after-close behaviour, no new IPC channels, no renderer changes, the runner untouched.
+
+### Tests
+10 new tests in `tests/close-guard.test.ts` (suite 3,448 -> 3,458): no-job passthrough (the fallback answer passes through and ask is never called), Keep working, Close anyway with the draft prompt consulted and the same run marked at settle, finished-run and different-run non-marking, approval cleared at settle, the shutdown latch (no ask, no fallback), a throwing prompt, a repeated shutdown notice marking once with failures swallowed, and settle never throwing. `tests/job-state.test.ts` expectations updated for `sourceName`.
+
+### Gates
+- typecheck x2 clean; lint 0 errors (133 warnings).
+- Coordinator independent re-run: 3,457/3,458 — sole failure the waived widget-registry browser timeout (30000 ms), log-verified.
+- PR #726 CI: ubuntu + windows fully green; the macOS job's only failures were the two waived flakes (widget-registry 30000 ms browser timeout and rvc-runtime 20000 ms download-progress timeout), job-log verified; merged under the standing flake rule. Merge commit `1ee16fc`.
+
+### Provenance
+Built by DeepSeek V4 Flash via OpenCode under coordinator brief BRIEF-CG-640.md; one run, no send-backs, $0.0329 at the binding meter. Coordinator audited the full diff line-by-line and re-ran all gates independently.
