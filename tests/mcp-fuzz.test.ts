@@ -123,6 +123,9 @@ const VALID_RAW: Record<string, string> = {
   highlights_proposal_submit: `{"runId":"run-1","step":"selection","candidateIds":["0123456789abcdef"]}`,
   highlights_proposal_revise: `{"runId":"run-1","step":"titling","titles":["The run"],"reelThumbnailLines":["Best"],"vodThumbnailLines":["Moments"]}`,
   highlights_export: `{"runId":"run-1"}`,
+  highlights_pool_save: `{"runId":"run-1","collectionIds":["collection-1"]}`,
+  highlights_pool_remove: `{"poolId":"pool-1"}`,
+  highlights_compilation_start: `{"entryIds":["pool-1"]}`,
 };
 
 /** The single id-like field per tool that takes one. moderate_timeout shares messageId and is looped with its seconds. */
@@ -176,6 +179,8 @@ const ID_FIELD: Record<string, string> = {
   highlights_proposal_submit: "runId",
   highlights_proposal_revise: "runId",
   highlights_export: "runId",
+  highlights_pool_save: "runId",
+  highlights_pool_remove: "poolId",
 };
 
 function plan(tool: string, raw: string): ReturnType<typeof planMcpCall> {
@@ -231,8 +236,11 @@ describe("mcp fuzz enumeration sanity", () => {
       "command_set_enabled",
       "event_alerts_save",
       "event_alerts_test",
+      "highlights_compilation_start",
       "highlights_export",
       "highlights_marker",
+      "highlights_pool_remove",
+      "highlights_pool_save",
       "highlights_preferences_save",
       "highlights_proposal_revise",
       "highlights_proposal_submit",

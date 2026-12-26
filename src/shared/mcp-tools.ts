@@ -22,12 +22,12 @@ import { parseSavedSelection, type PlatformSelection } from "./platform/selectio
 import { DEFAULT_OVERLAY_PORT } from "./defaults";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
 import { ALERT_KINDS, type AlertKind, type AlertPlatforms } from "./alerts";
-import { HIGHLIGHTS_AGENT_STEPS, HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_BRAINS, HIGHLIGHT_STEP_LABELS, HIGHLIGHTS_RUN_INDEX_REASON_MAX, type HighlightStepId, type HighlightsAgentStep, type HighlightsBrain, type RunStatus } from "./highlights";
+import { HIGHLIGHT_STEPS, HIGHLIGHTS_AGENT_STEPS, HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_BRAINS, HIGHLIGHT_STEP_LABELS, HIGHLIGHTS_RUN_INDEX_REASON_MAX, type HighlightStepId, type HighlightsAgentStep, type HighlightsBrain, type RunStatus } from "./highlights";
 import { MAX_TITLE_OPTIONS, SELECTION_EXCERPT_MAX, TITLE_LINE_MAX } from "./highlights-proposal";
 import type { ReviewState } from "./highlights-review";
 import type { CharacterVoiceStatus } from "./character-voice";
 import { normalizeCharacterVoiceId } from "./character-voice";
-import { DEFAULT_BUILTIN_TTS, DEFAULT_TEMPLATES, TTS_TRIGGERS, type BuiltinTtsSettings, type TtsTemplateKey } from "./tts-builtin";
+import { canonicalSourceKey } from "./highlights-source-key";import { DEFAULT_BUILTIN_TTS, DEFAULT_TEMPLATES, TTS_TRIGGERS, type BuiltinTtsSettings, type TtsTemplateKey } from "./tts-builtin";
 import { ASK_PROMPT_MAX } from "./ask-ai";
 import { clampInt } from "./values";
 import { resolveLayout, normalizeOverlayLayout } from "./overlay-layout";
@@ -79,6 +79,7 @@ export const READ_TOOL_NAMES = [
   "highlights_selection_read",
   "highlights_proposal_read",
   "highlights_review_read",
+  "highlights_pool_read",
   "highlights_settings_read",
   "audit_recent",
 ] as const;
@@ -96,6 +97,7 @@ export const HIGHLIGHTS_READ_TOOL_NAMES = [
   "highlights_selection_read",
   "highlights_proposal_read",
   "highlights_review_read",
+  "highlights_pool_read",
   "highlights_settings_read",
 ] as const;
 
@@ -147,6 +149,8 @@ export const LIVE_TOOL_NAMES = [
   "highlights_review_start",
   "highlights_review_render",
   "highlights_thumbnail_generate",
+  "highlights_pool_save",
+  "highlights_compilation_start",
   "bot_command_invoke",
 ] as const;
 
@@ -170,6 +174,7 @@ export const GUARDED_TOOL_NAMES = [
   "layouts_delete",
   "ask_profiles_delete",
   "highlights_run_discard",
+  "highlights_pool_remove",
   "speech_settings_set",
   "ask_profiles_save",
   "ask_memory_clear",
@@ -288,11 +293,12 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   blocked_terms_read: "The shared blocked-word list the Safety page edits: each word with its action and timeout, and which of Bot, Speech, and Ask enforce it.",
   highlights_runs_read: "Every highlights run: id, status, source name, created time, the current step, and, for a run waiting on the user's agent, which steps it waits on and since when. No file path.",
   highlights_run_read: "One highlights run's full view: id, status, source name, created time, current step, heartbeat, the delivery report with every artifact reduced to a file name, and, for a run waiting on the user's agent, which steps it waits on and since when. No file path.",
-  highlights_sources_read: "The recordings folder listing: each source's id, file name, size, recorded time, and whether session signals sit beside it, plus the listing's cannot-read note when present. The folder itself is not named.",
-  highlights_candidates_read: "One run's shortlist: candidate id, start, end, duration, score, signal reasons, seeds, a scrubbed transcript excerpt, and whether a cached frame exists. No frame bytes and no path.",
+  highlights_sources_read: "The recordings folder listing and the archived sessions. Each recording carries its id, file name, size, recorded time, whether session signals sit beside it, and its compilation availability. Each session carries its id, start and end, bound VOD title and id when known, every run it belongs to, and its compilation availability. The listing's cannot-read note is included when present. The folder itself and every path stay in the app.",
+  highlights_candidates_read: "One run's shortlist: candidate id, start, end, duration, score, signal reasons, seeds, a scrubbed transcript excerpt, whether a cached frame exists, and the candidate's source on a multi-source run. A multi-source run also groups the candidates by source, each group naming its own duration and degraded state. No frame bytes and no path.",
   highlights_selection_read: "One run's current ordered picks, by start and end with each duration. No path.",
   highlights_proposal_read: "The run's proposal: proposed picks with reasons, drafted titles and thumbnail lines, and the connection label and model recorded with each. A half the user's agent submitted names the agent instead. No endpoint and no key.",
   highlights_review_read: "One run's review view: state, the two title lines, previews and the final reel by file name, the two thumbnail options by option, and, for a run waiting on the user's agent, which steps it waits on and since when. No media bytes and no path.",
+  highlights_pool_read: "The compilation pool: saved moments with their source label, range, reason, collection tags, and live availability; each collection; each retained run's label, source names, and availability; and startable sessions. No file path and no media bytes.",
   highlights_settings_read: "The Highlights settings: whether a source folder is set, the whisper model, auto-prepare, the AI preferences text, the brain each judgment step uses (none, a model, or the user's agent), and the selection and titling model links as a connection id and model. The two offer-seen flags are not read, and the source folder value never crosses.",
   audit_recent: "Recent MCP audit entries, already redacted. Needs the safety grant. Writes are listed, and so is each chat_recent, events_recent, ask_memory_read, unban_requests_list, and ask_pending read, and each Ask question pushed. Reading it is itself recorded. Other reads are not listed.",
 };
@@ -2291,7 +2297,7 @@ export function redactBlockedTerms(input: unknown): McpBlockedTerms {
 
 /* ---- highlights: the run lifecycle, rebuilt from the app's own views ---- */
 
-const HIGHLIGHT_STEPS: readonly HighlightStepId[] = ["source", "transcribe", "scan", "shortlist", "render", "review", "upload"];
+const HIGHLIGHT_STEP_IDS: readonly HighlightStepId[] = HIGHLIGHT_STEPS;
 const RUN_STATUSES: readonly RunStatus[] = ["running", "success", "partial", "failed", "cancelled", "interrupted"];
 const REVIEW_STATES: readonly ReviewState[] = ["draft", "in-review", "approved", "rendered"];
 const HIGHLIGHTS_CANDIDATE_ID = /^[a-f0-9]{16}$/;
@@ -2299,6 +2305,19 @@ const HIGHLIGHTS_SOURCE_ID = /^[a-f0-9]{16}$/;
 const HIGHLIGHTS_PREVIEWS_MAX = 100;
 const HIGHLIGHTS_PICKS_MAX = 100;
 const HIGHLIGHTS_TITLE_LINE_MAX = 200;
+
+/** The pool's availability vocabulary (#753 MS-3/§4.4), as every read names it. */
+const POOL_AVAILABILITIES = ["ready-copied", "ready", "awaiting-media", "re-derivable", "unavailable"] as const;
+type PoolAvailabilityName = (typeof POOL_AVAILABILITIES)[number];
+
+function poolAvailabilityOf(value: unknown): PoolAvailabilityName {
+  return POOL_AVAILABILITIES.includes(value as PoolAvailabilityName) ? value as PoolAvailabilityName : "unavailable";
+}
+
+/** A source key in its canonical form: omitted for the primary source, as every persisted shape keeps it. */
+function sourceKeyOf(value: unknown): string | undefined {
+  return typeof value === "string" && value ? canonicalSourceKey(value) : undefined;
+}
 
 /** One step a run is parked on for the user's agent, and when it started waiting. */
 export interface McpHighlightsAwaiting {
@@ -2333,6 +2352,8 @@ export interface McpHighlightsRunRow {
   createdAt: number;
   step: HighlightStepId;
   stepLabel: string;
+  /** How many sources the run has (#753 MS-8). */
+  sourceCount?: number;
   /** The current step's latest detail line, scrubbed and capped. */
   stepDetail: string;
   /** The steps parked for the user's agent, when any are (#539). Absent when none are. */
@@ -2363,12 +2384,35 @@ export interface McpHighlightsSourceRow {
   sizeBytes: number;
   recordedAt: number;
   hasSignals: boolean;
+  /** §4.4 availability of this recording for a compilation (#753 MS-8). */
+  availability: "ready-copied" | "ready" | "awaiting-media" | "re-derivable" | "unavailable";
+  /** The reason, when the item is unavailable. */
+  reason?: string;
+}
+
+/** One archived session the source listing carries (#753 MS-8). The id is the session addressing. */
+export interface McpHighlightsSessionRow {
+  id: string;
+  startedAtMs: number;
+  endedAtMs: number;
+  /** The bound VOD's title, when it has one. */
+  title?: string;
+  /** The bound VOD's id, so a duplicate selection is visible. */
+  vodId?: string;
+  /** Every highlights run started from this session. */
+  runIds?: string[];
+  /** §4.4 availability of this session for a compilation. */
+  availability: "ready-copied" | "ready" | "awaiting-media" | "re-derivable" | "unavailable";
+  /** The reason, when the item is unavailable. */
+  reason?: string;
 }
 
 export interface McpHighlightsSources {
   /** Whether a recordings folder is configured. The value never crosses. */
   folderSet: boolean;
   sources: McpHighlightsSourceRow[];
+  /** The archived sessions, with their run memberships and compilation availability. */
+  sessions: McpHighlightsSessionRow[];
   /** The listing's own cannot-read note, scrubbed, or null. */
   note: string | null;
 }
@@ -2384,12 +2428,28 @@ export interface McpHighlightsCandidateRow {
   seeds: ("loudness" | "signal")[];
   transcript: string;
   hasFrame: boolean;
+  /** The candidate's source, on a multi-source run. Omitted for the primary source. */
+  sourceKey?: string;
+}
+
+/** One source's candidates, for a multi-source run (#753 MS-8). */
+export interface McpHighlightsCandidateGroup {
+  key: string;
+  name: string;
+  kind: "file" | "twitch-vod";
+  durationSec: number;
+  degraded: boolean;
+  pickedCount: number;
+  pickedDurationSec: number;
+  candidates: McpHighlightsCandidateRow[];
 }
 
 export interface McpHighlightsCandidatesView {
   runId: string;
   durationSec: number;
   candidates: McpHighlightsCandidateRow[];
+  /** Present only on a multi-source run, grouped in manifest order. */
+  groups?: McpHighlightsCandidateGroup[];
 }
 
 /** One ordered pick, as the selection read shows it. */
@@ -2397,6 +2457,8 @@ export interface McpHighlightsPickView {
   startSec: number;
   endSec: number;
   durationSec: number;
+  /** The pick's source, on a multi-source run. Omitted for the primary source. */
+  sourceKey?: string;
 }
 
 export interface McpHighlightsSelectionView {
@@ -2410,6 +2472,8 @@ export interface McpHighlightsProposedPick {
   endSec: number;
   durationSec: number;
   reason: string;
+  /** The pick's source, on a multi-source run. Omitted for the primary source. */
+  sourceKey?: string;
 }
 
 export interface McpHighlightsSelectionProposal {
@@ -2448,6 +2512,16 @@ export interface McpHighlightsReviewRead {
   outputs: { reel: string } | null;
   chosenThumbnail: "option-a" | "option-b" | null;
   thumbnails: { "option-a": string | null; "option-b": string | null };
+  /** The single-source VOD pick (#433), beside the reel pick. */
+  chosenVodThumbnail?: "option-a" | "option-b" | null;
+  /** Each source's own VOD pick (#753 MS-7), keyed by source. */
+  chosenVodThumbnails?: Record<string, "option-a" | "option-b"> | null;
+  /** The per-source VOD option files, by source key (#753 MS-7). File names only. */
+  vodThumbnailFiles?: Record<string, { "option-a": string | null; "option-b": string | null }> | null;
+  /** The per-source VOD thumbnail outcomes (#753 MS-7), when a publish recorded them. */
+  vodThumbnails?: { sourceKey: string; outcome: "set" | "skipped-no-pick" | "skipped-not-identified" | "failed"; note?: string; videoId?: string }[] | null;
+  /** The effective soft duration target in minutes (#753 MS-6). Zero = none. */
+  targetDurationMinutes?: number | null;
   reviewError: string | null;
   renderError: string | null;
   /** The steps parked for the user's agent, when any are (#539). Absent when none are. A park never changes `state`. */
@@ -2481,6 +2555,69 @@ export interface McpHighlightsPendingRun {
   sourceName: string;
   /** The steps the run waits on the agent for. A run with none is not listed. */
   awaiting: McpHighlightsAwaiting[];
+}
+
+/** One saved moment in the pool, rebuilt field by field so no path can ride along. */
+export interface McpHighlightsPoolEntry {
+  poolId: string;
+  createdAt: number;
+  origin: {
+    runId: string;
+    /** The source's display name at save time. */
+    runLabel: string;
+    /** `file` or `twitch-vod`: the source kind, never its path or id. */
+    kind: "file" | "twitch-vod";
+    startSec: number;
+    endSec: number;
+    durationSec: number;
+    /** The proposal's one-line reason, when it had one. */
+    reason?: string;
+    /** The pick's transcript excerpt, when it had one. */
+    transcript?: string;
+    /** How many clip ids the moment can be re-fetched from. */
+    clipRefCount: number;
+  };
+  collectionIds: string[];
+  availability: "ready-copied" | "ready" | "awaiting-media" | "re-derivable" | "unavailable";
+  reason?: string;
+  /** Whether the entry carries copied media, without naming a file. */
+  hasCopiedMedia: boolean;
+  /** How many copied tile parts the entry holds. */
+  tileCount: number;
+}
+
+/** One named collection in the pool. */
+export interface McpHighlightsPoolCollection {
+  collectionId: string;
+  name: string;
+  createdAt: number;
+}
+
+/** One retained run in the pool browser read. */
+export interface McpHighlightsPoolRun {
+  runId: string;
+  /** The run-level label: a file name, or the first source's display name. */
+  label: string;
+  sourceNames: string[];
+  createdAt: number;
+  hasPoolEntries: boolean;
+  availability: "ready-copied" | "ready" | "awaiting-media" | "re-derivable" | "unavailable";
+  reason?: string;
+}
+
+/** One startable session row. The id is the session addressing. */
+export interface McpHighlightsPoolSession {
+  sessionId: string;
+  startedAtMs: number;
+  startable: true;
+}
+
+/** The compilation pool read, path-free as a whole. */
+export interface McpHighlightsPoolRead {
+  entries: McpHighlightsPoolEntry[];
+  collections: McpHighlightsPoolCollection[];
+  runs: McpHighlightsPoolRun[];
+  sessions: McpHighlightsPoolSession[];
 }
 
 /** Who authored one step of a proposal, as the audit records it. */
@@ -2559,7 +2696,7 @@ function fileName(input: unknown): string {
 }
 
 function stepOf(input: unknown): HighlightStepId {
-  return HIGHLIGHT_STEPS.includes(input as HighlightStepId) ? input as HighlightStepId : "source";
+  return HIGHLIGHT_STEP_IDS.includes(input as HighlightStepId) ? input as HighlightStepId : "source";
 }
 
 function runStatusOf(input: unknown): RunStatus {
@@ -2581,6 +2718,7 @@ function runRow(input: unknown): McpHighlightsRunRow | null {
   if (!row || !runId) return null;
   const step = stepOf(row.step);
   const awaiting = awaitingRows(row.awaitingAgent);
+  const sourceCount = wholeNumberOr(row.sourceCount, 0);
   return {
     runId,
     status: runStatusOf(row.status),
@@ -2588,6 +2726,7 @@ function runRow(input: unknown): McpHighlightsRunRow | null {
     createdAt: wholeNumberOr(row.createdAt, 0),
     step,
     stepLabel: HIGHLIGHT_STEP_LABELS[step],
+    ...(sourceCount > 0 ? { sourceCount } : {}),
     stepDetail: publicText(row.stepDetail, 500),
     ...(awaiting ? { awaitingAgent: awaiting } : {}),
   };
@@ -2613,12 +2752,12 @@ function redactHighlightsReport(input: unknown): McpHighlightsRunReport | null {
   const raw = jsonObject(row.artifacts);
   if (raw) {
     for (const [key, value] of Object.entries(raw)) {
-      if (!HIGHLIGHT_STEPS.includes(key as HighlightStepId)) continue;
+      if (!HIGHLIGHT_STEP_IDS.includes(key as HighlightStepId)) continue;
       const name = fileName(value);
       if (name) artifacts[key] = name;
     }
   }
-  const failedStep = HIGHLIGHT_STEPS.includes(row.failedStep as HighlightStepId) ? row.failedStep as HighlightStepId : undefined;
+  const failedStep = HIGHLIGHT_STEP_IDS.includes(row.failedStep as HighlightStepId) ? row.failedStep as HighlightStepId : undefined;
   const reason = optionalText(row.reason, HIGHLIGHTS_RUN_INDEX_REASON_MAX);
   const lastHeartbeat = typeof row.lastHeartbeat === "number" && Number.isFinite(row.lastHeartbeat) ? row.lastHeartbeat : undefined;
   return {
@@ -2637,7 +2776,7 @@ export function redactHighlightsRuns(input: unknown): McpHighlightsRunRow[] {
   return arrayOf(input).flatMap((item) => rowOrNull(runRow(item)));
 }
 
-/** The sources listing: folder presence only, each file by id and name, and the listing's note. */
+/** The sources listing: folder presence only, each file and session by id, and the listing's note. */
 export function redactHighlightsSources(input: unknown): McpHighlightsSources {
   const row = jsonObject(input) ?? {};
   const sources: McpHighlightsSourceRow[] = [];
@@ -2646,18 +2785,73 @@ export function redactHighlightsSources(input: unknown): McpHighlightsSources {
     const id = typeof file?.id === "string" && HIGHLIGHTS_SOURCE_ID.test(file.id) ? file.id : "";
     const name = fileName(file?.name);
     if (!id || !name) continue;
+    const reason = optionalText(file?.reason, 300);
     sources.push({
       id,
       name,
       sizeBytes: wholeNumberOr(file?.sizeBytes, 0),
       recordedAt: wholeNumberOr(file?.modifiedAt, 0),
       hasSignals: file?.hasSignals === true,
+      availability: poolAvailabilityOf(file?.availability),
+      ...(reason ? { reason } : {}),
+    });
+  }
+  const sessions: McpHighlightsSessionRow[] = [];
+  for (const item of arrayOf(row.sessions)) {
+    const session = jsonObject(item);
+    const id = typeof session?.id === "string" ? session.id.trim() : "";
+    if (!id) continue;
+    const title = optionalText(session?.title, 200);
+    const vodId = optionalText(session?.vodId, 200);
+    const runIds = arrayOf(session?.runIds)
+      .filter((value): value is string => typeof value === "string" && value.trim() !== "")
+      .map((value) => publicText(value, 80))
+      .slice(0, HIGHLIGHTS_PICKS_MAX);
+    const reason = optionalText(session?.reason, 300);
+    sessions.push({
+      id,
+      startedAtMs: wholeNumberOr(session?.startedAtMs, 0),
+      endedAtMs: wholeNumberOr(session?.endedAtMs, 0),
+      ...(title ? { title } : {}),
+      ...(vodId ? { vodId } : {}),
+      ...(runIds.length > 0 ? { runIds } : {}),
+      availability: poolAvailabilityOf(session?.availability),
+      ...(reason ? { reason } : {}),
     });
   }
   return {
     folderSet: typeof row.folder === "string" && row.folder.trim() !== "",
     sources,
+    sessions,
     note: optionalText(row.error, 300),
+  };
+}
+
+/** One candidate card, rebuilt. null when it has no usable id or range. */
+function candidateRow(input: unknown): McpHighlightsCandidateRow | null {
+  const candidate = jsonObject(input);
+  const id = typeof candidate?.id === "string" && HIGHLIGHTS_CANDIDATE_ID.test(candidate.id) ? candidate.id : "";
+  const startSec = seconds(candidate?.startSec);
+  const endSec = seconds(candidate?.endSec);
+  if (!id || endSec <= startSec) return null;
+  const reasons = jsonObject(candidate?.reasons);
+  const sourceKey = sourceKeyOf(candidate?.sourceKey);
+  return {
+    id,
+    startSec,
+    endSec,
+    durationSec: Math.round((endSec - startSec) * 1000) / 1000,
+    score: numberOr(candidate?.score, 0),
+    reasons: {
+      loudness: numberOr(reasons?.loudness, 0),
+      chat: numberOr(reasons?.chat, 0),
+      events: numberOr(reasons?.events, 0),
+      keywords: numberOr(reasons?.keywords, 0),
+    },
+    seeds: arrayOf(candidate?.seeds).filter((seed): seed is "loudness" | "signal" => seed === "loudness" || seed === "signal"),
+    transcript: publicText(candidate?.transcript, SELECTION_EXCERPT_MAX),
+    hasFrame: candidate?.thumbnail != null,
+    ...(sourceKey ? { sourceKey } : {}),
   };
 }
 
@@ -2665,32 +2859,30 @@ export function redactHighlightsSources(input: unknown): McpHighlightsSources {
 export function redactHighlightsCandidates(input: unknown): McpHighlightsCandidatesView {
   const row = jsonObject(input) ?? {};
   const runId = typeof row.runId === "string" ? row.runId.trim() : "";
-  const candidates: McpHighlightsCandidateRow[] = [];
-  for (const item of arrayOf(row.candidates)) {
-    const candidate = jsonObject(item);
-    const id = typeof candidate?.id === "string" && HIGHLIGHTS_CANDIDATE_ID.test(candidate.id) ? candidate.id : "";
-    const startSec = seconds(candidate?.startSec);
-    const endSec = seconds(candidate?.endSec);
-    if (!id || endSec <= startSec) continue;
-    const reasons = jsonObject(candidate?.reasons);
-    candidates.push({
-      id,
-      startSec,
-      endSec,
-      durationSec: Math.round((endSec - startSec) * 1000) / 1000,
-      score: numberOr(candidate?.score, 0),
-      reasons: {
-        loudness: numberOr(reasons?.loudness, 0),
-        chat: numberOr(reasons?.chat, 0),
-        events: numberOr(reasons?.events, 0),
-        keywords: numberOr(reasons?.keywords, 0),
-      },
-      seeds: arrayOf(candidate?.seeds).filter((seed): seed is "loudness" | "signal" => seed === "loudness" || seed === "signal"),
-      transcript: publicText(candidate?.transcript, SELECTION_EXCERPT_MAX),
-      hasFrame: candidate?.thumbnail != null,
+  const candidates: McpHighlightsCandidateRow[] = arrayOf(row.candidates).flatMap((item) => rowOrNull(candidateRow(item)));
+  const groups: McpHighlightsCandidateGroup[] = [];
+  for (const item of arrayOf(row.groups)) {
+    const group = jsonObject(item);
+    const key = typeof group?.key === "string" ? group.key.trim() : "";
+    if (!key) continue;
+    const groupCandidates: McpHighlightsCandidateRow[] = arrayOf(group?.candidates).flatMap((candidate) => rowOrNull(candidateRow(candidate)));
+    groups.push({
+      key,
+      name: fileName(group?.name),
+      kind: group?.kind === "twitch-vod" ? "twitch-vod" : "file",
+      durationSec: seconds(group?.durationSec),
+      degraded: group?.degraded === true,
+      pickedCount: wholeNumberOr(group?.pickedCount, 0),
+      pickedDurationSec: seconds(group?.pickedDurationSec),
+      candidates: groupCandidates,
     });
   }
-  return { runId, durationSec: seconds(row.durationSec), candidates };
+  return {
+    runId,
+    durationSec: seconds(row.durationSec),
+    candidates,
+    ...(groups.length > 0 ? { groups } : {}),
+  };
 }
 
 /** One run's ordered picks. */
@@ -2703,7 +2895,8 @@ export function redactHighlightsSelection(input: unknown): McpHighlightsSelectio
     const startSec = seconds(pick?.startSec);
     const endSec = seconds(pick?.endSec);
     if (endSec <= startSec) continue;
-    picks.push({ startSec, endSec, durationSec: Math.round((endSec - startSec) * 1000) / 1000 });
+    const sourceKey = sourceKeyOf(pick?.sourceKey);
+    picks.push({ startSec, endSec, durationSec: Math.round((endSec - startSec) * 1000) / 1000, ...(sourceKey ? { sourceKey } : {}) });
     if (picks.length === HIGHLIGHTS_PICKS_MAX) break;
   }
   return { runId, updatedAt: wholeNumberOr(row.updatedAt, 0), picks };
@@ -2727,11 +2920,13 @@ function redactSelectionProposal(input: unknown): McpHighlightsSelectionProposal
     const startSec = seconds(pick?.startSec);
     const endSec = seconds(pick?.endSec);
     if (endSec <= startSec) continue;
+    const sourceKey = sourceKeyOf(pick?.sourceKey);
     picks.push({
       startSec,
       endSec,
       durationSec: Math.round((endSec - startSec) * 1000) / 1000,
       reason: publicText(pick?.reason, 200),
+      ...(sourceKey ? { sourceKey } : {}),
     });
     if (picks.length === HIGHLIGHTS_PICKS_MAX) break;
   }
@@ -2777,13 +2972,19 @@ export function redactHighlightsPending(input: unknown): McpHighlightsPendingRun
   return out;
 }
 
-/** The review view: titles scrubbed, previews and outputs by file name, thumbnails by option. */
+/** The review view: titles scrubbed, previews and outputs by file name, thumbnails by option, and the per-source VOD fields (#753 MS-8). */
 export function redactHighlightsReview(input: unknown): McpHighlightsReviewRead {
   const row = jsonObject(input) ?? {};
   const runId = typeof row.runId === "string" ? row.runId.trim() : "";
   const outputs = jsonObject(row.outputs);
   const thumbnails = jsonObject(row.thumbnails);
   const awaiting = awaitingRows(row.awaitingAgent);
+  const chosenVodThumbnails = optionsBySource(row.chosenVodThumbnails);
+  const vodThumbnailFiles = filesBySource(row.vodThumbnailFiles);
+  const vodThumbnails = thumbnailOutcomes(row.vodThumbnails);
+  const targetDurationMinutes = typeof row.targetDurationMinutes === "number" && Number.isFinite(row.targetDurationMinutes)
+    ? Math.max(0, Math.trunc(row.targetDurationMinutes))
+    : null;
   return {
     runId,
     state: reviewStateOf(row.state),
@@ -2794,15 +2995,148 @@ export function redactHighlightsReview(input: unknown): McpHighlightsReviewRead 
       return name ? [name] : [];
     }).slice(0, HIGHLIGHTS_PREVIEWS_MAX),
     outputs: outputs && typeof outputs.reel === "string" ? { reel: fileName(outputs.reel) } : null,
-    chosenThumbnail: row.chosenThumbnail === "option-a" || row.chosenThumbnail === "option-b" ? row.chosenThumbnail : null,
+    chosenThumbnail: optionOf(row.chosenThumbnail),
     thumbnails: {
       "option-a": fileName(thumbnails?.["option-a"]) || null,
       "option-b": fileName(thumbnails?.["option-b"]) || null,
     },
+    chosenVodThumbnail: optionOf(row.chosenVodThumbnail),
+    chosenVodThumbnails,
+    vodThumbnailFiles,
+    vodThumbnails,
+    targetDurationMinutes,
     reviewError: optionalText(row.reviewError, HIGHLIGHTS_RUN_INDEX_REASON_MAX),
     renderError: optionalText(row.renderError, HIGHLIGHTS_RUN_INDEX_REASON_MAX),
     ...(awaiting ? { awaitingAgent: awaiting } : {}),
   };
+}
+
+function optionOf(value: unknown): "option-a" | "option-b" | null {
+  return value === "option-a" || value === "option-b" ? value : null;
+}
+
+/** Each source's VOD pick, rebuilt; null when there are none. */
+function optionsBySource(input: unknown): Record<string, "option-a" | "option-b"> | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const picks: Record<string, "option-a" | "option-b"> = {};
+  for (const [key, value] of Object.entries(row)) {
+    const sourceKey = canonicalSourceKey(key);
+    const option = optionOf(value);
+    if (sourceKey && option) picks[sourceKey] = option;
+  }
+  return Object.keys(picks).length > 0 ? picks : null;
+}
+
+/** Each source's two option file names, rebuilt; null when there are none. */
+function filesBySource(input: unknown): Record<string, { "option-a": string | null; "option-b": string | null }> | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const files: Record<string, { "option-a": string | null; "option-b": string | null }> = {};
+  for (const [key, value] of Object.entries(row)) {
+    const sourceKey = canonicalSourceKey(key);
+    const options = jsonObject(value);
+    if (!sourceKey || !options) continue;
+    files[sourceKey] = {
+      "option-a": fileName(options["option-a"]) || null,
+      "option-b": fileName(options["option-b"]) || null,
+    };
+  }
+  return Object.keys(files).length > 0 ? files : null;
+}
+
+/** Each source's VOD thumbnail outcome, rebuilt; null when there are none. */
+function thumbnailOutcomes(input: unknown): { sourceKey: string; outcome: "set" | "skipped-no-pick" | "skipped-not-identified" | "failed"; note?: string; videoId?: string }[] | null {
+  const out: { sourceKey: string; outcome: "set" | "skipped-no-pick" | "skipped-not-identified" | "failed"; note?: string; videoId?: string }[] = [];
+  for (const item of arrayOf(input)) {
+    const row = jsonObject(item);
+    const sourceKey = typeof row?.sourceKey === "string" ? row.sourceKey.trim() : "";
+    const outcome = row?.outcome;
+    if (!sourceKey) continue;
+    if (outcome !== "set" && outcome !== "skipped-no-pick" && outcome !== "skipped-not-identified" && outcome !== "failed") continue;
+    const note = optionalText(row?.note, 300);
+    const videoId = optionalText(row?.videoId, 200);
+    out.push({ sourceKey, outcome, ...(note ? { note } : {}), ...(videoId ? { videoId } : {}) });
+  }
+  return out.length > 0 ? out : null;
+}
+
+/** The pool read, rebuilt field by field. No path, file name, or media byte can ride along (#753 MS-8). */
+export function redactHighlightsPool(input: unknown): McpHighlightsPoolRead {
+  const row = jsonObject(input) ?? {};
+  const entries: McpHighlightsPoolEntry[] = [];
+  for (const item of arrayOf(row.entries)) {
+    const state = jsonObject(item);
+    const entry = jsonObject(state?.entry);
+    const origin = jsonObject(entry?.origin);
+    const source = jsonObject(origin?.source);
+    const poolId = typeof entry?.poolId === "string" ? publicText(entry.poolId, 80) : "";
+    if (!poolId) continue;
+    const startSec = seconds(origin?.startSec);
+    const endSec = seconds(origin?.endSec);
+    if (endSec < startSec) continue;
+    const reason = optionalText(origin?.reason, 300);
+    const transcript = optionalText(origin?.transcript, SELECTION_EXCERPT_MAX);
+    const stateReason = optionalText(state?.reason, 300);
+    const collectionIds = arrayOf(entry?.collectionIds)
+      .filter((value): value is string => typeof value === "string" && value.trim() !== "")
+      .map((value) => publicText(value, 120));
+    const tiles = arrayOf(entry?.tiles);
+    entries.push({
+      poolId,
+      createdAt: wholeNumberOr(entry?.createdAt, 0),
+      origin: {
+        runId: publicText(origin?.runId, 80),        runLabel: fileName(origin?.runLabel),
+        kind: source?.kind === "twitch-vod" ? "twitch-vod" : "file",
+        startSec,
+        endSec,
+        durationSec: Math.round(Math.max(0, endSec - startSec) * 1000) / 1000,
+        ...(reason ? { reason } : {}),
+        ...(transcript ? { transcript } : {}),
+        clipRefCount: arrayOf(origin?.clipRefs).length,
+      },
+      collectionIds,
+      availability: poolAvailabilityOf(state?.availability),
+      ...(stateReason ? { reason: stateReason } : {}),
+      hasCopiedMedia: typeof entry?.mediaFile === "string" || tiles.length > 0,
+      tileCount: tiles.length,
+    });
+  }
+  const collections: McpHighlightsPoolCollection[] = [];
+  for (const item of arrayOf(row.collections)) {
+    const collection = jsonObject(item);
+    const collectionId = typeof collection?.collectionId === "string" ? publicText(collection.collectionId, 80) : "";
+    const name = optionalText(collection?.name, 120);
+    if (!collectionId || !name) continue;
+    collections.push({ collectionId, name, createdAt: wholeNumberOr(collection?.createdAt, 0) });
+  }
+  const runs: McpHighlightsPoolRun[] = [];
+  for (const item of arrayOf(row.runs)) {
+    const run = jsonObject(item);
+    const runId = typeof run?.runId === "string" ? publicText(run.runId, 80) : "";
+    if (!runId) continue;
+    const sourceNames = arrayOf(run?.sourceNames)
+      .map((value) => fileName(value))
+      .filter((value) => value !== "");
+    const reason = optionalText(run?.reason, 300);
+    runs.push({
+      runId,
+      label: fileName(run?.label),
+      sourceNames,
+      createdAt: wholeNumberOr(run?.createdAt, 0),
+      hasPoolEntries: run?.hasPoolEntries === true,
+      availability: poolAvailabilityOf(run?.availability),
+      ...(reason ? { reason } : {}),
+    });
+  }
+  const sessions: McpHighlightsPoolSession[] = [];
+  for (const item of arrayOf(row.sessions)) {
+    const session = jsonObject(item);
+    const sessionId = typeof session?.sessionId === "string" ? publicText(session.sessionId, 80) : "";
+    if (!sessionId) continue;
+    sessions.push({ sessionId, startedAtMs: wholeNumberOr(session?.startedAtMs, 0), startable: true });
+  }
+  return { entries, collections, runs, sessions };
 }
 
 /** The Highlights settings, with the folder as a presence flag and the offer flags absent. Each brain crosses only as one of the three values. */
