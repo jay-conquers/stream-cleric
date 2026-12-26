@@ -68,6 +68,158 @@ export function intermediateArgs(source: string, startSec: number, endSec: numbe
   ];
 }
 
+/**
+ * One source's original media spec, as the normalized multi-source render
+ * (design §7.2) needs it.
+ */
+export interface RenderSpecSource {
+  width: number;
+  height: number;
+  fps: number;
+}
+
+/**
+ * The run-level render spec (design §7.2): one shared canvas and frame rate for
+ * every intermediate, plus each source's original dimensions. Persisted as
+ * `render-spec.json` on a multi-source run and never recomputed once written,
+ * so previews and the final reel always agree.
+ */
+export interface RenderSpec {
+  canvas: { width: number; height: number };
+  fps: number;
+  sources: Record<string, RenderSpecSource>;
+}
+
+/** The canvas cap: full HD. A larger source is scaled to fit inside this. */
+export const RENDER_CANVAS_MAX_WIDTH = 1920;
+export const RENDER_CANVAS_MAX_HEIGHT = 1080;
+/** The frame-rate cap. */
+export const RENDER_FPS_MAX = 60;
+
+/** Round down to an even, positive dimension (H.264/yuv420p requires it). */
+function evenDimension(value: number): number {
+  return Math.max(2, Math.floor(value / 2) * 2);
+}
+
+function positive(value: number, fallback: number): number {
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+/**
+ * Compute the run-level render spec from per-source originals.
+ *
+ * The canvas is the largest source resolution (by area), scaled down
+ * proportionally only when it exceeds 1920×1080. No source is ever downscaled
+ * to match a worse one. Dimensions are rounded down to even so yuv420p can
+ * encode. The frame rate is the highest source fps, capped at 60.
+ *
+ * An unknown or incomplete source falls back to the existing default source
+ * spec at the call site; this pure function assumes positive numbers and keeps
+ * a full-HD fallback for an empty/non-positive input.
+ */
+export function computeRenderSpec(sources: Record<string, RenderSpecSource>): RenderSpec {
+  let largestWidth = 0;
+  let largestHeight = 0;
+  let largestArea = -1;
+  let fps = 0;
+  for (const spec of Object.values(sources)) {
+    const width = positive(spec.width, 0);
+    const height = positive(spec.height, 0);
+    const area = width * height;
+    if (area > largestArea) {
+      largestArea = area;
+      largestWidth = width;
+      largestHeight = height;
+    }
+    fps = Math.max(fps, positive(spec.fps, 0));
+  }
+  let width = largestWidth > 0 ? largestWidth : RENDER_CANVAS_MAX_WIDTH;
+  let height = largestHeight > 0 ? largestHeight : RENDER_CANVAS_MAX_HEIGHT;
+  if (width > RENDER_CANVAS_MAX_WIDTH || height > RENDER_CANVAS_MAX_HEIGHT) {
+    const scale = Math.min(RENDER_CANVAS_MAX_WIDTH / width, RENDER_CANVAS_MAX_HEIGHT / height);
+    width *= scale;
+    height *= scale;
+  }
+  return {
+    canvas: { width: evenDimension(width), height: evenDimension(height) },
+    fps: fps > 0 ? Math.min(RENDER_FPS_MAX, fps) : 30,
+    sources,
+  };
+}
+
+function fpsText(value: number): string {
+  const fps = Math.min(RENDER_FPS_MAX, Math.max(1, value));
+  return Number.isInteger(fps) ? String(fps) : fps.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+export interface NormalizedIntermediateOptions {
+  /**
+   * Whether the source segment has an audio stream. `false` adds a synthesized
+   * silence track for the segment's full length, so every normalized
+   * intermediate has the identical one-video + one-stereo-audio layout.
+   */
+  hasAudio?: boolean;
+}
+
+/**
+ * The normalized multi-source intermediate recipe (design §7.2), beside — and
+ * deliberately separate from — `intermediateArgs`, whose single-source output
+ * stays byte-for-byte unchanged.
+ *
+ * One pick cut to one uniform intermediate: scale to FIT the canvas preserving
+ * aspect, pad to fill (never crop, never stretch), force square pixels, conform
+ * to the run fps, and encode H.264/yuv420p with today's preset and CRF. Audio is
+ * AAC 48 kHz, stereo, 128k; an audio-less segment gets synthesized silence.
+ */
+export function normalizedIntermediateArgs(
+  source: string,
+  startSec: number,
+  endSec: number,
+  out: string,
+  spec: RenderSpec,
+  options: NormalizedIntermediateOptions = {},
+): string[] {
+  const { width, height } = spec.canvas;
+  const vf =
+    `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+    `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,` +
+    `setsar=1,fps=${fpsText(spec.fps)},format=yuv420p`;
+  const length = duration(startSec, endSec);
+  const args = ["-y", "-hide_banner", "-loglevel", "error", "-ss", sec(startSec), "-t", length, "-i", source];
+  const hasAudio = options.hasAudio !== false;
+  if (!hasAudio) {
+    // A full-length silent stereo source: same channel layout and sample rate
+    // as the real-audio recipe, so the concat demuxer sees uniform streams.
+    args.push("-f", "lavfi", "-t", length, "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
+  }
+  args.push(
+    "-vf",
+    vf,
+    "-map",
+    "0:v:0",
+    "-map",
+    hasAudio ? "0:a:0" : "1:a:0",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-crf",
+    "20",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "128k",
+    "-ar",
+    "48000",
+    "-ac",
+    "2",
+    "-movflags",
+    "+faststart",
+    out,
+  );
+  return args;
+}
+
 /** The concat demuxer list file contents: one `file '…'` line per intermediate. */
 export function concatList(files: readonly string[]): string {
   return files.map((file) => `file '${file.replace(/'/g, "'\\''")}'`).join("\n") + "\n";

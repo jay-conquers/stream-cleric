@@ -12,7 +12,7 @@ import { buildShortlist } from "../../shared/highlights-shortlist";
 import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence, ShortlistCandidate } from "../../shared/highlights-shortlist";
 import { mapSignalsToRecording, parseHighlightSignals, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
 import type { HighlightsSettings, JobManifest, JobSource, RunReport, RunSource } from "../../shared/highlights";
-import { concatList, intermediateArgs } from "../../shared/highlights-render";
+import { concatList, intermediateArgs, normalizedIntermediateArgs, type RenderSpec } from "../../shared/highlights-render";
 import { snapPickRange } from "../../shared/highlights-snap";
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import { HEARTBEAT_MS, closeClipsForSources, type HighlightsJobStore } from "./job-store";
@@ -32,6 +32,7 @@ import {
   clipReadinessRefusal,
   downloadClipUrl,
   durationWithinTolerance,
+  formatClipClock,
   planPickMedia,
   planTiles,
   readSegmentMap,
@@ -43,6 +44,7 @@ import {
   type PickMediaPlan,
   type SegmentMap,
 } from "./clips";
+import { ensureRenderSpec } from "./render-spec";
 import type { WhisperCode, WhisperHelper, WhisperProgress } from "./whisper-helper";
 import type { WhisperModelName } from "../../shared/whisper-release";
 import type { ClipDownload, HelixClip } from "../twitch/helix";
@@ -769,28 +771,24 @@ export class HighlightsRunner {
     throw new StepError(`The ${step} step is not a post-prep step.`);
   }
 
-  /** The `review` step's dispatcher: single-vod, all-file, and mixed/multi paths. */
+  /** The `review` step's dispatcher: single-source keeps today's paths; every multi-source run is normalized. */
   private async renderPreviewsForRun(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<string> {
     const sources = manifest.sources;
-    if (sources.length === 1 && sources[0].source.kind === "twitch-vod") {
-      return this.renderClipPreviews(sources[0].source, dir, signal);
-    }
-    if (!sources.some((runSource) => runSource.source.kind === "twitch-vod")) {
+    if (sources.length === 1) {
+      if (sources[0].source.kind === "twitch-vod") return this.renderClipPreviews(sources[0].source, dir, signal);
       return this.renderPreviews(dir, sources, signal);
     }
-    return this.renderPreviewsCombined(manifest, dir, signal);
+    return this.renderPreviewsCombined(manifest, dir, signal, ensureRenderSpec(manifest, dir));
   }
 
-  /** The `render` step's dispatcher: single-vod, all-file, and mixed/multi paths. */
+  /** The `render` step's dispatcher: single-source keeps today's paths; every multi-source run is normalized. */
   private async renderFinalForRun(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<string> {
     const sources = manifest.sources;
-    if (sources.length === 1 && sources[0].source.kind === "twitch-vod") {
-      return this.renderClipFinal(sources[0].source, dir, signal);
-    }
-    if (!sources.some((runSource) => runSource.source.kind === "twitch-vod")) {
+    if (sources.length === 1) {
+      if (sources[0].source.kind === "twitch-vod") return this.renderClipFinal(sources[0].source, dir, signal);
       return this.renderFinalStep(dir, sources, signal);
     }
-    return this.renderFinalCombined(manifest, dir, signal);
+    return this.renderFinalCombined(manifest, dir, signal, ensureRenderSpec(manifest, dir));
   }
 
   /**
@@ -871,7 +869,7 @@ export class HighlightsRunner {
    * boundaries on ITS OWN source's transcript, silence, and duration (via the
    * resolver and the pick's normalized source key), preserving pick order.
    */
-  private renderRanges(dir: string, sources: RunSource[]): Array<{ sourcePath: string; startSec: number; endSec: number }> {
+  private renderRanges(dir: string, sources: RunSource[]): Array<{ sourcePath: string; startSec: number; endSec: number; hasAudio: boolean }> {
     const picks = readSelection(dir).picks;
     return picks.map((pick) => {
       const key = normalizeSourceKey(pick.sourceKey);
@@ -880,9 +878,10 @@ export class HighlightsRunner {
       const sourceDir = sourceArtifactDir(dir, sources, key);
       const transcript = readSegments(path.join(sourceDir, "transcript.json"));
       const scan = readScan(path.join(sourceDir, "scan.json"));
-      const durationSec = readDuration(path.join(sourceDir, "probe.json")) / 1000;
+      const probe = readProbe(path.join(sourceDir, "probe.json"));
+      const durationSec = probe.durationMs / 1000;
       const snap = snapPickRange(pick, transcript, scan?.silence ?? [], durationSec);
-      return { sourcePath, startSec: snap.startSec, endSec: snap.endSec };
+      return { sourcePath, startSec: snap.startSec, endSec: snap.endSec, hasAudio: probe.hasAudio };
     });
   }
 
@@ -962,11 +961,13 @@ export class HighlightsRunner {
   }
 
   /**
-   * The `review` step for a mixed or multi-source run: render every pick in
-   * selection order, vod picks cut from their source's tiles and file picks
-   * from their own recording, into the one previews dir.
+   * The `review` step for a multi-source run: render every pick in selection
+   * order, vod picks cut from their source's tiles and file picks from their
+   * own recording, into the one previews dir. Every intermediate is normalized
+   * to the run's render spec and written atomically, so a failed cut leaves the
+   * previous preview in place.
    */
-  private async renderPreviewsCombined(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<string> {
+  private async renderPreviewsCombined(manifest: JobManifest, dir: string, signal: AbortSignal, spec: RenderSpec): Promise<string> {
     const picks = readSelection(dir).picks;
     const plans = this.clipPlansForRun(dir, manifest.sources);
     const ranges = this.renderRanges(dir, manifest.sources);
@@ -988,24 +989,27 @@ export class HighlightsRunner {
           await fs.promises.rm(out, { force: true }).catch(() => undefined);
           continue;
         }
-        await this.cutClipRanges(plan.ranges, out, path.join(previewsDir, "parts"), `preview-${index}`, signal, "A preview could not be rendered.");
+        await this.cutClipRanges(plan.ranges, out, path.join(previewsDir, "parts"), `preview-${index}`, signal, "A preview could not be rendered.", {
+          spec,
+          label: this.pickLabel(manifest.sources, plan.sourceKey, picks[index]),
+        });
         continue;
       }
       const range = ranges[index];
       if (!range || range.sourcePath === "") continue;
-      const result = await this.media.run("ffmpeg", intermediateArgs(range.sourcePath, range.startSec, range.endSec, out), { signal });
-      if (!result.ok) throw new StepError(result.message);
-      if (result.code !== 0) throw new StepError("A preview could not be rendered.");
+      await this.cutFileRange(range, picks[index], manifest.sources, out, signal, "A preview could not be rendered.", spec);
     }
     return previewsDir;
   }
 
   /**
-   * The `render` step for a mixed or multi-source run: cut each pick (vod from
-   * its source's tiles, file from its own recording) in selection order, then
-   * assemble the reel through the existing concat + loudnorm pipeline.
+   * The `render` step for a multi-source run: cut each pick (vod from its
+   * source's tiles, file from its own recording) in selection order through the
+   * normalized recipe, then assemble the reel through concat + loudnorm. The
+   * reel is renamed into place only after both steps succeed, so a failed or
+   * interrupted render leaves the previous reel (or no reel) untouched.
    */
-  private async renderFinalCombined(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<string> {
+  private async renderFinalCombined(manifest: JobManifest, dir: string, signal: AbortSignal, spec: RenderSpec): Promise<string> {
     const picks = readSelection(dir).picks;
     const plans = this.clipPlansForRun(dir, manifest.sources);
     const notReady = plans.filter((plan) => !plan.ready);
@@ -1020,25 +1024,67 @@ export class HighlightsRunner {
       const out = path.join(reelDir, `intermediate-${index}.mp4`);
       const plan = planByIndex.get(index);
       if (plan) {
-        await this.cutClipRanges(plan.ranges, out, partsDir, `pick-${index}`, signal, "A clip could not be cut for the reel.");
+        await this.cutClipRanges(plan.ranges, out, partsDir, `pick-${index}`, signal, "A clip could not be cut for the reel.", {
+          spec,
+          label: this.pickLabel(manifest.sources, plan.sourceKey, picks[index]),
+        });
       } else {
         const range = ranges[index];
         if (!range || range.sourcePath === "") continue;
-        const result = await this.media.run("ffmpeg", intermediateArgs(range.sourcePath, range.startSec, range.endSec, out), { signal });
-        if (!result.ok) throw new StepError(result.message);
-        if (result.code !== 0) throw new StepError("A clip could not be cut for the reel.");
+        await this.cutFileRange(range, picks[index], manifest.sources, out, signal, "A clip could not be cut for the reel.", spec);
       }
       intermediates.push(out);
     }
     const listPath = path.join(reelDir, "concat.txt");
     fs.writeFileSync(listPath, concatList(intermediates));
-    const concatOut = path.join(reelDir, "concat.mp4");
-    const assembled = await concatReel(this.media, listPath, concatOut, signal);
-    if (!assembled.ok) throw new StepError(assembled.message);
-    const reelPath = path.join(dir, "reel.mp4");
-    const loud = await loudnormTwoPass(this.media, concatOut, reelPath, signal);
-    if (!loud.ok) throw new StepError(loud.message);
-    return reelPath;
+    const concatOut = atomicTempPath(path.join(reelDir, "concat.mp4"));
+    try {
+      const assembled = await concatReel(this.media, listPath, concatOut, signal);
+      if (!assembled.ok) throw new StepError(assembled.message);
+      const reelPath = path.join(dir, "reel.mp4");
+      const reelTemp = atomicTempPath(reelPath);
+      try {
+        const loud = await loudnormTwoPass(this.media, concatOut, reelTemp, signal);
+        if (!loud.ok) throw new StepError(loud.message);
+        // Concat AND loudnorm succeeded: only now does the artifact name change.
+        commitTemp(reelTemp, reelPath);
+      } finally {
+        removeQuietly(reelTemp);
+      }
+      return reelPath;
+    } finally {
+      removeQuietly(concatOut);
+    }
+  }
+
+  /** A pick's display label for a multi-source cut failure: source name + range. */
+  private pickLabel(sources: readonly RunSource[], sourceKey: string | undefined, pick: HighlightPick | undefined): string {
+    const key = normalizeSourceKey(sourceKey);
+    const runSource = sourceForKey(sources, key);
+    const name = runSource ? sourceDisplayName(runSource.source) : "Unknown source";
+    return pick ? `${name} · ${formatClipClock(pick.startSec)}–${formatClipClock(pick.endSec)}` : name;
+  }
+
+  /** Cut one file pick through the normalized recipe, atomically onto `out`. */
+  private async cutFileRange(
+    range: { sourcePath: string; startSec: number; endSec: number; hasAudio: boolean },
+    pick: HighlightPick | undefined,
+    sources: readonly RunSource[],
+    out: string,
+    signal: AbortSignal,
+    failure: string,
+    spec: RenderSpec,
+  ): Promise<void> {
+    const label = this.pickLabel(sources, normalizeSourceKey(pick?.sourceKey), pick);
+    const temp = atomicTempPath(out);
+    try {
+      const result = await this.media.run("ffmpeg", normalizedIntermediateArgs(range.sourcePath, range.startSec, range.endSec, temp, spec, { hasAudio: range.hasAudio }), { signal });
+      if (!result.ok) throw new StepError(`${label}: ${result.message}`);
+      if (result.code !== 0) throw new StepError(`${label}: ${failure}`);
+      commitTemp(temp, out);
+    } finally {
+      removeQuietly(temp);
+    }
   }
 
   /**
@@ -1106,8 +1152,12 @@ export class HighlightsRunner {
   /**
    * Cut one pick's media ranges into `out`. A single range cuts straight to the
    * target; a pick spanning tiles cuts each unique slice and concatenates them
-   * in VOD order, so the pick's frames land once and in order. The same
-   * `intermediateArgs` recipe the file path uses keeps the encoding identical.
+   * in VOD order, so the pick's frames land once and in order.
+   *
+   * Without a spec this is today's single-source recipe (`intermediateArgs`).
+   * With a spec (the multi-source path) every slice uses
+   * `normalizedIntermediateArgs`, and the target is written at a temporary path
+   * and renamed on success, so a failed cut leaves the previous artifact.
    */
   private async cutClipRanges(
     ranges: readonly MediaRange[],
@@ -1116,39 +1166,60 @@ export class HighlightsRunner {
     prefix: string,
     signal: AbortSignal,
     failure: string,
+    normalized?: { spec: RenderSpec; label: string },
   ): Promise<void> {
-    if (ranges.length === 0) throw new StepError(failure);
-    if (ranges.length === 1) {
-      const range = ranges[0];
-      if (!range?.file) throw new StepError(failure);
-      const result = await this.media.run("ffmpeg", intermediateArgs(range.file, range.inSec, range.outSec, out), { signal });
-      if (!result.ok) throw new StepError(result.message);
-      if (result.code !== 0) throw new StepError(failure);
-      return;
-    }
-    const parts: string[] = [];
-    fs.mkdirSync(partsDir, { recursive: true });
-    for (let index = 0; index < ranges.length; index += 1) {
-      const range = ranges[index];
-      if (!range?.file) throw new StepError(failure);
-      const part = path.join(partsDir, `${prefix}-part-${index}.mp4`);
-      const result = await this.media.run("ffmpeg", intermediateArgs(range.file, range.inSec, range.outSec, part), { signal });
-      if (!result.ok) throw new StepError(result.message);
-      if (result.code !== 0) throw new StepError(failure);
-      parts.push(part);
-    }
-    const listPath = path.join(partsDir, `${prefix}-concat.txt`);
-    fs.writeFileSync(listPath, concatList(parts));
-    const assembled = await concatReel(this.media, listPath, out, signal);
-    if (!assembled.ok) throw new StepError(assembled.message);
-    // The slices and the list were scratch for this cut; remove them so the
-    // previews folder holds only playable previews.
-    for (const part of parts) await fs.promises.rm(part, { force: true }).catch(() => undefined);
-    await fs.promises.rm(listPath, { force: true }).catch(() => undefined);
+    const fail = (message: string): StepError => new StepError(normalized ? `${normalized.label}: ${message}` : message);
+    if (ranges.length === 0) throw fail(failure);
+    const tempOut = normalized ? atomicTempPath(out) : out;
     try {
-      fs.rmdirSync(partsDir);
-    } catch {
-      // A concurrent cut still using the folder leaves it in place.
+      if (ranges.length === 1) {
+        const range = ranges[0];
+        if (!range?.file) throw fail(failure);
+        const args = normalized
+          ? normalizedIntermediateArgs(range.file, range.inSec, range.outSec, tempOut, normalized.spec)
+          : intermediateArgs(range.file, range.inSec, range.outSec, tempOut);
+        const result = await this.media.run("ffmpeg", args, { signal });
+        if (!result.ok) throw fail(result.message);
+        if (result.code !== 0) throw fail(failure);
+        if (normalized) commitTemp(tempOut, out);
+        return;
+      }
+      const parts: string[] = [];
+      fs.mkdirSync(partsDir, { recursive: true });
+      for (let index = 0; index < ranges.length; index += 1) {
+        const range = ranges[index];
+        if (!range?.file) throw fail(failure);
+        const part = path.join(partsDir, `${prefix}-part-${index}.mp4`);
+        const tempPart = normalized ? atomicTempPath(part) : part;
+        try {
+          const args = normalized
+            ? normalizedIntermediateArgs(range.file, range.inSec, range.outSec, tempPart, normalized.spec)
+            : intermediateArgs(range.file, range.inSec, range.outSec, tempPart);
+          const result = await this.media.run("ffmpeg", args, { signal });
+          if (!result.ok) throw fail(result.message);
+          if (result.code !== 0) throw fail(failure);
+          if (normalized) commitTemp(tempPart, part);
+        } finally {
+          removeQuietly(tempPart);
+        }
+        parts.push(part);
+      }
+      const listPath = path.join(partsDir, `${prefix}-concat.txt`);
+      fs.writeFileSync(listPath, concatList(parts));
+      const assembled = await concatReel(this.media, listPath, tempOut, signal);
+      if (!assembled.ok) throw fail(assembled.message);
+      if (normalized) commitTemp(tempOut, out);
+      // The slices and the list were scratch for this cut; remove them so the
+      // previews folder holds only playable previews.
+      for (const part of parts) await fs.promises.rm(part, { force: true }).catch(() => undefined);
+      await fs.promises.rm(listPath, { force: true }).catch(() => undefined);
+      try {
+        fs.rmdirSync(partsDir);
+      } catch {
+        // A concurrent cut still using the folder leaves it in place.
+      }
+    } finally {
+      if (normalized) removeQuietly(tempOut);
     }
   }
 
@@ -1224,6 +1295,11 @@ export class HighlightsRunner {
     if (manifest.sources.length > 1) {
       allSegments.sort((a, b) => a.start - b.start);
       writeArtifact(path.join(dir, "transcript.json"), { segments: allSegments });
+      // The clips phase has now persisted the vod sources' ready media, so the
+      // run-level render spec can be resolved before the first preview is cut.
+      // A source still missing media falls back; the resolver keeps whatever
+      // this writes sticky for the rest of the run.
+      ensureRenderSpec(manifest, dir);
     }
 
     const degradedKeys = sourcesOf(manifest).filter((runSource) => degraded.has(runSource.key)).map((runSource) => runSource.key);
@@ -1546,6 +1622,7 @@ export class HighlightsRunner {
         entry.record.durationSec = actualSec;
         entry.record.width = probe.info.width;
         entry.record.height = probe.info.height;
+        entry.record.fps = probe.info.fps;
         await writeSegmentMap(dir, map);
       }
       if (next.length > 0 && next.length === remaining.length) await this.delayMs(CLIPS_POLL_INTERVAL_MS, signal);
@@ -1732,6 +1809,42 @@ function defaultDelay(ms: number, signal: AbortSignal): Promise<void> {
 function writeArtifact(file: string, value: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(value));
+}
+
+let tempSequence = 0;
+
+/**
+ * A temporary path in the artifact's own directory. The suffix ends in `.mp4`
+ * so media fakes and real ffmpeg both treat it as a media file; the artifact is
+ * renamed onto its final name only after the whole recipe succeeds.
+ */
+function atomicTempPath(finalPath: string): string {
+  tempSequence += 1;
+  const dir = path.dirname(finalPath);
+  const base = path.basename(finalPath);
+  return path.join(dir, `.${base}.tmp-${process.pid}-${tempSequence}.mp4`);
+}
+
+function removeQuietly(file: string): void {
+  fs.rmSync(file, { force: true });
+}
+
+/** Rename a completed temp onto its artifact path; a fake that wrote nothing is a no-op. */
+function commitTemp(temp: string, finalPath: string): void {
+  if (fs.existsSync(temp)) fs.renameSync(temp, finalPath);
+}
+
+/** The probe fields the render path reads; a missing/partial probe is duration 0 with audio. */
+function readProbe(file: string): { durationMs: number; hasAudio: boolean } {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { durationMs?: unknown; hasAudio?: unknown };
+    return {
+      durationMs: typeof parsed.durationMs === "number" ? parsed.durationMs : 0,
+      hasAudio: parsed.hasAudio !== false,
+    };
+  } catch {
+    return { durationMs: 0, hasAudio: true };
+  }
 }
 
 function readSegments(file: string): ShortlistSegment[] {

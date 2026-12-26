@@ -87,6 +87,8 @@ export interface SegmentRecord {
   width?: number | null;
   /** The clip's ffprobe-measured height in pixels, set when `ready` (MS-4; feeds the render spec). */
   height?: number | null;
+  /** The clip's ffprobe-measured frame rate, set when `ready` (MS-5; feeds the render spec). */
+  fps?: number | null;
   /** Why a `failed` segment failed. */
   reason?: string;
 }
@@ -383,6 +385,7 @@ function parseSegment(value: unknown): SegmentRecord | null {
   if (typeof row.durationSec === "number" && Number.isFinite(row.durationSec)) record.durationSec = row.durationSec;
   if (typeof row.width === "number" && Number.isFinite(row.width)) record.width = row.width;
   if (typeof row.height === "number" && Number.isFinite(row.height)) record.height = row.height;
+  if (typeof row.fps === "number" && Number.isFinite(row.fps)) record.fps = row.fps;
   if (typeof row.reason === "string") record.reason = row.reason;
   return record;
 }
