@@ -746,7 +746,10 @@ export class HighlightsService {
       // Copy an existing origin's artifacts first, so the prep steps that run
       // next see complete work and skip it.
       for (const item of distinct) {
-        const entry = selected.find((candidate) => sourceIdentityKey(candidate.entry.origin.source) === item.identity)?.entry;
+        const entry = selected.find((candidate) => (
+          sourceIdentityKey(candidate.entry.origin.source) === item.identity
+          && this.store.read(candidate.entry.origin.runId) !== null
+        ))?.entry;
         const key = keyByIdentity.get(item.identity);
         if (entry && key) await this.copyOriginArtifacts(runManifest, dir, key, entry);
       }
