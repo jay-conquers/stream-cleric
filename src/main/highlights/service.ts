@@ -710,7 +710,12 @@ export class HighlightsService {
    * that already has one.
    */
   async assembleFromPool(entryIds: unknown): Promise<HighlightsRunView> {
-    const ids = Array.isArray(entryIds) ? entryIds.filter((id): id is string => typeof id === "string" && id !== "") : [];
+    const rawIds = Array.isArray(entryIds)
+      ? entryIds
+      : entryIds && typeof entryIds === "object" && !Array.isArray(entryIds)
+        ? (entryIds as { entryIds?: unknown }).entryIds
+        : undefined;
+    const ids = Array.isArray(rawIds) ? rawIds.filter((id): id is string => typeof id === "string" && id !== "") : [];
     if (ids.length === 0) throw new Error("Choose at least one saved moment to compile.");
     const { entries, collections } = this.pool.list();
     const byId = new Map(entries.map((entry, index) => [entry.poolId, { entry, index }]));
