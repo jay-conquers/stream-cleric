@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, globalShortcut, ipcMain, nativeTheme, net, protocol, safeStorage, session, shell } from "electron";
+import { app, BrowserWindow, Menu, dialog, globalShortcut, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, session, shell } from "electron";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +7,11 @@ import { configDir, currentPathHost, electronUserDataDir, fileUrl, usePathHost, 
 import { assertAllowedExternal } from "./browser";
 import { flushDurableWrites } from "../shared/durable-write";
 import { bindQuitFlush } from "./quit-saves";
+import { createCloseGuard, type CloseGuard } from "./highlights/close-guard";
+import { readActiveJob, type ActiveJob } from "./highlights/job-state";
+import { highlightsRoot, runsRoot } from "./highlights/job-store";
+import { HighlightsRunIndex } from "./highlights/run-index";
+import { HIGHLIGHT_STEP_LABELS, type HighlightStepId } from "../shared/highlights";
 import { RendererCrashBreaker } from "./renderer-crash-breaker";
 import type { McpConfirmPrompt } from "./mcp-server";
 import { Runtime } from "./runtime";
@@ -164,15 +169,31 @@ async function boot(): Promise<void> {
   } catch (err) {
     runtime.log.error("startup failed", { message: redactError(err) });
   }
+  const settingsDir = path.dirname(runtime.settings.file);
+  const closeGuard = createCloseGuard({
+    // Read-only by construction: the index is built for this one read, and the
+    // run is answered from its manifest and the index, never from the service.
+    activeJob: () => readActiveJob(runsRoot(settingsDir), new HighlightsRunIndex({ dir: highlightsRoot(settingsDir) })),
+    // Same marking the startup watchdog applies to a crash-orphaned run. The
+    // service exists by the time a close can arrive: IPC registration built it.
+    markInterrupted: () => runtime.highlights().reconcileInterruptedRuns().then(() => undefined),
+    ask: (job) => askCloseWithHighlights(job),
+  });
   let closePrompt: ClosePrompt;
-  closePrompt = createClosePrompt(() => confirmWindowClose(win, () => {
+  closePrompt = createClosePrompt(() => closeGuard.ask(() => confirmWindowClose(win, () => {
     // The renderer answered a timed-out prompt late. Its save already ran,
     // so latch the close as allowed and close for real instead of dropping
     // the answer.
     closePrompt.allow();
     if (win && !win.isDestroyed()) win.close();
-  }));
-  createWindow(runtime, closePrompt);
+  })));
+  createWindow(runtime, closePrompt, closeGuard);
+  // The OS is going down: there is no one to answer a dialog, so the run is
+  // marked and the close is allowed. Registered once, after the guard exists.
+  powerMonitor.on("shutdown", () => {
+    closeGuard.noteOsShutdown();
+    closePrompt.allow();
+  });
   registerIpc(runtime);
   wireChatShortcuts(runtime);
   const quitPending = new Set(["runtime shutdown", "final saves", "log flush"]);
@@ -192,6 +213,12 @@ async function boot(): Promise<void> {
         runtime.log.error("could not finish saving", { message: redactError(err) });
       } finally {
         quitPending.delete("final saves");
+      }
+      try {
+        await closeGuard.settleOnQuit();
+      } catch (err) {
+        // The marking must never block or break the quit.
+        runtime.log.error("could not mark the highlights run interrupted", { message: redactError(err) });
       }
       await runtime.log.flush();
       quitPending.delete("log flush");
@@ -436,6 +463,27 @@ function listenForCloseAnswer(onAnswer: (event: { sender: Electron.WebContents }
 let closeAsker: CloseAsker | null = null;
 let closeAskerTarget: BrowserWindow | null = null;
 
+/**
+ * The warning shown while a Highlights run is still going. Closing is never
+ * the default: Cancel and Escape keep the app open. The dialog is parented to
+ * the desk window when there is one, so it cannot hide behind it on Windows.
+ */
+async function askCloseWithHighlights(job: ActiveJob): Promise<boolean> {
+  const label = HIGHLIGHT_STEP_LABELS[job.step as HighlightStepId] ?? job.step;
+  const stage = job.detail ? `${label}: ${job.detail}` : label;
+  const options = {
+    type: "question" as const,
+    message: "Highlights is still running",
+    detail: `“${job.sourceName}” — ${stage}. If you close now, the run stops where it is. It will show as interrupted, and you can pick it back up from Highlights next time you open the app.`,
+    buttons: ["Keep working", "Close anyway"],
+    defaultId: 0,
+    cancelId: 0,
+  };
+  const parent = win && !win.isDestroyed() ? win : null;
+  const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  return answer.response === 1;
+}
+
 /** Ask the open page before the window goes away. A window that is already gone may close. */
 function confirmWindowClose(target: BrowserWindow | null, onLateClose: () => void): Promise<boolean> {
   if (!target || target.isDestroyed()) return Promise.resolve(true);
@@ -464,7 +512,7 @@ function confirmWindowClose(target: BrowserWindow | null, onLateClose: () => voi
   return closeAsker.ask();
 }
 
-function createWindow(runtime: Runtime, closePrompt: ClosePrompt): void {
+function createWindow(runtime: Runtime, closePrompt: ClosePrompt, closeGuard: CloseGuard): void {
   const settings = runtime.settings.load();
   applySavedAppearance(settings.appearance);
   ensureThemeChannel();
@@ -548,6 +596,12 @@ function createWindow(runtime: Runtime, closePrompt: ClosePrompt): void {
   win.on("resize", schedule);
   win.on("move", schedule);
   bindWindowClose(win, closePrompt);
+  // Windows ends a session without a window close, so no dialog can be shown.
+  // Mark the run and allow the window to go, exactly as the OS shutdown path does.
+  win.on("session-end", () => {
+    closeGuard.noteOsShutdown();
+    closePrompt.allow();
+  });
 }
 
 function registerAppProtocol(): void {
