@@ -969,8 +969,11 @@ export class HighlightsService {
       const result = await copyRunBundle({ runDir: dir, destination, manifest, review, proposal: readRunProposal(dir) });
       // The export record is the durable "this run was exported" stamp the
       // auto-delete sweep keys off. It lands only after the bundle landed, so
-      // a failed export writes nothing.
-      await writeReview(dir, { ...review, exportedAt: this.now(), exportBundle: result.bundleName });
+      // a failed export writes nothing — and it lands on a FRESHLY re-read
+      // review, so a concurrent publish (or any other mid-export review write)
+      // is never overwritten by the stale snapshot read at the top.
+      const fresh = readReview(dir);
+      await writeReview(dir, { ...fresh, exportedAt: this.now(), exportBundle: result.bundleName });
       // Retention 0 and the intermediates toggle both fire immediately.
       await this.sweepCleanup();
       return result;
