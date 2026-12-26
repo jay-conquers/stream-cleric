@@ -1215,15 +1215,14 @@ export function HighlightsView({
     const bridge = api();
     if (!bridge) return;
     const read = bridge.highlightsSessions;
-    if (typeof read !== "function") {
-      // An older preload has no sessions read. Show the group's empty state
-      // rather than a crash; the next app build supplies it.
-      setSessions({ clipsReady: true, sessions: [] });
-      return;
-    }
-    setSessionsError("");
-    void read.call(bridge).then((listing) => {
-      setSessions(listing);
+    // An older preload has no sessions read. Resolve an empty listing instead
+    // of crashing; the next app build supplies the real one.
+    const listing: Promise<HighlightsSessionsListing> = typeof read === "function"
+      ? read.call(bridge)
+      : Promise.resolve({ clipsReady: true, sessions: [] });
+    void listing.then((value) => {
+      setSessionsError("");
+      setSessions(value);
     }).catch((err: unknown) => {
       setSessions({ clipsReady: false, sessions: [] });
       setSessionsError(plainIpcError(err, "The past streams could not be listed."));
