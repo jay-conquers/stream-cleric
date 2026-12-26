@@ -471,6 +471,8 @@ export type JobSource =
       vodCreatedAtMs: number;
       vodDurationSec: number;
       mutedSegments: { offsetSec: number; durationSec: number }[] | null;
+      /** The VOD's title, when the binding carried one (CP-5). Absent means unknown. */
+      title?: string;
     };
 
 /** The `job.json` manifest written with the durable-write pattern. */

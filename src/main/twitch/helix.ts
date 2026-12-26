@@ -804,6 +804,8 @@ export interface HelixClip {
   createdAt: string | null;
   viewCount: number | null;
   language: string | null;
+  /** Twitch's clip state (`ready`, `pending`, …). null when Twitch omits it. */
+  state: string | null;
 }
 
 /** One clip's downloadable renditions. A null URL means Twitch offered none. */
@@ -880,6 +882,7 @@ function parseHelixClip(value: unknown): HelixClip | null {
     createdAt: str(row?.created_at) || null,
     viewCount: typeof viewCount === "number" && Number.isFinite(viewCount) ? viewCount : null,
     language: str(row?.language) || null,
+    state: str(row?.state) || null,
   };
 }
 

@@ -21,7 +21,22 @@ import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./r
 import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
-import { sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
+import { sourceNameOf, sourcePathOf, sourceStartMsOf, sourceTitleOf } from "./source";
+import {
+  CLIPS_CONFIRM_BUDGET_MS,
+  CLIPS_DOWNLOAD_WINDOW_MS,
+  CLIPS_POLL_INTERVAL_MS,
+  downloadClipUrl,
+  durationWithinTolerance,
+  formatYmd,
+  planTiles,
+  readSegmentMap,
+  resolveClipEditor,
+  writeSegmentMap,
+  type ClipsProvider,
+  type ClipTile,
+  type SegmentMap,
+} from "./clips";
 import type { WhisperCode, WhisperHelper, WhisperProgress } from "./whisper-helper";
 import type { WhisperModelName } from "../../shared/whisper-release";
 
@@ -57,6 +72,12 @@ export interface HighlightsRunnerDeps {
   index?: HighlightsRunIndex;
   /** App log for stage transitions. No secrets, no transcript text. */
   log?: (message: string) => void;
+  /** The clips-provider surface for the twitch-vod clips phase (#443 CP-5). */
+  clips?: ClipsProvider;
+  /** One GET, for downloading signed clip URLs (https only). Tests inject a fake. */
+  fetchImpl?: typeof fetch;
+  /** A cancellable pause, used between clip confirm/download polls. Tests inject a fake. */
+  delayMs?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
 const DEFAULT_STEP_TIMEOUT_MS = 30 * 60 * 1000;
@@ -64,7 +85,7 @@ const DEFAULT_STEP_TIMEOUT_MS = 30 * 60 * 1000;
 /** The transcribe step works in chunks of this many seconds of `audio.wav`. */
 export const TRANSCRIBE_CHUNK_SEC = 300;
 
-type WorkStep = "source" | "transcribe" | "scan" | "shortlist" | "review" | "render";
+type WorkStep = "source" | "transcribe" | "scan" | "shortlist" | "clips" | "review" | "render";
 
 /** What a step produced. `detail` lands on the done step record for a step that ends without doing its usual work. */
 interface StepOutcome {
@@ -72,6 +93,8 @@ interface StepOutcome {
   detail?: string;
   /** The run's transcript is the honest empty shape: transcription was skipped, not silently absent. */
   noTranscript?: boolean;
+  /** The clips step transcribed its media, so a prep's `noTranscript` flag should be cleared. */
+  clearNoTranscript?: boolean;
 }
 
 /**
@@ -115,6 +138,9 @@ export class HighlightsRunner {
   private readonly stepTimeoutMs: number;
   private readonly index: HighlightsRunIndex | null;
   private readonly log: (message: string) => void;
+  private readonly clips: ClipsProvider | undefined;
+  private readonly fetchImpl: typeof fetch;
+  private readonly delayMs: (ms: number, signal: AbortSignal) => Promise<void>;
   private readonly controllers = new Map<string, AbortController>();
 
   constructor(deps: HighlightsRunnerDeps) {
@@ -130,6 +156,9 @@ export class HighlightsRunner {
     this.stepTimeoutMs = deps.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
     this.index = deps.index ?? null;
     this.log = deps.log ?? (() => undefined);
+    this.clips = deps.clips;
+    this.fetchImpl = deps.fetchImpl ?? fetch;
+    this.delayMs = deps.delayMs ?? defaultDelay;
   }
 
   startRun(sourcePath: string): Promise<JobManifest> {
@@ -206,40 +235,60 @@ export class HighlightsRunner {
     this.controllers.get(runId)?.abort();
     const manifest = this.store.read(runId);
     if (!manifest) return Promise.reject(new Error("That run could not be found."));
-    if (manifest.report) return Promise.resolve(manifest);
-    return this.finish(manifest, {}, "cancelled", "This run was cancelled.", manifest.step, "Cancelled by the user.");
+    // A run is still live while prep is running (no report) or while a
+    // post-report step (the clips phase, review, render) is in flight. Only a
+    // run with a report and no running step has already finished.
+    const hasRunningStep = Object.values(manifest.steps).some((record) => record.status === "running");
+    if (manifest.report && !hasRunningStep) return Promise.resolve(manifest);
+    return this.finish(manifest, manifest.report?.artifacts ?? {}, "cancelled", "This run was cancelled.", manifest.step, "Cancelled by the user.");
   }
 
   /**
    * Run the `review` step: render each pick to a playable preview. The service
    * has already moved the review state to `in-review`; this only advances the
-   * step records.
+   * step records. For a twitch-vod run the clips phase runs first, as the first
+   * long-running phase of the review call, before previews.
    */
   startReview(runId: string): Promise<JobManifest> {
-    return this.runPostStep(runId, "review");
+    const manifest = this.store.read(runId);
+    if (!manifest) return Promise.reject(new Error("That run could not be found."));
+    const controller = new AbortController();
+    this.controllers.set(runId, controller);
+    const steps: Array<"clips" | "review"> = manifest.source.kind === "twitch-vod" ? ["clips", "review"] : ["review"];
+    return this.runPostSteps(runId, manifest, steps, controller.signal).finally(() => {
+      this.controllers.delete(runId);
+    });
   }
 
   /**
    * Run the `render` step: assemble the reel. On success the delivery report
    * gains the reel artifact; the service moves the review state to `rendered`.
    * A failure leaves the step failed and the run's success report untouched, so
-   * it can be retried.
+   * it can be retried. For a twitch-vod run the clips phase re-ensures before
+   * rendering (a pick changed after review still gets its media).
    */
   renderFinal(runId: string): Promise<JobManifest> {
-    return this.runPostStep(runId, "render");
-  }
-
-  private runPostStep(runId: string, step: "review" | "render"): Promise<JobManifest> {
     const manifest = this.store.read(runId);
     if (!manifest) return Promise.reject(new Error("That run could not be found."));
     const controller = new AbortController();
     this.controllers.set(runId, controller);
-    return this.executePostStep(manifest, step, controller.signal).finally(() => {
+    const steps: Array<"clips" | "render"> = manifest.source.kind === "twitch-vod" ? ["clips", "render"] : ["render"];
+    return this.runPostSteps(runId, manifest, steps, controller.signal).finally(() => {
       this.controllers.delete(runId);
     });
   }
 
-  private async executePostStep(manifest: JobManifest, step: "review" | "render", runSignal: AbortSignal): Promise<JobManifest> {
+  /** Run a sequence of post-report steps under one controller. */
+  private async runPostSteps(runId: string, manifest: JobManifest, steps: Array<"clips" | "review" | "render">, runSignal: AbortSignal): Promise<JobManifest> {
+    let current = manifest;
+    for (const step of steps) {
+      const next = await this.executePostStep(current, step, runSignal);
+      current = this.store.read(runId) ?? next;
+    }
+    return current;
+  }
+
+  private async executePostStep(manifest: JobManifest, step: "clips" | "review" | "render", runSignal: AbortSignal): Promise<JobManifest> {
     const started = this.now();
     const runId = manifest.runId;
     // Same per-step controller as `runStep`: the timeout and a step failure
@@ -270,11 +319,17 @@ export class HighlightsRunner {
         steps: { ...current.steps, [step]: { status: "done", startedAt: started, endedAt: now, ...(outcome.detail ? { detail: outcome.detail } : {}) } },
         ...(outcome.noTranscript ? { noTranscript: true } : {}),
       };
+      if (outcome.clearNoTranscript) delete done.noTranscript;
       if (step === "render" && outcome.artifact) done.report = this.renderReport(current, outcome.artifact);
       await this.store.write(done);
       this.log(`highlights step done: ${step}${outcome.detail ? `: ${outcome.detail}` : ""}`);
       return done;
     } catch (err) {
+      if (runSignal.aborted) {
+        // The run-level cancel is forwarded: land the same terminal `cancelled`
+        // record the `cancel` method writes, so the two paths are idempotent.
+        return this.finish(current, current.report?.artifacts ?? {}, "cancelled", "This run was cancelled.", step, "Cancelled by the user.");
+      }
       const reason = err instanceof Error ? err.message : "The step failed.";
       this.log(`highlights step failed: ${step}: ${reason}`);
       const failed: JobManifest = {
@@ -396,6 +451,9 @@ export class HighlightsRunner {
     const manifest = this.store.read(runId);
     const sourcePath = manifest ? sourcePathOf(manifest.source) : "";
     const dir = this.store.dirOf(runId);
+    if (step === "clips") {
+      return this.performClipsStep(runId, dir, signal);
+    }
     if (step === "review") {
       return { artifact: await this.renderPreviews(sourcePath, dir, signal) };
     }
@@ -613,6 +671,252 @@ export class HighlightsRunner {
     return reelPath;
   }
 
+  /**
+   * The clips phase (#443 CP-5): create → confirm → download → transcribe the
+   * run's picks' clips. Partial failure is a state, not an exception: failed
+   * segments leave their picks not-ready and the step still ends `done`. Only
+   * a refusal (no provider / not signed in / wrong channel) throws, which the
+   * service's startReview precondition has already caught by the time this
+   * runs; here it is the re-ensure guard.
+   */
+  private async performClipsStep(runId: string, dir: string, signal: AbortSignal): Promise<StepOutcome> {
+    const manifest = this.store.read(runId);
+    if (!manifest || manifest.source.kind !== "twitch-vod") throw new StepError("The clips step only runs for a Twitch VOD source.");
+    const source = manifest.source;
+    const provider = this.clips;
+    const editorId = await resolveClipEditor(provider, source.broadcasterId);
+    // `resolveClipEditor` guarantees `provider` is present (it throws otherwise).
+    const clips = provider as ClipsProvider;
+
+    const picks = readSelection(dir).picks;
+    const name = sourceTitleOf(source);
+    const dateYmd = formatYmd(source.vodCreatedAtMs);
+    const tiles = planTiles(picks, source.vodDurationSec, name, dateYmd);
+
+    const map = readSegmentMap(dir);
+    for (const tile of tiles) {
+      if (!map.segments[tile.id]) map.segments[tile.id] = { state: "pending" };
+    }
+
+    await this.ensureClips(clips, editorId, source, tiles, map, dir, runId, signal);
+
+    let detail: string | undefined;
+    let clearedNoTranscript = false;
+    try {
+      const segments = await this.transcribeClips(tiles, map, dir, signal);
+      writeArtifact(path.join(dir, "transcript.json"), { segments });
+      clearedNoTranscript = true;
+    } catch (err) {
+      // A transcription failure for clip media degrades: the run keeps
+      // `noTranscript: true` and the reason is in the step detail. It never
+      // fails the clips step's ready media.
+      detail = err instanceof Error ? err.message : "Transcription failed.";
+    }
+
+    const ready = Object.values(map.segments).filter((record) => record.state === "ready").length;
+    const failed = Object.values(map.segments).filter((record) => record.state === "failed").length;
+    if (failed > 0) detail = `${ready} clip(s) ready; ${failed} clip(s) could not be fetched${detail ? `. ${detail}` : ""}.`;
+    return { ...(detail ? { detail } : {}), ...(clearedNoTranscript ? { clearNoTranscript: true } : {}) };
+  }
+
+  /** Run the create → confirm → download state machine over the current tiles. */
+  private async ensureClips(
+    provider: ClipsProvider,
+    editorId: string,
+    source: Extract<JobSource, { kind: "twitch-vod" }>,
+    tiles: ClipTile[],
+    map: SegmentMap,
+    dir: string,
+    runId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    // Create: every segment without a clip id. A create that fails before an
+    // id exists is a `failed` segment with no id and is retried on a later
+    // ensure; a segment with an id is never re-created.
+    let index = 0;
+    for (const tile of tiles) {
+      if (signal.aborted) return;
+      const record = map.segments[tile.id];
+      if (record.clipId) continue;
+      index += 1;
+      await this.noteProgress(runId, "clips", `Creating clip ${index}…`);
+      try {
+        const created = await provider.createClipFromVod({
+          broadcasterId: source.broadcasterId,
+          editorId,
+          vodId: source.vodId,
+          vodOffsetSec: tile.vodOffsetSec,
+          durationSec: tile.durationSec,
+          title: tile.title,
+        });
+        record.clipId = created.id;
+        record.state = "created";
+      } catch (err) {
+        record.state = "failed";
+        record.reason = err instanceof Error ? err.message : "The clip could not be created.";
+      }
+      await writeSegmentMap(dir, map);
+    }
+
+    await this.confirmClips(provider, tiles, map, dir, runId, signal);
+    await this.downloadClips(provider, editorId, source, tiles, map, dir, runId, signal);
+  }
+
+  /** Poll `getClipsById` (batched) until each clip leaves processing or the budget expires. */
+  private async confirmClips(
+    provider: ClipsProvider,
+    tiles: ClipTile[],
+    map: SegmentMap,
+    dir: string,
+    runId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const needing = tiles
+      .filter((tile) => {
+        const record = map.segments[tile.id];
+        return record.clipId !== undefined && record.localFile === undefined && record.state !== "confirmed";
+      })
+      .map((tile) => ({ tile, record: map.segments[tile.id] }));
+    if (needing.length === 0) return;
+
+    const deadline = this.now() + CLIPS_CONFIRM_BUDGET_MS;
+    let remaining = needing;
+    while (remaining.length > 0 && this.now() < deadline && !signal.aborted) {
+      await this.noteProgress(runId, "clips", `Confirming ${remaining.length} clip(s)…`);
+      const clips = await provider.getClipsById(remaining.map((entry) => entry.record.clipId as string));
+      const byId = new Map(clips.map((clip) => [clip.id, clip]));
+      const next: typeof remaining = [];
+      for (const entry of remaining) {
+        const clip = byId.get(entry.record.clipId as string);
+        if (clip && clip.state === "ready") {
+          entry.record.state = "confirmed";
+          await writeSegmentMap(dir, map);
+        } else {
+          next.push(entry);
+        }
+      }
+      if (next.length === remaining.length) await this.delayMs(CLIPS_POLL_INTERVAL_MS, signal);
+      remaining = next;
+    }
+    for (const entry of remaining) {
+      entry.record.state = "failed";
+      entry.record.reason = "The clip is still processing.";
+      await writeSegmentMap(dir, map);
+    }
+  }
+
+  /** Poll `getClipDownloads` (batched) and download each confirmed clip within its window. */
+  private async downloadClips(
+    provider: ClipsProvider,
+    editorId: string,
+    source: Extract<JobSource, { kind: "twitch-vod" }>,
+    tiles: ClipTile[],
+    map: SegmentMap,
+    dir: string,
+    runId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const downloading = tiles
+      .filter((tile) => {
+        const record = map.segments[tile.id];
+        return record.clipId !== undefined && record.state === "confirmed" && record.localFile === undefined;
+      })
+      .map((tile) => ({ tile, record: map.segments[tile.id] }));
+    if (downloading.length === 0) return;
+
+    const windowStart = new Map<string, number>();
+    let remaining = downloading;
+    while (remaining.length > 0 && !signal.aborted) {
+      const nowMs = this.now();
+      await this.noteProgress(runId, "clips", `Downloading ${remaining.length} clip(s)…`);
+      const rows = await provider.getClipDownloads({
+        editorId,
+        broadcasterId: source.broadcasterId,
+        clipIds: remaining.map((entry) => entry.record.clipId as string),
+      });
+      const byId = new Map(rows.map((row) => [row.clipId, row]));
+      const next: typeof remaining = [];
+      for (const entry of remaining) {
+        if (!windowStart.has(entry.tile.id)) windowStart.set(entry.tile.id, nowMs);
+        const startMs = windowStart.get(entry.tile.id) as number;
+        if (nowMs - startMs >= CLIPS_DOWNLOAD_WINDOW_MS) {
+          entry.record.state = "failed";
+          entry.record.reason = "The clip download did not finish in time.";
+          await writeSegmentMap(dir, map);
+          continue;
+        }
+        // A null or absent URL means not-ready, never an error.
+        const url = byId.get(entry.record.clipId as string)?.landscapeUrl ?? null;
+        if (!url) {
+          next.push(entry);
+          continue;
+        }
+        const destFile = path.join(dir, "clips", `${entry.tile.id}.mp4`);
+        const downloaded = await downloadClipUrl(this.fetchImpl, url, destFile);
+        if (!downloaded.ok) {
+          next.push(entry);
+          continue;
+        }
+        const probe = await this.media.probe(destFile);
+        if (!probe.ok) {
+          entry.record.state = "failed";
+          entry.record.reason = probe.message;
+          await writeSegmentMap(dir, map);
+          continue;
+        }
+        const actualSec = probe.info.durationMs / 1000;
+        if (probe.info.width !== null && probe.info.height !== null && probe.info.height > probe.info.width) {
+          entry.record.state = "failed";
+          entry.record.reason = "Portrait clips are not supported yet.";
+          await writeSegmentMap(dir, map);
+          continue;
+        }
+        if (!durationWithinTolerance(actualSec, entry.tile.durationSec)) {
+          entry.record.state = "failed";
+          entry.record.reason = "The clip's length did not match the requested range.";
+          await writeSegmentMap(dir, map);
+          continue;
+        }
+        entry.record.state = "ready";
+        entry.record.localFile = destFile;
+        entry.record.durationSec = actualSec;
+        await writeSegmentMap(dir, map);
+      }
+      if (next.length > 0 && next.length === remaining.length) await this.delayMs(CLIPS_POLL_INTERVAL_MS, signal);
+      remaining = next;
+    }
+  }
+
+  /** Transcribe every unique ready tile once and map the segments onto the VOD timeline. */
+  private async transcribeClips(
+    tiles: ClipTile[],
+    map: SegmentMap,
+    dir: string,
+    signal: AbortSignal,
+  ): Promise<ShortlistSegment[]> {
+    const segmentsByTile = new Map<string, ShortlistSegment[]>();
+    for (const tile of tiles) {
+      const record = map.segments[tile.id];
+      if (record.state !== "ready" || record.localFile === undefined) continue;
+      const wav = path.join(dir, "clips", `${tile.id}.wav`);
+      const prep = await this.media.run("ffmpeg", transcriptionPrepArgs(record.localFile, wav), { signal });
+      if (!prep.ok || prep.code !== 0) throw new StepError("A clip could not be prepared for transcription.");
+      const transcribed = await this.whisper.transcribe({ audio: wav, model: this.settings().whisperModel }, undefined, signal);
+      if (!transcribed.ok) {
+        throw new StepError(transcribed.detail ? `${transcribed.message} ${transcribed.detail}` : transcribed.message, transcribed.code);
+      }
+      const clipStart = record.durationSec !== undefined ? tile.vodOffsetSec - record.durationSec : tile.vodOffsetSec - tile.durationSec;
+      segmentsByTile.set(tile.id, transcribed.segments.map((segment) => offsetSegment(segment, clipStart)));
+    }
+    const all: ShortlistSegment[] = [];
+    for (const tile of tiles) {
+      const segments = segmentsByTile.get(tile.id);
+      if (segments) all.push(...segments);
+    }
+    all.sort((a, b) => a.start - b.start);
+    return all;
+  }
+
   private withTimeout(step: WorkStep, work: () => Promise<StepOutcome>, controller: AbortController): Promise<StepOutcome> {
     return new Promise<StepOutcome>((resolve, reject) => {
       if (controller.signal.aborted) {
@@ -648,7 +952,7 @@ export class HighlightsRunner {
     const tick = () => {
       if (cancelled) return;
       const manifest = this.store.read(runId);
-      if (manifest && !manifest.report) {
+      if (manifest && this.isHeartbeatLive(manifest)) {
         void this.store.write({ ...manifest, heartbeat: this.now() }).catch(() => undefined);
       }
       if (!cancelled) this.schedule(HEARTBEAT_MS, tick);
@@ -660,13 +964,24 @@ export class HighlightsRunner {
   }
 
   /**
+   * A run is "live" for heartbeat purposes while prep is running (no report
+   * yet) or while a post-report step (the clips phase, review, render) is in
+   * flight. The clips phase is long-running, so its heartbeat must keep
+   * refreshing or the watchdog would mark it stale mid-download.
+   */
+  private isHeartbeatLive(manifest: JobManifest): boolean {
+    if (!manifest.report) return true;
+    return Object.values(manifest.steps).some((record) => record.status === "running");
+  }
+
+  /**
    * Record a progress line on the running step's detail so a long transcribe
    * never looks hung. The store write refreshes the heartbeat at the same
    * time. Mirrors the shape HF-1 removed for install progress.
    */
   private async noteProgress(runId: string, step: WorkStep, message: string): Promise<void> {
     const manifest = this.store.read(runId);
-    if (!manifest || manifest.report) return;
+    if (!manifest) return;
     const record = manifest.steps[step];
     if (record.status !== "running") return;
     await this.store.write({
@@ -726,6 +1041,17 @@ function defaultSchedule(ms: number, fn: () => void): () => void {
   const timer = setTimeout(fn, ms);
   timer.unref?.();
   return () => clearTimeout(timer);
+}
+
+function defaultDelay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
 }
 
 function writeArtifact(file: string, value: unknown): void {

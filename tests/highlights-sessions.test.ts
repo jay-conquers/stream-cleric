@@ -58,7 +58,16 @@ describe("VOD matcher", () => {
       { startedAtMs: BASE + 5 * MIN, endedAtMs: BASE + 50 * MIN },
       [vod({ id: "v1" })],
     );
-    expect(match).toMatchObject({ kind: "bound", vodId: "v1", vodDurationSec: 3600 });
+    expect(match).toMatchObject({ kind: "bound", vodId: "v1", vodDurationSec: 3600, title: "Past Broadcast" });
+  });
+
+  it("omits the title when the VOD carries none", () => {
+    const match = matchVod(
+      { startedAtMs: BASE + 5 * MIN, endedAtMs: BASE + 50 * MIN },
+      [vod({ id: "v1", title: "" })],
+    );
+    expect(match).toMatchObject({ kind: "bound", vodId: "v1" });
+    expect(match).not.toHaveProperty("title");
   });
 
   it("binds a session that starts mid-stream (app restart)", () => {
@@ -198,6 +207,29 @@ describe("session store", () => {
     const reopened = new SessionStore({ configDir: dir, now: () => 1_000_000 });
     expect(reopened.list().map((row) => row.sessionId)).toEqual(["300", "100"]);
     expect(reopened.readSignals("100")?.buckets).toEqual([1, 2]);
+  });
+
+  it("persists the bound title and tolerates a bound row without one", async () => {
+    const dir = tempDir();
+    const sessionsDir = path.join(dir, "highlights", "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionsDir, "index.json"),
+      JSON.stringify({
+        version: 1,
+        rows: [
+          { sessionId: "with", startedAtMs: 1, endedAtMs: 2, binding: { kind: "bound", vodId: "v1", vodCreatedAtMs: 3, vodDurationSec: 3600, mutedSegments: null, title: "My Stream" } },
+          { sessionId: "without", startedAtMs: 4, endedAtMs: 5, binding: { kind: "bound", vodId: "v2", vodCreatedAtMs: 6, vodDurationSec: 3600, mutedSegments: null } },
+        ],
+      }),
+    );
+    const store = new SessionStore({ configDir: dir, now: () => 1_000_000 });
+    const rows = store.list();
+    const withTitle = rows.find((row) => row.sessionId === "with");
+    const withoutTitle = rows.find((row) => row.sessionId === "without");
+    expect(withTitle?.binding).toMatchObject({ kind: "bound", title: "My Stream" });
+    expect(withoutTitle?.binding).toMatchObject({ kind: "bound" });
+    expect(withoutTitle?.binding).not.toHaveProperty("title");
   });
 });
 

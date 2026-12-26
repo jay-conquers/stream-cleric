@@ -118,6 +118,7 @@ describe("startClipSession", () => {
       vodCreatedAtMs: BASE,
       vodDurationSec: 3600,
       mutedSegments: null,
+      title: "Past Broadcast",
     });
     // Prep finished signals-only: candidates present, the clips step left open.
     expect(manifest?.noTranscript).toBe(true);

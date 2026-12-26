@@ -52,10 +52,16 @@ export function readActiveJob(runsRoot: string, index: HighlightsRunIndex): Acti
     }
     const manifest = parseManifest(text);
     if (!manifest) continue;
-    if (manifest.report) continue;
-    // The index row outlives a manifest write that lagged, and it names the
-    // ending: a run in it has already finished, whatever its manifest says.
-    if (finished.has(manifest.runId)) continue;
+    // A run in its clips phase (#443 CP-5) is active even though prep already
+    // wrote its success report and index row: the clips phase runs after the
+    // report, so the two "finished" checks must not see it as ended.
+    const clipsRunning = manifest.steps.clips?.status === "running";
+    if (!clipsRunning) {
+      if (manifest.report) continue;
+      // The index row outlives a manifest write that lagged, and it names the
+      // ending: a run in it has already finished, whatever its manifest says.
+      if (finished.has(manifest.runId)) continue;
+    }
     if (!newest || manifest.createdAt > newest.createdAt) newest = manifest;
   }
   if (!newest) return null;

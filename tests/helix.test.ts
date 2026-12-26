@@ -931,6 +931,7 @@ describe("helix clips and VODs", () => {
       createdAt: null,
       viewCount: null,
       language: null,
+      state: null,
     });
     expect(clips[1]).toEqual({
       id: "typed",
@@ -940,6 +941,7 @@ describe("helix clips and VODs", () => {
       createdAt: "2026-12-01T18:00:00Z",
       viewCount: 12,
       language: "en",
+      state: null,
     });
     expect(clips[2]).toEqual({
       id: "wrong-typed",
@@ -949,6 +951,7 @@ describe("helix clips and VODs", () => {
       createdAt: null,
       viewCount: null,
       language: null,
+      state: null,
     });
   });
 

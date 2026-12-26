@@ -18,6 +18,11 @@ export function sourceNameOf(source: JobSource): string {
   return source.kind === "file" ? path.basename(source.path) : source.vodId;
 }
 
+/** The human title for a clip run's source: the VOD's title, falling back to its id. */
+export function sourceTitleOf(source: JobSource): string {
+  return source.kind === "file" ? path.basename(source.path) : source.title ?? source.vodId;
+}
+
 /** The path a job reads its media from: the file's path, empty for a clip run. */
 export function sourcePathOf(source: JobSource): string {
   return source.kind === "file" ? source.path : "";

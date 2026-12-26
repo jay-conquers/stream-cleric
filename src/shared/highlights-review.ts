@@ -21,6 +21,16 @@ export const HIGHLIGHTS_REVIEW_FILE = "review.json";
 
 export type ReviewState = "draft" | "in-review" | "approved" | "rendered";
 
+/** Per-pick clip-media state (#443 CP-5): readiness for the approve gate, and the muted flag. */
+export interface ClipPickState {
+  startSec: number;
+  endSec: number;
+  /** Every clip covering this pick is downloaded and verified. */
+  ready: boolean;
+  /** The pick overlaps a muted segment of the source VOD. */
+  muted: boolean;
+}
+
 /** The two thumbnail title lines the review screen edits. Recorded from milestone 1. */
 export interface HighlightsReview {
   version: 1;
@@ -36,6 +46,8 @@ export interface HighlightsReview {
   exportedAt?: number;
   /** The export bundle's folder name, set when `exportedAt` is set (#444). */
   exportBundle?: string;
+  /** The clip media state per pick, persisted when a twitch-vod run enters review (#443 CP-5). */
+  clips?: { picks: ClipPickState[] };
 }
 
 export function defaultReview(updatedAt = 0): HighlightsReview {
@@ -108,6 +120,27 @@ export function parseReview(value: unknown): HighlightsReview | null {
   // unchanged, and a run exported since keeps its stamp on the next read.
   if (typeof row.exportedAt === "number" && Number.isFinite(row.exportedAt)) review.exportedAt = row.exportedAt;
   if (typeof row.exportBundle === "string") review.exportBundle = row.exportBundle;
+  // The clip-media state is optional and additive (CP-5); an older file reads
+  // with no `clips` section.
+  if (row.clips && typeof row.clips === "object" && !Array.isArray(row.clips)) {
+    const picks = (row.clips as Record<string, unknown>).picks;
+    if (Array.isArray(picks)) {
+      const parsed: ClipPickState[] = [];
+      for (const item of picks) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+        const pick = item as Record<string, unknown>;
+        if (typeof pick.startSec !== "number" || !Number.isFinite(pick.startSec)) continue;
+        if (typeof pick.endSec !== "number" || !Number.isFinite(pick.endSec)) continue;
+        parsed.push({
+          startSec: pick.startSec,
+          endSec: pick.endSec,
+          ready: pick.ready === true,
+          muted: pick.muted === true,
+        });
+      }
+      review.clips = { picks: parsed };
+    }
+  }
   return review;
 }
 

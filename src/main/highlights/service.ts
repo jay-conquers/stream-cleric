@@ -16,6 +16,7 @@ import type {
   HighlightsRunView,
   HighlightsSettings,
   HighlightsSourceListing,
+  JobManifest,
   JobSource,
   RunReport,
   TranscriptionSetupProgress,
@@ -78,6 +79,8 @@ import { readHfToken, writeHfToken } from "./whisper-keys";
 import { matchVod, SessionStore, type SessionRow } from "./sessions";
 import type { HighlightSignals } from "../../shared/highlights-signals";
 import type { ArchivedVideo } from "../twitch/helix";
+import { clipPickStates, formatClipClock, readSegmentMap, resolveClipEditor, type ClipsProvider } from "./clips";
+import type { ClipPickState } from "../../shared/highlights-review";
 
 export interface HighlightsServiceOptions {
   configDir: string;
@@ -95,6 +98,8 @@ export interface HighlightsServiceOptions {
   fetchModel?: (request: WhisperModelFetchRequest) => Promise<WhisperModelFetchResult>;
   /** The archived-VOD seam for session binding (Part 4). No provider → sessions stay unbound. */
   videos?: VideosProvider;
+  /** The clips-provider seam for the twitch-vod clips phase (CP-5). No provider → clips refuse. */
+  clips?: ClipsProvider;
   now?: () => number;
   log?: (message: string) => void;
 }
@@ -144,6 +149,7 @@ export class HighlightsService {
   private readonly fetchImpl: typeof fetch;
   private readonly fetchModel: (request: WhisperModelFetchRequest) => Promise<WhisperModelFetchResult>;
   private readonly videos?: VideosProvider;
+  private readonly clips?: ClipsProvider;
   /** Each connection's model IDs, read once a session (#456). */
   private readonly modelLists = new Map<string, Promise<string[]>>();
   private readonly now: () => number;
@@ -168,7 +174,7 @@ export class HighlightsService {
     const media = options.media ?? new MediaRunner();
     const whisper = options.whisper ?? new WhisperHelper({ log: options.log });
     const runtime = options.runtime ?? new WhisperRuntime({ log: options.log });
-    this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings, index: this.index, log: options.log, sessionSignals: (sessionId) => this.sessions.readSignals(sessionId) });
+    this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings, index: this.index, log: options.log, sessionSignals: (sessionId) => this.sessions.readSignals(sessionId), clips: options.clips, fetchImpl: options.fetchImpl });
     this.media = media;
     this.runtime = runtime;
     this.settings = options.settings;
@@ -177,6 +183,7 @@ export class HighlightsService {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.fetchModel = options.fetchModel ?? fetchWhisperModel;
     this.videos = options.videos;
+    this.clips = options.clips;
     this.log = options.log ?? (() => undefined);
   }
 
@@ -787,6 +794,41 @@ export class HighlightsService {
     if (readSelection(this.store.dirOf(runId)).picks.length === 0) throw new Error("Pick the moments to cut before reviewing.");
   }
 
+  /**
+   * Refuse to approve a twitch-vod run while any selected pick lacks ready
+   * clip media, naming the picks. File runs are unaffected.
+   */
+  private assertClipsReady(runId: string): void {
+    const manifest = this.store.read(runId);
+    if (!manifest || manifest.source.kind !== "twitch-vod") return;
+    const states = this.clipMediaState(manifest);
+    const notReady = states.filter((pick) => !pick.ready);
+    if (notReady.length === 0) return;
+    const named = notReady.map((pick) => `${formatClipClock(pick.startSec)}–${formatClipClock(pick.endSec)}`).join(", ");
+    throw new Error(`These moments have no clip media yet: ${named}. Review the run again so its clips finish.`);
+  }
+
+  /** Compute the per-pick clip-media state (readiness + muted) for a twitch-vod run. */
+  private clipMediaState(manifest: JobManifest): ClipPickState[] {
+    if (manifest.source.kind !== "twitch-vod") return [];
+    const dir = this.store.dirOf(manifest.runId);
+    return clipPickStates(
+      readSelection(dir).picks,
+      manifest.source.vodDurationSec,
+      manifest.source.mutedSegments,
+      readSegmentMap(dir),
+    );
+  }
+
+  /** Persist the per-pick clip-media state into `review.json` for a twitch-vod run. */
+  private async persistClipMedia(runId: string): Promise<void> {
+    const manifest = this.store.read(runId);
+    if (!manifest || manifest.source.kind !== "twitch-vod") return;
+    const dir = this.store.dirOf(runId);
+    const review = readReview(dir);
+    await writeReview(dir, { ...review, clips: { picks: this.clipMediaState(manifest) } });
+  }
+
   /** The review screen's view: state, previews, outputs, and thumbnail options. */
   getReview(runId: string): HighlightsReviewView {
     const manifest = this.store.read(runId);
@@ -798,29 +840,39 @@ export class HighlightsService {
   /**
    * Move `draft → in-review` and render each pick to a playable preview. The
    * transition is guarded in one place; a run already in review, approved, or
-   * rendered refuses.
+   * rendered refuses. For a twitch-vod run the clips phase runs first, before
+   * previews; a token-user refusal happens before any clip is created.
    */
   async startReview(runId: string, lines?: { reelTitleLine?: unknown; vodTitleLine?: unknown }): Promise<HighlightsReviewView> {
     this.requirePicks(runId);
     const dir = this.store.dirOf(runId);
+    const manifest0 = this.store.read(runId);
+    if (manifest0?.source.kind === "twitch-vod") {
+      // Precondition, before any clip is created: the signed-in account must be
+      // this channel. A refusal here leaves the run in `draft`.
+      await resolveClipEditor(this.clips, manifest0.source.broadcasterId);
+    }
     const review = readReview(dir);
     const state = transitionReview(review.state, "start");
     const reelTitleLine = typeof lines?.reelTitleLine === "string" ? lines.reelTitleLine : review.reelTitleLine;
     const vodTitleLine = typeof lines?.vodTitleLine === "string" ? lines.vodTitleLine : review.vodTitleLine;
     await writeReview(dir, { ...review, state, reelTitleLine, vodTitleLine });
     const manifest = await this.runner.startReview(runId);
+    if (manifest.source.kind === "twitch-vod") await this.persistClipMedia(runId);
     return this.reviewView(runId, dir, manifest.steps.review.detail, manifest.steps.render.detail);
   }
 
   /**
    * Approve the cut (`in-review → approved`) and run the final render. The
    * render only proceeds from `approved`, so a second approve or a double
-   * click refuses rather than rendering twice.
+   * click refuses rather than rendering twice. For a twitch-vod run the approve
+   * refuses while any selected pick lacks ready clip media.
    */
   async approve(runId: string): Promise<HighlightsReviewView> {
     this.requirePicks(runId);
     const dir = this.store.dirOf(runId);
     const review = readReview(dir);
+    this.assertClipsReady(runId);
     const approved = transitionReview(review.state, "approve");
     await writeReview(dir, { ...review, state: approved });
     return this.renderFinal(runId);
@@ -829,7 +881,7 @@ export class HighlightsService {
   /**
    * Run the final render (`approved → rendered`). The transition to `rendered`
    * happens only on success; a failed render leaves the run in `approved` so
-   * it can be retried.
+   * it can be retried. A twitch-vod run re-ensures its clips before rendering.
    */
   async renderFinal(runId: string): Promise<HighlightsReviewView> {
     this.requirePicks(runId);
@@ -1113,6 +1165,7 @@ export class HighlightsService {
       vodCreatedAtMs: binding.vodCreatedAtMs,
       vodDurationSec: binding.vodDurationSec,
       mutedSegments: binding.mutedSegments,
+      ...(binding.title ? { title: binding.title } : {}),
     };
     const manifest = await this.runner.startRunFromSource(source, (runId) => this.sessions.updateRunId(sessionId, runId));
     return this.withAwaiting(viewFromManifest(manifest), this.brains());
