@@ -3070,7 +3070,7 @@ export function redactHighlightsPool(input: unknown): McpHighlightsPoolRead {
     const entry = jsonObject(state?.entry);
     const origin = jsonObject(entry?.origin);
     const source = jsonObject(origin?.source);
-    const poolId = typeof entry?.poolId === "string" ? entry.poolId.trim() : "";
+    const poolId = typeof entry?.poolId === "string" ? publicText(entry.poolId, 80) : "";
     if (!poolId) continue;
     const startSec = seconds(origin?.startSec);
     const endSec = seconds(origin?.endSec);
@@ -3086,8 +3086,7 @@ export function redactHighlightsPool(input: unknown): McpHighlightsPoolRead {
       poolId,
       createdAt: wholeNumberOr(entry?.createdAt, 0),
       origin: {
-        runId: publicText(origin?.runId, 80),
-        runLabel: fileName(origin?.runLabel),
+        runId: publicText(origin?.runId, 80),        runLabel: fileName(origin?.runLabel),
         kind: source?.kind === "twitch-vod" ? "twitch-vod" : "file",
         startSec,
         endSec,
@@ -3106,7 +3105,7 @@ export function redactHighlightsPool(input: unknown): McpHighlightsPoolRead {
   const collections: McpHighlightsPoolCollection[] = [];
   for (const item of arrayOf(row.collections)) {
     const collection = jsonObject(item);
-    const collectionId = typeof collection?.collectionId === "string" ? collection.collectionId.trim() : "";
+    const collectionId = typeof collection?.collectionId === "string" ? publicText(collection.collectionId, 80) : "";
     const name = optionalText(collection?.name, 120);
     if (!collectionId || !name) continue;
     collections.push({ collectionId, name, createdAt: wholeNumberOr(collection?.createdAt, 0) });
@@ -3114,7 +3113,7 @@ export function redactHighlightsPool(input: unknown): McpHighlightsPoolRead {
   const runs: McpHighlightsPoolRun[] = [];
   for (const item of arrayOf(row.runs)) {
     const run = jsonObject(item);
-    const runId = typeof run?.runId === "string" ? run.runId.trim() : "";
+    const runId = typeof run?.runId === "string" ? publicText(run.runId, 80) : "";
     if (!runId) continue;
     const sourceNames = arrayOf(run?.sourceNames)
       .map((value) => fileName(value))
@@ -3133,7 +3132,7 @@ export function redactHighlightsPool(input: unknown): McpHighlightsPoolRead {
   const sessions: McpHighlightsPoolSession[] = [];
   for (const item of arrayOf(row.sessions)) {
     const session = jsonObject(item);
-    const sessionId = typeof session?.sessionId === "string" ? session.sessionId.trim() : "";
+    const sessionId = typeof session?.sessionId === "string" ? publicText(session.sessionId, 80) : "";
     if (!sessionId) continue;
     sessions.push({ sessionId, startedAtMs: wholeNumberOr(session?.startedAtMs, 0), startable: true });
   }
