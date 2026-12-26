@@ -32,6 +32,10 @@ export interface HighlightsReview {
   updatedAt: number;
   /** The thumbnail option the streamer chose, when thumbnails were generated. */
   chosenThumbnail?: "option-a" | "option-b";
+  /** When the run was last exported, if ever (#444). Absent on a never-exported run. */
+  exportedAt?: number;
+  /** The export bundle's folder name, set when `exportedAt` is set (#444). */
+  exportBundle?: string;
 }
 
 export function defaultReview(updatedAt = 0): HighlightsReview {
@@ -100,6 +104,10 @@ export function parseReview(value: unknown): HighlightsReview | null {
     updatedAt: row.updatedAt,
   };
   if (row.chosenThumbnail === "option-a" || row.chosenThumbnail === "option-b") review.chosenThumbnail = row.chosenThumbnail;
+  // The export record is optional and additive: an older file without it parses
+  // unchanged, and a run exported since keeps its stamp on the next read.
+  if (typeof row.exportedAt === "number" && Number.isFinite(row.exportedAt)) review.exportedAt = row.exportedAt;
+  if (typeof row.exportBundle === "string") review.exportBundle = row.exportBundle;
   return review;
 }
 

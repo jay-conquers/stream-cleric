@@ -79,6 +79,9 @@
     "autoPrepareOfferSeen": false,
     "reelBuildOfferSeen": false,
     "aiPreferences": "",
+    "autoDeleteIntermediates": false,
+    "autoDeleteSource": false,
+    "autoDeleteSourceRetentionDays": 7,
     "selectionModel": {
       "connectionId": "",
       "model": ""

@@ -5,8 +5,9 @@ import { handled } from "./guard";
 export function registerHighlightsIpc(deps: WindowIpc): void {
   const { ipc, dialog, shell, runtime } = deps;
   const service = runtime.highlights();
-  // Watchdog: any run left running by a crash is reconciled to `interrupted` at app start.
-  void service.reconcileInterruptedRuns();
+  // Watchdog: any run left running by a crash is reconciled to `interrupted` at
+  // app start, then the auto-delete sweep runs once (#444).
+  void service.reconcileAtStartup();
 
   const on = handled(ipc);
   const runId = (value: unknown): string => {
