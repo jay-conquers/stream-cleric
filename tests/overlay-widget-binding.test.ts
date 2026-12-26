@@ -265,7 +265,7 @@ describe("SA-2 down-frame routing", () => {
 });
 
 describe("SA-2 serve no-data verification", () => {
-  it("serves the document only with a valid widget or doc ticket when enforcing", async () => {
+  it("serves the document only with a valid doc ticket when enforcing; a widget ticket is refused", async () => {
     const dir = tmpdir();
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
@@ -276,9 +276,10 @@ describe("SA-2 serve no-data verification", () => {
     const refused = await host.serve(pathname);
     expect(refused.status).toBe(401);
 
+    // A widget ticket is only a frame stamp; it never authorizes the document.
     const widgetTicket = s.mintWidgetTicket(WIDGET_ID, "client");
-    const granted = await host.serve(pathname, undefined, widgetTicket);
-    expect(granted.status).toBe(200);
+    const refusedWidget = await host.serve(pathname, undefined, widgetTicket);
+    expect(refusedWidget.status).toBe(401);
 
     const docTicket = s.mintWidgetDocTicket(WIDGET_ID);
     const viaDoc = await host.serve(pathname, undefined, docTicket);
