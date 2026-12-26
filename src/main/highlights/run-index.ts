@@ -28,7 +28,7 @@ import {
 import { readJson, tightenFile, writePrivateJson } from "../../shared/private-file";
 import { redactDeep } from "../../shared/redact";
 import { jsonObject } from "../../shared/record";
-import { sourceNameOf } from "./source";
+import { primarySourceOf, runSourceLabel, sourceNameOf } from "./source";
 
 export const HIGHLIGHTS_RUN_INDEX_FILE = "highlights-index.json";
 
@@ -41,14 +41,17 @@ export type FinishedManifest = JobManifest & { report: RunReport };
 
 /** The index row for a run, from the manifest that just recorded its report. */
 export function runIndexRow(run: FinishedManifest): HighlightsRunIndexRow {
+  const multi = run.sources.length > 1;
+  const primary = primarySourceOf(run);
   const row: HighlightsRunIndexRow = {
     runId: run.runId,
-    sourceName: sourceNameOf(run.source),
-    sourceKind: run.source.kind,
+    sourceName: multi ? runSourceLabel(run) : sourceNameOf(primary),
+    sourceKind: multi ? "multi" : primary.kind,
     status: run.report.status,
     startedAt: run.createdAt,
     finishedAt: run.report.finishedAt,
   };
+  if (multi) row.sourceCount = run.sources.length;
   if (run.report.failedStep) row.failedStep = run.report.failedStep;
   if (run.report.reason) row.reason = run.report.reason;
   return row;
@@ -132,7 +135,7 @@ function storedRow(input: unknown): HighlightsRunIndexRow | null {
   const out: HighlightsRunIndexRow = {
     runId: row.runId.slice(0, 255),
     sourceName: text(row.sourceName, NAME_MAX),
-    sourceKind: row.sourceKind === "twitch-vod" ? "twitch-vod" : "file",
+    sourceKind: row.sourceKind === "twitch-vod" || row.sourceKind === "multi" ? (row.sourceKind as "twitch-vod" | "multi") : "file",
     status: status as HighlightsRunIndexRow["status"],
     startedAt: time(row.startedAt),
     finishedAt: time(row.finishedAt),
@@ -151,6 +154,8 @@ function storedRow(input: unknown): HighlightsRunIndexRow | null {
   if (typeof failedStep === "string" && (HIGHLIGHT_STEPS as readonly string[]).includes(failedStep)) out.failedStep = failedStep as HighlightStepId;
   const reason = handed("reason");
   if (typeof reason === "string" && reason) out.reason = text(row.reason, HIGHLIGHTS_RUN_INDEX_REASON_MAX);
+  const sourceCount = handed("sourceCount");
+  if (typeof sourceCount === "number" && Number.isInteger(sourceCount) && sourceCount > 0) out.sourceCount = sourceCount;
   return out;
 }
 
@@ -159,6 +164,7 @@ function sameRow(a: HighlightsRunIndexRow, b: HighlightsRunIndexRow): boolean {
   return a.status === b.status
     && a.sourceName === b.sourceName
     && a.sourceKind === b.sourceKind
+    && a.sourceCount === b.sourceCount
     && a.startedAt === b.startedAt
     && a.finishedAt === b.finishedAt
     && a.failedStep === b.failedStep

@@ -18,7 +18,7 @@ import type { CleanupDeleted, CleanupEvent, CleanupSkipped, HighlightsSettings, 
 import { parseReview, type HighlightsReview } from "../../shared/highlights-review";
 import { HighlightsJobStore } from "./job-store";
 import { readReview, reviewPath } from "./review";
-import { sourcePathOf } from "./source";
+import { primarySourceOf, sourcePathOf } from "./source";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -72,7 +72,8 @@ async function processRun(options: SweepAutoDeleteOptions, runId: string): Promi
     deleteIntermediates(runDir, deleted, skipped);
   }
 
-  if (options.settings.autoDeleteSource && manifest.source.kind === "file" && sourcePathOf(manifest.source) !== "" && !hasDeletion(manifest, "source")) {
+  const source = primarySourceOf(manifest);
+  if (options.settings.autoDeleteSource && source.kind === "file" && sourcePathOf(source) !== "" && !hasDeletion(manifest, "source")) {
     const eligibleAt = review.exportedAt + options.settings.autoDeleteSourceRetentionDays * MS_PER_DAY;
     if (options.now() >= eligibleAt) {
       deleteSource(options, manifest, deleted, skipped);
@@ -131,7 +132,7 @@ function deleteIntermediates(runDir: string, deleted: CleanupDeleted[], skipped:
  * gone, the deletion is recorded with size 0 so the sweep never revisits it.
  */
 function deleteSource(options: SweepAutoDeleteOptions, manifest: JobManifest, deleted: CleanupDeleted[], skipped: CleanupSkipped[]): void {
-  const sourcePath = sourcePathOf(manifest.source);
+  const sourcePath = sourcePathOf(primarySourceOf(manifest));
   const blocker = sourceBlocked(options, manifest);
   if (blocker) {
     // A block is remembered once: the same path + reason is not appended again
@@ -179,7 +180,7 @@ function sourceBlocked(options: SweepAutoDeleteOptions, manifest: JobManifest): 
     if (otherId === manifest.runId) continue;
     const other = options.store.read(otherId);
     if (!other) continue;
-    if (sourcePathOf(other.source) !== sourcePathOf(manifest.source)) continue;
+    if (sourcePathOf(primarySourceOf(other)) !== sourcePathOf(primarySourceOf(manifest))) continue;
     if (!other.report) {
       return `Another run for this recording is still going (${otherId}).`;
     }

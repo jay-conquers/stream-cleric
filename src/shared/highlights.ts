@@ -439,7 +439,9 @@ export interface HighlightsRunIndexRow {
   /** The recording's file name, without its folder. */
   sourceName: string;
   /** Which source kind the run analyzed, persisted so an old row still reads. */
-  sourceKind: "file" | "twitch-vod";
+  sourceKind: "file" | "twitch-vod" | "multi";
+  /** How many sources a multi-source run had. Absent for a single-source run. */
+  sourceCount?: number;
   status: Exclude<RunStatus, "running">;
   /** When the run was created. */
   startedAt: number;
@@ -508,11 +510,18 @@ export type JobSource =
       title?: string;
     };
 
+/** One source of a run, keyed for artifact paths, picks, and candidate ids. */
+export interface RunSource {
+  /** Stable within the run: "s1", "s2", … in the order the user chose them. Never reused or renumbered. */
+  key: string;
+  source: JobSource; // the existing file | twitch-vod union, unchanged
+}
+
 /** The `job.json` manifest written with the durable-write pattern. */
 export interface JobManifest {
-  version: 2;
+  version: 3;
   runId: string;
-  source: JobSource;
+  sources: RunSource[];
   createdAt: number;
   updatedAt: number;
   /** The step the runner is currently on. */
@@ -526,6 +535,8 @@ export interface JobManifest {
    * candidates came from signals, so no stage may present it as transcribed.
    */
   noTranscript?: boolean;
+  /** Source keys whose transcription degraded (the per-source behavior is a later batch). */
+  noTranscriptSources?: string[];
   report?: RunReport;
   /** Auto-delete records, one per sweep that acted on this run (#444). */
   cleanup?: CleanupEvent[];
@@ -538,6 +549,10 @@ export interface HighlightsRunView {
   sourcePath: string;
   /** The source's display name, derived once from the manifest. */
   sourceName: string;
+  /** Every source's display name, in order. */
+  sourceNames: string[];
+  /** How many sources the run has. */
+  sourceCount: number;
   /** Which source kind the run analyzes. */
   sourceKind: "file" | "twitch-vod";
   createdAt: number;

@@ -1,17 +1,19 @@
 /**
- * The derived views of a run's `JobSource` (#443 CP-3). One place computes the
- * three things the pipeline reads from a source — its display name, the media
+ * The derived views of a run's `JobSource` (#443 CP-3), and the plural seam
+ * over a manifest's `sources[]` (issue #753 Batch MS-1). One place computes
+ * the things the pipeline reads from a source — its display name, the media
  * path, and the recording-relative zero — so the many consumers of the
  * manifest never hand-derive them from a `sourcePath` field again.
  *
  * For a file source these are exactly the values the pre-v2 manifest stored
  * directly: the recording's file name, its path, and its start time. A
  * twitch-vod source (arriving in CP-5) has no local media path, so its path
- * is empty and its name is the VOD id until clip runs define their own label.
+ * is empty.
  */
 
 import path from "node:path";
-import type { JobSource } from "../../shared/highlights";
+import type { JobManifest, JobSource, RunSource } from "../../shared/highlights";
+import { formatYmd } from "./clips";
 
 /** The source's display name: the recording's file name, or the VOD id for a clip run. */
 export function sourceNameOf(source: JobSource): string {
@@ -31,4 +33,36 @@ export function sourcePathOf(source: JobSource): string {
 /** The recording-relative zero for signals: the file's start, else the session start. */
 export function sourceStartMsOf(source: JobSource): number {
   return source.kind === "file" ? source.startMs : source.sessionStartedAtMs;
+}
+
+/**
+ * The name run-level naming uses: for a file source, the recording's file
+ * name; for a twitch-vod source, the bound snapshot's `title` when present,
+ * otherwise the VOD's date (YYYY-MM-DD) — never the raw vodId.
+ */
+export function sourceDisplayName(source: JobSource): string {
+  if (source.kind === "file") return path.basename(source.path);
+  return source.title ?? formatYmd(source.vodCreatedAtMs);
+}
+
+/** The one derivation of a manifest's sources, in order. */
+export function sourcesOf(manifest: JobManifest): RunSource[] {
+  return manifest.sources;
+}
+
+/** The first source's `JobSource`, for consumers that only see single-source runs. */
+export function primarySourceOf(manifest: JobManifest): JobSource {
+  return manifest.sources[0].source;
+}
+
+/** Every source's display name, in order. */
+export function sourceNamesOf(manifest: JobManifest): string[] {
+  return manifest.sources.map((runSource) => sourceDisplayName(runSource.source));
+}
+
+/** The run-level label: one source → its display name; more → "<first> + <N-1> more streams". */
+export function runSourceLabel(manifest: JobManifest): string {
+  const names = sourceNamesOf(manifest);
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names[0]} + ${names.length - 1} more streams`;
 }

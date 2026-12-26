@@ -65,7 +65,7 @@ import { HighlightsRunIndex } from "./run-index";
 import { HighlightsRunner } from "./runner";
 import { MediaRunner } from "./media";
 import { readCandidates } from "./candidates";
-import { sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
+import { primarySourceOf, sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
 import type { HighlightsConnection, HighlightsConnections } from "./connections";
 import { copyRunBundle, HIGHLIGHTS_EXPORT_REEL, HIGHLIGHTS_EXPORT_THUMBNAILS, HIGHLIGHTS_EXPORT_TITLES } from "./export";
 import { readSelection, writeSelection } from "./selection";
@@ -456,7 +456,7 @@ export class HighlightsService {
     return readCandidates({
       runId,
       runDir: this.store.dirOf(runId),
-      sourcePath: sourcePathOf(manifest.source),
+      sourcePath: sourcePathOf(primarySourceOf(manifest)),
       media: this.media,
     });
   }
@@ -594,7 +594,7 @@ export class HighlightsService {
     const prompt = buildSelectionPrompt({
       candidates,
       transcript,
-      sourceName: manifest ? sourceNameOf(manifest.source) : undefined,
+      sourceName: manifest ? sourceNameOf(primarySourceOf(manifest)) : undefined,
       aiPreferences: this.settings().aiPreferences,
     });
     const reply = await this.callModel(target.connection, target.model, prompt);
@@ -623,7 +623,7 @@ export class HighlightsService {
     if (!manifest) throw new Error("That run could not be found.");
     const target = this.modelTarget(this.settings().titlingModel, "Titling");
     const prompt = buildTitlingPrompt({
-      sourceName: sourceNameOf(manifest.source),
+      sourceName: sourceNameOf(primarySourceOf(manifest)),
       picks,
       transcript: readTranscript(dir),
       aiPreferences: this.settings().aiPreferences,
@@ -830,7 +830,7 @@ export class HighlightsService {
    */
   private assertClipsReady(runId: string): void {
     const manifest = this.store.read(runId);
-    if (!manifest || manifest.source.kind !== "twitch-vod") return;
+    if (!manifest || primarySourceOf(manifest).kind !== "twitch-vod") return;
     const states = this.clipMediaState(manifest);
     const notReady = states.filter((pick) => !pick.ready);
     if (notReady.length === 0) return;
@@ -839,12 +839,13 @@ export class HighlightsService {
 
   /** Compute the per-pick clip-media state (readiness + muted) for a twitch-vod run. */
   private clipMediaState(manifest: JobManifest): ClipPickState[] {
-    if (manifest.source.kind !== "twitch-vod") return [];
+    const source = primarySourceOf(manifest);
+    if (source.kind !== "twitch-vod") return [];
     const dir = this.store.dirOf(manifest.runId);
     return clipPickStates(
       readSelection(dir).picks,
-      manifest.source.vodDurationSec,
-      manifest.source.mutedSegments,
+      source.vodDurationSec,
+      source.mutedSegments,
       readSegmentMap(dir),
     );
   }
@@ -852,7 +853,7 @@ export class HighlightsService {
   /** Persist the per-pick clip-media state into `review.json` for a twitch-vod run. */
   private async persistClipMedia(runId: string): Promise<void> {
     const manifest = this.store.read(runId);
-    if (!manifest || manifest.source.kind !== "twitch-vod") return;
+    if (!manifest || primarySourceOf(manifest).kind !== "twitch-vod") return;
     const dir = this.store.dirOf(runId);
     const review = readReview(dir);
     await writeReview(dir, { ...review, clips: { picks: this.clipMediaState(manifest) } });
@@ -876,10 +877,11 @@ export class HighlightsService {
     this.requirePicks(runId);
     const dir = this.store.dirOf(runId);
     const manifest0 = this.store.read(runId);
-    if (manifest0?.source.kind === "twitch-vod") {
+    const source0 = manifest0 ? primarySourceOf(manifest0) : null;
+    if (source0?.kind === "twitch-vod") {
       // Precondition, before any clip is created: the signed-in account must be
       // this channel. A refusal here leaves the run in `draft`.
-      await resolveClipEditor(this.clips, manifest0.source.broadcasterId);
+      await resolveClipEditor(this.clips, source0.broadcasterId);
     }
     const review = readReview(dir);
     const state = transitionReview(review.state, "start");
@@ -887,7 +889,7 @@ export class HighlightsService {
     const vodTitleLine = typeof lines?.vodTitleLine === "string" ? lines.vodTitleLine : review.vodTitleLine;
     await writeReview(dir, { ...review, state, reelTitleLine, vodTitleLine });
     const manifest = await this.runner.startReview(runId);
-    if (manifest.source.kind === "twitch-vod") await this.persistClipMedia(runId);
+    if (primarySourceOf(manifest).kind === "twitch-vod") await this.persistClipMedia(runId);
     return this.reviewView(runId, dir, manifest.steps.review.detail, manifest.steps.render.detail);
   }
 
@@ -1070,19 +1072,20 @@ export class HighlightsService {
     reelSize: number,
     record: ReturnType<typeof readUploadSessionRecord>,
   ): Promise<string> {
+    const source = primarySourceOf(manifest);
     const vodUrl =
-      manifest.source.kind === "twitch-vod"
-        ? twitchVodUrl(manifest.source.vodId)
+      source.kind === "twitch-vod"
+        ? twitchVodUrl(source.vodId)
         : identified.kind === "identified"
           ? youtubeWatchUrl(identified.videoId)
           : undefined;
     const metadata = buildUploadMetadata({
-      sourceName: sourceNameOf(manifest.source),
+      sourceName: sourceNameOf(source),
       review,
       proposal: readRunProposal(dir),
       picks: readSelection(dir).picks,
       vodUrl,
-      gameName: manifest.source.kind === "twitch-vod" ? manifest.source.title : undefined,
+      gameName: source.kind === "twitch-vod" ? source.title : undefined,
     });
 
     // A persisted session only resumes when its total bytes still match the
@@ -1120,8 +1123,9 @@ export class HighlightsService {
 
   /** Identify the VOD for a publish, or refuse with a reason when the lookup throws. Never aborts the publish. */
   private async identifyVodSafe(provider: UploadsProvider, dir: string, manifest: JobManifest): Promise<VodIdentification> {
-    const startMs = sourceStartMsOf(manifest.source);
-    const durationSec = manifest.source.kind === "twitch-vod" ? manifest.source.vodDurationSec : readProbeDurationSec(dir);
+    const source = primarySourceOf(manifest);
+    const startMs = sourceStartMsOf(source);
+    const durationSec = source.kind === "twitch-vod" ? source.vodDurationSec : readProbeDurationSec(dir);
     if (durationSec <= 0) {
       return { kind: "not-identified", reason: "The recording length is unknown, so the VOD was not chosen." };
     }
@@ -1255,7 +1259,7 @@ export class HighlightsService {
     const logoPath = typeof row.logoPath === "string" ? row.logoPath.trim() : "";
 
     const manifest = this.store.read(runId);
-    const sourcePath = manifest ? sourcePathOf(manifest.source) : "";
+    const sourcePath = manifest ? sourcePathOf(primarySourceOf(manifest)) : "";
     const picks = readSelection(dir).picks;
     const candidates = readCandidateList(dir);
 
@@ -1302,7 +1306,7 @@ export class HighlightsService {
     if (reviewError) view.reviewError = reviewError;
     if (renderError) view.renderError = renderError;
     const manifest = this.store.read(runId);
-    if (manifest?.source.kind === "twitch-vod") view.picks = this.reviewPicks(manifest, dir, view.previews);
+    if (manifest && primarySourceOf(manifest).kind === "twitch-vod") view.picks = this.reviewPicks(manifest, dir, view.previews);
     const awaiting = this.awaitingFor(dir, this.brains());
     if (awaiting) view.awaitingAgent = awaiting;
     return view;
@@ -1315,9 +1319,10 @@ export class HighlightsService {
    * on every read, so a re-ensured run always shows its current state.
    */
   private reviewPicks(manifest: JobManifest, dir: string, previews: readonly string[]): HighlightsReviewPick[] {
-    if (manifest.source.kind !== "twitch-vod") return [];
-    const mutedSegments = manifest.source.mutedSegments;
-    const plans = planPickMedia(readSelection(dir).picks, manifest.source.vodDurationSec, readSegmentMap(dir));
+    const source = primarySourceOf(manifest);
+    if (source.kind !== "twitch-vod") return [];
+    const mutedSegments = source.mutedSegments;
+    const plans = planPickMedia(readSelection(dir).picks, source.vodDurationSec, readSegmentMap(dir));
     const previewSet = new Set(previews);
     const segments = readTranscriptSegments(path.join(dir, "transcript.json"));
     return plans.map((plan) => {
