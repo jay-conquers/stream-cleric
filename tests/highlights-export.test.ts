@@ -47,10 +47,9 @@ function makeRun(configDir: string, options: RunOptions = {}): { runId: string; 
   const runDir = path.join(configDir, "highlights", "runs", runId);
   fs.mkdirSync(path.join(runDir, "thumbnails"), { recursive: true });
   const manifest: JobManifest = {
-    version: 1,
+    version: 2,
     runId,
-    sourcePath: "/recordings/My Stream.mp4",
-    sourceStartMs: 0,
+    source: { kind: "file", path: "/recordings/My Stream.mp4", startMs: 0 },
     createdAt: Date.UTC(2026, 11, 22, 12),
     updatedAt: Date.UTC(2026, 11, 22, 13),
     step: "render",

@@ -6,6 +6,8 @@ function run(overrides: Partial<HighlightsRunView> = {}): HighlightsRunView {
   return {
     runId: "run-1",
     sourcePath: "/recordings/stream.mp4",
+    sourceName: "stream.mp4",
+    sourceKind: "file",
     createdAt: 1_000,
     step: "source",
     status: "running",

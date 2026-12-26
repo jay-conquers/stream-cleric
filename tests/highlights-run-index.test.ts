@@ -23,6 +23,7 @@ function row(n: number, patch: Partial<HighlightsRunIndexRow> = {}): HighlightsR
   return {
     runId: `run-${n}`,
     sourceName: `recording-${n}.mp4`,
+    sourceKind: "file",
     status: "success",
     startedAt: 1_700_000_000_000 + n * 10,
     finishedAt: 1_700_000_000_005 + n * 10,
@@ -104,8 +105,8 @@ describe("highlights run index store", () => {
     const file = saved(index);
     expect(file.version).toBe(1);
     expect(file.rows.map((item) => item.runId)).toEqual(["run-1", "run-2"]);
-    expect(Object.keys(file.rows[0] ?? {}).sort()).toEqual(["finishedAt", "runId", "sourceName", "startedAt", "status"]);
-    expect(Object.keys(file.rows[1] ?? {}).sort()).toEqual(["failedStep", "finishedAt", "reason", "runId", "sourceName", "startedAt", "status"]);
+    expect(Object.keys(file.rows[0] ?? {}).sort()).toEqual(["finishedAt", "runId", "sourceKind", "sourceName", "startedAt", "status"]);
+    expect(Object.keys(file.rows[1] ?? {}).sort()).toEqual(["failedStep", "finishedAt", "reason", "runId", "sourceKind", "sourceName", "startedAt", "status"]);
     expectPrivateMode(index.file, 0o600);
 
     const again = new HighlightsRunIndex({ dir });
@@ -126,6 +127,24 @@ describe("highlights run index store", () => {
     expect(new HighlightsRunIndex({ dir: newer }).rows()).toEqual([]);
 
     expect(new HighlightsRunIndex({ dir: tmp() }).rows()).toEqual([]);
+  });
+
+  it("reads an old-format row without sourceKind, defaulting it to a file source", () => {
+    const dir = tmp();
+    // A row written by a pre-v2 version carries the derived name but no kind.
+    writeIndexFile(dir, {
+      version: 1,
+      rows: [{ runId: "run-1", sourceName: "stream.mp4", status: "success", startedAt: 1, finishedAt: 2 }],
+    });
+    const index = new HighlightsRunIndex({ dir });
+    expect(index.rows()).toEqual([{
+      runId: "run-1",
+      sourceName: "stream.mp4",
+      sourceKind: "file",
+      status: "success",
+      startedAt: 1,
+      finishedAt: 2,
+    }]);
   });
 
   it("drops the rows it cannot read, and keeps the newest row for a run the file names twice", () => {
@@ -262,6 +281,7 @@ describe("highlights run index", () => {
     expect(index.rows()).toEqual([{
       runId: final.runId,
       sourceName: "rec.mp4",
+      sourceKind: "file",
       status: "success",
       startedAt: 1_000,
       finishedAt: 1_000,
@@ -282,6 +302,7 @@ describe("highlights run index", () => {
     expect(index.rows()).toEqual([{
       runId: final.runId,
       sourceName: "silent.mp4",
+      sourceKind: "file",
       status: "failed",
       startedAt: 1_000,
       finishedAt: 1_000,
@@ -295,7 +316,7 @@ describe("highlights run index", () => {
     const dir = configDir();
     const now = 100_000;
     const { index, store } = rig(dir, fakeMedia(), now);
-    const crashed = await store.createRun("/recordings/crashed.mp4", 0);
+    const crashed = await store.createRun({ kind: "file", path: "/recordings/crashed.mp4", startMs: 0 });
     await store.write({ ...crashed, step: "transcribe", heartbeat: now - HEARTBEAT_STALE_MS - 1 });
 
     expect(await store.reconcileInterruptedRuns()).toBe(1);
@@ -303,6 +324,7 @@ describe("highlights run index", () => {
     expect(rows).toEqual([{
       runId: crashed.runId,
       sourceName: "crashed.mp4",
+      sourceKind: "file",
       status: "interrupted",
       startedAt: now,
       finishedAt: now,
@@ -405,7 +427,7 @@ describe("highlights run index", () => {
     const dir = configDir();
     const now = 100_000;
     const { index, runner, store } = rig(dir, fakeMedia(), now);
-    const crashed = await store.createRun("/recordings/rec.mp4", 0);
+    const crashed = await store.createRun({ kind: "file", path: "/recordings/rec.mp4", startMs: 0 });
     await store.write({
       ...crashed,
       step: "transcribe",
@@ -483,10 +505,9 @@ describe("highlights run index", () => {
     const runDir = path.join(runsRoot(dir), runId);
     fs.mkdirSync(runDir, { recursive: true });
     const manifest: JobManifest = {
-      version: 1,
+      version: 2,
       runId,
-      sourcePath: "/recordings/crashed.mp4",
-      sourceStartMs: 0,
+      source: { kind: "file", path: "/recordings/crashed.mp4", startMs: 0 },
       createdAt: 5_000,
       updatedAt: 5_000,
       step: "scan",
@@ -507,6 +528,7 @@ describe("highlights run index", () => {
     expect(service.runIndex()).toEqual([{
       runId,
       sourceName: "crashed.mp4",
+      sourceKind: "file",
       status: "interrupted",
       startedAt: 5_000,
       finishedAt: expect.any(Number),

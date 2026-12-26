@@ -34,14 +34,14 @@ function rig(): { base: string; runs: string; index: HighlightsRunIndex; store: 
 describe("readActiveJob", () => {
   it("reports the newest running run's id, step, and detail", async () => {
     const { runs, index, store } = rig();
-    const older = await store.createRun("/recordings/older.mp4", 0);
+    const older = await store.createRun({ kind: "file", path: "/recordings/older.mp4", startMs: 0 });
     await store.write({
       ...older,
       createdAt: 1_000,
       step: "scan",
       steps: { ...older.steps, scan: { status: "running", startedAt: 1_000, detail: "Scanning the audio" } },
     });
-    const newer = await store.createRun("/recordings/newer.mp4", 0);
+    const newer = await store.createRun({ kind: "file", path: "/recordings/newer.mp4", startMs: 0 });
     await store.write({
       ...newer,
       createdAt: 2_000,
@@ -59,7 +59,7 @@ describe("readActiveJob", () => {
 
   it("omits the detail when the current step has none", async () => {
     const { runs, index, store } = rig();
-    const manifest = await store.createRun("/recordings/rec.mp4", 0);
+    const manifest = await store.createRun({ kind: "file", path: "/recordings/rec.mp4", startMs: 0 });
     await store.write({ ...manifest, step: "source", steps: { ...manifest.steps, source: { status: "running", startedAt: 1_000 } } });
 
     expect(readActiveJob(runs, index)).toEqual({ runId: manifest.runId, sourceName: "rec.mp4", step: "source" });
@@ -67,7 +67,7 @@ describe("readActiveJob", () => {
 
   it("returns null when every run has finished", async () => {
     const { runs, index, store } = rig();
-    const manifest = await store.createRun("/recordings/rec.mp4", 0);
+    const manifest = await store.createRun({ kind: "file", path: "/recordings/rec.mp4", startMs: 0 });
     await store.write({
       ...manifest,
       report: { status: "success", summary: "The run finished.", artifacts: {}, finishedAt: 2_000 },
@@ -84,12 +84,13 @@ describe("readActiveJob", () => {
 
   it("treats a run the index already records as ended as finished, even before its manifest catches up", async () => {
     const { runs, index, store } = rig();
-    const manifest = await store.createRun("/recordings/rec.mp4", 0);
+    const manifest = await store.createRun({ kind: "file", path: "/recordings/rec.mp4", startMs: 0 });
     // The runner puts the index row out first; a stop between the two writes
     // leaves a manifest with no report whose run has already ended.
     await index.record({
       runId: manifest.runId,
       sourceName: "rec.mp4",
+      sourceKind: "file",
       status: "interrupted",
       startedAt: 1_000,
       finishedAt: 2_000,
@@ -104,7 +105,7 @@ describe("readActiveJob", () => {
     const broken = path.join(runs, "broken");
     fs.mkdirSync(broken, { recursive: true });
     fs.writeFileSync(path.join(broken, "job.json"), "{ not json");
-    const manifest = await store.createRun("/recordings/rec.mp4", 0);
+    const manifest = await store.createRun({ kind: "file", path: "/recordings/rec.mp4", startMs: 0 });
 
     const active = readActiveJob(runs, index);
     expect(active?.runId).toBe(manifest.runId);
@@ -112,7 +113,7 @@ describe("readActiveJob", () => {
 
   it("does not write to the runs root while reading", async () => {
     const { runs, index, store } = rig();
-    const manifest = await store.createRun("/recordings/rec.mp4", 0);
+    const manifest = await store.createRun({ kind: "file", path: "/recordings/rec.mp4", startMs: 0 });
     const manifestFile = path.join(runs, manifest.runId, "job.json");
     const before = fs.readFileSync(manifestFile, "utf8");
     const namesBefore = fs.readdirSync(runs).sort();
