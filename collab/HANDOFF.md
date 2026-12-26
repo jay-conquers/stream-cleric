@@ -2554,3 +2554,29 @@ In `downloadClipUrl`'s `raceWithInterrupt` (`src/main/highlights/clips.ts`), `fi
 
 ### Provenance
 Built by DeepSeek V4 Flash (ollama-cloud/deepseek-v4.1-flash) via OpenCode under coordinator brief BRIEF-CLIPS-DEADLINE.md; one run, no send-backs, $0.01195 at the binding meter ($135.35725 -> $135.3453). Coordinator diagnosed, audited the full diff line-by-line, and re-ran all gates independently, including the red-on-old check.
+
+## Export/publish race + #444 sweep defects (pre-existing, from multi-stream design memo section 15)
+
+Two pre-existing defects in shipped Highlights code, surfaced by the multi-stream design review and recorded in the design memo section 15. The coordinator wrote the three regression tests first and confirmed all three red on the base before any production change.
+
+### Root causes
+
+1. `exportRun` (`src/main/highlights/service.ts`) read the review once, awaited the bundle copy, then wrote back that stale object with the export stamp. A publish completing during the copy was regressed from `published` to `rendered`, losing the persisted `publishedVideoId` — a later re-publish would have uploaded a duplicate public video. Publish itself already persisted from a fresh re-read (the HL6 SB1 fix); export never got the same discipline.
+2. The #444 sweep (`src/main/highlights/auto-delete.ts`): `sourceBlocked` treated a sibling review in state `published` as "not rendered" (`published !== rendered`), so a published sibling blocked source deletion forever with a false reason; and the source rule ran for twitch-vod runs, whose source path is the empty string, recording a phantom `{path: "", sizeBytes: 0, rule: "source"}` deletion.
+
+### The fix
+
+- `exportRun` stamps `exportedAt`/`exportBundle` onto a freshly re-read review, mirroring publishs step 5.
+- `sourceBlocked`: a `published` sibling counts as delivered and never blocks.
+- `processRun`: the source rule runs only for file sources with a non-empty path. (The non-empty condition is a coordinator touch-up closing a crafted-manifest variant of the phantom, per Ember audit Minor 2.)
+
+### Evidence
+
+- Regression tests red on the base with the exact symptoms: export race `expected rendered to be published`; a published sibling leaves the source in place; the VOD sweep records `{path: "", sizeBytes: 0}`. 3 failed / 28 passed pre-fix; 31/31 after, on repeated runs.
+- Coordinator gates on the final tree: targeted suites 31/31 (repeated), typecheck x2 clean, lint 0 errors, full suite 3,720/3,721 — sole failure the waived widget-registry 30000 ms browser timeout, job-log verified.
+- Ember audit of the diff (meta/muse-ember-1.1, cold, read-only): PASS WITH NOTES — 0 Blockers / 0 Majors / 5 Minors, all residuals of pre-existing patterns; verdict preserved in `AUDIT-EXPORT-RACE-VERDICT.md`. No send-back.
+- PR #750 CI fully green on every job — no flake waivers used. Merged `3b77282`.
+
+### Provenance
+
+Production fix by DeepSeek V4 Flash (ollama-cloud/deepseek-v4.1-flash) via OpenCode under coordinator brief BRIEF-EXPORT-RACE.md; one run, no send-backs, $0.01398 at the binding meter ($135.3453 -> $135.33132). Regression tests and the two-line touch-up by the coordinator; the Ember audit is unmetered (Meta account). Coordinator audited the full diff line-by-line and re-ran all gates independently, including the red-on-base check.
