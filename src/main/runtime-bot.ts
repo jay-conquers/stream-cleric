@@ -79,6 +79,7 @@ export class RuntimeBot extends RuntimeChat {
     youtubeCancel: () => this.youtubeSend.cancel(),
     youtubeLogout: () => this.youtubeSend.logout(),
     youtubeAllowMembers: () => this.youtubeSend.allowMembers(),
+    youtubeAllowUploads: () => this.youtubeSend.allowUploads(),
     youtubeLoginForBot: () => this.youtubeSend.loginForBot(),
     enabledPlatforms: () => this.settings.load().platforms.enabled,
     ircSetChannel: (channel, options) => this.irc.setChannel(channel, options),
@@ -148,6 +149,10 @@ export class RuntimeBot extends RuntimeChat {
 
   youtubeLogout(): YoutubeDeskState {
     return this.accounts.youtubeLogout();
+  }
+
+  youtubeAllowUploads(): Promise<YoutubeDeskState> {
+    return this.accounts.youtubeAllowUploads();
   }
 
   botState(): Promise<BotSnapshot> {

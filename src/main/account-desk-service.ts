@@ -75,6 +75,7 @@ export interface AccountDeskDeps {
   youtubeCancel: () => void;
   youtubeLogout: () => void;
   youtubeAllowMembers: () => Promise<void>;
+  youtubeAllowUploads: () => Promise<void>;
   youtubeLoginForBot: () => Promise<unknown>;
   enabledPlatforms: () => readonly string[];
   ircSetChannel: (channel: string, options?: { connect?: boolean }) => void;
@@ -254,6 +255,13 @@ export class AccountDeskService {
 
   youtubeLogout(): YoutubeDeskState {
     this.deps.youtubeLogout();
+    this.publishYoutube();
+    return this.deps.youtubeState();
+  }
+
+  /** The explicit allow-uploads connect (#433). Only this action requests the upload scope. */
+  async youtubeAllowUploads(): Promise<YoutubeDeskState> {
+    await this.deps.youtubeAllowUploads();
     this.publishYoutube();
     return this.deps.youtubeState();
   }

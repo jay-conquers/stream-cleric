@@ -752,6 +752,7 @@ function HighlightReviewSection({
     "in-review": "In review — approve or reject the cut.",
     approved: "Approved — rendering the reel.",
     rendered: "Rendered.",
+    published: "Published.",
   };
 
   const optionA = review.thumbnails["option-a"];

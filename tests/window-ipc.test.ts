@@ -30,6 +30,7 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:youtube-connect",
     "app:youtube-cancel",
     "app:youtube-logout",
+    "app:youtube-allow-uploads",
     "app:kick-desk",
     "app:kick-connect",
     "app:kick-cancel",
@@ -262,7 +263,9 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:highlights-media-read",
     "app:highlights-thumbnail-generate",
     "app:highlights-thumbnail-choose",
+    "app:highlights-thumbnail-choose-vod",
     "app:highlights-export",
+    "app:highlights-publish",
     "app:highlights-reveal",
   ],
 };
@@ -297,7 +300,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(227);
+    expect(seen.size).toBe(230);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

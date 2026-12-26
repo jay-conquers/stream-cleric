@@ -317,6 +317,36 @@ describe("repeat gate", () => {
   });
 });
 
+describe("youtube upload surface (#433)", () => {
+  it("reports upload readiness from the sender's scopes", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-yt-upload-"));
+    const desk = youtubeDesk(dir);
+    expect(desk.uploadsConnected()).toBe(false);
+    expect(desk.uploadsCanUpload()).toBe(false);
+    desk.replace({
+      clientId: CLIENT,
+      accessToken: "ya29.OLD",
+      refreshToken: "refresh-live",
+      expiresAt: Date.now() + 60 * 60_000,
+      scopes: [YOUTUBE_OAUTH_SCOPE],
+      channelId: CHANNEL,
+      title: "Example",
+    });
+    expect(desk.uploadsConnected()).toBe(true);
+    expect(desk.uploadsCanUpload()).toBe(false);
+    desk.replace({
+      clientId: CLIENT,
+      accessToken: "ya29.OLD",
+      refreshToken: "refresh-live",
+      expiresAt: Date.now() + 60 * 60_000,
+      scopes: [YOUTUBE_OAUTH_SCOPE, "https://www.googleapis.com/auth/youtube.upload"],
+      channelId: CHANNEL,
+      title: "Example",
+    });
+    expect(desk.uploadsCanUpload()).toBe(true);
+  });
+});
+
 function bodyText(init: RequestInit | undefined): string {
   const body = init?.body;
   if (typeof body === "string") return body;

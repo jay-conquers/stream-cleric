@@ -17,6 +17,10 @@ export const YOUTUBE_QUOTA_COSTS = {
   liveChatMessagesDelete: 20,
   liveChatBansInsert: 200,
   liveChatBansDelete: 200,
+  /** videos.insert (resumable upload initiate). 1600 units. https://developers.google.com/youtube/v3/determine_quota_cost */
+  videosInsert: 1600,
+  /** thumbnails.set. 50 units. https://developers.google.com/youtube/v3/determine_quota_cost */
+  thumbnailsSet: 50,
 } as const;
 
 export type QuotaState = "idle" | "ok" | "low" | "backoff" | "exhausted";

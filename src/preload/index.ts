@@ -214,6 +214,7 @@ const api: StreamClericApi = {
   youtubeConnect: () => invoke("app:youtube-connect"),
   youtubeCancel: () => invoke("app:youtube-cancel"),
   youtubeLogout: () => invoke("app:youtube-logout"),
+  youtubeAllowUploads: () => invoke("app:youtube-allow-uploads"),
   kickDeskState: () => invoke("app:kick-desk"),
   kickConnect: () => invoke("app:kick-connect"),
   kickCancel: () => invoke("app:kick-cancel"),
@@ -288,7 +289,9 @@ const api: StreamClericApi = {
   highlightsMediaRead: (runId, fileName) => invoke("app:highlights-media-read", runId, fileName),
   highlightsThumbnailGenerate: (runId, input) => invoke("app:highlights-thumbnail-generate", runId, input),
   highlightsThumbnailChoose: (runId, option) => invoke("app:highlights-thumbnail-choose", runId, option),
+  highlightsThumbnailChooseVod: (runId, option) => invoke("app:highlights-thumbnail-choose-vod", runId, option),
   highlightsExport: (runId) => invoke("app:highlights-export", runId),
+  highlightsPublish: (runId) => invoke("app:highlights-publish", runId),
   highlightsReveal: (runId, bundleName) => invoke("app:highlights-reveal", runId, bundleName),
 };
 

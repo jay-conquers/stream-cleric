@@ -114,6 +114,13 @@ export interface YoutubeChannelIdentity {
   title: string;
 }
 
+/** One own upload, for VOD identification (#433). */
+export interface YoutubeOwnVideo {
+  videoId: string;
+  publishedAtMs: number;
+  durationSec: number;
+}
+
 /** `channels.list` statistics. `refused` is HTTP 403. `skipped` spent no units. */
 export type ChannelSubscriberRead =
   | { status: "ok"; count: number | null }
@@ -376,6 +383,31 @@ export class YoutubeDataApi {
     return { channelId, title: title || channelId };
   }
 
+  /**
+   * The signed-in channel's own uploads, newest first (#433). One `videos.list`
+   * page (1 quota unit), `part=snippet,contentDetails`. Rows without a usable
+   * publish time or duration are dropped; the caller does the window matching.
+   */
+  async listMyVideos(maxResults = 50): Promise<YoutubeOwnVideo[]> {
+    const json = await this.request("GET", "/videos", YOUTUBE_QUOTA_COSTS.videosList, {
+      part: "snippet,contentDetails",
+      mine: "true",
+      maxResults: String(maxResults),
+      order: "date",
+    });
+    const rows: YoutubeOwnVideo[] = [];
+    for (const item of arrayOf(json.items)) {
+      const row = asRecord(item);
+      const videoId = text(row?.id);
+      if (!videoId) continue;
+      const publishedAtMs = Date.parse(text(asRecord(row?.snippet)?.publishedAt));
+      const durationSec = parseIsoDuration(text(asRecord(row?.contentDetails)?.duration));
+      if (!Number.isFinite(publishedAtMs) || durationSec === null) continue;
+      rows.push({ videoId, publishedAtMs, durationSec });
+    }
+    return rows;
+  }
+
   private async listBroadcastItems(part: string, filter: YoutubeBroadcastListFilter): Promise<unknown[]> {
     const query: Record<string, string> = {
       part,
@@ -499,5 +531,16 @@ function arrayOf(value: unknown): unknown[] {
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+/** ISO 8601 duration (`PT1H2M3S`) → whole seconds, or null when it cannot be parsed. */
+function parseIsoDuration(value: string): number | null {
+  const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(value.trim());
+  if (!match) return null;
+  const hours = match[1] ? Number(match[1]) : 0;
+  const minutes = match[2] ? Number(match[2]) : 0;
+  const seconds = match[3] ? Number(match[3]) : 0;
+  if (hours === 0 && minutes === 0 && seconds === 0) return 0;
+  return hours * 3600 + minutes * 60 + seconds;
 }
 

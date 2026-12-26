@@ -72,7 +72,9 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
   on("app:highlights-media-read", (id, fileName) => service.readMedia(runId(id), fileName));
   on("app:highlights-thumbnail-generate", (id, input) => service.generateThumbnails(runId(id), input));
   on("app:highlights-thumbnail-choose", (id, option) => service.chooseThumbnail(runId(id), option));
+  on("app:highlights-thumbnail-choose-vod", (id, option) => service.chooseVodThumbnail(runId(id), option));
   on("app:highlights-export", (id) => service.exportRun(runId(id)));
+  on("app:highlights-publish", (id) => service.publishRun(runId(id)));
   on("app:highlights-reveal", (id, bundleName) => {
     shell.showItemInFolder(service.exportRevealTarget(runId(id), bundleName));
   });

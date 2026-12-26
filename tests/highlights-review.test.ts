@@ -73,3 +73,53 @@ describe("highlights review state machine", () => {
     expect(foldTitleLine("")).toBe("");
   });
 });
+
+describe("highlights review publish transition (#433)", () => {
+  it("publishes from rendered only", () => {
+    expect(transitionReview("rendered", "publish")).toBe("published");
+  });
+
+  it("refuses to publish before render with a desk-ready sentence", () => {
+    for (const state of ["draft", "in-review", "approved"] as const) {
+      expect(() => transitionReview(state, "publish"), `${state} --publish-->`).toThrow(/Render the reel before publishing\./);
+    }
+  });
+
+  it("refuses to publish a published run", () => {
+    expect(() => transitionReview("published", "publish")).toThrow(/already published\./);
+  });
+
+  it("refuses to reject a published run", () => {
+    expect(() => transitionReview("published", "reject")).toThrow(/cannot be rejected\./);
+  });
+
+  it("round-trips the new publish record through parseReview", () => {
+    const published = {
+      version: 1,
+      state: "published",
+      reelTitleLine: "Best moment",
+      vodTitleLine: "Full VOD",
+      updatedAt: 9,
+      chosenThumbnail: "option-a",
+      chosenVodThumbnail: "option-b",
+      publishedAt: 10,
+      publishedVideoId: "vid-1",
+      reelThumbnail: "set",
+      vodThumbnail: "skipped-not-identified",
+      vodThumbnailNote: "No upload matches this stream.",
+    };
+    const parsed = parseReview(JSON.parse(JSON.stringify(published)));
+    expect(parsed?.state).toBe("published");
+    expect(parsed?.chosenVodThumbnail).toBe("option-b");
+    expect(parsed?.publishedAt).toBe(10);
+    expect(parsed?.publishedVideoId).toBe("vid-1");
+    expect(parsed?.reelThumbnail).toBe("set");
+    expect(parsed?.vodThumbnail).toBe("skipped-not-identified");
+    expect(parsed?.vodThumbnailNote).toBe("No upload matches this stream.");
+  });
+
+  it("rejects a bogus thumbnail outcome on parse", () => {
+    const parsed = parseReview({ version: 1, state: "published", updatedAt: 1, reelThumbnail: "bogus" });
+    expect(parsed?.reelThumbnail).toBeUndefined();
+  });
+});

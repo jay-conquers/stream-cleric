@@ -42,7 +42,7 @@ import type { HighlightsConnectionSummary, HighlightsExportResult, HighlightsPat
 import type { HighlightsCandidatesView } from "./highlights-candidates";
 import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
 import type { DraftTitlesOutcome, HighlightsProposal, ProposeSelectionOutcome } from "./highlights-proposal";
-import type { HighlightsReviewView } from "./highlights-review";
+import type { HighlightsReviewView, HighlightsPublishResult } from "./highlights-review";
 import type {
   AppEvent,
   AppSnapshot,
@@ -358,6 +358,8 @@ export interface StreamClericApi {
   youtubeConnect(): Promise<YoutubeDeskState>;
   youtubeCancel(): Promise<YoutubeDeskState>;
   youtubeLogout(): Promise<YoutubeDeskState>;
+  /** The explicit allow-uploads connect (#433). Only this requests the upload scope. */
+  youtubeAllowUploads(): Promise<YoutubeDeskState>;
   kickDeskState(): Promise<KickDeskState>;
   kickConnect(): Promise<KickDeskState>;
   kickCancel(): Promise<void>;
@@ -479,8 +481,12 @@ export interface StreamClericApi {
   highlightsThumbnailGenerate(runId: string, input: { reelTitleLine: string; vodTitleLine: string; logoPath?: string }): Promise<HighlightsReviewView>;
   /** Persist the chosen thumbnail option. */
   highlightsThumbnailChoose(runId: string, option: "option-a" | "option-b"): Promise<HighlightsReviewView>;
+  /** Persist the distinct VOD-thumbnail pick (#433). */
+  highlightsThumbnailChooseVod(runId: string, option: "option-a" | "option-b"): Promise<HighlightsReviewView>;
   /** Copy a rendered run's bundle into the saved export folder. The run directory is only read. */
   highlightsExport(runId: string): Promise<HighlightsExportResult>;
+  /** Publish a rendered run's reel to YouTube through the user's own connection (#433). */
+  highlightsPublish(runId: string): Promise<HighlightsPublishResult>;
   /** Show one exported bundle (by its folder name) in the OS file manager. */
   highlightsReveal(runId: string, bundleName: string): Promise<void>;
 }

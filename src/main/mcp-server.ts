@@ -297,8 +297,12 @@ export interface McpReadDesk {
   renderHighlightsReview?(runId: string): Promise<unknown>;
   generateHighlightsThumbnails?(runId: string, input: { reelTitleLine: string; vodTitleLine: string }): Promise<unknown>;
   chooseHighlightsThumbnail?(runId: string, option: "option-a" | "option-b"): Promise<unknown>;
+  /** Persist the distinct VOD-thumbnail pick (#433). */
+  chooseHighlightsVodThumbnail?(runId: string, option: "option-a" | "option-b"): Promise<unknown>;
   /** Copy one rendered run's bundle into the export folder saved in the app (#451). */
   exportHighlightRun?(runId: string): Promise<unknown>;
+  /** Publish a rendered run's reel to YouTube through the user's own connection (#433). */
+  publishHighlightRun?(runId: string): Promise<unknown>;
   /** The shared blocked-word list, the same store the Safety page reads. */
   blockedWords?(): unknown;
   /** Replace the shared blocked-word list through the same entry `app:blocked-words-save` reaches. */

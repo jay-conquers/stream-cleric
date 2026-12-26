@@ -27,6 +27,7 @@ import { RuntimeBot } from "./runtime-bot";
 import { listInstalledPackages } from "./widget-packages";
 import { HighlightsService } from "./highlights/service";
 import { askHighlightsConnections } from "./highlights/connections";
+import { uploadsProvider } from "./highlights/upload";
 import { CLIPS_SCOPE } from "../shared/scopes";
 import { buildDiagnostics } from "./diagnostics";
 import type { SettingsChangeSource } from "./settings-history";
@@ -237,6 +238,13 @@ export class Runtime extends RuntimeBot {
           const auth = this.auth.state();
           return auth.loggedIn && !auth.missingScopes.includes(CLIPS_SCOPE);
         },
+        uploads: uploadsProvider({
+          connected: () => this.youtubeSend.uploadsConnected(),
+          canUpload: () => this.youtubeSend.uploadsCanUpload(),
+          client: () => this.youtubeSend.uploadsClient(),
+          listVideos: () => this.youtubeSend.listMyVideos(),
+          log: (message) => this.log.warn(message),
+        }),
       });
     }
     return this.highlightsService;
