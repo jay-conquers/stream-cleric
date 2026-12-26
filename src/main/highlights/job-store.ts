@@ -275,7 +275,11 @@ export class HighlightsJobStore {
 
   write(manifest: JobManifest): Promise<void> {
     const next = { ...manifest, updatedAt: this.now() };
-    return enqueueDurableWrite(manifestPath(this.root, next.runId), Buffer.from(JSON.stringify(next))).then(() => {
+    // A discard can remove this run's directory between the write's rename and
+    // its final chmod. A vanished run directory means the owner deleted the
+    // run, so that ENOENT is benign; an ENOENT with the directory still present
+    // is a real failure and still rejects.
+    return enqueueDurableWrite(manifestPath(this.root, next.runId), Buffer.from(JSON.stringify(next)), { missingDirectoryIsBenign: true }).then(() => {
       // A terminal run keeps its transcript and shortlist, never the decoded
       // prep WAV. The scan step re-derives it from the source if retried.
       if (next.report) this.reclaimPrepWav(next.runId);
