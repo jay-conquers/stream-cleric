@@ -245,9 +245,9 @@ export class WidgetHost {
 
   /**
    * No-data verification (SA-2 deliverable 5): a package document is served only
-   * with a valid `widget` ticket for that instance or a valid `doc` ticket bound
-   * to exactly that widget's document. A host with no auth wiring bypasses the
-   * check and serves as before.
+   * with a valid `doc` ticket bound to exactly that widget's document. A widget
+   * ticket is a frame stamp and never authorizes a document. A host with no auth
+   * wiring bypasses the check and serves as before.
    */
   private documentAuthorized(instanceId: string, credential: string | undefined): boolean {
     const auth = this.deps.auth;
@@ -255,7 +255,6 @@ export class WidgetHost {
     if (typeof credential !== "string") return false;
     const claims = auth.signer().verify(credential);
     if (!claims) return false;
-    if (claims.scp === "widget" && claims.inst === instanceId) return true;
     // A `doc` credential is presentation-only: it must be bound to exactly this
     // widget's document, and it can never authorize a different instance (SA-3,
     // Ember SA-2 audit F5).
