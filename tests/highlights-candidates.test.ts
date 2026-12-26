@@ -4,8 +4,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { frameExtractionArgs, readCandidates } from "../src/main/highlights/candidates";
 import type { MediaRunner } from "../src/main/highlights/media";
+import type { RunSource } from "../src/shared/highlights";
 
 const dirs: string[] = [];
+
+const FILE_SOURCES: RunSource[] = [{ key: "s1", source: { kind: "file", path: "/rec/stream.mp4", startMs: 0 } }];
 
 afterEach(() => {
   for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
@@ -75,7 +78,7 @@ describe("highlights candidates", () => {
   it("joins transcript excerpts and caches a frame per candidate midpoint", async () => {
     const dir = runDir();
     const { media, calls } = fakeMedia((outPath) => fs.writeFileSync(outPath, Buffer.from([1, 2, 3])));
-    const view = await readCandidates({ runId: "run-1", runDir: dir, sourcePath: "/rec/stream.mp4", media });
+    const view = await readCandidates({ runId: "run-1", runDir: dir, sources: FILE_SOURCES, media });
     expect(view.durationSec).toBe(300);
     expect(view.candidates.map((candidate) => candidate.transcript)).toEqual(["that was huge", "raid incoming"]);
     expect(view.candidates[0]?.thumbnail).toEqual({ mime: "image/jpeg", bytes: new Uint8Array([1, 2, 3]) });
@@ -84,7 +87,7 @@ describe("highlights candidates", () => {
     expect(calls[1]).toBe(path.join(dir, "frames", "frame-115000.jpg"));
 
     // The second read uses the cached files and spawns no ffmpeg.
-    const again = await readCandidates({ runId: "run-1", runDir: dir, sourcePath: "/rec/stream.mp4", media });
+    const again = await readCandidates({ runId: "run-1", runDir: dir, sources: FILE_SOURCES, media });
     expect(again.candidates[0]?.thumbnail?.bytes).toEqual(new Uint8Array([1, 2, 3]));
     expect(calls).toHaveLength(2);
   });
@@ -94,7 +97,7 @@ describe("highlights candidates", () => {
     const media = {
       run: async () => ({ ok: false as const, code: "missing" as const, message: "no ffmpeg" }),
     } as unknown as MediaRunner;
-    const view = await readCandidates({ runId: "run-1", runDir: dir, sourcePath: "/rec/stream.mp4", media });
+    const view = await readCandidates({ runId: "run-1", runDir: dir, sources: FILE_SOURCES, media });
     expect(view.candidates).toHaveLength(2);
     expect(view.candidates.every((candidate) => candidate.thumbnail === null)).toBe(true);
   });
@@ -103,7 +106,7 @@ describe("highlights candidates", () => {
     const dir = tempDir();
     fs.writeFileSync(path.join(dir, "candidates.json"), "{ corrupted");
     const { media } = fakeMedia();
-    const view = await readCandidates({ runId: "run-1", runDir: dir, sourcePath: "/rec/stream.mp4", media });
+    const view = await readCandidates({ runId: "run-1", runDir: dir, sources: FILE_SOURCES, media });
     expect(view).toEqual({ runId: "run-1", durationSec: 0, candidates: [] });
   });
 });

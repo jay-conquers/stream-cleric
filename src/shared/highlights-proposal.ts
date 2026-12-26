@@ -22,6 +22,7 @@
 
 import { MAX_CLIP_SEC, MIN_CLIP_SEC, type ShortlistCandidate, type ShortlistSegment } from "./highlights-shortlist";
 import type { HighlightsSelection } from "./highlights-selection";
+import { canonicalSourceKey } from "./highlights-source-key";
 import type { HighlightsAgentStep } from "./highlights";
 
 export const HIGHLIGHTS_PROPOSAL_VERSION = 1;
@@ -68,6 +69,8 @@ export interface ProposedPick {
   startSec: number;
   endSec: number;
   reason: string;
+  /** The source the pick names. Omitted for the primary source `s1`. */
+  sourceKey?: string;
 }
 
 export interface SelectionProposal {
@@ -181,7 +184,8 @@ function parseProposedPick(value: unknown): ProposedPick | null {
   const row = value as Record<string, unknown>;
   if (!finite(row.startSec) || !finite(row.endSec) || row.endSec <= row.startSec) return null;
   if (typeof row.reason !== "string") return null;
-  return { startSec: round(row.startSec), endSec: round(row.endSec), reason: row.reason };
+  const sourceKey = canonicalSourceKey(typeof row.sourceKey === "string" && row.sourceKey ? row.sourceKey : undefined);
+  return { startSec: round(row.startSec), endSec: round(row.endSec), reason: row.reason, ...(sourceKey ? { sourceKey } : {}) };
 }
 
 function parseTitlingProposal(value: unknown): TitlingProposal | null {
@@ -336,7 +340,8 @@ export function validateSelectionPicks(
       continue;
     }
     seen.add(index);
-    picks.push({ startSec: round(startSec), endSec: round(endSec), reason: cleanReason(proposed.reason) });
+    const sourceKey = canonicalSourceKey(candidate.sourceKey);
+    picks.push({ startSec: round(startSec), endSec: round(endSec), reason: cleanReason(proposed.reason), ...(sourceKey ? { sourceKey } : {}) });
   }
   return { picks, issues };
 }

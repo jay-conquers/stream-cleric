@@ -57,6 +57,8 @@ export interface ShortlistCandidate {
   /** The normalized score inputs, for the report and future UI. */
   reasons: { loudness: number; chat: number; events: number; keywords: number };
   seeds: ("loudness" | "signal")[];
+  /** The source the candidate came from. Omitted for the primary source `s1`. */
+  sourceKey?: string;
 }
 
 export const MIN_CLIP_SEC = 10;

@@ -1053,8 +1053,9 @@ function candidateRowsFor(runId: string, input: unknown): unknown {
       if (!candidate) return [];
       const startSec = typeof candidate.startSec === "number" ? candidate.startSec : 0;
       const endSec = typeof candidate.endSec === "number" ? candidate.endSec : 0;
+      const sourceKey = typeof candidate.sourceKey === "string" && candidate.sourceKey ? candidate.sourceKey : undefined;
       return [{
-        id: candidateIdFor(runId, { startSec, endSec }),
+        id: candidateIdFor(runId, { startSec, endSec, sourceKey }),
         startSec,
         endSec,
         score: candidate.score,
@@ -1868,6 +1869,7 @@ async function readHighlightCandidates(desk: McpReadDesk, runId: string): Promis
           keywords: 0,
         },
         seeds: [],
+        ...(typeof row.sourceKey === "string" && row.sourceKey ? { sourceKey: row.sourceKey } : {}),
       };
       rows.push({ id: candidateIdFor(runId, candidate), candidate });
     }

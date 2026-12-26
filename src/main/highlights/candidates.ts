@@ -11,7 +11,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { transcriptExcerptFor, type HighlightsCandidateView, type HighlightsCandidatesView } from "../../shared/highlights-candidates";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
+import { normalizeSourceKey, PRIMARY_SOURCE_KEY, canonicalSourceKey } from "../../shared/highlights-source-key";
+import type { RunSource } from "../../shared/highlights";
 import type { MediaRunner } from "./media";
+import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
 
 /** Width of every frame thumbnail. Height follows the recording's aspect ratio. */
 export const FRAME_WIDTH = 320;
@@ -40,39 +43,50 @@ export function frameExtractionArgs(sourcePath: string, midSec: number, outPath:
 export interface ReadCandidatesOptions {
   runId: string;
   runDir: string;
-  sourcePath: string;
+  sources: RunSource[];
   media: MediaRunner;
   log?: (message: string) => void;
 }
 
 export async function readCandidates(options: ReadCandidatesOptions): Promise<HighlightsCandidatesView> {
   const candidates = parseCandidates(readJson(path.join(options.runDir, "candidates.json")));
-  const segments = parseSegments(readJson(path.join(options.runDir, "transcript.json")));
   const durationSec = readDurationSec(path.join(options.runDir, "probe.json"));
   const frames = path.join(options.runDir, "frames");
   const views: HighlightsCandidateView[] = [];
   for (const candidate of candidates) {
+    const key = normalizeSourceKey(candidate.sourceKey);
+    const source = sourceForKey(options.sources, key);
+    const sourceDir = sourceArtifactDir(options.runDir, options.sources, key);
+    const segments = parseSegments(readJson(path.join(sourceDir, "transcript.json")));
+    const sourcePath = source?.source.kind === "file" ? source.source.path : "";
     views.push({
       ...candidate,
       transcript: transcriptExcerptFor(segments, candidate.startSec, candidate.endSec),
-      thumbnail: await frameThumbnail({ ...options, frames, candidate }),
+      thumbnail: sourcePath ? await frameThumbnail(options, candidate, key, sourcePath, frames) : null,
     });
   }
   return { runId: options.runId, durationSec, candidates: views };
 }
 
-async function frameThumbnail(options: ReadCandidatesOptions & { frames: string; candidate: ShortlistCandidate }): Promise<HighlightsCandidateView["thumbnail"]> {
-  const midSec = (options.candidate.startSec + options.candidate.endSec) / 2;
-  const file = path.join(options.frames, `frame-${Math.round(midSec * 1000)}.jpg`);
+async function frameThumbnail(
+  options: ReadCandidatesOptions,
+  candidate: ShortlistCandidate,
+  key: string,
+  sourcePath: string,
+  frames: string,
+): Promise<HighlightsCandidateView["thumbnail"]> {
+  const midSec = (candidate.startSec + candidate.endSec) / 2;
+  const stem = key === PRIMARY_SOURCE_KEY ? "frame" : `frame-${key}`;
+  const file = path.join(frames, `${stem}-${Math.round(midSec * 1000)}.jpg`);
   const cached = readBytes(file);
   if (cached) return { mime: "image/jpeg", bytes: cached };
   try {
-    fs.mkdirSync(options.frames, { recursive: true });
+    fs.mkdirSync(frames, { recursive: true });
   } catch {
     return null;
   }
   try {
-    const result = await options.media.run("ffmpeg", frameExtractionArgs(options.sourcePath, midSec, file));
+    const result = await options.media.run("ffmpeg", frameExtractionArgs(sourcePath, midSec, file));
     if (!result.ok || result.code !== 0) {
       options.log?.(`could not extract a highlights frame at ${midSec.toFixed(1)}s`);
       return null;
@@ -115,12 +129,14 @@ function parseCandidates(value: unknown): ShortlistCandidate[] {
     const seeds = Array.isArray(candidate.seeds)
       ? candidate.seeds.filter((seed): seed is "loudness" | "signal" => seed === "loudness" || seed === "signal")
       : [];
+    const sourceKey = canonicalSourceKey(typeof candidate.sourceKey === "string" && candidate.sourceKey ? candidate.sourceKey : undefined);
     candidates.push({
       startSec,
       endSec,
       score: num(candidate.score) ?? 0,
       reasons,
       seeds,
+      ...(sourceKey ? { sourceKey } : {}),
     });
   }
   return candidates;
