@@ -94,6 +94,11 @@ export function AccountsSection() {
                             Log in again to show cheers. Chat still works.
                           </p>
                         )}
+                        {auth.missingScopes.includes("channel:manage:clips") && (
+                          <p className="form-error" data-testid="twitch-clips-scope">
+                            Log in again to let Highlights make clips from your past streams. Everything else still works.
+                          </p>
+                        )}
                         {auth.missingScopes.some((scope) => scope === "channel:read:hype_train" || scope === "channel:read:goals" || scope === "channel:read:charity") && (
                           <p className="form-error" data-testid="twitch-alert-scope">
                             Log in again to show Hype Train, goal, and charity alerts. Chat still works.
@@ -104,7 +109,7 @@ export function AccountsSection() {
                             Log in again to read channel points. Chat still works.
                           </p>
                         )}
-                        {auth.missingScopes.some((scope) => scope !== "bits:read" && scope !== "channel:read:redemptions" && scope !== "channel:read:hype_train" && scope !== "channel:read:goals" && scope !== "channel:read:charity") && (
+                        {auth.missingScopes.some((scope) => scope !== "bits:read" && scope !== "channel:manage:clips" && scope !== "channel:read:redemptions" && scope !== "channel:read:hype_train" && scope !== "channel:read:goals" && scope !== "channel:read:charity") && (
                           <p className="form-error">Log in again to allow the missing permission.</p>
                         )}
                         <button type="button" className="ghost" aria-label="Log out of Twitch" onClick={onLogout}>

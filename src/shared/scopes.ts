@@ -49,6 +49,14 @@ export const CHATTER_SCOPE = "moderator:read:chatters";
  */
 export const BITS_READ_SCOPE = "bits:read";
 
+/**
+ * Create Clip From VOD and Get Clips Download for Highlights. A saved token
+ * without it keeps working. The next device login asks for it. Refresh does
+ * not add it. Broadcaster account only: both endpoints require editor_id to
+ * match the token's user, so the bot account never gets this scope.
+ */
+export const CLIPS_SCOPE = "channel:manage:clips";
+
 /** EventSub channel.hype_train.begin and channel.hype_train.progress, version 2. */
 export const HYPE_TRAIN_SCOPE = "channel:read:hype_train";
 
@@ -68,6 +76,7 @@ export const REQUIRED_SCOPES = [
   "channel:manage:redemptions",
   "moderator:read:followers",
   BITS_READ_SCOPE,
+  CLIPS_SCOPE,
   HYPE_TRAIN_SCOPE,
   GOALS_SCOPE,
   CHARITY_SCOPE,

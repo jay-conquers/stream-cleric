@@ -550,6 +550,95 @@ export class Helix {
     return this.request("GET", `/clips?${query.toString()}`);
   }
 
+  /**
+   * Helix Get Videos filtered to archived broadcasts, newest first.
+   * `duration` arrives as a Twitch duration string and is parsed to seconds.
+   * A missing `stream_id` and a null `published_at` are preserved as null.
+   */
+  async getArchivedVideos(userId: string, first: number): Promise<ArchivedVideo[]> {
+    if (!/^\d+$/.test(userId)) return [];
+    const query = new URLSearchParams({
+      user_id: userId,
+      type: "archive",
+      first: String(Math.min(100, Math.max(1, Math.round(first)))),
+    });
+    const json = await this.request("GET", `/videos?${query.toString()}`);
+    const rows = Array.isArray(json.data) ? json.data : [];
+    return rows.map(parseArchivedVideo).filter((video): video is ArchivedVideo => video !== null);
+  }
+
+  /**
+   * Helix Create Clip From VOD. This is `/videos/clips`, not the live `/clips`
+   * endpoint. `vod_offset` is the clip's END in whole seconds; `title` is
+   * required by Twitch. The response is a 202 with the new clip's id and
+   * edit URL.
+   */
+  async createClipFromVod(input: {
+    editorId: string;
+    broadcasterId: string;
+    vodId: string;
+    vodOffsetSec: number;
+    durationSec: number;
+    title: string;
+  }): Promise<{ id: string; editUrl: string }> {
+    const json = await this.request("POST", "/videos/clips", {
+      broadcaster_id: input.broadcasterId,
+      editor_id: input.editorId,
+      vod_id: input.vodId,
+      vod_offset: Math.round(input.vodOffsetSec),
+      duration: input.durationSec,
+      title: input.title,
+    });
+    const row = first(json);
+    const id = str(row?.id);
+    if (!id) throw new Error("Twitch did not return the new clip.");
+    return { id, editUrl: str(row?.edit_url) };
+  }
+
+  /**
+   * Helix Get Clips by id. The endpoint accepts at most 100 ids per call, so
+   * this chunks internally and merges the rows. Empty input makes no request.
+   */
+  async getClipsById(ids: string[]): Promise<HelixClip[]> {
+    const list = ids.map((id) => id.trim()).filter(Boolean);
+    if (list.length === 0) return [];
+    const out: HelixClip[] = [];
+    for (let index = 0; index < list.length; index += 100) {
+      const query = new URLSearchParams();
+      for (const id of list.slice(index, index + 100)) query.append("id", id);
+      const json = await this.request("GET", `/clips?${query.toString()}`);
+      const rows = Array.isArray(json.data) ? json.data : [];
+      out.push(...rows.map(parseHelixClip).filter((clip): clip is HelixClip => clip !== null));
+    }
+    return out;
+  }
+
+  /**
+   * Helix Get Clips Download. At most 10 clip ids per call, chunked and merged
+   * internally. Clips Twitch omits are absent from the result; omission is
+   * meaningful, so no row is invented. Empty input makes no request.
+   */
+  async getClipDownloads(input: {
+    editorId: string;
+    broadcasterId: string;
+    clipIds: string[];
+  }): Promise<ClipDownload[]> {
+    const list = input.clipIds.map((id) => id.trim()).filter(Boolean);
+    if (list.length === 0) return [];
+    const out: ClipDownload[] = [];
+    for (let index = 0; index < list.length; index += 10) {
+      const query = new URLSearchParams({ editor_id: input.editorId, broadcaster_id: input.broadcasterId });
+      for (const id of list.slice(index, index + 10)) query.append("clip_id", id);
+      const json = await this.request("GET", `/clips/downloads?${query.toString()}`);
+      const rows = Array.isArray(json.data) ? json.data : [];
+      for (const row of rows) {
+        const parsed = parseClipDownload(row);
+        if (parsed) out.push(parsed);
+      }
+    }
+    return out;
+  }
+
   async listCustomRewards(broadcasterId: string, onlyManageable: boolean): Promise<TwitchReward[]> {
     const flag = onlyManageable ? "&only_manageable_rewards=true" : "";
     const json = await this.request(
@@ -676,6 +765,100 @@ export class Helix {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   }
+}
+
+/** One archived VOD from Helix Get Videos, with duration already in seconds. */
+export interface ArchivedVideo {
+  id: string;
+  streamId: string | null;
+  title: string;
+  createdAt: string;
+  publishedAt: string | null;
+  durationSec: number;
+  /** null means Twitch reported none, never coerced to an empty list. */
+  mutedSegments: { offsetSec: number; durationSec: number }[] | null;
+}
+
+/** The lean fields Get Clips returns that the desk can use. */
+export interface HelixClip {
+  id: string;
+  vodId: string;
+  durationSec: number;
+  url: string;
+  createdAt: string;
+  viewCount: number;
+  language: string;
+}
+
+/** One clip's downloadable renditions. A null URL means Twitch offered none. */
+export interface ClipDownload {
+  clipId: string;
+  landscapeUrl: string | null;
+  portraitUrl: string | null;
+}
+
+/** Parse Twitch's duration string ("1h0m5s", "45s", "5m30s") to whole seconds. */
+export function parseTwitchDuration(value: string): number {
+  const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(value.trim());
+  if (!match) return 0;
+  const [, hours, minutes, seconds] = match;
+  if (hours === undefined && minutes === undefined && seconds === undefined) return 0;
+  return Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds ?? 0);
+}
+
+function parseArchivedVideo(value: unknown): ArchivedVideo | null {
+  const row = asRecord(value);
+  const id = str(row?.id);
+  if (!id) return null;
+  return {
+    id,
+    streamId: str(row?.stream_id) || null,
+    title: str(row?.title),
+    createdAt: str(row?.created_at),
+    publishedAt: str(row?.published_at) || null,
+    durationSec: parseTwitchDuration(str(row?.duration)),
+    mutedSegments: parseMutedSegments(row?.muted_segments),
+  };
+}
+
+function parseMutedSegments(value: unknown): ArchivedVideo["mutedSegments"] {
+  if (value === null || value === undefined) return null;
+  if (!Array.isArray(value)) return null;
+  const out: { offsetSec: number; durationSec: number }[] = [];
+  for (const item of value) {
+    const segment = asRecord(item);
+    const offset = segment?.offset;
+    const duration = segment?.duration;
+    if (typeof offset !== "number" || typeof duration !== "number") continue;
+    out.push({ offsetSec: offset, durationSec: duration });
+  }
+  return out;
+}
+
+function parseHelixClip(value: unknown): HelixClip | null {
+  const row = asRecord(value);
+  const id = str(row?.id);
+  if (!id) return null;
+  return {
+    id,
+    vodId: str(row?.video_id),
+    durationSec: typeof row?.duration === "number" ? row.duration : 0,
+    url: str(row?.url),
+    createdAt: str(row?.created_at),
+    viewCount: typeof row?.view_count === "number" ? row.view_count : 0,
+    language: str(row?.language),
+  };
+}
+
+function parseClipDownload(value: unknown): ClipDownload | null {
+  const row = asRecord(value);
+  const clipId = str(row?.clip_id);
+  if (!clipId) return null;
+  return {
+    clipId,
+    landscapeUrl: str(row?.landscape_download_url) || null,
+    portraitUrl: str(row?.portrait_download_url) || null,
+  };
 }
 
 export interface TwitchReward {

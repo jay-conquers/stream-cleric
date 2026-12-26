@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChannelPatch, followerTotal, Helix, HelixPinError } from "../src/main/twitch/helix";
+import { buildChannelPatch, followerTotal, Helix, HelixHttpError, HelixPinError, parseTwitchDuration } from "../src/main/twitch/helix";
 
 describe("helix stream info", () => {
   it("validates title, category, and tags before they are sent", () => {
@@ -658,5 +658,211 @@ describe("helix stream info", () => {
       fetchImpl: async () => new Response(JSON.stringify({ message: "missing scope" }), { status: 401 }),
     });
     await expect(denied.userFollows("42", "9")).resolves.toBe("unknown");
+  });
+});
+
+describe("helix clips and VODs", () => {
+  const helixWith = (fetchImpl: typeof fetch) =>
+    new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl,
+    });
+
+  const clipInput = {
+    editorId: "7",
+    broadcasterId: "42",
+    vodId: "vod-1",
+    vodOffsetSec: 30,
+    durationSec: 30,
+    title: "Oops",
+  };
+
+  it("parses Twitch duration strings and refuses unparseable ones", () => {
+    expect(parseTwitchDuration("1h0m5s")).toBe(3605);
+    expect(parseTwitchDuration("45s")).toBe(45);
+    expect(parseTwitchDuration("5m30s")).toBe(330);
+    expect(parseTwitchDuration("2h3m4s")).toBe(7384);
+    expect(parseTwitchDuration("nonsense")).toBe(0);
+    expect(parseTwitchDuration("")).toBe(0);
+  });
+
+  it("reads archived videos and preserves null published_at and muted segments", async () => {
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      urls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: "v1",
+              stream_id: "s1",
+              title: "One",
+              created_at: "2026-12-01T18:00:00Z",
+              published_at: null,
+              duration: "1h0m5s",
+              muted_segments: null,
+            },
+            {
+              id: "v2",
+              title: "Two",
+              created_at: "2026-12-02T18:00:00Z",
+              published_at: "2026-12-02T19:00:00Z",
+              duration: "45s",
+              muted_segments: [{ offset: 10, duration: 5 }],
+            },
+            {
+              id: "v3",
+              title: "Three",
+              created_at: "2026-12-03T18:00:00Z",
+              published_at: null,
+              duration: "5m30s",
+              muted_segments: [],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    };
+    const videos = await helixWith(fetchImpl).getArchivedVideos("42", 20);
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain("/videos?");
+    expect(urls[0]).toContain("user_id=42");
+    expect(urls[0]).toContain("type=archive");
+    expect(urls[0]).toContain("first=20");
+    expect(videos[0]).toEqual({
+      id: "v1",
+      streamId: "s1",
+      title: "One",
+      createdAt: "2026-12-01T18:00:00Z",
+      publishedAt: null,
+      durationSec: 3605,
+      mutedSegments: null,
+    });
+    expect(videos[1]).toMatchObject({
+      durationSec: 45,
+      publishedAt: "2026-12-02T19:00:00Z",
+      mutedSegments: [{ offsetSec: 10, durationSec: 5 }],
+    });
+    expect(videos[2]?.mutedSegments).toEqual([]);
+    expect(videos[2]?.durationSec).toBe(330);
+  });
+
+  it("creates a clip from a VOD at /videos/clips with an integer end offset and a title", async () => {
+    const seen: { url: string; method: string; body?: string }[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      seen.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return new Response(JSON.stringify({ data: [{ id: "clip-1", edit_url: "https://clips.twitch.tv/edit/clip-1" }] }), {
+        status: 202,
+      });
+    };
+    const clip = await helixWith(fetchImpl).createClipFromVod({
+      editorId: "7",
+      broadcasterId: "42",
+      vodId: "vod-1",
+      vodOffsetSec: 125.6,
+      durationSec: 30,
+      title: "Nice play",
+    });
+    expect(clip).toEqual({ id: "clip-1", editUrl: "https://clips.twitch.tv/edit/clip-1" });
+    expect(seen[0]?.method).toBe("POST");
+    expect(seen[0]?.url).toContain("/helix/videos/clips");
+    expect(seen[0]?.url).not.toContain("/helix/clips");
+    expect(JSON.parse(seen[0]?.body ?? "{}")).toEqual({
+      broadcaster_id: "42",
+      editor_id: "7",
+      vod_id: "vod-1",
+      vod_offset: 126,
+      duration: 30,
+      title: "Nice play",
+    });
+  });
+
+  it("surfaces create-clip 400 and 403 as HelixHttpError with the status and message", async () => {
+    const failing = (status: number, message: string) =>
+      helixWith(async () => new Response(JSON.stringify({ message }), { status }));
+
+    const bad = await failing(400, "The VOD offset is invalid.").createClipFromVod(clipInput).catch((err: unknown) => err);
+    expect(bad).toBeInstanceOf(HelixHttpError);
+    expect(bad).toMatchObject({ status: 400 });
+    expect((bad as Error).message).toBe("The VOD offset is invalid.");
+
+    const forbidden = await failing(403, "Missing scope: channel:manage:clips").createClipFromVod(clipInput).catch((err: unknown) => err);
+    expect(forbidden).toBeInstanceOf(HelixHttpError);
+    expect(forbidden).toMatchObject({ status: 403 });
+    expect((forbidden as Error).message).toBe("Missing scope: channel:manage:clips");
+  });
+
+  it("chunks Get Clips ids at 100 per call and maps typed rows", async () => {
+    const calls: URLSearchParams[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const params = new URL(String(input)).searchParams;
+      calls.push(params);
+      const id = params.getAll("id")[0] ?? "";
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id,
+              video_id: "vod-1",
+              duration: 30,
+              url: `https://clips.twitch.tv/${id}`,
+              created_at: "2026-12-01T18:00:00Z",
+              view_count: 12,
+              language: "en",
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    };
+    const helix = helixWith(fetchImpl);
+    const ids = Array.from({ length: 150 }, (_, index) => `clip-${index}`);
+    const clips = await helix.getClipsById(ids);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.getAll("id")).toHaveLength(100);
+    expect(calls[1]?.getAll("id")).toHaveLength(50);
+    expect(clips[0]).toMatchObject({ id: "clip-0", vodId: "vod-1", durationSec: 30, viewCount: 12, language: "en" });
+    await expect(helix.getClipsById([])).resolves.toEqual([]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("chunks clip downloads at 10 per call, keeps null URLs, and omits missing clips", async () => {
+    const calls: URLSearchParams[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const params = new URL(String(input)).searchParams;
+      calls.push(params);
+      const clipId = params.getAll("clip_id")[0] ?? "";
+      const row =
+        clipId === "clip-10"
+          ? { clip_id: clipId, landscape_download_url: null, portrait_download_url: null }
+          : {
+              clip_id: clipId,
+              landscape_download_url: `https://downloads.twitch.tv/${clipId}/landscape.mp4`,
+              portrait_download_url: `https://downloads.twitch.tv/${clipId}/portrait.mp4`,
+            };
+      return new Response(JSON.stringify({ data: [row] }), { status: 200 });
+    };
+    const helix = helixWith(fetchImpl);
+    const clipIds = Array.from({ length: 25 }, (_, index) => `clip-${index}`);
+    const rows = await helix.getClipDownloads({ editorId: "7", broadcasterId: "42", clipIds });
+    expect(calls).toHaveLength(3);
+    expect(calls.map((params) => params.getAll("clip_id").length)).toEqual([10, 10, 5]);
+    expect(calls[0]?.get("editor_id")).toBe("7");
+    expect(calls[0]?.get("broadcaster_id")).toBe("42");
+    expect(rows.map((row) => row.clipId)).toEqual(["clip-0", "clip-10", "clip-20"]);
+    expect(rows[0]).toEqual({
+      clipId: "clip-0",
+      landscapeUrl: "https://downloads.twitch.tv/clip-0/landscape.mp4",
+      portraitUrl: "https://downloads.twitch.tv/clip-0/portrait.mp4",
+    });
+    expect(rows[1]).toEqual({ clipId: "clip-10", landscapeUrl: null, portraitUrl: null });
+    await expect(helix.getClipDownloads({ editorId: "7", broadcasterId: "42", clipIds: [] })).resolves.toEqual([]);
+    expect(calls).toHaveLength(3);
   });
 });
