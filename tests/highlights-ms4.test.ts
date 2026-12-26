@@ -410,3 +410,71 @@ describe("§5 assembly seeding — the duplicate-clip guard", () => {
     expect(plans[0]?.ranges[0]?.file).toBe(path.join(poolMediaDir, "t5000-35000.mp4"));
   });
 });
+
+describe("§6 per-pick planning and seeding use a source's full pick set", () => {
+  // Two close picks whose padded spans merge into ONE tile (5–59), so the
+  // merged tile's id differs from what planning either pick alone produces.
+  const closePicks = [{ startSec: 10, endSec: 30 }, { startSec: 34, endSec: 54 }];
+
+  it("reads both close picks ready from one merged tile, with no reason", async () => {
+    const configDir = tempDir();
+    const root = path.join(configDir, "highlights", "runs");
+    const sources: RunSource[] = [{ key: "s1", source: vodSource("vod-1", "A") }];
+    const { manifest } = await writeVodRun(root, sources, closePicks);
+    const clips = quickClips();
+    const service = new HighlightsService({
+      configDir,
+      settings: () => defaultHighlights(),
+      media: fileWritingMedia({ durationMs: 60_000 }),
+      whisper: fakeWhisper(),
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+    });
+    await service.startReview(manifest.runId);
+    // Both picks are covered by ONE merged tile, so exactly one clip was created.
+    expect(clips.created).toHaveLength(1);
+    const review = service.getReview(manifest.runId);
+    expect(review.picks).toHaveLength(2);
+    expect(review.picks?.[0]).toMatchObject({ index: 0, ready: true });
+    expect(review.picks?.[0]?.reason).toBeUndefined();
+    expect(review.picks?.[1]).toMatchObject({ index: 1, ready: true });
+    expect(review.picks?.[1]?.reason).toBeUndefined();
+  });
+
+  it("seeds a merged clipRef into the merged tile's id and the clips ensure never re-creates it", async () => {
+    const configDir = tempDir();
+    const root = path.join(configDir, "highlights", "runs");
+    const sources: RunSource[] = [{ key: "s1", source: vodSource("vod-1", "A") }];
+    const { store, manifest } = await writeVodRun(root, sources, closePicks);
+    // The entry's clipRef came from the origin run's merged two-pick plan: one
+    // tile (5–59) whose clip ends at vodOffsetSec 64.
+    const entry: PoolEntry = {
+      poolId: "p1",
+      createdAt: 1,
+      origin: {
+        runId: "r1",
+        runLabel: "A",
+        source: sources[0].source,
+        startSec: 10,
+        endSec: 30,
+        clipRefs: [{ clipId: "clip-merged", vodOffsetSec: 64, durationSec: 60 }],
+      },
+      collectionIds: [],
+    };
+    const clips = quickClips();
+    const service = new HighlightsService({
+      configDir,
+      settings: () => defaultHighlights(),
+      media: fileWritingMedia({ durationMs: 60_000 }),
+      whisper: fakeWhisper(),
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+    });
+    await service.seedSourceFromPool(manifest.runId, entry);
+    const seeded = readSegmentMap(store.dirOf(manifest.runId));
+    expect(seeded.segments["t5000-59000"]).toMatchObject({ state: "confirmed", clipId: "clip-merged" });
+    // The clips ensure re-downloads the seeded clip and never creates a second clip for that range.
+    await service.startReview(manifest.runId);
+    expect(clips.created).toHaveLength(0);
+  });
+});

@@ -27,6 +27,13 @@ export interface SeedSourceInput {
   sourceKey: string;
   /** The pick the entry covers (its range on the target source's timeline). */
   pick: { startSec: number; endSec: number };
+  /**
+   * The target source's current picks, when the target run has a selection.
+   * The clipRefs path plans over this full pick set so a tile the origin run
+   * merged with a neighbouring pick reproduces under the same id; when absent,
+   * `seedRecords` falls back to the entry's own pick range as a one-pick list.
+   */
+  picks?: { startSec: number; endSec: number }[];
   /** The pool provenance to seed from. */
   entry: PoolEntry;
   /** The pool media directory for this entry: `<pool media root>/<poolId>`. */
@@ -57,9 +64,12 @@ export function seedRecords(input: SeedSourceInput): Record<string, SegmentRecor
   }
 
   // clipRefs carry no coverage fields, so the tile geometry is re-derived from
-  // the pick's range (as `planTiles` would) and each ref is matched to its tile
-  // by `vodOffsetSec`.
-  const planned = planTiles([input.pick], source.vodDurationSec, "", "");
+  // the target source's pick set (as `planTiles` would) and each ref is matched
+  // to its tile by `vodOffsetSec`. Planning the full pick set reproduces the
+  // origin's merged tiles, so a ref for a pick that shared a tile with a
+  // neighbour still lands under that merged tile's id; a ref matching no tile
+  // after planning the full set names a moment outside the target selection.
+  const planned = planTiles(input.picks ?? [input.pick], source.vodDurationSec, "", "");
   for (const ref of input.entry.origin.clipRefs ?? []) {
     const tile = planned.find((candidate) => Math.abs(candidate.vodOffsetSec - ref.vodOffsetSec) < 0.5);
     if (!tile) continue;

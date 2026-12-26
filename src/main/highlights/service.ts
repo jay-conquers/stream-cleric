@@ -521,11 +521,19 @@ export class HighlightsService {
     if (!manifest) throw new Error("That run could not be found.");
     const dir = this.store.dirOf(runId);
     const sourceKey = this.sourceKeyForEntry(manifest, entry.origin.source);
+    // Plan over the TARGET source's current picks so a tile the origin run
+    // merged with a neighbouring pick reproduces exactly; with no selection yet,
+    // fall back to the entry's own range as a one-pick list.
+    const sourcePicks = readSelection(dir).picks
+      .filter((pick) => normalizeSourceKey(pick.sourceKey) === sourceKey)
+      .map((pick) => ({ startSec: pick.startSec, endSec: pick.endSec }));
+    const picks = sourcePicks.length > 0 ? sourcePicks : [{ startSec: entry.origin.startSec, endSec: entry.origin.endSec }];
     await seedSourceSegments({
       runDir: dir,
       manifest,
       sourceKey,
       pick: { startSec: entry.origin.startSec, endSec: entry.origin.endSec },
+      picks,
       entry,
       poolMediaDir: path.join(this.pool.mediaRoot, entry.poolId),
     });
@@ -1701,36 +1709,50 @@ export class HighlightsService {
    * filename, and the clip transcript that overlaps the pick. Built per vod
    * source from disk on every read, so a re-ensured run always shows its
    * current state. File picks are not review rows.
+   *
+   * Each source's picks are planned TOGETHER, so a merged tile that covers two
+   * close picks reproduces the same tile id the clips step wrote; planning a
+   * pick in isolation would look up a tile id that is not in the segment map
+   * and report a false not-ready.
    */
   private reviewPicks(manifest: JobManifest, dir: string, previews: readonly string[]): HighlightsReviewPick[] {
     const picks = readSelection(dir).picks;
     const previewSet = new Set(previews);
     const out: HighlightsReviewPick[] = [];
-    for (let i = 0; i < picks.length; i += 1) {
-      const pick = picks[i];
-      if (!pick) continue;
-      const key = normalizeSourceKey(pick.sourceKey);
-      const runSource = sourceForKey(manifest.sources, key);
-      if (!runSource || runSource.source.kind !== "twitch-vod") continue;
+    for (const runSource of manifest.sources) {
+      if (runSource.source.kind !== "twitch-vod") continue;
       const source = runSource.source;
+      const key = runSource.key;
       const sourceDir = sourceArtifactDir(dir, manifest.sources, key);
-      const plans = planPickMedia([pick], source.vodDurationSec, readSegmentMap(sourceDir));
-      const plan = plans[0];
-      if (!plan) continue;
+      const indices: number[] = [];
+      const sourcePicks: HighlightPick[] = [];
+      for (let i = 0; i < picks.length; i += 1) {
+        const pick = picks[i];
+        if (pick && normalizeSourceKey(pick.sourceKey) === key) {
+          indices.push(i);
+          sourcePicks.push(pick);
+        }
+      }
+      const plans = planPickMedia(sourcePicks, source.vodDurationSec, readSegmentMap(sourceDir));
       const clipTranscript = path.join(sourceDir, "clip-transcript.json");
       const transcriptFile = fs.existsSync(clipTranscript) ? clipTranscript : path.join(sourceDir, "transcript.json");
-      const name = `preview-${i}.mp4`;
-      const row: HighlightsReviewPick = {
-        index: i,
-        startSec: plan.startSec,
-        endSec: plan.endSec,
-        ready: plan.ready,
-        muted: pickOverlapsMuted(plan, source.mutedSegments),
-        preview: previewSet.has(name) ? name : null,
-        transcript: transcriptSnippet(readTranscriptSegments(transcriptFile), plan.startSec, plan.endSec),
-      };
-      if (plan.reason) row.reason = plan.reason;
-      out.push(row);
+      for (let j = 0; j < plans.length; j += 1) {
+        const plan = plans[j];
+        const index = indices[j];
+        if (plan === undefined || index === undefined) continue;
+        const name = `preview-${index}.mp4`;
+        const row: HighlightsReviewPick = {
+          index,
+          startSec: plan.startSec,
+          endSec: plan.endSec,
+          ready: plan.ready,
+          muted: pickOverlapsMuted(plan, source.mutedSegments),
+          preview: previewSet.has(name) ? name : null,
+          transcript: transcriptSnippet(readTranscriptSegments(transcriptFile), plan.startSec, plan.endSec),
+        };
+        if (plan.reason) row.reason = plan.reason;
+        out.push(row);
+      }
     }
     return out;
   }
