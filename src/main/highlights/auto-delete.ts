@@ -72,7 +72,7 @@ async function processRun(options: SweepAutoDeleteOptions, runId: string): Promi
     deleteIntermediates(runDir, deleted, skipped);
   }
 
-  if (options.settings.autoDeleteSource && !hasDeletion(manifest, "source")) {
+  if (options.settings.autoDeleteSource && manifest.source.kind === "file" && sourcePathOf(manifest.source) !== "" && !hasDeletion(manifest, "source")) {
     const eligibleAt = review.exportedAt + options.settings.autoDeleteSourceRetentionDays * MS_PER_DAY;
     if (options.now() >= eligibleAt) {
       deleteSource(options, manifest, deleted, skipped);
@@ -165,7 +165,8 @@ function deleteSource(options: SweepAutoDeleteOptions, manifest: JobManifest, de
  * null when the source is clear. A run with no report is still going; a run
  * with a report but a review that is not rendered-and-exported still holds the
  * recording. A run with a report and no review, or a rendered-and-exported
- * review, does not block. A discarded run has no dir and cannot block.
+ * review, does not block; nor does a published review — it is past rendered and
+ * delivered, so it never blocks. A discarded run has no dir and cannot block.
  */
 function sourceBlocked(options: SweepAutoDeleteOptions, manifest: JobManifest): string | null {
   let names: string[] = [];
@@ -184,6 +185,9 @@ function sourceBlocked(options: SweepAutoDeleteOptions, manifest: JobManifest): 
     }
     const otherReview = readReviewIfPresent(options.store.dirOf(otherId));
     if (!otherReview) continue; // A report with no review does not block.
+    // A published run is past rendered and delivered — the reel is on its way
+    // out, so it no longer holds the recording and never blocks.
+    if (otherReview.state === "published") continue;
     if (otherReview.state !== "rendered") {
       return `Another run for this recording has not been rendered yet (${otherId}).`;
     }
