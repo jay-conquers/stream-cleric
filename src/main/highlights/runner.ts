@@ -350,10 +350,13 @@ export class HighlightsRunner {
     await this.store.write(current);
     this.log(`highlights step started: ${step}`);
 
-    let stopHeartbeat: (() => void) | null = null;
+    let stopHeartbeat: (() => Promise<void>) | null = null;
     try {
       stopHeartbeat = this.armHeartbeat(runId);
       const outcome = await this.withTimeout(step, () => this.performStep(step, runId, stepController.signal), stepController);
+      // Quiesce the heartbeat before the terminal write: a tick that read the
+      // still-running manifest must not queue behind this write and undo it.
+      await stopHeartbeat();
       const now = this.now();
       const done: JobManifest = {
         ...current,
@@ -368,6 +371,7 @@ export class HighlightsRunner {
       this.log(`highlights step done: ${step}${outcome.detail ? `: ${outcome.detail}` : ""}`);
       return done;
     } catch (err) {
+      await stopHeartbeat?.();
       if (runSignal.aborted) {
         // The run-level cancel is forwarded: land the same terminal `cancelled`
         // record the `cancel` method writes, so the two paths are idempotent.
@@ -385,7 +389,7 @@ export class HighlightsRunner {
     } finally {
       stepController.abort();
       runSignal.removeEventListener("abort", forwardRunAbort);
-      stopHeartbeat?.();
+      await stopHeartbeat?.();
     }
   }
 
@@ -457,10 +461,13 @@ export class HighlightsRunner {
     await this.store.write(current);
     this.log(`highlights step started: ${step}`);
 
-    let stopHeartbeat: (() => void) | null = null;
+    let stopHeartbeat: (() => Promise<void>) | null = null;
     try {
       stopHeartbeat = this.armHeartbeat(runId);
       const outcome = await this.withTimeout(step, () => this.performStep(step, runId, stepController.signal), stepController);
+      // Quiesce the heartbeat before the terminal write so a late tick cannot
+      // overwrite the finished step record.
+      await stopHeartbeat();
       const now = this.now();
       const done: JobManifest = {
         ...current,
@@ -473,6 +480,7 @@ export class HighlightsRunner {
       this.log(`highlights step done: ${step}${outcome.detail ? `: ${outcome.detail}` : ""}`);
       return { manifest: done, artifact: outcome.artifact };
     } catch (err) {
+      await stopHeartbeat?.();
       if (runSignal.aborted) {
         const finished = await this.finish(current, manifest.report?.artifacts ?? {}, "cancelled", "This run was cancelled.", step, "Cancelled by the user.");
         return { manifest: finished };
@@ -486,7 +494,7 @@ export class HighlightsRunner {
       // timed out; the controller is per-step and never reused.
       stepController.abort();
       runSignal.removeEventListener("abort", forwardRunAbort);
-      stopHeartbeat?.();
+      await stopHeartbeat?.();
     }
   }
 
@@ -1216,20 +1224,29 @@ export class HighlightsRunner {
     });
   }
 
-  /** Touch the manifest heartbeat on an interval so a live run never looks stale. */
-  private armHeartbeat(runId: string): () => void {
+  /**
+   * Touch the manifest heartbeat on an interval so a live run never looks stale.
+   * The returned stop function cancels future ticks and waits for any write
+   * already in flight, so a heartbeat cannot queue a stale manifest behind the
+   * step's terminal write and clobber it.
+   */
+  private armHeartbeat(runId: string): () => Promise<void> {
     let cancelled = false;
+    const inFlight = new Set<Promise<void>>();
     const tick = () => {
       if (cancelled) return;
       const manifest = this.store.read(runId);
       if (manifest && this.isHeartbeatLive(manifest)) {
-        void this.store.write({ ...manifest, heartbeat: this.now() }).catch(() => undefined);
+        const write = this.store.write({ ...manifest, heartbeat: this.now() }).catch(() => undefined);
+        inFlight.add(write);
+        void write.finally(() => inFlight.delete(write));
       }
       if (!cancelled) this.schedule(HEARTBEAT_MS, tick);
     };
     this.schedule(HEARTBEAT_MS, tick);
-    return () => {
+    return async () => {
       cancelled = true;
+      while (inFlight.size > 0) await Promise.all([...inFlight]);
     };
   }
 

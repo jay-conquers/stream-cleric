@@ -32,6 +32,14 @@ interface Job {
   file: string;
   data: Buffer;
   exclusive: boolean;
+  /**
+   * A run's own directory can be removed (discard) while a write is in flight.
+   * When this is set, an ENOENT whose target directory is gone means the owner
+   * deleted the run: the write is a no-op, not a failure. An ENOENT for a
+   * directory that still exists is still an error. Secret and settings writes
+   * leave this off, so their contract does not change.
+   */
+  missingDirectoryIsBenign: boolean;
   waiters: Waiter[];
 }
 
@@ -102,9 +110,14 @@ export function waitToReplace(file: string): Promise<void> {
  * settles when the newest queued bytes have been written, or all of them reject
  * when that write fails.
  */
-export function enqueueDurableWrite(file: string, data: Buffer, options?: { exclusive?: boolean; coalesce?: boolean }): Promise<void> {
+export function enqueueDurableWrite(
+  file: string,
+  data: Buffer,
+  options?: { exclusive?: boolean; coalesce?: boolean; missingDirectoryIsBenign?: boolean },
+): Promise<void> {
   const exclusive = options?.exclusive === true;
   const coalesce = options?.coalesce !== false && !exclusive;
+  const missingDirectoryIsBenign = options?.missingDirectoryIsBenign === true;
   const key = path.resolve(file);
   const bytes = Buffer.from(data);
   const lane = lanes.get(key) ?? { inflight: false, queue: [] };
@@ -114,12 +127,15 @@ export function enqueueDurableWrite(file: string, data: Buffer, options?: { excl
     if (coalesce && lane.queue.length > 0) {
       const tail = lane.queue[lane.queue.length - 1];
       if (tail && !tail.exclusive) {
+        // Only coalesce the stricter outcome: one caller that needs the error
+        // to surface must not be silenced by another caller's benign flag.
+        tail.missingDirectoryIsBenign = tail.missingDirectoryIsBenign && missingDirectoryIsBenign;
         tail.data = bytes;
         tail.waiters.push(waiter);
         return;
       }
     }
-    lane.queue.push({ file: key, data: bytes, exclusive, waiters: [waiter] });
+    lane.queue.push({ file: key, data: bytes, exclusive, missingDirectoryIsBenign, waiters: [waiter] });
     pump(lane);
   });
 }
@@ -158,6 +174,13 @@ function pump(lane: Lane): void {
       for (const waiter of job.waiters) waiter.resolve();
     },
     (err: unknown) => {
+      if (job.missingDirectoryIsBenign && isMissingDirectory(err, job.file)) {
+        // The owner removed the run's directory mid-write: nothing to save and
+        // no failure to report. Resolve the lane so a caller's catch (and the
+        // test teardown's flush) never sees a rejection for a deleted run.
+        for (const waiter of job.waiters) waiter.resolve();
+        return;
+      }
       for (const waiter of job.waiters) waiter.reject(err);
       throw err;
     },
@@ -177,11 +200,18 @@ async function execute(lane: Lane, job: Job): Promise<void> {
   if (!job.exclusive) await waitToReplace(job.file);
   const newer = lane.queue[0];
   if (!job.exclusive && newer && !newer.exclusive) {
+    newer.missingDirectoryIsBenign = newer.missingDirectoryIsBenign && job.missingDirectoryIsBenign;
     newer.waiters.unshift(...job.waiters);
     job.waiters = [];
     return;
   }
   await performer({ file: job.file, data: job.data, exclusive: job.exclusive });
+}
+
+/** True only when the failure is ENOENT and the target's directory is gone. */
+function isMissingDirectory(err: unknown, file: string): boolean {
+  if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") return false;
+  return !fs.existsSync(path.dirname(file));
 }
 
 async function performOnDisk(request: DurableRequest, ops: DiskOps): Promise<void> {
