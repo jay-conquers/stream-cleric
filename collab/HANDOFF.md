@@ -2535,3 +2535,22 @@ Jay's ask: closing the app mid-job used to kill the run silently — and the mom
 
 ### Provenance
 Built by DeepSeek V4 Flash via OpenCode under coordinator brief BRIEF-CG-640.md; one run, no send-backs, $0.0329 at the binding meter. Coordinator audited the full diff line-by-line and re-ran all gates independently.
+
+## Clips download deadline: the interrupt wins the race (follow-up to main run 51910797620)
+
+One non-waived CI failure on the HL6 bookkeeping main run (51910797620, Ubuntu coverage gates): `tests/highlights-clips.test.ts` "fails a stalled read at the window deadline and deletes the partial" expected the timeout failure and got `{ok:true}` (1 failed / 3,716 passed). It passed in all four v0.45.0 release-side runs. Diagnosis-first wave; verdict: a real enforcement gap in production code, not a test artifact.
+
+### Root cause
+In `downloadClipUrl`'s `raceWithInterrupt` (`src/main/highlights/clips.ts`), `fire()` ran `onInterrupt()` (`reader.cancel()` / `fetchController.abort()`) BEFORE `rejectInterrupt(err)`. Cancelling a reader resolves its pending read with `{done:true}`; that resolution is queued ahead of the interrupt rejection, so `Promise.race` settles as a clean end-of-stream. The read loop breaks, and the only remaining guard is the post-loop `throwIfInterrupted()` recheck `now() >= deadlineMs` — which fails whenever the deadline timer fires while the transfer's clock still reads below the deadline (a ~1ms boundary with the real clock; deterministic when an injected clock lags the timer). The transfer then renames the partial into place and returns `{ok:true}`: a stalled download marked successful after its deadline interrupt already fired. The abort path could not flake this way (`signal.aborted` stays true at the recheck).
+
+### The fix
+`fire()` now rejects the interrupt promise BEFORE invoking `onInterrupt()`; the cancel still runs immediately after, in the same task, for cleanup. A comment at the site states the ordering requirement (the clock recheck is a backstop, not the enforcement). Two lines swapped; nothing else in production code changed.
+
+### Evidence
+- Coordinator repro on 49e0c82: the fake-clock scenario (injected `now` pinned at 0, `deadlineMs` 20 — the real timer fires while the transfer clock never crosses the deadline) returned `{ok:true}` 500/500 and renamed the 1-byte partial into place; a real-clock sweep also hit `{ok:true}` at offsets 2/3/100 (~1–2%).
+- New regression test ("fails a stalled read when the deadline timer fires before the transfer clock crosses the deadline", 25 fake-clock iterations) fails on the unfixed clips.ts with the exact CI symptom and passes with the fix.
+- Same repro battery on the fixed code: 0 wrong outcomes in 1,500 runs (fake-clock 500/500 correct timeout results).
+- Clips test file 32/32 iterations clean (73/73 each); full suite 3,718/3,718 (Python 3.12 first in PATH). PR #748 CI fully green on every job — no flake waivers used. Merged `a46056d`.
+
+### Provenance
+Built by DeepSeek V4 Flash (ollama-cloud/deepseek-v4.1-flash) via OpenCode under coordinator brief BRIEF-CLIPS-DEADLINE.md; one run, no send-backs, $0.01195 at the binding meter ($135.35725 -> $135.3453). Coordinator diagnosed, audited the full diff line-by-line, and re-ran all gates independently, including the red-on-old check.
