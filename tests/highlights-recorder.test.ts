@@ -451,10 +451,9 @@ describe("stream-gated session operations (#443 CP-2)", () => {
     expect(fs.existsSync(file)).toBe(true);
     expect(recorder.recoveredSession()).not.toBeNull();
 
-    const consumed = recorder.consumeRecoveredSession();
+    const consumed = await recorder.consumeRecoveredSession();
     expect(consumed?.signals.startedAtMs).toBe(7);
-    await settle();
     expect(fs.existsSync(file)).toBe(false);
-    expect(recorder.consumeRecoveredSession()).toBeNull();
+    expect(await recorder.consumeRecoveredSession()).toBeNull();
   });
 });

@@ -241,13 +241,13 @@ export class SessionSignalsRecorder {
   /**
    * Hand the recovered session over once, clearing the memoized copy and
    * removing the leftover file so the next start does not recover it again.
-   * Null when there is nothing to hand over.
+   * Null when there is nothing to hand over. Never rejects.
    */
-  consumeRecoveredSession(): RecoveredSignals | null {
+  async consumeRecoveredSession(): Promise<RecoveredSignals | null> {
     const recovered = this.recovered;
     this.recovered = null;
     if (!recovered) return null;
-    void this.removeLiveFile();
+    await this.removeLiveFile();
     return recovered;
   }
 

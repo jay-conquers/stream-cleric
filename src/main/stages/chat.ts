@@ -891,9 +891,9 @@ export class ChatOverlayEngine {
 
   /** Hand over a crash-leftover session once, at startup. */
   private handOverRecoveredSession(): void {
-    const recovered = this.signals.consumeRecoveredSession();
-    if (!recovered) return;
-    this.archiveSession(recovered.signals, recovered.endedAtMs, { recovered: true });
+    void this.signals.consumeRecoveredSession().then((recovered) => {
+      if (recovered) this.archiveSession(recovered.signals, recovered.endedAtMs, { recovered: true });
+    });
   }
 
   /**

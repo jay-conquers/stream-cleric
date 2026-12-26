@@ -64,7 +64,6 @@ describe("signal bucket slicing (B1)", () => {
 describe("candidate equivalence (design §9 exit criterion)", () => {
   it("builds identical shortlist candidates from a streamed session and a record-start session", () => {
     const recordingStartMs = 1_030_000;
-    const recordingDurationSec = 60;
 
     // (a) A session that opened at stream-start, idled 30s, then the recording
     // started; the beside-file is mapped at the recording's zero.
