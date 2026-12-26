@@ -2259,13 +2259,22 @@ export class HighlightsService {
 
     for (const runSource of manifest.sources) {
       const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
-      if (sourcePicks.length === 0) continue;
       const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
-      const { a: sourceA, b: sourceB } = thumbnailOptionMidpoints(sourcePicks, readCandidateList(sourceDir));
+      const sourceCandidates = readCandidateList(sourceDir);
+      // A source with no picks still gets a pair when its own stream offers a
+      // frame (a file source's candidates give a midpoint). A vod source with
+      // no picks and no fetched media has no frame to offer and is skipped.
+      const midpointPicks = sourcePicks.length > 0
+        ? sourcePicks
+        : sourceCandidates.map((candidate) => ({ startSec: candidate.startSec, endSec: candidate.endSec }));
+      if (midpointPicks.length === 0) continue;
+      const { a: sourceA, b: sourceB } = thumbnailOptionMidpoints(midpointPicks, sourceCandidates);
       const frameSA = this.thumbnailFrameForSource(manifest, dir, runSource, sourceA);
-      if (!frameSA) throw new Error(`The frames for Stream ${manifest.sources.indexOf(runSource) + 1}'s thumbnail could not be found.`);
       const frameSB = this.thumbnailFrameForSource(manifest, dir, runSource, sourceB);
-      if (!frameSB) throw new Error(`The frames for Stream ${manifest.sources.indexOf(runSource) + 1}'s thumbnail could not be found.`);
+      if (!frameSA || !frameSB) {
+        if (sourcePicks.length === 0) continue;
+        throw new Error(`The frames for Stream ${manifest.sources.indexOf(runSource) + 1}'s thumbnail could not be found.`);
+      }
       const fileA = path.join(thumbnailsDir, vodThumbnailOptionFileName(runSource.key, "option-a"));
       const fileB = path.join(thumbnailsDir, vodThumbnailOptionFileName(runSource.key, "option-b"));
       const renderedA = await renderThumbnail(this.media, frameSA.source, frameSA.offsetSec, fileA, recipe(reelTitleLine, vodTitleLine));
