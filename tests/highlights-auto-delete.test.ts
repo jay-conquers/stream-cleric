@@ -341,3 +341,57 @@ describe("source cleanup (#444)", () => {
     expect(readManifest(configDir, "run-1").cleanup).toHaveLength(1);
   });
 });
+
+describe("source cleanup — published siblings and VOD runs (regressions)", () => {
+  it("does not block source deletion on a published sibling run", async () => {
+    const configDir = tempDir();
+    const source = path.join(tempDir(), "stream.mp4");
+    fs.writeFileSync(source, "x".repeat(30));
+    writeRun(configDir, "run-a", { sourcePath: source, exportedAt: 1_000 });
+    const siblingDir = writeRun(configDir, "run-b", { sourcePath: source });
+    // The sibling went on to publish: its review sits in the terminal
+    // `published` state (past rendered), with the video id persisted. A
+    // published run is delivered — it no longer holds the recording.
+    fs.writeFileSync(
+      path.join(siblingDir, HIGHLIGHTS_REVIEW_FILE),
+      JSON.stringify({ version: 1, state: "published", reelTitleLine: "", vodTitleLine: "", updatedAt: 2_000, publishedAt: 1_500, publishedVideoId: "video-9" }),
+    );
+
+    await sweep(configDir, { ...defaultHighlights(), autoDeleteSource: true, autoDeleteSourceRetentionDays: 0 }, () => 5_000);
+
+    expect(fs.existsSync(source)).toBe(false);
+    const deleted = readManifest(configDir, "run-a").cleanup?.flatMap((event) => event.deleted) ?? [];
+    expect(deleted).toContainEqual({ path: source, sizeBytes: 30, rule: "source" });
+  });
+
+  it("records no phantom source deletion for VOD-only runs", async () => {
+    const configDir = tempDir();
+    for (const runId of ["vod-1", "vod-2"]) {
+      const runDir = writeRun(configDir, runId, { exportedAt: 1_000 });
+      // Rewrite the manifest source as a twitch-vod source: there is no
+      // local recording file for the sweep to delete.
+      const manifest = readManifest(configDir, runId);
+      manifest.source = {
+        kind: "twitch-vod",
+        vodId: `vod-${runId}`,
+        broadcasterId: "1234",
+        sessionStartedAtMs: 0,
+        vodCreatedAtMs: 0,
+        vodDurationSec: 3600,
+        mutedSegments: null,
+      };
+      fs.writeFileSync(path.join(runDir, "job.json"), JSON.stringify(manifest));
+    }
+
+    await sweep(configDir, { ...defaultHighlights(), autoDeleteSource: true, autoDeleteSourceRetentionDays: 0 }, () => 5_000);
+
+    for (const runId of ["vod-1", "vod-2"]) {
+      const cleanup = readManifest(configDir, runId).cleanup ?? [];
+      const deleted = cleanup.flatMap((event) => event.deleted);
+      const skipped = cleanup.flatMap((event) => event.skipped);
+      expect(deleted.filter((item) => item.rule === "source")).toEqual([]);
+      expect(deleted.some((item) => item.path === "")).toBe(false);
+      expect(skipped.some((item) => item.path === "")).toBe(false);
+    }
+  });
+});

@@ -237,3 +237,35 @@ describe("highlights export bundle (#451)", () => {
     expect(() => service.exportRevealTarget(runId, "not-an-export")).toThrow(/could not be found/i);
   });
 });
+
+describe("export racing a publish (export/publish race)", () => {
+  it("stamps the export onto a fresh read, never clobbering a publish that landed mid-export", async () => {
+    const configDir = tempDir();
+    const destination = tempDir();
+    const { runId, runDir } = makeRun(configDir);
+    const service = makeService(configDir, destination);
+    const reviewFile = path.join(runDir, HIGHLIGHTS_REVIEW_FILE);
+
+    // Start the export. exportRun reads the review synchronously, then parks
+    // on the bundle copy — the window in which a publish can land.
+    const exporting = service.exportRun(runId);
+    // The publish lands mid-export: its own final write persists the
+    // published state and the video id while the bundle is still copying.
+    fs.writeFileSync(
+      reviewFile,
+      JSON.stringify({ version: 1, state: "published", reelTitleLine: "", vodTitleLine: "", updatedAt: 5_000, publishedAt: 4_000, publishedVideoId: "video-123" }),
+    );
+
+    const result = await exporting;
+    expect(fs.existsSync(result.folder)).toBe(true);
+    const saved = JSON.parse(fs.readFileSync(reviewFile, "utf8")) as Record<string, unknown>;
+    // The export stamp landed, but the publish was not regressed: the state
+    // stays published and the video id survives, so a later publish attempt
+    // reads `published` and refuses instead of uploading a duplicate.
+    expect(saved.state).toBe("published");
+    expect(saved.publishedVideoId).toBe("video-123");
+    expect(saved.publishedAt).toBe(4_000);
+    expect(typeof saved.exportedAt).toBe("number");
+    expect(saved.exportBundle).toBe(result.bundleName);
+  });
+});
