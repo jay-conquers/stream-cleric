@@ -58,7 +58,7 @@ export function parsePick(value: unknown): HighlightPick | null {
   const row = value as Record<string, unknown>;
   if (!finite(row.startSec) || !finite(row.endSec)) return null;
   if (row.endSec <= row.startSec) return null;
-  const sourceKey = typeof row.sourceKey === "string" && row.sourceKey ? row.sourceKey : undefined;
+  const sourceKey = canonicalSourceKey(typeof row.sourceKey === "string" && row.sourceKey ? row.sourceKey : undefined);
   return { startSec: round(row.startSec), endSec: round(row.endSec), ...(sourceKey ? { sourceKey } : {}) };
 }
 

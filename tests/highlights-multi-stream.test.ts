@@ -154,6 +154,32 @@ describe("multi-stream prep (MS-2)", () => {
     expect(s2Calls.length).toBe(1);
   });
 
+  it("aborts a hung source's own signal before the next source's transcription begins", async () => {
+    const root = tempDir();
+    const store = makeStore(root);
+    let s1Signal: AbortSignal | undefined;
+    let s1AbortedWhenS2Begins: boolean | undefined;
+    const whisper = {
+      transcribe: async ({ audio }: { audio: string }, _onProgress?: unknown, signal?: AbortSignal) => {
+        if (audio.includes(`${path.sep}sources${path.sep}s1${path.sep}`)) {
+          s1Signal = signal;
+          return new Promise<never>(() => undefined);
+        }
+        if (audio.includes(`${path.sep}sources${path.sep}s2${path.sep}`)) {
+          s1AbortedWhenS2Begins = s1Signal?.aborted;
+        }
+        return { ok: true as const, segments: [{ start: 0, end: 2, text: "hello", words: [] }] };
+      },
+    } as unknown as WhisperHelper;
+    const runner = new HighlightsRunner({ store, media: fakeMedia(), whisper, settings: () => defaultHighlights(), now: () => 1_000, stepTimeoutMs: 100 });
+
+    const failed = await runPrep(store, runner, [{ key: "s1", source: fileSource("a.mp4") }, { key: "s2", source: fileSource("b.mp4") }]);
+    expect(failed.report?.status).toBe("failed");
+    // Source 2's transcription began, so source 1's own signal was already aborted.
+    expect(s1Signal).toBeDefined();
+    expect(s1AbortedWhenS2Begins).toBe(true);
+  });
+
   it("resumes at the grain of one source's step without re-probing or re-transcribing a done source", async () => {
     const root = tempDir();
     const store = makeStore(root);
@@ -303,6 +329,14 @@ describe("source-key threading (MS-2 §5.1)", () => {
     expect(selection.picks).toEqual([{ startSec: 10, endSec: 20, sourceKey: "s2" }]);
     expect(parsePick({ startSec: 10, endSec: 20, sourceKey: "s2" })).toMatchObject({ sourceKey: "s2" });
     expect(parsePick({ startSec: 10, endSec: 20 })).toEqual({ startSec: 10, endSec: 20 });
+  });
+
+  it("omits the key when a pick is spelled with the primary sourceKey s1", async () => {
+    const dir = tempDir();
+    await writeSelection(dir, [{ startSec: 10, endSec: 20, sourceKey: "s1" }], 1);
+    const selection = readSelection(dir);
+    expect(selection.picks).toEqual([{ startSec: 10, endSec: 20 }]);
+    expect(parsePick({ startSec: 10, endSec: 20, sourceKey: "s1" })).toEqual({ startSec: 10, endSec: 20 });
   });
 });
 

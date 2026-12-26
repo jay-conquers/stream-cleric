@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { transcriptExcerptFor, type HighlightsCandidateView, type HighlightsCandidatesView } from "../../shared/highlights-candidates";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
-import { normalizeSourceKey, PRIMARY_SOURCE_KEY } from "../../shared/highlights-source-key";
+import { normalizeSourceKey, PRIMARY_SOURCE_KEY, canonicalSourceKey } from "../../shared/highlights-source-key";
 import type { RunSource } from "../../shared/highlights";
 import type { MediaRunner } from "./media";
 import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
@@ -129,7 +129,7 @@ function parseCandidates(value: unknown): ShortlistCandidate[] {
     const seeds = Array.isArray(candidate.seeds)
       ? candidate.seeds.filter((seed): seed is "loudness" | "signal" => seed === "loudness" || seed === "signal")
       : [];
-    const sourceKey = typeof candidate.sourceKey === "string" && candidate.sourceKey ? candidate.sourceKey : undefined;
+    const sourceKey = canonicalSourceKey(typeof candidate.sourceKey === "string" && candidate.sourceKey ? candidate.sourceKey : undefined);
     candidates.push({
       startSec,
       endSec,

@@ -184,7 +184,7 @@ function parseProposedPick(value: unknown): ProposedPick | null {
   const row = value as Record<string, unknown>;
   if (!finite(row.startSec) || !finite(row.endSec) || row.endSec <= row.startSec) return null;
   if (typeof row.reason !== "string") return null;
-  const sourceKey = typeof row.sourceKey === "string" && row.sourceKey ? row.sourceKey : undefined;
+  const sourceKey = canonicalSourceKey(typeof row.sourceKey === "string" && row.sourceKey ? row.sourceKey : undefined);
   return { startSec: round(row.startSec), endSec: round(row.endSec), reason: row.reason, ...(sourceKey ? { sourceKey } : {}) };
 }
 

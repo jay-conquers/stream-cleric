@@ -548,7 +548,7 @@ export class HighlightsRunner {
     step: WorkStep,
     stepSignal: AbortSignal,
     isDone: (runSource: RunSource, sourceDir: string) => boolean,
-    work: (runSource: RunSource, sourceDir: string) => Promise<T>,
+    work: (runSource: RunSource, sourceDir: string, signal: AbortSignal) => Promise<T>,
   ): Promise<Array<{ runSource: RunSource; value: T }>> {
     const dir = this.store.dirOf(manifest.runId);
     const results: Array<{ runSource: RunSource; value: T }> = [];
@@ -562,7 +562,7 @@ export class HighlightsRunner {
       if (stepSignal.aborted) child.abort();
       else stepSignal.addEventListener("abort", forwardAbort, { once: true });
       try {
-        const value = await this.withTimeout(step, () => work(runSource, sourceDir), child);
+        const value = await this.withTimeout(step, () => work(runSource, sourceDir, child.signal), child);
         results.push({ runSource, value });
       } catch (err) {
         if (stepSignal.aborted) throw err;
@@ -610,7 +610,7 @@ export class HighlightsRunner {
   private async performTranscribeStep(manifest: JobManifest, dir: string, runId: string, signal: AbortSignal): Promise<StepOutcome> {
     await this.forEachSource(manifest, "transcribe", signal,
       (_runSource, sourceDir) => transcriptExists(path.join(sourceDir, "transcript.json")),
-      (runSource, sourceDir) => this.performTranscribeWork(runSource, sourceDir, runId, signal),
+      (runSource, sourceDir, childSignal) => this.performTranscribeWork(runSource, sourceDir, runId, childSignal),
     );
     // Degradation state is derived from every source's transcript on disk, so a
     // source skipped by resume counts the same as one just transcribed. The
@@ -664,7 +664,7 @@ export class HighlightsRunner {
   private async performScanStep(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<StepOutcome> {
     await this.forEachSource(manifest, "scan", signal,
       (_runSource, sourceDir) => readScan(path.join(sourceDir, "scan.json")) !== null,
-      (runSource, sourceDir) => this.performScanWork(runSource, sourceDir, signal),
+      (runSource, sourceDir, childSignal) => this.performScanWork(runSource, sourceDir, childSignal),
     );
     return { artifact: path.join(sourceArtifactDir(dir, manifest.sources, manifest.sources[0].key), "scan.json") };
   }
