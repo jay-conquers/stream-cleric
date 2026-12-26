@@ -16,6 +16,7 @@ function bridge(overrides: Partial<StreamClericApi> = {}): StreamClericApi {
   return {
     highlightsListRuns: async () => [],
     highlightsSources: async () => ({ folder: "", files: [] }),
+    highlightsSessions: async () => ({ clipsReady: true, sessions: [] }),
     highlightsPickFolder: async () => null,
     highlightsStartRun: async () => {
       throw new Error("not used");

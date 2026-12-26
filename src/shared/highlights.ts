@@ -375,6 +375,39 @@ export interface HighlightsSourceListing {
   error?: string;
 }
 
+/** One archived past stream's picker state (#443 CP-6). */
+export type HighlightsSessionState = "bound" | "vod-missing" | "ambiguous" | "unbound";
+
+/** The picker's view of one archived session. */
+export interface HighlightsSessionRow {
+  /** The startedAtMs as a string: the session's id. */
+  sessionId: string;
+  startedAtMs: number;
+  endedAtMs: number;
+  state: HighlightsSessionState;
+  /** The bound VOD's title, when it carries one. */
+  title?: string;
+  /** The bound VOD's start time, used for the row's date line. */
+  vodCreatedAtMs?: number;
+  /** The honest reason a `vod-missing` row reports. */
+  reason?: string;
+  /** How many VODs matched an `ambiguous` row. */
+  candidateCount?: number;
+  /** The run already started from this session, when that run still exists. */
+  runId?: string;
+}
+
+/**
+ * The "Past streams" group's desk read. `clipsReady` is false when Twitch is
+ * not connected with the clips scope (or no channel could be resolved), so
+ * the picker shows the reconnect state instead of rows whose starts would
+ * refuse.
+ */
+export interface HighlightsSessionsListing {
+  clipsReady: boolean;
+  sessions: HighlightsSessionRow[];
+}
+
 export type StepStatus = "pending" | "running" | "done" | "failed";
 
 /** A single step's record in the run manifest. */

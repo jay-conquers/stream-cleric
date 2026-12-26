@@ -213,3 +213,66 @@ describe("saveSelection for clip runs and the post-approval gate", () => {
     expect(() => service.saveSelection(manifest.runId, [{ startSec: 20, endSec: 40 }])).toThrow("approved");
   });
 });
+
+describe("listSessionViews for the Past streams picker (#443 CP-6)", () => {
+  function pickerService(dir: string, videos: VideosProvider | undefined, clipsReady = true): HighlightsService {
+    return new HighlightsService({
+      configDir: dir,
+      settings: () => defaultHighlights(),
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      videos,
+      clipsScope: () => clipsReady,
+    });
+  }
+
+  it("projects a bound session, and only reports a runId whose run still exists", async () => {
+    const dir = tempDir();
+    const videos = fakeVideos([[vod({ id: "v1" })]]);
+    const service = pickerService(dir, videos.provider);
+    await service.archiveSession(signals(SESSION_START, [], [{ atMs: BASE + 10 * MIN, kind: "follow" }]), SESSION_END);
+
+    const before = await service.listSessionViews();
+    expect(before.clipsReady).toBe(true);
+    expect(before.sessions[0]).toMatchObject({
+      sessionId: SESSION_ID,
+      state: "bound",
+      title: "Past Broadcast",
+      vodCreatedAtMs: BASE,
+    });
+    expect(before.sessions[0]?.runId).toBeUndefined();
+
+    const run = await service.startClipSession(SESSION_ID);
+    const after = await service.listSessionViews();
+    expect(after.sessions[0]?.runId).toBe(run.runId);
+  });
+
+  it("reports vod-missing with the store's reason and an ambiguous row with its candidate count", async () => {
+    const dir = tempDir();
+    const missing = pickerService(dir, fakeVideos([[]]).provider);
+    await missing.archiveSession(signals(SESSION_START), SESSION_END);
+    const missingView = await missing.listSessionViews();
+    expect(missingView.sessions[0]).toMatchObject({ state: "vod-missing", reason: VOD_MISSING_REASON });
+
+    const dir2 = tempDir();
+    const ambiguous = pickerService(dir2, fakeVideos([[
+      vod({ id: "v1", createdAt: new Date(BASE).toISOString() }),
+      vod({ id: "v2", createdAt: new Date(BASE + 2 * MIN).toISOString(), durationSec: 3660 }),
+    ]]).provider);
+    await ambiguous.archiveSession(signals(SESSION_START), SESSION_END);
+    const ambiguousView = await ambiguous.listSessionViews();
+    expect(ambiguousView.sessions[0]).toMatchObject({ state: "ambiguous", candidateCount: 2 });
+  });
+
+  it("reports clipsReady false when the clips scope is missing or no provider can resolve", async () => {
+    const dir = tempDir();
+    const noScope = pickerService(dir, fakeVideos([[vod({ id: "v1" })]]).provider, false);
+    await noScope.archiveSession(signals(SESSION_START), SESSION_END);
+    expect((await noScope.listSessionViews()).clipsReady).toBe(false);
+
+    const dir2 = tempDir();
+    const noVideos = pickerService(dir2, undefined, true);
+    await noVideos.archiveSession(signals(SESSION_START), SESSION_END);
+    expect((await noVideos.listSessionViews()).clipsReady).toBe(false);
+  });
+});

@@ -27,6 +27,7 @@ import { RuntimeBot } from "./runtime-bot";
 import { listInstalledPackages } from "./widget-packages";
 import { HighlightsService } from "./highlights/service";
 import { askHighlightsConnections } from "./highlights/connections";
+import { CLIPS_SCOPE } from "../shared/scopes";
 import { buildDiagnostics } from "./diagnostics";
 import type { SettingsChangeSource } from "./settings-history";
 import type { SettingsPatch } from "../shared/api";
@@ -228,6 +229,13 @@ export class Runtime extends RuntimeBot {
           createClipFromVod: (input) => this.helix.createClipFromVod(input),
           getClipsById: (ids) => this.helix.getClipsById(ids),
           getClipDownloads: (input) => this.helix.getClipDownloads(input),
+        },
+        clipsScope: () => {
+          // The picker's "Past streams" group must not offer a start that the
+          // clips step would refuse. The check is the same auth state the
+          // Accounts per-scope line reads.
+          const auth = this.auth.state();
+          return auth.loggedIn && !auth.missingScopes.includes(CLIPS_SCOPE);
         },
       });
     }

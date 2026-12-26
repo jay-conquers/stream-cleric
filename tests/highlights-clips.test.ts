@@ -12,9 +12,11 @@ import {
   CLIPS_MAP_FILE,
   downloadClipUrl,
   readSegmentMap,
+  planTiles,
 } from "../src/main/highlights/clips";
 import { readReview } from "../src/main/highlights/review";
 import type { MediaRunner } from "../src/main/highlights/media";
+import { intermediateArgs } from "../src/shared/highlights-render";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
 import { defaultHighlights, type JobManifest, type JobSource } from "../src/shared/highlights";
 import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
@@ -447,6 +449,44 @@ describe("clips step service surface", () => {
     await service.startReview(manifest.runId);
     const review = readReview(store.dirOf(manifest.runId));
     expect(review.clips?.picks).toEqual([{ startSec: 10, endSec: 30, ready: true, muted: true }]);
+  });
+
+  it("builds per-pick review rows with readiness, the muted flag, and the transcript snippet", async () => {
+    const configDir = tempDir();
+    const root = path.join(configDir, "highlights", "runs");
+    const source: JobSource = { ...VOD_SOURCE, mutedSegments: [{ offsetSec: 15, durationSec: 5 }] };
+    const { store, manifest } = await writeTwitchRun(root, source);
+    const service = makeService(configDir);
+    await service.startReview(manifest.runId);
+    // Put a clip transcript segment inside the pick so the snippet has text.
+    fs.writeFileSync(
+      path.join(store.dirOf(manifest.runId), "transcript.json"),
+      JSON.stringify({ segments: [{ start: 15, end: 18, text: "that was huge" }] }),
+    );
+    const review = service.getReview(manifest.runId);
+    expect(review.picks).toEqual([
+      { index: 0, startSec: 10, endSec: 30, ready: true, muted: true, preview: null, transcript: "that was huge" },
+    ]);
+  });
+
+  it("shows a not-ready clip pick with the segment's reason", async () => {
+    const configDir = tempDir();
+    const root = path.join(configDir, "highlights", "runs");
+    const { manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    clips.provider.createClipFromVod = async () => {
+      throw new Error("The clip could not be created.");
+    };
+    const service = makeService(configDir, { clips: clips.provider });
+    await service.startReview(manifest.runId);
+    const review = service.getReview(manifest.runId);
+    expect(review.picks?.[0]).toMatchObject({
+      index: 0,
+      startSec: 10,
+      endSec: 30,
+      ready: false,
+      reason: "The clip could not be created.",
+    });
   });
 });
 
@@ -1210,5 +1250,153 @@ describe("clips step SB2 fixes", () => {
     expect(segment?.clipId).toBeUndefined();
     expect(segment?.localFile).toBeUndefined();
     expect(clips.createCount()).toBe(0);
+  });
+});
+
+// #443 CP-6: the final render consumes the media plan, not a local recording.
+describe("clip media render (#443 CP-6)", () => {
+  /** A media fake that records every ffmpeg run and succeeds. */
+  function recordingMedia(durationMs: number | ((file: string) => number) = 40_000): MediaRunner & { runs: string[][] } {
+    const runs: string[][] = [];
+    const media = {
+      runs,
+      probe: async (file: string) => ({
+        ok: true as const,
+        info: {
+          durationMs: typeof durationMs === "function" ? durationMs(file) : durationMs,
+          width: 1920,
+          height: 1080,
+          fps: 30,
+          hasAudio: true,
+          hasVideo: true,
+        },
+      }),
+      run: async (binary: string, args: string[]) => {
+        runs.push([binary, ...args]);
+        const stderr = args.join(" ").includes("print_format=json")
+          ? '{"input_i":"-14.0","input_tp":"-1.0","input_lra":"10.0","input_thresh":"-24.0","target_offset":"0.0"}'
+          : "";
+        return { ok: true as const, code: 0, stdout: "", stderr };
+      },
+    };
+    return media as unknown as MediaRunner & { runs: string[][] };
+  }
+
+  it("cuts the reel from the plan for two picks that share one tile", async () => {
+    const root = tempDir();
+    const picks = [
+      { startSec: 10, endSec: 20 },
+      { startSec: 25, endSec: 35 },
+    ];
+    const { store, manifest } = await writeTwitchRun(root, VOD_SOURCE, picks);
+    const media = recordingMedia(45_000);
+    const clips = fakeClips();
+    const runner = new HighlightsRunner({
+      store,
+      media,
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+    });
+    const final = await runner.renderFinal(manifest.runId);
+    expect(final.steps.render.status, final.steps.render.detail).toBe("done");
+
+    const runDir = store.dirOf(manifest.runId);
+    const tiles = planTiles(picks, 3600, "", "");
+    expect(tiles).toHaveLength(1);
+    const tileFile = path.join(runDir, "clips", `${tiles[0]?.id}.mp4`);
+    // The clips step created the tile once; both picks read it.
+    expect(clips.createCount()).toBe(1);
+
+    const cuts = media.runs.filter((args) => args.includes("-ss") && args.includes(tileFile));
+    expect(cuts).toHaveLength(2);
+    expect(cuts[0]).toEqual(["ffmpeg", ...intermediateArgs(tileFile, 10, 20, path.join(runDir, "reel", "intermediate-0.mp4"))]);
+    expect(cuts[1]).toEqual(["ffmpeg", ...intermediateArgs(tileFile, 25, 35, path.join(runDir, "reel", "intermediate-1.mp4"))]);
+  });
+
+  it("builds a clip run's previews from the plan instead of failing", async () => {
+    const root = tempDir();
+    const picks = [
+      { startSec: 10, endSec: 20 },
+      { startSec: 25, endSec: 35 },
+    ];
+    const { store, manifest } = await writeTwitchRun(root, VOD_SOURCE, picks);
+    const media = recordingMedia(45_000);
+    const runner = new HighlightsRunner({
+      store,
+      media,
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: fakeClips().provider,
+      fetchImpl: fakeFetch(),
+    });
+    const final = await runner.startReview(manifest.runId);
+    expect(final.steps.review.status, final.steps.review.detail).toBe("done");
+
+    const runDir = store.dirOf(manifest.runId);
+    const tileId = planTiles(picks, 3600, "", "")[0]?.id;
+    const tileFile = path.join(runDir, "clips", `${tileId}.mp4`);
+    const cuts = media.runs.filter((args) => args.includes("-ss") && args.includes(tileFile));
+    expect(cuts).toEqual([
+      ["ffmpeg", ...intermediateArgs(tileFile, 10, 20, path.join(runDir, "previews", "preview-0.mp4"))],
+      ["ffmpeg", ...intermediateArgs(tileFile, 25, 35, path.join(runDir, "previews", "preview-1.mp4"))],
+    ]);
+  });
+
+  it("splits a pick spanning a tile boundary into two cuts and concatenates them", async () => {
+    const root = tempDir();
+    const picks = [{ startSec: 100, endSec: 190 }];
+    const { store, manifest } = await writeTwitchRun(root, VOD_SOURCE, picks);
+    const tiles = planTiles(picks, 3600, "", "");
+    expect(tiles).toHaveLength(2);
+    const durationByFile = new Map(tiles.map((tile) => [`${tile.id}.mp4`, tile.durationSec * 1000]));
+    const media = recordingMedia((file) => durationByFile.get(path.basename(file)) ?? 40_000);
+    const runner = new HighlightsRunner({
+      store,
+      media,
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: fakeClips().provider,
+      fetchImpl: fakeFetch(),
+    });
+    const final = await runner.renderFinal(manifest.runId);
+    expect(final.steps.render.status, final.steps.render.detail).toBe("done");
+
+    const runDir = store.dirOf(manifest.runId);
+    const firstFile = path.join(runDir, "clips", `${tiles[0]?.id}.mp4`);
+    const secondFile = path.join(runDir, "clips", `${tiles[1]?.id}.mp4`);
+    const cuts = media.runs.filter((args) => args.includes("-ss"));
+    expect(cuts).toEqual([
+      ["ffmpeg", ...intermediateArgs(firstFile, 2, 60, path.join(runDir, "reel", "parts", "pick-0-part-0.mp4"))],
+      ["ffmpeg", ...intermediateArgs(secondFile, 12, 44, path.join(runDir, "reel", "parts", "pick-0-part-1.mp4"))],
+    ]);
+  });
+
+  it("refuses the render with the readiness sentence when a pick's plan is not ready", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const media = recordingMedia();
+    const clips = fakeClips();
+    clips.provider.createClipFromVod = async () => {
+      throw new Error("The clip could not be created.");
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media,
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+    });
+    const final = await runner.renderFinal(manifest.runId);
+    expect(final.steps.render.status).toBe("failed");
+    expect(final.steps.render.detail).toMatch(/no clip media yet/i);
+    // Nothing was cut for the reel.
+    expect(media.runs.some((args) => args.includes("-ss"))).toBe(false);
   });
 });

@@ -38,7 +38,7 @@ import type { McpAllow, McpAuditView, McpGrants, McpOptOut, McpPublicState } fro
 import type { AskProfile } from "./ask-ai";
 import type { AskImportView, AskScreen } from "./ask-desk";
 import type { PollDraft, PollScreen } from "./polls";
-import type { HighlightsConnectionSummary, HighlightsExportResult, HighlightsPatch, HighlightsRunView, HighlightsSourceListing, TranscriptionSetupProgressView, TranscriptionSetupResult, TranscriptionSetupState } from "./highlights";
+import type { HighlightsConnectionSummary, HighlightsExportResult, HighlightsPatch, HighlightsRunView, HighlightsSessionsListing, HighlightsSourceListing, TranscriptionSetupProgressView, TranscriptionSetupResult, TranscriptionSetupState } from "./highlights";
 import type { HighlightsCandidatesView } from "./highlights-candidates";
 import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
 import type { DraftTitlesOutcome, HighlightsProposal, ProposeSelectionOutcome } from "./highlights-proposal";
@@ -435,6 +435,8 @@ export interface StreamClericApi {
   highlightsDiscardRun(runId: string): Promise<void>;
   /** Video files in the remembered recordings folder, plus a note when it cannot be read. */
   highlightsSources(): Promise<HighlightsSourceListing>;
+  /** The "Past streams" group (#443 CP-6): archived sessions with resolved bindings, and whether clips can be made right now. */
+  highlightsSessions(): Promise<HighlightsSessionsListing>;
   /** Native folder dialog. The chosen path is not saved here; the caller saves it. */
   highlightsPickFolder(purpose?: "source" | "export"): Promise<string | null>;
   /** A finished run's shortlist, with transcript excerpts and cached frames. */

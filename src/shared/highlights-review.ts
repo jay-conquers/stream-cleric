@@ -167,4 +167,27 @@ export interface HighlightsReviewView {
   renderError?: string;
   /** The steps parked for the user's agent (#539). Absent when no step is waiting. A park never changes `state`. */
   awaitingAgent?: HighlightsAwaiting[];
+  /**
+   * Per-pick review rows for a twitch-vod (clip) run (#443 CP-6). Absent for a
+   * file run, whose previews stay a flat list.
+   */
+  picks?: HighlightsReviewPick[];
+}
+
+/** One pick's row in a clip run's review (#443 CP-6). */
+export interface HighlightsReviewPick {
+  /** The pick's index in the selection, which names its preview file. */
+  index: number;
+  startSec: number;
+  endSec: number;
+  /** Every slice of this pick has ready, present clip media. */
+  ready: boolean;
+  /** The pick overlaps a muted segment of the source VOD. */
+  muted: boolean;
+  /** Why the pick's media is not ready, when it is not. */
+  reason?: string;
+  /** The preview filename in `<runDir>/previews/`, when one was rendered. */
+  preview: string | null;
+  /** The clip transcript that overlaps this pick, when there is any. */
+  transcript: string;
 }

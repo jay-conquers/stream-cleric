@@ -196,6 +196,14 @@ export interface ClipPickState {
   muted: boolean;
 }
 
+/** Whether a pick's range overlaps any of the source VOD's muted segments. */
+export function pickOverlapsMuted(
+  pick: { startSec: number; endSec: number },
+  mutedSegments: { offsetSec: number; durationSec: number }[] | null,
+): boolean {
+  return (mutedSegments ?? []).some((segment) => segment.offsetSec < pick.endSec && segment.offsetSec + segment.durationSec > pick.startSec);
+}
+
 /** Compute per-pick readiness and mutedness from the current picks and segment map. */
 export function clipPickStates(
   picks: readonly HighlightPick[],
@@ -212,9 +220,113 @@ export function clipPickStates(
       // be usable media: a clip id and the downloaded local file.
       return record?.state === "ready" && Boolean(record.clipId) && Boolean(record.localFile);
     });
-    const muted = (mutedSegments ?? []).some((segment) => segment.offsetSec < pick.endSec && segment.offsetSec + segment.durationSec > pick.startSec);
+    const muted = pickOverlapsMuted(pick, mutedSegments);
     return { startSec: pick.startSec, endSec: pick.endSec, ready, muted };
   });
+}
+
+/**
+ * One slice of a pick's media, read from one downloaded tile file. `inSec`
+ * and `outSec` are offsets into `file`, whose zero on the VOD timeline is the
+ * tile clip's actual start (`vodOffsetSec − durationSec`).
+ */
+export interface MediaRange {
+  segmentId: string;
+  /** The segment's downloaded file, or null when the segment is not ready. */
+  file: string | null;
+  /** Start offset inside the file, in seconds. */
+  inSec: number;
+  /** End offset inside the file, in seconds. */
+  outSec: number;
+}
+
+/** The media plan for one pick: the disjoint slices of tile files that cover it. */
+export interface PickMediaPlan {
+  /** The pick's index in the selection. */
+  index: number;
+  startSec: number;
+  endSec: number;
+  ranges: MediaRange[];
+  /** True when every range is backed by a ready segment and its file is present. */
+  ready: boolean;
+  /** Why the pick cannot be rendered, when it cannot. */
+  reason?: string;
+}
+
+/**
+ * Derive each pick's media plan from the current picks and the durable
+ * segment map (#443 CP-6). A pick can span the 2s overlap between adjacent
+ * tiles, and its ranges are taken from each tile's UNIQUE coverage: the
+ * slices are disjoint and run in VOD order, so no frame is used twice and no
+ * part of the pick is missing. A pick is renderable exactly when every range
+ * in its plan is backed by a `ready` segment whose downloaded file is present.
+ *
+ * `filePresent` is injectable so the derivation stays pure in tests; the
+ * default checks the real filesystem.
+ */
+export function planPickMedia(
+  picks: readonly HighlightPick[],
+  vodDurationSec: number,
+  map: SegmentMap,
+  filePresent: (file: string) => boolean = (file) => fs.existsSync(file),
+): PickMediaPlan[] {
+  const tiles = planTiles(picks, vodDurationSec, "", "");
+  const epsilon = 1e-6;
+  return picks.map((pick, index) => {
+    const ranges: MediaRange[] = [];
+    let reason = "";
+    let next = pick.startSec;
+    for (const tile of tiles) {
+      const record = map.segments[tile.id];
+      // The file's real zero is the clip's actual start. The persisted
+      // ffprobe duration wins when the segment recorded one.
+      const clipDuration = record?.durationSec ?? tile.durationSec;
+      const clipStart = tile.vodOffsetSec - clipDuration;
+      const clipEnd = tile.vodOffsetSec;
+      if (clipEnd <= pick.startSec || clipStart >= pick.endSec) continue;
+      const start = Math.max(pick.startSec, clipStart, next);
+      const end = Math.min(pick.endSec, clipEnd);
+      if (end <= start + epsilon) continue;
+      const file = record?.localFile ?? null;
+      ranges.push({ segmentId: tile.id, file, inSec: start - clipStart, outSec: end - clipStart });
+      if (start > next + epsilon && !reason) reason = "The clip media does not cover this moment.";
+      next = end;
+      const rangeReason = segmentMediaReason(record, file, filePresent);
+      if (rangeReason && !reason) reason = rangeReason;
+      if (next >= pick.endSec - epsilon) break;
+    }
+    if (ranges.length === 0 && !reason) reason = "The clip media for this moment is missing.";
+    else if (next < pick.endSec - epsilon && !reason) reason = "The clip media does not cover this moment.";
+    const ready = ranges.length > 0 && !reason;
+    return {
+      index,
+      startSec: pick.startSec,
+      endSec: pick.endSec,
+      ranges,
+      ready,
+      ...(ready ? {} : { reason: reason || "The clip media is not ready yet." }),
+    };
+  });
+}
+
+/** Why one range is not usable media, or "" when it is. */
+function segmentMediaReason(
+  record: SegmentRecord | undefined,
+  file: string | null,
+  filePresent: (file: string) => boolean,
+): string {
+  if (!record) return "The clip media is still being fetched.";
+  if (record.state === "failed") return record.reason || "The clip could not be fetched.";
+  if (record.state !== "ready") return "The clip media is still being fetched.";
+  if (!record.clipId || file === null) return "The clip record is missing its clip reference or downloaded file.";
+  if (!filePresent(file)) return "The downloaded clip is missing from this run.";
+  return "";
+}
+
+/** The readiness refusal every render path uses, so review and render speak with one voice. */
+export function clipReadinessRefusal(notReady: readonly { startSec: number; endSec: number }[]): string {
+  const named = notReady.map((pick) => `${formatClipClock(pick.startSec)}–${formatClipClock(pick.endSec)}`).join(", ");
+  return `These moments have no clip media yet: ${named}. Review the run again so its clips finish.`;
 }
 
 /** Read the segment map. A missing or broken file is an empty map, never a crash. */

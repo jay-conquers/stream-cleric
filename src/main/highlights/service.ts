@@ -14,6 +14,8 @@ import type {
   HighlightsModelLink,
   HighlightsRunIndexRow,
   HighlightsRunView,
+  HighlightsSessionRow,
+  HighlightsSessionsListing,
   HighlightsSettings,
   HighlightsSourceListing,
   JobManifest,
@@ -28,7 +30,7 @@ import { highlightsAgentRefusal, highlightsBrainFor } from "../../shared/highlig
 import { awaitingSteps, type HighlightsAwaiting } from "../../shared/highlights-awaiting";
 import type { HighlightsCandidatesView } from "../../shared/highlights-candidates";
 import { parsePicks, type HighlightsSelection } from "../../shared/highlights-selection";
-import { foldTitleLine, transitionReview, type HighlightsReviewView } from "../../shared/highlights-review";
+import { foldTitleLine, transitionReview, type HighlightsReviewPick, type HighlightsReviewView } from "../../shared/highlights-review";
 import { thumbnailOptionMidpoints } from "../../shared/highlights-render";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
 import {
@@ -79,7 +81,7 @@ import { readHfToken, writeHfToken } from "./whisper-keys";
 import { matchVod, SessionStore, type SessionRow } from "./sessions";
 import type { HighlightSignals } from "../../shared/highlights-signals";
 import type { ArchivedVideo } from "../twitch/helix";
-import { clipPickStates, formatClipClock, readSegmentMap, resolveClipEditor, type ClipsProvider } from "./clips";
+import { clipPickStates, clipReadinessRefusal, pickOverlapsMuted, planPickMedia, readSegmentMap, resolveClipEditor, type ClipsProvider } from "./clips";
 import type { ClipPickState } from "../../shared/highlights-review";
 
 export type { ClipsProvider } from "./clips";
@@ -102,6 +104,12 @@ export interface HighlightsServiceOptions {
   videos?: VideosProvider;
   /** The clips-provider seam for the twitch-vod clips phase (CP-5). No provider → clips refuse. */
   clips?: ClipsProvider;
+  /**
+   * Whether Twitch is connected with the clips scope (#443 CP-6). The picker's
+   * sessions read uses it so rows are never presented as startable when a
+   * start would refuse. Defaults to "the clips provider exists".
+   */
+  clipsScope?: () => boolean;
   now?: () => number;
   log?: (message: string) => void;
 }
@@ -152,6 +160,7 @@ export class HighlightsService {
   private readonly fetchModel: (request: WhisperModelFetchRequest) => Promise<WhisperModelFetchResult>;
   private readonly videos?: VideosProvider;
   private readonly clips?: ClipsProvider;
+  private readonly clipsScope: () => boolean;
   /** Each connection's model IDs, read once a session (#456). */
   private readonly modelLists = new Map<string, Promise<string[]>>();
   private readonly now: () => number;
@@ -186,6 +195,7 @@ export class HighlightsService {
     this.fetchModel = options.fetchModel ?? fetchWhisperModel;
     this.videos = options.videos;
     this.clips = options.clips;
+    this.clipsScope = options.clipsScope ?? (() => options.clips !== undefined);
     this.log = options.log ?? (() => undefined);
   }
 
@@ -806,8 +816,7 @@ export class HighlightsService {
     const states = this.clipMediaState(manifest);
     const notReady = states.filter((pick) => !pick.ready);
     if (notReady.length === 0) return;
-    const named = notReady.map((pick) => `${formatClipClock(pick.startSec)}–${formatClipClock(pick.endSec)}`).join(", ");
-    throw new Error(`These moments have no clip media yet: ${named}. Review the run again so its clips finish.`);
+    throw new Error(clipReadinessRefusal(notReady));
   }
 
   /** Compute the per-pick clip-media state (readiness + muted) for a twitch-vod run. */
@@ -1052,9 +1061,39 @@ export class HighlightsService {
     const view = buildReviewView(runId, dir, readReview(dir));
     if (reviewError) view.reviewError = reviewError;
     if (renderError) view.renderError = renderError;
+    const manifest = this.store.read(runId);
+    if (manifest?.source.kind === "twitch-vod") view.picks = this.reviewPicks(manifest, dir, view.previews);
     const awaiting = this.awaitingFor(dir, this.brains());
     if (awaiting) view.awaitingAgent = awaiting;
     return view;
+  }
+
+  /**
+   * A clip run's per-pick review rows (#443 CP-6): readiness and its reason
+   * from the media plan, mutedness from the binding, the rendered preview's
+   * filename, and the clip transcript that overlaps the pick. Built from disk
+   * on every read, so a re-ensured run always shows its current state.
+   */
+  private reviewPicks(manifest: JobManifest, dir: string, previews: readonly string[]): HighlightsReviewPick[] {
+    if (manifest.source.kind !== "twitch-vod") return [];
+    const mutedSegments = manifest.source.mutedSegments;
+    const plans = planPickMedia(readSelection(dir).picks, manifest.source.vodDurationSec, readSegmentMap(dir));
+    const previewSet = new Set(previews);
+    const segments = readTranscriptSegments(path.join(dir, "transcript.json"));
+    return plans.map((plan) => {
+      const name = `preview-${plan.index}.mp4`;
+      const pick: HighlightsReviewPick = {
+        index: plan.index,
+        startSec: plan.startSec,
+        endSec: plan.endSec,
+        ready: plan.ready,
+        muted: pickOverlapsMuted(plan, mutedSegments),
+        preview: previewSet.has(name) ? name : null,
+        transcript: transcriptSnippet(segments, plan.startSec, plan.endSec),
+      };
+      if (plan.reason) pick.reason = plan.reason;
+      return pick;
+    });
   }
 
   /** Watchdog: mark any non-terminal run as interrupted at app start (forced). */
@@ -1102,17 +1141,54 @@ export class HighlightsService {
    * throws because Twitch is unreachable.
    */
   async listSessions(): Promise<SessionRow[]> {
+    return (await this.resolveSessions()).rows;
+  }
+
+  /**
+   * The "Past streams" picker's read (#443 CP-6). On top of `listSessions()`,
+   * it projects each row to the picker's view and reports whether clipping is
+   * actually possible right now: the clips scope is present AND a VOD list
+   * could be resolved. When it could not, the picker shows the reconnect state
+   * rather than rows whose starts would refuse. A `runId` is carried only when
+   * that run still exists, so the row can open it instead of starting again.
+   */
+  async listSessionViews(): Promise<HighlightsSessionsListing> {
+    const { rows, providerOk } = await this.resolveSessions();
+    const sessions = rows.map((row): HighlightsSessionRow => {
+      const binding = row.binding;
+      const view: HighlightsSessionRow = {
+        sessionId: row.sessionId,
+        startedAtMs: row.startedAtMs,
+        endedAtMs: row.endedAtMs,
+        state: binding.kind,
+      };
+      if (binding.kind === "bound") {
+        if (binding.title) view.title = binding.title;
+        view.vodCreatedAtMs = binding.vodCreatedAtMs;
+      } else if (binding.kind === "vod-missing") {
+        view.reason = binding.reason;
+      } else if (binding.kind === "ambiguous") {
+        view.candidateCount = binding.candidates.length;
+      }
+      if (row.runId && this.store.read(row.runId)) view.runId = row.runId;
+      return view;
+    });
+    return { clipsReady: this.clipsScope() && providerOk, sessions };
+  }
+
+  /** The one binding-resolution pass both session reads use. */
+  private async resolveSessions(): Promise<{ rows: SessionRow[]; providerOk: boolean }> {
     const rows = this.sessions.list();
     const needing = rows.filter((row) => row.binding.kind !== "bound");
-    if (needing.length === 0) return rows;
+    if (needing.length === 0) return { rows, providerOk: this.clipsScope() };
     const videos = await this.fetchArchivedVideos();
-    if (videos === null) return rows;
+    if (videos === null) return { rows, providerOk: false };
     for (const row of needing) {
       const match = matchVod({ startedAtMs: row.startedAtMs, endedAtMs: row.endedAtMs, streamId: row.streamId }, videos);
       row.binding = match;
       if (match.kind === "bound") await this.sessions.updateBinding(row.sessionId, match);
     }
-    return rows;
+    return { rows, providerOk: true };
   }
 
   /** Read one archived session's signals file, or null when it is gone. */
@@ -1205,6 +1281,25 @@ function readCandidateList(dir: string): ShortlistCandidate[] {
   } catch {
     return [];
   }
+}
+
+/** A run's transcript segments on its own timeline. A missing file is no transcript, never a crash. */
+function readTranscriptSegments(file: string): ShortlistSegment[] {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { segments?: ShortlistSegment[] };
+    return Array.isArray(parsed.segments) ? parsed.segments : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The transcript text overlapping one pick, joined as the review's snippet. */
+function transcriptSnippet(segments: readonly ShortlistSegment[], startSec: number, endSec: number): string {
+  return segments
+    .filter((segment) => segment.end > startSec && segment.start < endSec)
+    .map((segment) => segment.text.trim())
+    .filter((text) => text !== "")
+    .join(" ");
 }
 
 /** The brain a settings block saved for a step, with no default settled. Undefined when it saved none. */

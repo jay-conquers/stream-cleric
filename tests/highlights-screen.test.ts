@@ -65,8 +65,10 @@ function bridge(overrides: Partial<StreamClericApi>): StreamClericApi {
   return {
     highlightsListRuns: async () => [],
     highlightsSources: async () => ({ folder: "", files: [] }),
+    highlightsSessions: async () => ({ clipsReady: true, sessions: [] }),
     highlightsPickFolder: async () => null,
     highlightsStartRun: async () => "run-1",
+    highlightsStartSession: async () => "run-1",
     highlightsCancelRun: async () => run(),
     highlightsRetryRun: async () => run(),
     highlightsDiscardRun: async () => undefined,
@@ -1212,5 +1214,140 @@ describe("Highlights view", () => {
     });
     expect(saved.at(-1)).toBe("");
     expect(page.querySelector('[data-testid="highlights-hf-token-note"]')?.textContent).toContain("Token cleared.");
+  });
+
+  // #443 CP-6: the "Past streams" group.
+  it("renders bound, missing, and ambiguous past streams with their states and the hard limits", async () => {
+    const base = Date.parse("2026-12-20T18:00:00Z");
+    window.streamCleric = bridge({
+      highlightsSessions: async () => ({
+        clipsReady: true,
+        sessions: [
+          { sessionId: "s-bound", startedAtMs: base, endedAtMs: base + 3_600_000, state: "bound", title: "Holiday stream", vodCreatedAtMs: base },
+          { sessionId: "s-missing", startedAtMs: base, endedAtMs: base + 3_600_000, state: "vod-missing", reason: "No VOD found — it may have expired, still be processing, or VOD storage is off for the channel" },
+          { sessionId: "s-ambiguous", startedAtMs: base, endedAtMs: base + 3_600_000, state: "ambiguous", candidateCount: 2 },
+        ],
+      }),
+    });
+    const page = await mount();
+    expect(page.querySelector('[data-testid="highlight-session-s-bound"]')?.textContent).toContain("Holiday stream");
+    expect(page.querySelector('[data-testid="highlight-session-state-s-missing"]')?.textContent).toContain("No VOD found");
+    expect(page.querySelector('[data-testid="highlight-session-state-s-ambiguous"]')?.textContent).toContain("Several VODs match");
+    expect(page.querySelector('[data-testid="highlight-session-start-s-missing"]')).toBeNull();
+    expect(page.querySelector('[data-testid="highlight-session-start-s-ambiguous"]')).toBeNull();
+    // All three hard-limit facts are readable without hovering.
+    const limits = page.querySelector('[data-testid="highlights-past-streams-limits"]')?.textContent ?? "";
+    expect(limits).toContain("public clips");
+    expect(limits).toContain("delete");
+    expect(limits).toContain("landscape");
+  });
+
+  it("starts a bound past stream through the session action and lands on the new run", async () => {
+    const started: string[] = [];
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [
+        run({ runId: "run-1" }),
+        run({ runId: "run-9", sourceKind: "twitch-vod", sourceName: "vod-9" }),
+      ],
+      highlightsSessions: async () => ({
+        clipsReady: true,
+        sessions: [{ sessionId: "s1", startedAtMs: Date.now(), endedAtMs: Date.now(), state: "bound", title: "Stream one" }],
+      }),
+      highlightsStartSession: async (sessionId: string) => {
+        started.push(sessionId);
+        return "run-9";
+      },
+      highlightsCandidates: async () => candidates([]),
+      highlightsSelection: async () => ({ version: 1, picks: [], updatedAt: 0 }),
+    });
+    const page = await mount();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlight-session-start-s1"]')?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(started).toEqual(["s1"]);
+    expect(page.querySelector('[data-testid="highlight-run-run-9"]')?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("opens an already-started past stream instead of starting a new run", async () => {
+    let startCalls = 0;
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [
+        run({ runId: "run-1" }),
+        run({ runId: "run-7", sourceKind: "twitch-vod", sourceName: "vod-7" }),
+      ],
+      highlightsSessions: async () => ({
+        clipsReady: true,
+        sessions: [{ sessionId: "s7", startedAtMs: Date.now(), endedAtMs: Date.now(), state: "bound", title: "Old stream", runId: "run-7" }],
+      }),
+      highlightsStartSession: async () => {
+        startCalls += 1;
+        return "new";
+      },
+      highlightsCandidates: async () => candidates([]),
+      highlightsSelection: async () => ({ version: 1, picks: [], updatedAt: 0 }),
+    });
+    const page = await mount();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlight-session-open-s7"]')?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(startCalls).toBe(0);
+    expect(page.querySelector('[data-testid="highlight-run-run-7"]')?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("shows the reconnect state instead of dead rows when clips cannot be made", async () => {
+    window.streamCleric = bridge({
+      highlightsSessions: async () => ({
+        clipsReady: false,
+        sessions: [{ sessionId: "s1", startedAtMs: Date.now(), endedAtMs: Date.now(), state: "bound", title: "Stream one" }],
+      }),
+    });
+    const page = await mount();
+    expect(page.querySelector('[data-testid="highlights-past-streams-reconnect"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="highlight-session-s1"]')).toBeNull();
+    expect(page.querySelector('[data-testid="highlight-session-start-s1"]')).toBeNull();
+  });
+
+  it("shows a clip run's preview, muted badge, transcript, and not-ready reason per pick", async () => {
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [
+        run({ runId: "run-1", sourceKind: "twitch-vod", sourceName: "vod-1", status: "success", step: "shortlist" }),
+      ],
+      highlightsCandidates: async () => candidates([candidate({ startSec: 30, endSec: 60 })]),
+      highlightsSelection: async () => ({
+        version: 1,
+        picks: [{ startSec: 30, endSec: 60 }, { startSec: 70, endSec: 90 }],
+        updatedAt: 1,
+      }),
+      highlightsReview: async () => ({
+        runId: "run-1",
+        state: "in-review",
+        reelTitleLine: "",
+        vodTitleLine: "",
+        previews: ["preview-0.mp4"],
+        outputs: null,
+        chosenThumbnail: null,
+        thumbnails: { "option-a": null, "option-b": null },
+        picks: [
+          { index: 0, startSec: 30, endSec: 60, ready: true, muted: true, preview: "preview-0.mp4", transcript: "that was huge" },
+          { index: 1, startSec: 70, endSec: 90, ready: false, muted: false, reason: "The clip is still processing.", preview: null, transcript: "" },
+        ],
+      }),
+      highlightsMediaRead: async () => null,
+    });
+    const page = await mount();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(page.querySelector('[data-testid="highlight-clip-picks"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="highlight-clip-pick-muted-0"]')?.textContent).toContain("Muted");
+    expect(page.querySelector('[data-testid="highlight-clip-pick-transcript-0"]')?.textContent).toContain("that was huge");
+    expect(page.querySelector('[data-testid="highlight-clip-pick-not-ready-1"]')?.textContent).toContain("The clip is still processing.");
+    expect(page.querySelectorAll('[data-testid="highlight-preview"]').length).toBe(1);
   });
 });
