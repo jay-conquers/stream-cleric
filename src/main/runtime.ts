@@ -207,6 +207,19 @@ export class Runtime extends RuntimeBot {
         connections: askHighlightsConnections(() => path.dirname(this.settings.file)),
         fetchImpl: this.fetchImpl,
         log: (message) => this.log.warn(message),
+        videos: {
+          broadcasterId: async () => {
+            if (!this.auth.state().loggedIn) return null;
+            const login = this.settings.load().twitchChannel.trim();
+            if (!login) return null;
+            try {
+              return await this.helix.getUserId(login);
+            } catch {
+              return null;
+            }
+          },
+          getArchivedVideos: (userId, first) => this.helix.getArchivedVideos(userId, first),
+        },
       });
     }
     return this.highlightsService;

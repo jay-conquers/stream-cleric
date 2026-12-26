@@ -1210,7 +1210,7 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     case "alert_clear":
       return `${who} wants to clear the alert queue.`;
     case "highlights_marker":
-      return `${who} wants to mark a highlight in the recording.`;
+      return `${who} wants to mark a highlight in the live session.`;
     case "chat_send":
       // Verbatim on purpose: the planner refuses embedded URLs, the dialog
       // renders a React text node, and the confirmer must approve exactly

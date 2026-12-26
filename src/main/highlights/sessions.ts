@@ -1,0 +1,290 @@
+/**
+ * The session archive store and VOD matcher (#443 CP-2). Finished live
+ * sessions land here as one signals file plus one index row, and are later
+ * bound to an archived Twitch VOD by the service on each listing.
+ *
+ * The service is the only writer of the index: every read-modify-write of a
+ * row happens inside `SessionStore`, which the `HighlightsService` owns.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { parseHighlightSignals, type HighlightSignals } from "../../shared/highlights-signals";
+import { readJson, tightenFile, writePrivateJson } from "../../shared/private-file";
+import { jsonObject } from "../../shared/record";
+import type { ArchivedVideo } from "../twitch/helix";
+
+/** Keep the newest this many sessions, oldest given up first. */
+export const SESSION_RETENTION_COUNT = 50;
+/** Sessions older than this are pruned (a row with a `runId` is never pruned). */
+export const SESSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The honest reason a zero-match binding reports. */
+export const VOD_MISSING_REASON =
+  "No VOD found — it may have expired, still be processing, or VOD storage is off for the channel";
+
+/** One candidate in an ambiguous binding, for a later user pick. */
+export interface VodCandidate {
+  vodId: string;
+  title: string;
+  createdAtMs: number;
+  durationSec: number;
+}
+
+/** The binding a row carries. Only `unbound` and `bound` persist; negatives are recomputed each listing. */
+export type SessionBinding =
+  | { kind: "unbound" }
+  | { kind: "bound"; vodId: string; vodCreatedAtMs: number; vodDurationSec: number; mutedSegments: { offsetSec: number; durationSec: number }[] | null }
+  | { kind: "vod-missing"; reason: string }
+  | { kind: "ambiguous"; candidates: VodCandidate[] };
+
+export interface SessionRow {
+  /** The startedAtMs as a string: the session's id and its file name. */
+  sessionId: string;
+  startedAtMs: number;
+  endedAtMs: number;
+  recovered?: boolean;
+  streamId?: string | null;
+  binding: SessionBinding;
+  /** Set by a later batch; pruning respects it from day one. */
+  runId?: string;
+}
+
+/** The window the matcher reasons about: one archived session. */
+export interface SessionWindow {
+  startedAtMs: number;
+  endedAtMs: number;
+  streamId?: string | null;
+}
+
+/** The matcher's decision for one session against the archived VOD list. */
+export type VodMatch =
+  | { kind: "bound"; vodId: string; vodCreatedAtMs: number; vodDurationSec: number; mutedSegments: ArchivedVideo["mutedSegments"] }
+  | { kind: "vod-missing"; reason: string }
+  | { kind: "ambiguous"; candidates: VodCandidate[] };
+
+const TWO_MIN_MS = 2 * 60 * 1000;
+const FIVE_MIN_MS = 5 * 60 * 1000;
+const MIN_OVERLAP = 0.8;
+
+/**
+ * Decide which archived VOD (if any) a session binds to. Pure and exported for
+ * fixtures. Many-to-one is allowed: the matcher is per-session and never
+ * consumes a VOD.
+ */
+export function matchVod(session: SessionWindow, videos: ArchivedVideo[]): VodMatch {
+  const candidates = videos.filter((vod) => vod.publishedAt !== null && vod.durationSec !== null);
+  if (session.streamId) {
+    const exact = candidates.filter((vod) => vod.streamId === session.streamId);
+    if (exact.length === 1) return bound(exact[0]);
+  }
+  const interval = candidates.filter((vod) => intervalMatches(session, vod));
+  if (interval.length === 1) return bound(interval[0]);
+  if (interval.length > 1) {
+    return { kind: "ambiguous", candidates: interval.map(toCandidate) };
+  }
+  return { kind: "vod-missing", reason: VOD_MISSING_REASON };
+}
+
+function bound(vod: ArchivedVideo): Extract<VodMatch, { kind: "bound" }> {
+  return {
+    kind: "bound",
+    vodId: vod.id,
+    vodCreatedAtMs: Date.parse(vod.createdAt),
+    vodDurationSec: vod.durationSec as number,
+    mutedSegments: vod.mutedSegments,
+  };
+}
+
+function toCandidate(vod: ArchivedVideo): VodCandidate {
+  return {
+    vodId: vod.id,
+    title: vod.title,
+    createdAtMs: Date.parse(vod.createdAt),
+    durationSec: vod.durationSec as number,
+  };
+}
+
+/**
+ * Whether the session window fits the VOD: the session start is no more than
+ * 2 minutes before the VOD start, the session end no more than 5 minutes
+ * after the VOD end, and the two overlap at least 80% of the session length.
+ */
+function intervalMatches(session: SessionWindow, vod: ArchivedVideo): boolean {
+  const vodStart = Date.parse(vod.createdAt);
+  const vodEnd = vodStart + (vod.durationSec as number) * 1000;
+  const sessionStart = session.startedAtMs;
+  const sessionEnd = session.endedAtMs;
+  if (sessionStart < vodStart - TWO_MIN_MS) return false;
+  if (sessionEnd > vodEnd + FIVE_MIN_MS) return false;
+  const overlap = Math.min(sessionEnd, vodEnd) - Math.max(sessionStart, vodStart);
+  const sessionLength = sessionEnd - sessionStart;
+  if (sessionLength <= 0) return false;
+  return overlap >= MIN_OVERLAP * sessionLength;
+}
+
+const INDEX_VERSION = 1;
+
+export interface SessionStoreOptions {
+  configDir: string;
+  now?: () => number;
+}
+
+/**
+ * The sessions folder and index under `<configDir>/highlights/sessions/`.
+ * Rows are kept newest-first in memory and on disk. The index and each
+ * signals file are written through the durable-write pattern, so a crash
+ * mid-write never corrupts them.
+ */
+export class SessionStore {
+  readonly dir: string;
+  private readonly indexFile: string;
+  private readonly clock: () => number;
+  private rows: SessionRow[] = [];
+
+  constructor(options: SessionStoreOptions) {
+    this.dir = path.join(options.configDir, "highlights", "sessions");
+    this.indexFile = path.join(this.dir, "index.json");
+    this.clock = options.now ?? Date.now;
+    this.rows = readIndex(this.indexFile);
+    tightenFile(this.indexFile);
+  }
+
+  /** Every row, newest first, each a copy. */
+  list(): SessionRow[] {
+    return this.rows.map((row) => ({ ...row, binding: { ...row.binding } }));
+  }
+
+  /** Write a finished session: its signals file, then its index row, then prune. */
+  async writeSession(signals: HighlightSignals, endedAtMs: number, opts: { recovered?: boolean; streamId?: string | null } = {}): Promise<SessionRow> {
+    const sessionId = String(signals.startedAtMs);
+    const row: SessionRow = {
+      sessionId,
+      startedAtMs: signals.startedAtMs,
+      endedAtMs,
+      binding: { kind: "unbound" },
+    };
+    if (opts.recovered === true) row.recovered = true;
+    if (opts.streamId !== undefined && opts.streamId !== null) row.streamId = opts.streamId;
+    else if (opts.streamId === null) row.streamId = null;
+
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    await writePrivateJson(this.signalsFile(sessionId), signals);
+    this.rows = [row, ...this.rows.filter((existing) => existing.sessionId !== sessionId)];
+    this.prune();
+    await this.save();
+    return { ...row, binding: { ...row.binding } };
+  }
+
+  /** Replace a row's binding (the only negative-free field the service persists). */
+  async updateBinding(sessionId: string, binding: SessionBinding): Promise<void> {
+    const index = this.rows.findIndex((row) => row.sessionId === sessionId);
+    if (index < 0) return;
+    this.rows[index] = { ...this.rows[index], binding: { ...binding } };
+    await this.save();
+  }
+
+  /** Read a session's signals file, or null when absent or unreadable. */
+  readSignals(sessionId: string): HighlightSignals | null {
+    try {
+      const text = fs.readFileSync(this.signalsFile(sessionId), "utf8");
+      return parseHighlightSignals(text);
+    } catch {
+      return null;
+    }
+  }
+
+  private signalsFile(sessionId: string): string {
+    return path.join(this.dir, `${sessionId}.signals.json`);
+  }
+
+  /** Drop the oldest sessions past the count, and anything older than the window. A runId row never goes. */
+  private prune(): void {
+    const now = this.clock();
+    const pinned = this.rows.filter((row) => row.runId !== undefined);
+    const rest = this.rows
+      .filter((row) => row.runId === undefined)
+      .filter((row) => row.startedAtMs >= now - SESSION_RETENTION_MS)
+      .sort((a, b) => b.startedAtMs - a.startedAtMs)
+      .slice(0, SESSION_RETENTION_COUNT);
+    const kept = new Set([...pinned, ...rest].map((row) => row.sessionId));
+    for (const row of this.rows) {
+      if (kept.has(row.sessionId)) continue;
+      this.removeSignalsFile(row.sessionId);
+    }
+    this.rows = [...pinned, ...rest].sort((a, b) => b.startedAtMs - a.startedAtMs);
+  }
+
+  private removeSignalsFile(sessionId: string): void {
+    try {
+      fs.rmSync(this.signalsFile(sessionId), { force: true });
+    } catch {
+      // Pruning is best-effort; a failed delete leaves an orphan file, never a crash.
+    }
+  }
+
+  private save(): Promise<void> {
+    return writePrivateJson(this.indexFile, { version: INDEX_VERSION, rows: this.rows }).catch(() => undefined);
+  }
+}
+
+function readIndex(file: string): SessionRow[] {
+  const row = jsonObject(readJson(file));
+  if (!row || row.version !== INDEX_VERSION || !Array.isArray(row.rows)) return [];
+  const rows: SessionRow[] = [];
+  for (const item of row.rows) {
+    const parsed = storedRow(item);
+    if (parsed) rows.push(parsed);
+  }
+  return rows.sort((a, b) => b.startedAtMs - a.startedAtMs);
+}
+
+/** The row the file keeps: every field in shape, a binding only when it is unbound or bound. */
+function storedRow(input: unknown): SessionRow | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  if (typeof row.sessionId !== "string" || !row.sessionId) return null;
+  const startedAtMs = finiteTime(row.startedAtMs);
+  const endedAtMs = finiteTime(row.endedAtMs);
+  if (startedAtMs === null || endedAtMs === null) return null;
+  const out: SessionRow = { sessionId: row.sessionId, startedAtMs, endedAtMs, binding: storedBinding(row.binding) };
+  if (row.recovered === true) out.recovered = true;
+  if (typeof row.streamId === "string") out.streamId = row.streamId;
+  else if (row.streamId === null) out.streamId = null;
+  if (typeof row.runId === "string" && row.runId) out.runId = row.runId;
+  return out;
+}
+
+/** Only unbound and bound bindings persist; a negative result is never cached. */
+function storedBinding(value: unknown): SessionBinding {
+  const binding = jsonObject(value);
+  if (!binding || binding.kind !== "bound") return { kind: "unbound" };
+  const vodId = typeof binding.vodId === "string" ? binding.vodId : "";
+  const vodCreatedAtMs = finiteTime(binding.vodCreatedAtMs);
+  const vodDurationSec = finiteNumber(binding.vodDurationSec);
+  if (!vodId || vodCreatedAtMs === null || vodDurationSec === null) return { kind: "unbound" };
+  const mutedSegments = mutedSegmentsFrom(binding.mutedSegments);
+  return { kind: "bound", vodId, vodCreatedAtMs, vodDurationSec, mutedSegments };
+}
+
+function mutedSegmentsFrom(value: unknown): { offsetSec: number; durationSec: number }[] | null {
+  if (value === null || value === undefined) return null;
+  if (!Array.isArray(value)) return null;
+  const out: { offsetSec: number; durationSec: number }[] = [];
+  for (const item of value) {
+    const segment = jsonObject(item);
+    const offsetSec = finiteNumber(segment?.offsetSec);
+    const durationSec = finiteNumber(segment?.durationSec);
+    if (offsetSec === null || durationSec === null) return null;
+    out.push({ offsetSec, durationSec });
+  }
+  return out;
+}
+
+function finiteTime(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.round(value)) : null;
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}

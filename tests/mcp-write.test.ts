@@ -641,14 +641,14 @@ describe("mcp writes", () => {
     const highlightsMarker = vi.fn(async () => ({ recording: false, startedAt: null }));
     const started = await start({ read: desk({ highlightsMarker }) });
     const response = await raw(started.port, started.token, "tools/call", { name: "highlights_marker", arguments: {} });
-    expect(toolText(response.body)).toContain("Not recording");
+    expect(toolText(response.body)).toContain("No live session");
     expect((response.body as { result?: { isError?: boolean } }).result?.isError).toBe(true);
     expect(started.audit.recent()[0]).toMatchObject({
       tool: "highlights_marker",
-      summary: "Cursor wants to mark a highlight in the recording.",
+      summary: "Cursor wants to mark a highlight in the live session.",
       result: "error",
       confirm: "none",
-      error: "Not recording, so there is no session to mark.",
+      error: "No live session is open (not streaming or recording), so there is nothing to mark.",
     });
   });
 });

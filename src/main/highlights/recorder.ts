@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { enqueueDurableWrite } from "../../shared/durable-write";
 import {
+  parseHighlightSignals,
   SIGNALS_BUCKET_MS,
   SIGNALS_VERSION,
   type HighlightSignalEvent,
@@ -45,6 +46,13 @@ export interface SessionSignalsRecorderOptions {
 export interface StreamSignal {
   kind: SignalKind;
   magnitude?: number;
+}
+
+/** A leftover live-signals file found at construction, ready to hand over once. */
+export interface RecoveredSignals {
+  signals: HighlightSignals;
+  /** The file's last-modified time: the best-known end of the crashed session. */
+  endedAtMs: number;
 }
 
 /**
@@ -92,6 +100,8 @@ export class SessionSignalsRecorder {
   private timer: (() => void) | null = null;
   /** The last live flush, so finalize can wait before it removes or rewrites it. */
   private liveWrite: Promise<void> = Promise.resolve();
+  /** A leftover live-signals file from a previous crashed session, memoized at construction. */
+  private recovered: RecoveredSignals | null = null;
 
   constructor(options: SessionSignalsRecorderOptions) {
     this.livePath = path.join(options.configDir, "highlights", LIVE_SIGNALS_FILE);
@@ -177,6 +187,70 @@ export class SessionSignalsRecorder {
     await this.finalizeLiveFile(final);
   }
 
+  /**
+   * Snapshot the open session's signals to a beside-recording file WITHOUT
+   * closing the session (record-stop while still streaming). The live file and
+   * the in-memory session both survive, so the later stream-stop can still
+   * archive the full session. Never rejects.
+   */
+  async snapshotToFile(outputPath: string): Promise<void> {
+    if (!this.recording) return;
+    const target = signalsPathFor(outputPath);
+    try {
+      await this.liveWrite.catch(() => undefined);
+      await this.writeSignals(target, this.snapshot());
+      this.log.info("session signals snapshot written", { file: target });
+    } catch (err) {
+      this.log.error("session signals snapshot was not written", { message: messageOf(err), file: target });
+    }
+  }
+
+  /**
+   * A copy of the open session's signals without closing it (stream-stop while
+   * recording). The archive holds the session as of this moment; the in-memory
+   * session continues untouched. Null when no session is open.
+   */
+  snapshotSignals(): HighlightSignals | null {
+    return this.recording ? this.snapshot() : null;
+  }
+
+  /**
+   * Close the session and return its final signals (stream-stop while not
+   * recording, or a record-only close). The live file is removed, so the
+   * session is not recovered again on the next start. Null when no session is
+   * open. Never rejects.
+   */
+  async closeSession(): Promise<HighlightSignals | null> {
+    if (!this.recording) return null;
+    this.cancelFlush();
+    this.recording = false;
+    const final = this.snapshot();
+    await this.liveWrite.catch(() => undefined);
+    await this.removeLiveFile();
+    return final;
+  }
+
+  /**
+   * The leftover live-signals file found at construction, if any, as a
+   * recovered session. Read-only: it does not clear or remove anything.
+   */
+  recoveredSession(): RecoveredSignals | null {
+    return this.recovered ? { signals: this.copyOf(this.recovered.signals), endedAtMs: this.recovered.endedAtMs } : null;
+  }
+
+  /**
+   * Hand the recovered session over once, clearing the memoized copy and
+   * removing the leftover file so the next start does not recover it again.
+   * Null when there is nothing to hand over.
+   */
+  consumeRecoveredSession(): RecoveredSignals | null {
+    const recovered = this.recovered;
+    this.recovered = null;
+    if (!recovered) return null;
+    void this.removeLiveFile();
+    return recovered;
+  }
+
   /** Stop the flush timer. The last live flush is left on disk for crash recovery. */
   dispose(): void {
     this.cancelFlush();
@@ -186,6 +260,16 @@ export class SessionSignalsRecorder {
     try {
       if (!fs.existsSync(this.livePath)) return;
       this.log.info("left a live signals file from a previous session", { file: this.livePath });
+      const text = fs.readFileSync(this.livePath, "utf8");
+      const signals = parseHighlightSignals(text);
+      if (!signals) return;
+      let endedAtMs = signals.startedAtMs;
+      try {
+        endedAtMs = fs.statSync(this.livePath).mtimeMs;
+      } catch {
+        // The file is already open; keep the session start as the best-known end.
+      }
+      this.recovered = { signals, endedAtMs };
     } catch (err) {
       this.log.error("could not check for a previous live signals file", { message: messageOf(err) });
     }
@@ -236,6 +320,15 @@ export class SessionSignalsRecorder {
       startedAtMs: this.startedAtMs,
       buckets: [...this.buckets],
       events: this.events.map((event) => ({ ...event })),
+    };
+  }
+
+  private copyOf(signals: HighlightSignals): HighlightSignals {
+    return {
+      version: signals.version,
+      startedAtMs: signals.startedAtMs,
+      buckets: [...signals.buckets],
+      events: signals.events.map((event) => ({ ...event })),
     };
   }
 

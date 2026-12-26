@@ -71,15 +71,29 @@ export function parseHighlightSignals(text: string): HighlightSignals | null {
  * simply outside any window.
  */
 export interface MappedSignals {
-  /** Chat-message counts per 5s bucket, still in bucket order from `startedAtMs`. */
+  /** Chat-message counts per 5s bucket, in source-timeline order starting at the source zero. */
   buckets: number[];
   /** Recording-relative seconds for each event. */
   events: { atSec: number; kind: SignalKind; magnitude?: number }[];
 }
 
+/**
+ * Slice/pad the bucket array so bucket index 0 sits at the source zero, in
+ * whole 5s units. A session that opened after the source zero gains leading
+ * zero buckets for the gap; a session that opened before the source zero
+ * drops the buckets that fell before it. Events are untouched: they keep
+ * their exact millisecond timestamps.
+ */
+export function sliceSignalBuckets(signals: HighlightSignals, sourceStartMs: number): number[] {
+  const shift = Math.floor((signals.startedAtMs - sourceStartMs) / SIGNALS_BUCKET_MS);
+  if (shift > 0) return [...Array.from({ length: shift }, () => 0), ...signals.buckets];
+  if (shift < 0) return signals.buckets.slice(-shift);
+  return [...signals.buckets];
+}
+
 export function mapSignalsToRecording(signals: HighlightSignals, sourceStartMs: number): MappedSignals {
   return {
-    buckets: [...signals.buckets],
+    buckets: sliceSignalBuckets(signals, sourceStartMs),
     events: signals.events.map((event) => ({
       atSec: (event.atMs - sourceStartMs) / 1000,
       kind: event.kind,
@@ -94,8 +108,12 @@ export function signalsOverlapRecording(signals: HighlightSignals, sourceStartMs
     const atSec = (event.atMs - sourceStartMs) / 1000;
     if (atSec >= 0 && atSec <= durationSec) return true;
   }
-  const bucketSec = (SIGNALS_BUCKET_MS / 1000) * signals.buckets.length;
-  if ((signals.startedAtMs - sourceStartMs) / 1000 >= 0 && (signals.startedAtMs - sourceStartMs) / 1000 <= durationSec) return true;
-  if ((signals.startedAtMs - sourceStartMs) / 1000 + bucketSec >= 0 && (signals.startedAtMs - sourceStartMs) / 1000 <= durationSec) return true;
-  return false;
+  // Buckets are reasoned about in their sliced (source-timeline) form: index 0
+  // is the source zero. The signal-bearing span starts at the session's own
+  // start (clamped at the source zero) and runs to the sliced array's end.
+  const shift = Math.floor((signals.startedAtMs - sourceStartMs) / SIGNALS_BUCKET_MS);
+  const sliced = sliceSignalBuckets(signals, sourceStartMs);
+  const signalStartSec = Math.max(0, shift) * (SIGNALS_BUCKET_MS / 1000);
+  const signalEndSec = sliced.length * (SIGNALS_BUCKET_MS / 1000);
+  return signalEndSec > 0 && signalStartSec <= durationSec;
 }
