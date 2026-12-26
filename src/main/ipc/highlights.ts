@@ -16,6 +16,9 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
   };
 
   on("app:highlights-sources", () => service.listSources());
+  // The "Past streams" picker's session read (#443 CP-6): bindings resolved,
+  // plus whether clips can be made right now.
+  on("app:highlights-sessions", () => service.listSessionViews());
   on("app:highlights-pick-folder", async (purpose) => {
     const exportFolder = purpose === "export";
     const saved = runtime.settings.load().highlights;

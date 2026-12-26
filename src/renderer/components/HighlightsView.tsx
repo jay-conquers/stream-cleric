@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HighlightsAgentStep, HighlightsBrain, HighlightsConnectionSummary, HighlightsExportResult, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing, TranscriptionSetupState } from "../../shared/highlights";
+import type { HighlightsAgentStep, HighlightsBrain, HighlightsConnectionSummary, HighlightsExportResult, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSessionRow, HighlightsSessionsListing, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing, TranscriptionSetupState } from "../../shared/highlights";
 import { HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX, HIGHLIGHTS_BRAIN_LABELS, HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsBrainFor, highlightsObsNotice } from "../../shared/highlights";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
 import {
   candidateBadges,
   formatCandidateRange,
+  formatClock,
   type HighlightsCandidateView,
   type HighlightsCandidatesView,
 } from "../../shared/highlights-candidates";
@@ -338,6 +339,56 @@ function SourceRow({ file, selected, onSelect }: { file: HighlightsSourceFile; s
   );
 }
 
+/** One archived past-stream row. A bound row starts (or opens) a clip run; negative rows are not startable. */
+function PastStreamRow({ session, busy, onStart, onOpen }: {
+  session: HighlightsSessionRow;
+  busy: boolean;
+  onStart: () => void;
+  onOpen: () => void;
+}) {
+  const dateLabel = `Stream · ${formatWhen(session.vodCreatedAtMs ?? session.startedAtMs)}`;
+  const label = session.state === "bound" && session.title ? session.title : dateLabel;
+  const startable = session.state === "bound";
+  return (
+    <li data-testid={`highlight-session-${session.sessionId}`}>
+      <span className="setup-step-copy">
+        <strong>{label}</strong>
+        <span className="count">Streamed {formatWhen(session.startedAtMs)}</span>
+      </span>
+      {session.state === "bound" ? (
+        <span className="chip" data-testid={`highlight-session-state-${session.sessionId}`}>
+          {session.runId ? "Started" : "Ready to start"}
+        </span>
+      ) : null}
+      {session.state === "vod-missing" ? (
+        <span className="form-note" data-testid={`highlight-session-state-${session.sessionId}`}>
+          {session.reason ?? "No VOD found — it may have expired, still be processing, or VOD storage is off for the channel"}
+        </span>
+      ) : null}
+      {session.state === "ambiguous" ? (
+        <span className="form-note" data-testid={`highlight-session-state-${session.sessionId}`}>
+          Several VODs match this stream. Choosing the right one isn&apos;t available yet.
+        </span>
+      ) : null}
+      {session.state === "unbound" ? (
+        <span className="form-note" data-testid={`highlight-session-state-${session.sessionId}`}>
+          No VOD is matched to this stream yet.
+        </span>
+      ) : null}
+      {startable && session.runId ? (
+        <button type="button" className="ghost" data-testid={`highlight-session-open-${session.sessionId}`} onClick={onOpen}>
+          Open run
+        </button>
+      ) : null}
+      {startable && !session.runId ? (
+        <button type="button" className="primary" data-testid={`highlight-session-start-${session.sessionId}`} disabled={busy} onClick={onStart}>
+          {busy ? "Starting…" : "Make highlights"}
+        </button>
+      ) : null}
+    </li>
+  );
+}
+
 /** One run. The main area selects it; Cancel, Retry, and Discard sit beside it, never inside it. */
 export function HighlightRunCard({
   run,
@@ -365,7 +416,7 @@ export function HighlightRunCard({
   const retryable = run.status === "failed" || run.status === "interrupted";
   return (
     <li>
-      <button type="button" className="highlight-run-main" aria-pressed={selected} onClick={onSelect}>
+      <button type="button" className="highlight-run-main" data-testid={`highlight-run-${run.runId}`} aria-pressed={selected} onClick={onSelect}>
         <span className="chips">
           <strong>{run.sourceName}</strong>
           {run.noTranscript ? (
@@ -724,7 +775,30 @@ function HighlightReviewSection({
         </button>
       ) : null}
 
-      {review.previews.length > 0 ? (
+      {review.picks && review.picks.length > 0 && review.state !== "draft" ? (
+        <ul className="hits" data-testid="highlight-clip-picks">
+          {review.picks.map((pick) => (
+            <li key={pick.index} data-testid={`highlight-clip-pick-${pick.index}`}>
+              <span className="chips">
+                <strong>{formatClock(pick.startSec)} – {formatClock(pick.endSec)}</strong>
+                {pick.muted ? (
+                  <span className="chip" data-testid={`highlight-clip-pick-muted-${pick.index}`}>Muted on stream</span>
+                ) : null}
+              </span>
+              {pick.preview ? (
+                <ReviewPreview key={pick.preview} runId={runId} name={pick.preview} />
+              ) : !pick.ready ? (
+                <p className="form-note" data-testid={`highlight-clip-pick-not-ready-${pick.index}`}>
+                  {pick.reason ?? "The clip media is not ready yet."}
+                </p>
+              ) : null}
+              {pick.transcript ? (
+                <p className="form-note" data-testid={`highlight-clip-pick-transcript-${pick.index}`}>{pick.transcript}</p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : review.previews.length > 0 ? (
         <div className="highlight-previews" data-testid="highlight-previews">
           {review.previews.map((name) => <ReviewPreview key={name} runId={runId} name={name} />)}
         </div>
@@ -900,6 +974,9 @@ export function HighlightsView({
   const [now, setNow] = useState(() => Date.now());
   const [sources, setSources] = useState<HighlightsSourceListing | null>(null);
   const [showAllSources, setShowAllSources] = useState(false);
+  const [sessions, setSessions] = useState<HighlightsSessionsListing | null>(null);
+  const [sessionsError, setSessionsError] = useState("");
+  const [startingSession, setStartingSession] = useState("");
   const [runs, setRuns] = useState<HighlightsRunView[] | null>(null);
   const [selectedSource, setSelectedSource] = useState("");
   const [chosenRunId, setChosenRunId] = useState<string | null>(null);
@@ -1132,6 +1209,31 @@ export function HighlightsView({
     loadSources();
   }, [loadSources]);
 
+  // The "Past streams" group (#443 CP-6). Read on open and on Refresh; a
+  // failed read is a note, never a dead page.
+  const loadSessions = useCallback(() => {
+    const bridge = api();
+    if (!bridge) return;
+    const read = bridge.highlightsSessions;
+    if (typeof read !== "function") {
+      // An older preload has no sessions read. Show the group's empty state
+      // rather than a crash; the next app build supplies it.
+      setSessions({ clipsReady: true, sessions: [] });
+      return;
+    }
+    setSessionsError("");
+    void read.call(bridge).then((listing) => {
+      setSessions(listing);
+    }).catch((err: unknown) => {
+      setSessions({ clipsReady: false, sessions: [] });
+      setSessionsError(plainIpcError(err, "The past streams could not be listed."));
+    });
+  }, []);
+
+  useEffect(() => {
+    loadSessions();
+  }, [loadSessions]);
+
   const loadShortlist = useCallback((runId: string) => {
     const bridge = api();
     if (!bridge) return;
@@ -1309,6 +1411,29 @@ export function HighlightsView({
     }).catch((err: unknown) => {
       setStarting(false);
       setError(plainIpcError(err, "The analysis could not be started."));
+    });
+  }
+
+  /**
+   * Start a clip run from an archived past stream (#443 CP-6). It lands on the
+   * new run the same way a recording start does. A session already pointing at
+   * a live run is opened, never duplicated.
+   */
+  function startSession(session: HighlightsSessionRow): void {
+    const bridge = api();
+    if (!bridge) return;
+    if (session.runId) {
+      setSelectedRunId(session.runId);
+      return;
+    }
+    setStartingSession(session.sessionId);
+    setError("");
+    void bridge.highlightsStartSession(session.sessionId).then((runId) => {
+      setStartingSession("");
+      setSelectedRunId(runId);
+    }).catch((err: unknown) => {
+      setStartingSession("");
+      setError(plainIpcError(err, "The past stream could not be started."));
     });
   }
 
@@ -1741,6 +1866,41 @@ export function HighlightsView({
             </button>
             {!selectedSource ? <p className="form-note">Choose a recording above.</p> : null}
           </>
+        )}
+      </section>
+
+      <section className="dash-panel" data-testid="highlights-past-streams">
+        <header className="dash-panel-head">
+          <h3>Past streams</h3>
+          <button type="button" className="ghost" data-testid="highlights-refresh-sessions" onClick={loadSessions}>Refresh</button>
+        </header>
+        <p className="form-note" data-testid="highlights-past-streams-limits">
+          Highlights from past streams are made by creating public clips on your channel. The app can&apos;t delete clips once they&apos;re made, and only landscape streams work for now.
+        </p>
+        {sessionsError ? (
+          <p className="form-note" data-testid="highlights-past-streams-error">{sessionsError}</p>
+        ) : sessions === null ? (
+          <p className="count">Reading past streams…</p>
+        ) : !sessions.clipsReady ? (
+          <p className="form-note" data-testid="highlights-past-streams-reconnect">
+            Connect Twitch with permission to make clips to start one. In Settings → Accounts, log in again for clips; everything else still works.
+          </p>
+        ) : sessions.sessions.length === 0 ? (
+          <p className="form-note" data-testid="highlights-past-streams-empty">
+            No past streams are archived yet. A stream you run on this computer is saved here when it ends.
+          </p>
+        ) : (
+          <ul className="hits">
+            {sessions.sessions.map((session) => (
+              <PastStreamRow
+                key={session.sessionId}
+                session={session}
+                busy={startingSession === session.sessionId}
+                onStart={() => startSession(session)}
+                onOpen={() => startSession(session)}
+              />
+            ))}
+          </ul>
         )}
       </section>
 

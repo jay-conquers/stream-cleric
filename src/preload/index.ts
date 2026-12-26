@@ -270,6 +270,7 @@ const api: StreamClericApi = {
   highlightsRetryRun: (runId) => invoke("app:highlights-retry", runId),
   highlightsDiscardRun: (runId) => invoke("app:highlights-discard", runId),
   highlightsSources: () => invoke("app:highlights-sources"),
+  highlightsSessions: () => invoke("app:highlights-sessions"),
   highlightsPickFolder: (purpose) => invoke("app:highlights-pick-folder", purpose),
   highlightsCandidates: (runId) => invoke("app:highlights-candidates", runId),
   highlightsSelection: (runId) => invoke("app:highlights-selection-get", runId),
