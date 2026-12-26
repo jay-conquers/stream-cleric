@@ -1204,7 +1204,7 @@ export class HighlightsService {
    * - unknown id → not found;
    * - `unbound` → the session has no VOD binding yet;
    * - `vod-missing` → the store's honest reason;
-   * - `ambiguous` → several VODs match, a choice is needed (the picker is CP-6).
+   * - `ambiguous` → several VODs match; choosing between them is not available yet.
    *
    * A bound session becomes a draft run whose manifest source is the
    * twitch-vod variant built from the binding's snapshot, and prep runs
