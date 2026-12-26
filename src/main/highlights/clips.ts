@@ -431,6 +431,13 @@ export async function downloadClipUrl(
   // outlive either. Either interrupt also runs `onInterrupt` (abort the fetch
   // controller / cancel the reader). The deadline timer derives from the
   // controls' clock, so an injected fake clock's remaining window is honored.
+  //
+  // ORDERING REQUIREMENT: `fire` must reject the interrupt promise BEFORE it
+  // invokes `onInterrupt`. Cancelling a reader resolves its pending read as
+  // `{done:true}`; that resolution is queued ahead of the interrupt rejection,
+  // so if the cancel ran first the cancelled operation could win the race and
+  // be mistaken for a completed transfer. The post-loop clock recheck is a
+  // backstop, not the enforcement.
   const raceWithInterrupt = async <T>(operation: Promise<T>, onInterrupt: () => void): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let rejectInterrupt: (err: Error) => void = () => undefined;
@@ -439,8 +446,8 @@ export async function downloadClipUrl(
     });
     interrupt.catch(() => undefined);
     const fire = (err: Error): void => {
-      onInterrupt();
       rejectInterrupt(err);
+      onInterrupt();
     };
     const onAbort = (): void => fire(new ClipTransferAborted());
     if (controls.signal.aborted) {
