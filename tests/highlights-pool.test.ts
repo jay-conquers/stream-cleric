@@ -278,6 +278,75 @@ describe("pool save — re-save replacement and removal", () => {
   });
 });
 
+describe("pool save — unknown source key refusal (SB1)", () => {
+  it("rejects when a pick names an unknown source and saves nothing", async () => {
+    const configDir = tempDir();
+    const sourcePath = path.join(tempDir(), "rec.mp4");
+    fs.writeFileSync(sourcePath, "x".repeat(10));
+    const runDir = writeRun(configDir, "run-1", [{ key: "s1", source: fileSource(sourcePath) }]);
+    writeSelection(runDir, [{ startSec: 10, endSec: 40, sourceKey: "s9" }]);
+    const service = makeService(configDir);
+
+    await expect(service.saveRunToPool("run-1")).rejects.toThrow(
+      "One of the picks names a source that is not part of this run, so nothing was saved.",
+    );
+
+    const material = await service.listPoolMaterial();
+    expect(material.entries).toHaveLength(0);
+    expect(service.poolStateForRun("run-1").saved).toBe(false);
+  });
+
+  it("leaves pre-existing entries for the run unchanged when a later save refuses", async () => {
+    const configDir = tempDir();
+    const sourcePath = path.join(tempDir(), "rec.mp4");
+    fs.writeFileSync(sourcePath, "x".repeat(10));
+    const runDir = writeRun(configDir, "run-1", [{ key: "s1", source: fileSource(sourcePath) }]);
+    writeSelection(runDir, [{ startSec: 10, endSec: 40 }]);
+    writeProposal(runDir, [{ startSec: 10, endSec: 40, reason: "first" }]);
+    writeTranscript(runDir, [{ start: 10, end: 15, text: "hello" }]);
+    const service = makeService(configDir);
+    await service.saveRunToPool("run-1");
+    const before = (await service.listPoolMaterial()).entries[0].entry;
+
+    // A pick with a bogus source key joins the selection; the re-save refuses.
+    writeSelection(runDir, [{ startSec: 10, endSec: 40 }, { startSec: 50, endSec: 60, sourceKey: "s9" }]);
+    await expect(service.saveRunToPool("run-1")).rejects.toThrow(
+      "One of the picks names a source that is not part of this run, so nothing was saved.",
+    );
+
+    const material = await service.listPoolMaterial();
+    expect(material.entries).toHaveLength(1);
+    expect(material.entries[0].entry.poolId).toBe(before.poolId);
+  });
+});
+
+describe("pool save — vod clip-transcript excerpt (SB1)", () => {
+  it("reads a vod source's clip-transcript.json for a multi-source run", async () => {
+    const configDir = tempDir();
+    const filePath = path.join(tempDir(), "a.mp4");
+    fs.writeFileSync(filePath, "x");
+    const runDir = writeRun(configDir, "run-1", [
+      { key: "s1", source: fileSource(filePath) },
+      { key: "s2", source: vodSource() },
+    ]);
+    writeSelection(runDir, [{ startSec: 10, endSec: 30, sourceKey: "s2" }]);
+    const s2Dir = path.join(runDir, "sources", "s2");
+    fs.mkdirSync(s2Dir, { recursive: true });
+    // The prep step's honest-empty transcript, and the real clip transcript.
+    fs.writeFileSync(path.join(s2Dir, "transcript.json"), JSON.stringify({ segments: [] }));
+    fs.writeFileSync(path.join(s2Dir, "clip-transcript.json"), JSON.stringify({
+      segments: [{ start: 12, end: 14, text: "the payoff", words: [] }],
+    }));
+    const service = makeService(configDir);
+
+    await service.saveRunToPool("run-1");
+
+    const material = await service.listPoolMaterial();
+    expect(material.entries).toHaveLength(1);
+    expect(material.entries[0].entry.origin.transcript).toBe("the payoff");
+  });
+});
+
 describe("pool collections", () => {
   it("create / rename / delete-untags-only, and multi-tags one entry", async () => {
     const configDir = tempDir();

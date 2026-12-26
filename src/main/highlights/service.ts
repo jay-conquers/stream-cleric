@@ -397,12 +397,20 @@ export class HighlightsService {
     const now = this.now();
     const vodMedia = this.vodMediaByKey(runId, manifest);
 
+    // §5.1: a saved moment must never vanish silently at a save boundary. An
+    // unknown source key is a refused save with a named reason, not a silent
+    // drop — so validate every pick before copying or replacing anything.
+    const knownKeys = new Set(manifest.sources.map((runSource) => runSource.key));
+    const unknownPick = selection.picks.find((pick) => !knownKeys.has(normalizeSourceKey(pick.sourceKey)));
+    if (unknownPick) {
+      throw new Error("One of the picks names a source that is not part of this run, so nothing was saved.");
+    }
+
     const entries: PoolEntry[] = [];
     const copyJobs: { poolId: string; files: { from: string; to: string }[] }[] = [];
     for (const pick of selection.picks) {
       const key = normalizeSourceKey(pick.sourceKey);
-      const runSource = sourceForKey(manifest.sources, key);
-      if (!runSource) continue;
+      const runSource = sourceForKey(manifest.sources, key)!;
       const source = runSource.source;
       const sourceDir = sourceArtifactDir(dir, manifest.sources, key);
 
@@ -415,7 +423,14 @@ export class HighlightsService {
       };
       const reason = this.pickReason(proposal, pick);
       if (reason !== undefined) origin.reason = reason;
-      const excerpt = transcriptExcerptFor(readTranscriptSegments(path.join(sourceDir, "transcript.json")), pick.startSec, pick.endSec);
+      // A vod source's real clip transcript lives in `clip-transcript.json`
+      // (MS-2's per-source clips layout); `transcript.json` is the prep step's
+      // honest-empty transcript for a multi-source run. File sources keep
+      // reading `transcript.json`.
+      const transcriptFile = source.kind === "twitch-vod" && fs.existsSync(path.join(sourceDir, "clip-transcript.json"))
+        ? path.join(sourceDir, "clip-transcript.json")
+        : path.join(sourceDir, "transcript.json");
+      const excerpt = transcriptExcerptFor(readTranscriptSegments(transcriptFile), pick.startSec, pick.endSec);
       if (excerpt) origin.transcript = excerpt;
 
       const entry: PoolEntry = {
