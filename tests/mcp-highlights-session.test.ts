@@ -39,6 +39,17 @@ function sessionDesk(over: { sessions?: unknown[]; start?: (sessionId: string) =
     : vi.fn(async (_sessionId: string) => ({ ...CLIP_RUN }));
   const desk: McpReadDesk = {
     status: async () => ({}),
+    liveValues: async () => ({}),
+    events: async () => [],
+    chat: async () => [],
+    layouts: async () => ({}),
+    actions: async () => ({ rules: [] }),
+    redeems: async () => [],
+    soundTimers: async () => [],
+    tts: async () => ({ mode: "builtin", paused: false, queueLength: 0 }),
+    bot: async () => ({ commands: [], timers: [] }),
+    polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
+    audit: async () => [],
     highlightsSessions: () => sessions,
     startHighlightSession: startSession,
   };

@@ -518,7 +518,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   ask_profiles_delete: "Delete an Ask profile. Its saved key and webhook secret go with it. This cannot be undone.",
   ask_memory_clear: "Clear one Ask profile's stored memory. The questions and facts it remembers are erased.",
   ask_test: "Run one Ask profile's answer pipeline in text only and return the answer. Nothing is spoken and nothing is posted. Confirmed in the app unless this token opts out. Needs the speech grant, because it uses the profile's stored memory.",
-  highlights_run_start: "Start a highlights run on one recording from the recordings folder, by its source id, or on one archived session, by its session id. Exactly one of sourceId or sessionId is accepted; no file path is accepted. A session start runs the same signals-only preparation a recording run does. Confirmed in the app unless this token opts out.",
+  highlights_run_start: "Start a highlights run on one recording from the recordings folder, by its source id, or on one archived session, by its session id. Exactly one of sourceId or sessionId is accepted; no file path is accepted. Confirmed in the app unless this token opts out.",
   highlights_run_cancel: "Cancel a running highlights run. A run that already ended refuses. Confirmed in the app unless this token opts out.",
   highlights_run_retry: "Retry the step a failed or interrupted highlights run stopped on. Any other status refuses. Confirmed in the app unless this token opts out.",
   highlights_run_discard: "Remove a finished highlights run and its folder. A running run must be cancelled first, and this cannot be undone.",
