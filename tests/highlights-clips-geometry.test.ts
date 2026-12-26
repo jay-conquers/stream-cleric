@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   CLIP_MAX_SEC,
-  CLIP_PAD_SEC,
   clipPickStates,
   clipTitle,
   durationWithinTolerance,

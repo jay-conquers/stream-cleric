@@ -82,6 +82,8 @@ import type { ArchivedVideo } from "../twitch/helix";
 import { clipPickStates, formatClipClock, readSegmentMap, resolveClipEditor, type ClipsProvider } from "./clips";
 import type { ClipPickState } from "../../shared/highlights-review";
 
+export type { ClipsProvider } from "./clips";
+
 export interface HighlightsServiceOptions {
   configDir: string;
   settings: () => HighlightsSettings;
