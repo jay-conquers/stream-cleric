@@ -26,15 +26,19 @@ import {
   CLIPS_CONFIRM_BUDGET_MS,
   CLIPS_DOWNLOAD_WINDOW_MS,
   CLIPS_POLL_INTERVAL_MS,
+  clipReadinessRefusal,
   downloadClipUrl,
   durationWithinTolerance,
   formatYmd,
+  planPickMedia,
   planTiles,
   readSegmentMap,
   resolveClipEditor,
   writeSegmentMap,
   type ClipsProvider,
   type ClipTile,
+  type MediaRange,
+  type PickMediaPlan,
   type SegmentMap,
 } from "./clips";
 import type { WhisperCode, WhisperHelper, WhisperProgress } from "./whisper-helper";
@@ -494,9 +498,15 @@ export class HighlightsRunner {
       return this.performClipsStep(runId, dir, signal);
     }
     if (step === "review") {
+      if (manifest?.source.kind === "twitch-vod") {
+        return { artifact: await this.renderClipPreviews(manifest.source, dir, signal) };
+      }
       return { artifact: await this.renderPreviews(sourcePath, dir, signal) };
     }
     if (step === "render") {
+      if (manifest?.source.kind === "twitch-vod") {
+        return { artifact: await this.renderClipFinal(manifest.source, dir, signal) };
+      }
       return { artifact: await this.renderFinalStep(sourcePath, dir, signal) };
     }
     if (step === "source") {
@@ -708,6 +718,122 @@ export class HighlightsRunner {
     const loud = await loudnormTwoPass(this.media, concatOut, reelPath, signal);
     if (!loud.ok) throw new StepError(loud.message);
     return reelPath;
+  }
+
+  /** A twitch-vod run's media plans: each pick cut from its downloaded tile files (#443 CP-6). */
+  private clipPlans(source: Extract<JobSource, { kind: "twitch-vod" }>, dir: string): PickMediaPlan[] {
+    return planPickMedia(readSelection(dir).picks, source.vodDurationSec, readSegmentMap(dir));
+  }
+
+  /**
+   * The `review` step for a twitch-vod run: render each ready pick's preview
+   * from its media plan. A pick whose plan is not fully ready is skipped (the
+   * review screen shows its reason instead of a broken preview), and any
+   * preview left from an earlier pick set is removed so it cannot be mistaken
+   * for this cut.
+   */
+  private async renderClipPreviews(source: Extract<JobSource, { kind: "twitch-vod" }>, dir: string, signal: AbortSignal): Promise<string> {
+    const plans = this.clipPlans(source, dir);
+    const previewsDir = path.join(dir, "previews");
+    const partsDir = path.join(previewsDir, "parts");
+    fs.mkdirSync(previewsDir, { recursive: true });
+    // A preview left from an earlier, larger pick set would not belong to this
+    // cut. Remove any that the current plans do not name.
+    const current = new Set(plans.map((plan) => `preview-${plan.index}.mp4`));
+    for (const name of fs.readdirSync(previewsDir)) {
+      if (/^preview-\d+\.mp4$/.test(name) && !current.has(name)) {
+        await fs.promises.rm(path.join(previewsDir, name), { force: true }).catch(() => undefined);
+      }
+    }
+    for (const plan of plans) {
+      const out = path.join(previewsDir, `preview-${plan.index}.mp4`);
+      if (!plan.ready) {
+        await fs.promises.rm(out, { force: true }).catch(() => undefined);
+        continue;
+      }
+      await this.cutClipRanges(plan.ranges, out, partsDir, `preview-${plan.index}`, signal, "A preview could not be rendered.");
+    }
+    return previewsDir;
+  }
+
+  /**
+   * The `render` step for a twitch-vod run: cut each pick's ranges from its
+   * tile files, concatenate the picks in selection order through the existing
+   * reel pipeline (uniform intermediates, copy concat, two-pass loudnorm). A
+   * pick whose plan is not fully ready refuses with the same readiness
+   * sentence the approve gate uses.
+   */
+  private async renderClipFinal(source: Extract<JobSource, { kind: "twitch-vod" }>, dir: string, signal: AbortSignal): Promise<string> {
+    const plans = this.clipPlans(source, dir);
+    const notReady = plans.filter((plan) => !plan.ready);
+    if (notReady.length > 0) throw new StepError(clipReadinessRefusal(notReady));
+    const reelDir = path.join(dir, "reel");
+    fs.mkdirSync(reelDir, { recursive: true });
+    const partsDir = path.join(reelDir, "parts");
+    const intermediates: string[] = [];
+    for (const plan of plans) {
+      const out = path.join(reelDir, `intermediate-${plan.index}.mp4`);
+      await this.cutClipRanges(plan.ranges, out, partsDir, `pick-${plan.index}`, signal, "A clip could not be cut for the reel.");
+      intermediates.push(out);
+    }
+    const listPath = path.join(reelDir, "concat.txt");
+    fs.writeFileSync(listPath, concatList(intermediates));
+    const concatOut = path.join(reelDir, "concat.mp4");
+    const assembled = await concatReel(this.media, listPath, concatOut, signal);
+    if (!assembled.ok) throw new StepError(assembled.message);
+    const reelPath = path.join(dir, "reel.mp4");
+    const loud = await loudnormTwoPass(this.media, concatOut, reelPath, signal);
+    if (!loud.ok) throw new StepError(loud.message);
+    return reelPath;
+  }
+
+  /**
+   * Cut one pick's media ranges into `out`. A single range cuts straight to the
+   * target; a pick spanning tiles cuts each unique slice and concatenates them
+   * in VOD order, so the pick's frames land once and in order. The same
+   * `intermediateArgs` recipe the file path uses keeps the encoding identical.
+   */
+  private async cutClipRanges(
+    ranges: readonly MediaRange[],
+    out: string,
+    partsDir: string,
+    prefix: string,
+    signal: AbortSignal,
+    failure: string,
+  ): Promise<void> {
+    if (ranges.length === 0) throw new StepError(failure);
+    if (ranges.length === 1) {
+      const range = ranges[0];
+      if (!range?.file) throw new StepError(failure);
+      const result = await this.media.run("ffmpeg", intermediateArgs(range.file, range.inSec, range.outSec, out), { signal });
+      if (!result.ok) throw new StepError(result.message);
+      if (result.code !== 0) throw new StepError(failure);
+      return;
+    }
+    const parts: string[] = [];
+    fs.mkdirSync(partsDir, { recursive: true });
+    for (let index = 0; index < ranges.length; index += 1) {
+      const range = ranges[index];
+      if (!range?.file) throw new StepError(failure);
+      const part = path.join(partsDir, `${prefix}-part-${index}.mp4`);
+      const result = await this.media.run("ffmpeg", intermediateArgs(range.file, range.inSec, range.outSec, part), { signal });
+      if (!result.ok) throw new StepError(result.message);
+      if (result.code !== 0) throw new StepError(failure);
+      parts.push(part);
+    }
+    const listPath = path.join(partsDir, `${prefix}-concat.txt`);
+    fs.writeFileSync(listPath, concatList(parts));
+    const assembled = await concatReel(this.media, listPath, out, signal);
+    if (!assembled.ok) throw new StepError(assembled.message);
+    // The slices and the list were scratch for this cut; remove them so the
+    // previews folder holds only playable previews.
+    for (const part of parts) await fs.promises.rm(part, { force: true }).catch(() => undefined);
+    await fs.promises.rm(listPath, { force: true }).catch(() => undefined);
+    try {
+      fs.rmdirSync(partsDir);
+    } catch {
+      // A concurrent cut still using the folder leaves it in place.
+    }
   }
 
   /**
