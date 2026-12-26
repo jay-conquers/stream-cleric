@@ -96,7 +96,7 @@ export function AccountsSection() {
                         )}
                         {auth.missingScopes.includes("channel:manage:clips") && (
                           <p className="form-error" data-testid="twitch-clips-scope">
-                            Log in again to let Highlights make clips from your past streams. Everything else still works.
+                            Log in again to allow making clips from your past VODs when Highlights is ready. Everything else still works.
                           </p>
                         )}
                         {auth.missingScopes.some((scope) => scope === "channel:read:hype_train" || scope === "channel:read:goals" || scope === "channel:read:charity") && (

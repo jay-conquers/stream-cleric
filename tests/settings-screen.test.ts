@@ -464,7 +464,7 @@ describe("settings screen sections", () => {
     const platforms = section(signedIn, "platforms");
     expect(platforms).toContain('data-testid="twitch-clips-scope"');
     expect(platforms).toContain(
-      "Log in again to let Highlights make clips from your past streams. Everything else still works.",
+      "Log in again to allow making clips from your past VODs when Highlights is ready. Everything else still works.",
     );
     expect(platforms).not.toContain("Log in again to allow the missing permission.");
     expect(platforms).not.toContain('data-testid="twitch-cheer-scope"');

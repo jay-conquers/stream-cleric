@@ -109,3 +109,50 @@ same three files then passed **58/58**.
   do not synthesize rows for ids Twitch omits.
 - The `collab/WIP.md` claim row stays until this branch merges (the coordinator
   owns the merge); the branch was not pushed and no PR was opened.
+
+## Send-back fixes (Ember audit of CP-1)
+
+The independent Ember audit returned PASS WITH NOTES with five findings. All
+five were implemented on the same branch (`clip-pull/cp-1`), with tests.
+
+1. **Accounts notice copy.** `AccountsSection.tsx` now reads: "Log in again to
+   allow making clips from your past VODs when Highlights is ready. Everything
+   else still works." Same `data-testid="twitch-clips-scope"` and placement.
+   The pinned copy in `tests/settings-screen.test.ts` matches exactly.
+2. **`parseMutedSegments` strictness.** Only `null`/`undefined` mean none
+   reported. A non-array value, or any entry whose `offset`/`duration` are not
+   finite numbers, makes `parseArchivedVideo` drop the whole row. A well-formed
+   list maps; `null` still yields `mutedSegments: null` on a kept row. Tests pin
+   `"oops"` and `[{ offset: "x", duration: 5 }]` as dropped rows.
+3. **Input guards.** `createClipFromVod` sends `duration` as whole seconds
+   (`Math.round`) and throws a local `Error` naming the field before any request
+   for an empty title/editor id/broadcaster id/VOD id, a non-finite offset or
+   duration, or a rounded duration below 5. `getClipDownloads` throws before any
+   request when `editorId`/`broadcasterId` is empty. `getArchivedVideos` falls
+   back to `first=20` when `first` is not finite. Tests assert the fetch stub is
+   never called when a guard throws.
+4. **No silent zero/empty coercion.** `parseTwitchDuration` returns
+   `number | null` and null when no h/m/s component matches;
+   `ArchivedVideo.durationSec` is `number | null`. `HelixClip`'s `vodId`, `url`,
+   `createdAt`, `language`, `durationSec`, and `viewCount` are nullable, null
+   when absent or wrong-typed, real when present. Rows still drop only for a
+   missing `id`. Tests pin a missing VOD duration as `null` and an id-only clip
+   row as all-null.
+5. **`getClipsById` contract.** Its doc comment now states that ids Twitch does
+   not return are absent from the result and rows must be matched by
+   `HelixClip.id`, not position. Both `getClipsById` and `getClipDownloads`
+   dedupe input ids (`[...new Set(list)]`) before chunking; a test proves
+   duplicate ids produce one request slot and no duplicated output rows.
+
+### Send-back gates
+
+- `npm run typecheck` — clean.
+- `npm run typecheck:packages` — clean.
+- `npm run lint` — 0 errors, 134 warnings (under the 136 cap; none in the
+  touched files).
+- Three touched test files (`helix`, `settings-screen`, `moderation`) —
+  **65 passed / 65**.
+- `npm test` (Python 3.12 first in `PATH`) — **3,490 passed / 3,490 total**,
+  no failures. The two standing waived flakes (widget-registry browser timeout;
+  rvc-runtime download-progress timeout) did not appear on this run.
+
