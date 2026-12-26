@@ -955,6 +955,16 @@ function vodThumbnailLine(outcome: HighlightsReviewView["vodThumbnail"], note: H
   return "";
 }
 
+/** One source's VOD outcome line, labelled by its manifest position (#753 MS-7). */
+function sourceVodThumbnailLine(index: number, row: NonNullable<HighlightsReviewView["vodThumbnails"]>[number]): string {
+  if (row.note?.trim()) return row.note.trim();
+  const stream = `Stream ${index + 1}'s VOD`;
+  if (row.outcome === "set") return `${stream}: thumbnail set.`;
+  if (row.outcome === "skipped-no-pick") return `${stream}: no thumbnail pick — left as-is`;
+  if (row.outcome === "skipped-not-identified") return `${stream}: the VOD could not be identified.`;
+  return `${stream}: the thumbnail could not be set.`;
+}
+
 /** The review/approval surface for a run that has picks. */
 function HighlightReviewSection({
   runId,
@@ -1167,11 +1177,11 @@ function HighlightReviewSection({
   }
 
   /** The VOD pick is its own record, so choosing it never changes the reel pick (#433). */
-  function chooseVodThumbnail(option: "option-a" | "option-b"): void {
+  function chooseVodThumbnail(option: "option-a" | "option-b", sourceKey?: string): void {
     const bridge = api();
     if (!bridge) return;
-    setBusy(`choose-vod-${option}`);
-    void bridge.highlightsThumbnailChooseVod(runId, option).then(apply).catch((err: unknown) => {
+    setBusy(`choose-vod-${sourceKey ?? "s1"}-${option}`);
+    void bridge.highlightsThumbnailChooseVod(runId, option, sourceKey).then(apply).catch((err: unknown) => {
       setReviewError(plainIpcError(err, "That VOD thumbnail could not be chosen."));
     }).finally(() => setBusy(""));
   }
@@ -1238,6 +1248,12 @@ function HighlightReviewSection({
 
   const optionA = review.thumbnails["option-a"];
   const optionB = review.thumbnails["option-b"];
+  // The per-source VOD rows (#753 MS-7). The manifest's summaries name the
+  // streams; if a caller built a view without them, the option files still
+  // identify which sources have a pair.
+  const vodRows = review.sourceSummaries && review.sourceSummaries.length > 1
+    ? review.sourceSummaries.map((summary, index) => ({ key: summary.key, name: summary.name, index }))
+    : Object.keys(review.vodThumbnailFiles ?? {}).map((key, index) => ({ key, name: key, index }));
 
   function reviewPickRow(pick: NonNullable<HighlightsReviewView["picks"]>[number]) {
     return (
@@ -1477,7 +1493,16 @@ function HighlightReviewSection({
                 {reelThumbnailLine(review.reelThumbnail) ? (
                   <p data-testid="highlights-published-reel-thumbnail">{reelThumbnailLine(review.reelThumbnail)}</p>
                 ) : null}
-                {vodThumbnailLine(review.vodThumbnail, review.vodThumbnailNote) ? (
+                {review.vodThumbnails?.length ? (
+                  review.vodThumbnails.map((row) => {
+                    const index = review.sourceSummaries?.findIndex((summary) => summary.key === row.sourceKey) ?? -1;
+                    return (
+                      <p key={row.sourceKey} data-testid={`highlights-published-vod-thumbnail-${row.sourceKey}`}>
+                        {sourceVodThumbnailLine(index >= 0 ? index : 0, row)}
+                      </p>
+                    );
+                  })
+                ) : vodThumbnailLine(review.vodThumbnail, review.vodThumbnailNote) ? (
                   <p data-testid="highlights-published-vod-thumbnail">{vodThumbnailLine(review.vodThumbnail, review.vodThumbnailNote)}</p>
                 ) : null}
               </div>
@@ -1590,7 +1615,29 @@ function HighlightReviewSection({
             </div>
           </div>
         ) : null}
-        {optionA || optionB ? (
+        {vodRows.length > 0 ? (
+          vodRows.map((summary) => {
+            const files = review.vodThumbnailFiles?.[summary.key];
+            if (!files || (!files["option-a"] && !files["option-b"])) return null;
+            const chosen = review.chosenVodThumbnails?.[summary.key];
+            return (
+              <div key={summary.key} data-testid={`highlight-vod-thumbnail-row-${summary.key}`}>
+                <span className="dash-slot-label">Stream {summary.index + 1} — {summary.name} VOD thumbnail</span>
+                <p className="form-note" data-testid={`highlight-vod-thumbnail-note-${summary.key}`}>
+                  The thumbnail for this stream&apos;s full VOD. If you don&apos;t pick one, that VOD keeps the thumbnail YouTube gives it.
+                </p>
+                <div className="file-row" data-testid={`highlight-vod-thumbnail-options-${summary.key}`}>
+                  {files["option-a"] ? (
+                    <ThumbnailOption runId={runId} option="option-a" name={files["option-a"]} prefix={`highlight-vod-thumbnail-${summary.key}`} chosen={chosen === "option-a"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-a", summary.key)} />
+                  ) : null}
+                  {files["option-b"] ? (
+                    <ThumbnailOption runId={runId} option="option-b" name={files["option-b"]} prefix={`highlight-vod-thumbnail-${summary.key}`} chosen={chosen === "option-b"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-b", summary.key)} />
+                  ) : null}
+                </div>
+              </div>
+            );
+          })
+        ) : optionA || optionB ? (
           <div data-testid="highlight-vod-thumbnail-row">
             <span className="dash-slot-label">VOD thumbnail</span>
             <p className="form-note" data-testid="highlight-vod-thumbnail-note">

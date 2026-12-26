@@ -33,6 +33,30 @@ export interface ClipPickState {
   sourceKey?: string;
 }
 
+/** A VOD thumbnail outcome, shared by the singular field and the per-source rows (#433, #753 MS-7). */
+export type VodThumbnailOutcome = "set" | "skipped-no-pick" | "skipped-not-identified" | "failed";
+
+/** One source's VOD thumbnail outcome (#753 MS-7, design §8.2). */
+export interface VodThumbnailResult {
+  /** The run source this outcome belongs to. */
+  sourceKey: string;
+  outcome: VodThumbnailOutcome;
+  /** The surfaced reason when the outcome was skipped or failed. */
+  note?: string;
+  /**
+   * The identified YouTube video this outcome was for (#753 MS-7 fix round).
+   * A `set` row records the video it set, so a later re-entry can honor it only
+   * when that is still the source's identified video. Absent on rows written
+   * before this field existed, which are never honored as set.
+   */
+  videoId?: string;
+}
+
+/** The per-source VOD option filename, beside today's shared reel options (#753 MS-7). */
+export function vodThumbnailOptionFileName(sourceKey: string, option: "option-a" | "option-b"): string {
+  return `vod-${sourceKey}-${option}.jpg`;
+}
+
 /** The two thumbnail title lines the review screen edits. Recorded from milestone 1. */
 export interface HighlightsReview {
   version: 1;
@@ -58,14 +82,23 @@ export interface HighlightsReview {
   clips?: { picks: ClipPickState[] };
   /** The distinct VOD-thumbnail pick (Jay's amendment, #433). Absent until chosen. */
   chosenVodThumbnail?: "option-a" | "option-b";
+  /**
+   * Each source's own VOD-thumbnail pick (#753 MS-7, design §8.2). The pick
+   * names an option within that source's own pair; absent means the source's
+   * VOD keeps YouTube's thumbnail. This is the multi-source record; a
+   * single-source run keeps `chosenVodThumbnail`.
+   */
+  chosenVodThumbnails?: Record<string, "option-a" | "option-b">;
   /** When the run was published, if ever (#433). Absent on a never-published run. */
   publishedAt?: number;
   /** The uploaded video id, set when `publishedAt` is set (#433). */
   publishedVideoId?: string;
   /** The VOD thumbnail outcome: set, skipped with the honest reason, or a failed set (#433). */
-  vodThumbnail?: "set" | "skipped-no-pick" | "skipped-not-identified" | "failed";
+  vodThumbnail?: VodThumbnailOutcome;
   /** The surfaced reason when the VOD thumbnail was skipped or failed (#433). */
   vodThumbnailNote?: string;
+  /** Per-source VOD thumbnail outcomes (#753 MS-7). Multi-source runs only. */
+  vodThumbnails?: VodThumbnailResult[];
   /** The reel thumbnail outcome (#433). */
   reelThumbnail?: "set" | "skipped-no-pick" | "failed";
   /**
@@ -178,6 +211,33 @@ export function parseReview(value: unknown): HighlightsReview | null {
   // The publish record and the thumbnail outcomes are optional and additive
   // (#433), following the `exportedAt` precedent; an older file parses unchanged.
   if (row.chosenVodThumbnail === "option-a" || row.chosenVodThumbnail === "option-b") review.chosenVodThumbnail = row.chosenVodThumbnail;
+  // The per-source VOD picks and outcomes are optional and additive (#753
+  // MS-7), rebuilt field by field so a malformed row never drops the good
+  // ones and an older file parses unchanged.
+  if (row.chosenVodThumbnails && typeof row.chosenVodThumbnails === "object" && !Array.isArray(row.chosenVodThumbnails)) {
+    const picks: Record<string, "option-a" | "option-b"> = {};
+    for (const [key, value] of Object.entries(row.chosenVodThumbnails as Record<string, unknown>)) {
+      if (!key) continue;
+      if (value === "option-a" || value === "option-b") picks[key] = value;
+    }
+    if (Object.keys(picks).length > 0) review.chosenVodThumbnails = picks;
+  }
+  if (Array.isArray(row.vodThumbnails)) {
+    const outcomes: VodThumbnailResult[] = [];
+    for (const item of row.vodThumbnails) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const outcome = item as Record<string, unknown>;
+      if (typeof outcome.sourceKey !== "string" || !outcome.sourceKey) continue;
+      if (outcome.outcome !== "set" && outcome.outcome !== "skipped-no-pick" && outcome.outcome !== "skipped-not-identified" && outcome.outcome !== "failed") continue;
+      outcomes.push({
+        sourceKey: outcome.sourceKey,
+        outcome: outcome.outcome,
+        ...(typeof outcome.note === "string" ? { note: outcome.note } : {}),
+        ...(outcome.outcome === "set" && typeof outcome.videoId === "string" && outcome.videoId ? { videoId: outcome.videoId } : {}),
+      });
+    }
+    if (outcomes.length > 0) review.vodThumbnails = outcomes;
+  }
   if (typeof row.publishedAt === "number" && Number.isFinite(row.publishedAt)) review.publishedAt = row.publishedAt;
   if (typeof row.publishedVideoId === "string") review.publishedVideoId = row.publishedVideoId;
   if (row.vodThumbnail === "set" || row.vodThumbnail === "skipped-no-pick" || row.vodThumbnail === "skipped-not-identified" || row.vodThumbnail === "failed") review.vodThumbnail = row.vodThumbnail;
@@ -210,14 +270,20 @@ export interface HighlightsReviewView {
   thumbnails: { "option-a": string | null; "option-b": string | null };
   /** The distinct VOD-thumbnail pick (#433). Absent (undefined) or null until chosen. */
   chosenVodThumbnail?: "option-a" | "option-b" | null;
+  /** Each source's own VOD-thumbnail pick (#753 MS-7), keyed by source key. */
+  chosenVodThumbnails?: Record<string, "option-a" | "option-b"> | null;
+  /** The per-source VOD thumbnail option files, by source key (#753 MS-7). Multi-source runs only. */
+  vodThumbnailFiles?: Record<string, { "option-a": string | null; "option-b": string | null }> | null;
   /** When the run was published, if ever (#433). */
   publishedAt?: number | null;
   /** The uploaded video id, when published (#433). */
   publishedVideoId?: string | null;
   /** The VOD thumbnail outcome (#433). */
-  vodThumbnail?: "set" | "skipped-no-pick" | "skipped-not-identified" | "failed" | null;
+  vodThumbnail?: VodThumbnailOutcome | null;
   /** The surfaced reason when the VOD thumbnail was skipped or failed (#433). */
   vodThumbnailNote?: string | null;
+  /** Per-source VOD thumbnail outcomes (#753 MS-7). Multi-source runs only. */
+  vodThumbnails?: VodThumbnailResult[] | null;
   /** The reel thumbnail outcome (#433). */
   reelThumbnail?: "set" | "skipped-no-pick" | "failed" | null;
   /** The review step's failure reason, when previews failed. */
