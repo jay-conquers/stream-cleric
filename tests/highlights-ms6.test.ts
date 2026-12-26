@@ -316,6 +316,11 @@ describe("assembly from the pool (#753 MS-6 §2)", () => {
       expect(fs.existsSync(path.join(sourceDir, "transcript.json"))).toBe(true);
       expect(fs.existsSync(path.join(sourceDir, "scan.json"))).toBe(true);
     }
+    // Reused candidates are remapped to the target source's key.
+    const reusedS2 = JSON.parse(fs.readFileSync(path.join(runsRoot(configDir), run.runId, "sources", "s2", "candidates.json"), "utf8")) as { candidates: { sourceKey?: string }[] };
+    expect(reusedS2.candidates[0]?.sourceKey).toBe("s2");
+    const reusedS1 = JSON.parse(fs.readFileSync(path.join(runsRoot(configDir), run.runId, "sources", "s1", "candidates.json"), "utf8")) as { candidates: { sourceKey?: string }[] };
+    expect(reusedS1.candidates[0]?.sourceKey).toBeUndefined();
   });
 
   it("seeds each vod source's segment map from its entry after the selection is saved", async () => {
