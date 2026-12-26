@@ -14,6 +14,8 @@ import type { KickDeskState } from "../src/shared/kick/desk-state";
 import { overlayEndpoint } from "../src/shared/overlay-address";
 import type { AuthState, ConnectionStatus, Settings } from "../src/shared/types";
 import type { SettingsFocus } from "../src/renderer/settings-form";
+import type { YoutubeDeskState } from "../src/shared/youtube/desk-state";
+import { YOUTUBE_OAUTH_SCOPE } from "../src/shared/platform/youtube-scope";
 import { tempDir as makeTemp } from "./helpers/tmp";
 
 const AUTH: AuthState = { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: true };
@@ -146,6 +148,7 @@ describe("settings credentials", () => {
   async function mount(input: {
     settings?: Settings;
     kickDesk?: KickDeskState | null;
+    youtubeDesk?: YoutubeDeskState | null;
     focusTarget?: SettingsFocus | null;
     onSave?: (patch: SettingsPatch) => Promise<void>;
   } = {}): Promise<void> {
@@ -174,6 +177,7 @@ describe("settings credentials", () => {
       status: STATUS,
       version: "0.36.0",
       kickDesk: input.kickDesk ?? null,
+      youtubeDesk: input.youtubeDesk ?? null,
       focusTarget: input.focusTarget ?? null,
       onSave: input.onSave ?? (async () => undefined),
       onLogin: () => undefined,
@@ -400,5 +404,72 @@ describe("settings credentials", () => {
     await settle();
     expect(field("settings-google-client-id")).not.toBeNull();
     expect(row("settings-google-client")).toBeNull();
+  });
+
+  // #433 Batch 2: the Allow uploads prompt starts the desk's upload-purpose login.
+  it("starts the upload login only when Allow uploads is pressed, and opens the approval page", async () => {
+    const started: string[] = [];
+    const opened: string[] = [];
+    install(EVERYTHING_SAVED);
+    window.streamCleric = {
+      ...(window.streamCleric as StreamClericApi),
+      youtubeAllowUploads: async () => {
+        started.push("allow-uploads");
+        return {
+          connected: true,
+          account: "examplechannel",
+          channelId: "UCexamplechannel00000001",
+          scopes: [YOUTUBE_OAUTH_SCOPE],
+          status: "Waiting for Google to approve YouTube.",
+          login: { verificationUri: "https://accounts.google.com/o/oauth2/v2/auth?state=test", expiresAt: 1 },
+          purpose: "upload",
+          reconnect: null,
+        } satisfies YoutubeDeskState;
+      },
+      openExternal: async (url: string) => {
+        opened.push(url);
+      },
+    } as StreamClericApi;
+
+    await mount({
+      youtubeDesk: {
+        connected: true,
+        account: "examplechannel",
+        channelId: "UCexamplechannel00000001",
+        scopes: [YOUTUBE_OAUTH_SCOPE],
+        status: "Signed in as examplechannel.",
+        login: null,
+        purpose: null,
+        reconnect: null,
+      },
+    });
+
+    const allow = host?.querySelector<HTMLButtonElement>('[data-testid="youtube-uploads-allow"]');
+    expect(allow?.textContent).toBe("Allow uploads");
+    // The button is the explicit action: mounting and every other control leave the login alone.
+    expect(started).toEqual([]);
+
+    await press("youtube-uploads-allow");
+    await settle();
+    expect(started).toEqual(["allow-uploads"]);
+    expect(opened).toEqual(["https://accounts.google.com/o/oauth2/v2/auth?state=test"]);
+  });
+
+  it("shows the quiet line once the connected login can upload", async () => {
+    install(EVERYTHING_SAVED);
+    await mount({
+      youtubeDesk: {
+        connected: true,
+        account: "examplechannel",
+        channelId: "UCexamplechannel00000001",
+        scopes: [YOUTUBE_OAUTH_SCOPE, "https://www.googleapis.com/auth/youtube.upload"],
+        status: "Signed in as examplechannel.",
+        login: null,
+        purpose: null,
+        reconnect: null,
+      },
+    });
+    expect(host?.querySelector('[data-testid="youtube-uploads-allowed"]')?.textContent).toBe("YouTube uploads allowed for Highlights publishing.");
+    expect(host?.querySelector('[data-testid="youtube-uploads-allow"]')).toBeNull();
   });
 });

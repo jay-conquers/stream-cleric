@@ -13,6 +13,8 @@ import { KICK_RELAY_DOCS_URL } from "../src/shared/kick/docs";
 import { overlayEndpoint } from "../src/shared/overlay-address";
 import type { AuthState, ConnectionStatus, Settings } from "../src/shared/types";
 import { defaultOptionalNotices, type OptionalCountNotices } from "../src/shared/optional-counts";
+import { YOUTUBE_OAUTH_SCOPE, YOUTUBE_UPLOAD_SCOPE } from "../src/shared/platform/youtube-scope";
+import type { YoutubeDeskState } from "../src/shared/youtube/desk-state";
 
 const AUTH: AuthState = { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: true };
 const LOGGED_IN: AuthState = {
@@ -579,6 +581,65 @@ describe("settings screen sections", () => {
       { twitch: "none", youtube: "error" },
     );
     expect(errored).toContain("YouTube did not return a member count.");
+  });
+
+  // #433 Batch 2: the uploads prompt beside the YouTube connection.
+  function desk(patch: Partial<YoutubeDeskState> = {}): YoutubeDeskState {
+    return {
+      connected: true,
+      account: "examplechannel",
+      channelId: "UCexamplechannel00000001",
+      scopes: [YOUTUBE_OAUTH_SCOPE],
+      status: "Signed in as examplechannel.",
+      login: null,
+      purpose: null,
+      reconnect: null,
+      ...patch,
+    };
+  }
+
+  function htmlWithDesk(settings: Settings, youtubeDesk: YoutubeDeskState): string {
+    return renderToStaticMarkup(
+      createElement(SettingsView, {
+        settings,
+        auth: AUTH,
+        status: STATUS,
+        version: "0.44.0",
+        youtubeDesk,
+        onSave: async () => undefined,
+        onLogin: () => undefined,
+        onLogout: () => undefined,
+        onOpenConsole: () => undefined,
+      }),
+    );
+  }
+
+  it("asks for upload permission when the connected YouTube login cannot upload", async () => {
+    const html = htmlWithDesk(await loadSettings(), desk());
+    expect(html).toContain("Highlights can publish reels straight to YouTube. That needs upload permission on this connection.");
+    expect(html).toContain('data-testid="youtube-uploads-allow"');
+    expect(html).toContain("Allow uploads");
+    expect(html).not.toContain("YouTube uploads allowed for Highlights publishing.");
+  });
+
+  it("shows a quiet line once the login can upload", async () => {
+    const html = htmlWithDesk(await loadSettings(), desk({ scopes: [YOUTUBE_OAUTH_SCOPE, YOUTUBE_UPLOAD_SCOPE] }));
+    expect(html).toContain("YouTube uploads allowed for Highlights publishing.");
+    expect(html).not.toContain("That needs upload permission");
+    expect(html).not.toContain('data-testid="youtube-uploads-prompt"');
+  });
+
+  it("shows nothing about uploads when YouTube is not connected", async () => {
+    const html = htmlWithDesk(await loadSettings(), desk({
+      connected: false,
+      account: null,
+      channelId: null,
+      scopes: [],
+      status: "YouTube send is not connected.",
+    }));
+    expect(html).not.toContain('data-testid="youtube-uploads-prompt"');
+    expect(html).not.toContain('data-testid="youtube-uploads-allow"');
+    expect(html).not.toContain("YouTube uploads allowed for Highlights publishing.");
   });
 });
 

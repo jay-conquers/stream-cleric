@@ -9,7 +9,7 @@ import { connectionSlotNote, connectedAsLabel } from "../../../shared/platform/c
 import { OpenExternalFallback, useExternalOpen } from "../../external-open";
 import { CheckRow } from "../CheckRow";
 import { ObsConnectionForm } from "../ObsConnectionForm";
-import { OptionalCountPrompt } from "../OptionalCountPrompt";
+import { OptionalCountPrompt, YoutubeUploadsPrompt } from "../OptionalCountPrompt";
 import { PlatformPicker } from "../PlatformPicker";
 import { QuotaMeter } from "../bot-editors";
 import { CredentialField, Field, blockEnter } from "./fields";
@@ -50,7 +50,7 @@ function TwitchAppRecipeBody({ saved, children }: { saved: boolean; children: Re
 
 export function AccountsSection() {
   const vm = useSettingsView();
-  const { auth, botMode, botNote, botSnap, botToken, botTokenSet, botUrl, botUrlSet, busy, changePlatform, channel, cipherAvailable, clientId, connectKick, connectTwitchBot, connectYoutubeBot, connectYoutubeChannel, fieldError, focusField, kickClientId, kickClientSecret, kickDesk, kickOn, kickSecret, kickUrl, logoutTwitchBot, logoutYoutubeBot, logoutYoutubeChannel, obs, onAllowCount, onKickDeskChange, onLogin, onLogout, onOpenConsole, onSave, rumbleOn, saveBotConnection, saveObs, setBotMode, setBotSnap, setBotToken, setBotUrl, setChannel, setClientId, setError, setKickClientId, setKickClientSecret, setKickSecret, setKickUrl, setYoutube, settings, stageDraft, status, twitchBotError, twitchCountNote, twitchOn, youtube, youtubeCountNote, youtubeDesk, youtubeError, youtubeOn } = vm;
+  const { auth, botMode, botNote, botSnap, botToken, botTokenSet, botUrl, botUrlSet, busy, changePlatform, channel, cipherAvailable, clientId, connectKick, connectTwitchBot, connectYoutubeBot, connectYoutubeChannel, fieldError, focusField, kickClientId, kickClientSecret, kickDesk, kickOn, kickSecret, kickUrl, logoutTwitchBot, logoutYoutubeBot, logoutYoutubeChannel, obs, onAllowCount, onAllowUploads, onKickDeskChange, onLogin, onLogout, onOpenConsole, onSave, rumbleOn, saveBotConnection, saveObs, setBotMode, setBotSnap, setBotToken, setBotUrl, setChannel, setClientId, setError, setKickClientId, setKickClientSecret, setKickSecret, setKickUrl, setYoutube, settings, stageDraft, status, twitchBotError, twitchCountNote, twitchOn, youtube, youtubeCountNote, youtubeDesk, youtubeError, youtubeOn, youtubeUploadsNote } = vm;
   return (
     <SettingsSection id="platforms">
               <p className="count">
@@ -268,6 +268,7 @@ export function AccountsSection() {
                     onConnectBot={() => void connectYoutubeBot()}
                     onLogoutBot={() => void logoutYoutubeBot()}
                   />
+                  {youtubeUploadsNote ? <YoutubeUploadsPrompt note={youtubeUploadsNote} onAllow={onAllowUploads} /> : null}
                   <WhoPosts
                     name="youtube"
                     mode={botSnap?.platforms.find((item) => item.id === "youtube")?.accountMode ?? "bot"}

@@ -575,11 +575,13 @@ function ReviewPreview({ runId, name }: { runId: string; name: string }) {
   return <video className="highlight-preview" data-testid="highlight-preview" src={url} controls />;
 }
 
-/** One thumbnail option, fetched as bytes and shown as an image. */
-function ThumbnailOption({ runId, option, name, chosen, busy, onChoose }: {
+/** One thumbnail option, fetched as bytes and shown as an image. The prefix names its pick (reel or VOD). */
+function ThumbnailOption({ runId, option, name, prefix, chosen, busy, onChoose }: {
   runId: string;
   option: "option-a" | "option-b";
   name: string;
+  /** The pick's testid base: `highlight-thumbnail` (reel) or `highlight-vod-thumbnail`. */
+  prefix: string;
   chosen: boolean;
   busy: boolean;
   onChoose: () => void;
@@ -598,13 +600,31 @@ function ThumbnailOption({ runId, option, name, chosen, busy, onChoose }: {
     };
   }, [runId, name]);
   return (
-    <div className="tts-card-settings" data-testid={`highlight-thumbnail-${option}`}>
+    <div className="tts-card-settings" data-testid={`${prefix}-${option}`}>
       {src ? <img className="highlight-thumb" src={src} alt="" /> : <span className="highlight-thumb none" aria-hidden="true" />}
-      <button type="button" className={chosen ? "primary" : "ghost"} data-testid={`highlight-thumbnail-choose-${option}`} disabled={busy} onClick={onChoose}>
+      <button type="button" className={chosen ? "primary" : "ghost"} data-testid={`${prefix}-choose-${option}`} disabled={busy} onClick={onChoose}>
         {chosen ? "Chosen" : "Choose"}
       </button>
     </div>
   );
+}
+
+/** The reel thumbnail outcome in plain words (#433), or an empty line when the view carries none. */
+function reelThumbnailLine(outcome: HighlightsReviewView["reelThumbnail"]): string {
+  if (outcome === "set") return "Reel thumbnail set.";
+  if (outcome === "skipped-no-pick") return "Reel thumbnail: none was picked, so none was set.";
+  if (outcome === "failed") return "Reel thumbnail could not be set.";
+  return "";
+}
+
+/** The VOD thumbnail outcome in plain words, with the surfaced reason when there is one (#433). */
+function vodThumbnailLine(outcome: HighlightsReviewView["vodThumbnail"], note: HighlightsReviewView["vodThumbnailNote"]): string {
+  const reason = note?.trim() ? ` — ${note.trim()}` : "";
+  if (outcome === "set") return "VOD thumbnail set.";
+  if (outcome === "skipped-no-pick") return "VOD thumbnail: none was picked, so the VOD kept YouTube's thumbnail.";
+  if (outcome === "skipped-not-identified") return `VOD thumbnail: the stream's VOD could not be identified${reason}`;
+  if (outcome === "failed") return `VOD thumbnail could not be set${reason}`;
+  return "";
 }
 
 /** The review/approval surface for a run that has picks. */
@@ -639,6 +659,8 @@ function HighlightReviewSection({
   const [logoPath, setLogoPath] = useState("");
   const [exported, setExported] = useState<HighlightsExportResult | null>(null);
   const [exportError, setExportError] = useState("");
+  const [publishError, setPublishError] = useState("");
+  const [publishThumbnailError, setPublishThumbnailError] = useState("");
 
   const apply = useCallback((view: HighlightsReviewView) => {
     setReview(view);
@@ -714,6 +736,16 @@ function HighlightReviewSection({
     }).finally(() => setBusy(""));
   }
 
+  /** The VOD pick is its own record, so choosing it never changes the reel pick (#433). */
+  function chooseVodThumbnail(option: "option-a" | "option-b"): void {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(`choose-vod-${option}`);
+    void bridge.highlightsThumbnailChooseVod(runId, option).then(apply).catch((err: unknown) => {
+      setReviewError(plainIpcError(err, "That VOD thumbnail could not be chosen."));
+    }).finally(() => setBusy(""));
+  }
+
   function pickLogo(): void {
     const bridge = api();
     if (!bridge) return;
@@ -731,6 +763,25 @@ function HighlightReviewSection({
       setExported(result);
     }).catch((err: unknown) => {
       setExportError(plainIpcError(err, "The bundle could not be exported."));
+    }).finally(() => setBusy(""));
+  }
+
+  /**
+   * Upload the reel through the streamer's own connection (#433). A typed
+   * refusal (not connected / uploads not allowed) arrives as the service's
+   * own sentence and lands on the error line unchanged.
+   */
+  function publishReel(): void {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy("publish");
+    setPublishError("");
+    setPublishThumbnailError("");
+    void bridge.highlightsPublish(runId).then((result) => {
+      apply(result.review);
+      if (result.thumbnailError) setPublishThumbnailError(result.thumbnailError);
+    }).catch((err: unknown) => {
+      setPublishError(plainIpcError(err, "The reel could not be published."));
     }).finally(() => setBusy(""));
   }
 
@@ -825,7 +876,7 @@ function HighlightReviewSection({
         </button>
       ) : null}
 
-      {review.state === "rendered" && review.outputs ? (
+      {(review.state === "rendered" || review.state === "published") && review.outputs ? (
         <div data-testid="highlight-review-outputs">
           <strong>Final outputs</strong>
           {review.outputs.reel ? (
@@ -841,12 +892,28 @@ function HighlightReviewSection({
             >
               {busy === "export" ? "Exporting…" : exported ? "Export again" : "Export bundle"}
             </button>
+            {review.state === "rendered" ? (
+              <button
+                type="button"
+                className="primary"
+                data-testid="highlights-publish"
+                disabled={busy !== ""}
+                onClick={publishReel}
+              >
+                {busy === "publish" ? "Publishing…" : "Publish to YouTube"}
+              </button>
+            ) : null}
             {exported ? (
               <button type="button" className="ghost" data-testid="highlights-reveal" onClick={revealBundle}>
                 Show in folder
               </button>
             ) : null}
           </div>
+          {review.state === "rendered" ? (
+            <p className="form-note" data-testid="highlights-publish-note">
+              Uploads the reel to your YouTube channel and sets the thumbnails you picked.
+            </p>
+          ) : null}
           {!exportFolder.trim() ? (
             <p className="form-note" data-testid="highlights-export-needs-folder">
               Choose an export folder above to export this reel.
@@ -856,6 +923,21 @@ function HighlightReviewSection({
             <p className="form-note" data-testid="highlights-export-result">Exported to {exported.folder}</p>
           ) : null}
           {exportError ? <p className="form-error" data-testid="highlights-export-error">{exportError}</p> : null}
+          {publishError ? <p className="form-error" data-testid="highlights-publish-error">{publishError}</p> : null}
+          {publishThumbnailError ? <p className="form-error" data-testid="highlights-publish-thumbnail-error">{publishThumbnailError}</p> : null}
+          {review.state === "published" ? (
+            <div data-testid="highlights-published">
+              <p data-testid="highlights-published-id">Video ID: {review.publishedVideoId || "unknown"}</p>
+              <div data-testid="highlights-published-thumbnails">
+                {reelThumbnailLine(review.reelThumbnail) ? (
+                  <p data-testid="highlights-published-reel-thumbnail">{reelThumbnailLine(review.reelThumbnail)}</p>
+                ) : null}
+                {vodThumbnailLine(review.vodThumbnail, review.vodThumbnailNote) ? (
+                  <p data-testid="highlights-published-vod-thumbnail">{vodThumbnailLine(review.vodThumbnail, review.vodThumbnailNote)}</p>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -951,13 +1033,32 @@ function HighlightReviewSection({
           {busy === "thumbnails" ? "Generating…" : "Generate thumbnails"}
         </button>
         {optionA || optionB ? (
-          <div className="file-row" data-testid="highlight-thumbnail-options">
-            {optionA ? (
-              <ThumbnailOption runId={runId} option="option-a" name="option-a.jpg" chosen={review.chosenThumbnail === "option-a"} busy={busy !== ""} onChoose={() => chooseThumbnail("option-a")} />
-            ) : null}
-            {optionB ? (
-              <ThumbnailOption runId={runId} option="option-b" name="option-b.jpg" chosen={review.chosenThumbnail === "option-b"} busy={busy !== ""} onChoose={() => chooseThumbnail("option-b")} />
-            ) : null}
+          <div data-testid="highlight-thumbnail-reel-row">
+            <span className="dash-slot-label">Reel thumbnail</span>
+            <div className="file-row" data-testid="highlight-thumbnail-options">
+              {optionA ? (
+                <ThumbnailOption runId={runId} option="option-a" name="option-a.jpg" prefix="highlight-thumbnail" chosen={review.chosenThumbnail === "option-a"} busy={busy !== ""} onChoose={() => chooseThumbnail("option-a")} />
+              ) : null}
+              {optionB ? (
+                <ThumbnailOption runId={runId} option="option-b" name="option-b.jpg" prefix="highlight-thumbnail" chosen={review.chosenThumbnail === "option-b"} busy={busy !== ""} onChoose={() => chooseThumbnail("option-b")} />
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {optionA || optionB ? (
+          <div data-testid="highlight-vod-thumbnail-row">
+            <span className="dash-slot-label">VOD thumbnail</span>
+            <p className="form-note" data-testid="highlight-vod-thumbnail-note">
+              The thumbnail for the full stream VOD. If you don&apos;t pick one, the VOD keeps the thumbnail YouTube gives it.
+            </p>
+            <div className="file-row" data-testid="highlight-vod-thumbnail-options">
+              {optionA ? (
+                <ThumbnailOption runId={runId} option="option-a" name="option-a.jpg" prefix="highlight-vod-thumbnail" chosen={review.chosenVodThumbnail === "option-a"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-a")} />
+              ) : null}
+              {optionB ? (
+                <ThumbnailOption runId={runId} option="option-b" name="option-b.jpg" prefix="highlight-vod-thumbnail" chosen={review.chosenVodThumbnail === "option-b"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-b")} />
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>

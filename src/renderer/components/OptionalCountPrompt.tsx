@@ -67,6 +67,42 @@ export function OptionalCountPrompt({
 }
 
 /**
+ * The uploads line's one state (#433): nothing when YouTube is not connected,
+ * the allow prompt when the saved login cannot upload, and a quiet line once
+ * it can. Nothing here starts a login.
+ */
+export interface UploadsNote {
+  kind: "allow" | "allowed";
+}
+
+export function uploadsPromptNote(input: { connected: boolean; canUpload: boolean }): UploadsNote | null {
+  if (!input.connected) return null;
+  return { kind: input.canUpload ? "allowed" : "allow" };
+}
+
+/**
+ * Settings → Accounts' uploads prompt. The Allow uploads button is the only
+ * control that starts the desk's existing upload-purpose login.
+ */
+export function YoutubeUploadsPrompt({ note, onAllow }: { note: UploadsNote; onAllow?: () => void }): ReactNode {
+  if (note.kind === "allowed") {
+    return (
+      <p className="count" data-testid="youtube-uploads-allowed">
+        YouTube uploads allowed for Highlights publishing.
+      </p>
+    );
+  }
+  return (
+    <p className="form-note" data-testid="youtube-uploads-prompt">
+      Highlights can publish reels straight to YouTube. That needs upload permission on this connection.{" "}
+      <button type="button" data-testid="youtube-uploads-allow" onClick={() => onAllow?.()}>
+        Allow uploads
+      </button>
+    </p>
+  );
+}
+
+/**
  * Shown when the open layout or an installed package lists the key.
  * The Allow button is the only control that can start the extra login.
  */

@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HighlightCandidateCard, HighlightsView } from "../src/renderer/components/HighlightsView";
 import { defaultHighlights, type HighlightsPatch, type HighlightsSettings, type HighlightsRunView } from "../src/shared/highlights";
 import type { HighlightsCandidateView, HighlightsCandidatesView } from "../src/shared/highlights-candidates";
+import type { HighlightsReviewView } from "../src/shared/highlights-review";
 import type { ObsConnectionPublic } from "../src/shared/obs-connection";
 import type { StreamClericApi } from "../src/shared/api";
 
@@ -1349,5 +1350,182 @@ describe("Highlights view", () => {
     expect(page.querySelector('[data-testid="highlight-clip-pick-transcript-0"]')?.textContent).toContain("that was huge");
     expect(page.querySelector('[data-testid="highlight-clip-pick-not-ready-1"]')?.textContent).toContain("The clip is still processing.");
     expect(page.querySelectorAll('[data-testid="highlight-preview"]').length).toBe(1);
+  });
+
+  // #433 Batch 2: the publish UI, the two thumbnail picks, and the published state.
+  const THUMBNAILS: HighlightsReviewView["thumbnails"] = {
+    "option-a": "/runs/run-1/thumbnails/option-a.jpg",
+    "option-b": "/runs/run-1/thumbnails/option-b.jpg",
+  };
+
+  function finishedRun(): HighlightsRunView {
+    return run({
+      status: "success",
+      report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: Date.now() },
+    });
+  }
+
+  function reviewView(patch: Partial<HighlightsReviewView> = {}): HighlightsReviewView {
+    return {
+      runId: "run-1",
+      state: "in-review",
+      reelTitleLine: "",
+      vodTitleLine: "",
+      previews: [],
+      outputs: null,
+      chosenThumbnail: null,
+      thumbnails: THUMBNAILS,
+      ...patch,
+    };
+  }
+
+  function reviewBridge(review: () => HighlightsReviewView, overrides: Partial<StreamClericApi> = {}): StreamClericApi {
+    return bridge({
+      highlightsListRuns: async () => [finishedRun()],
+      highlightsCandidates: async () => candidates([candidate()]),
+      highlightsSelection: async () => ({ version: 1, picks: [{ startSec: 30, endSec: 60 }], updatedAt: 1 }),
+      highlightsReview: async () => review(),
+      highlightsMediaRead: async () => null,
+      ...overrides,
+    });
+  }
+
+  async function mountReview(): Promise<HTMLDivElement> {
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...defaultHighlights(), sourceFolder: "/recordings", exportFolder: "/exports", autoPrepareOfferSeen: true, reelBuildOfferSeen: true },
+      onSaveHighlights: async () => undefined,
+    }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    return page;
+  }
+
+  it("labels the two thumbnail picks and keeps the VOD pick separate from the reel pick", async () => {
+    const reelChoices: string[] = [];
+    const vodChoices: string[] = [];
+    const initial = reviewView({ chosenThumbnail: "option-a" });
+    window.streamCleric = reviewBridge(() => initial, {
+      highlightsThumbnailChoose: async (_runId: string, option: "option-a" | "option-b") => {
+        reelChoices.push(option);
+        return { ...initial, chosenThumbnail: option };
+      },
+      highlightsThumbnailChooseVod: async (_runId: string, option: "option-a" | "option-b") => {
+        vodChoices.push(option);
+        return { ...initial, chosenVodThumbnail: option };
+      },
+    });
+    const page = await mountReview();
+
+    expect(page.querySelector('[data-testid="highlight-thumbnail-reel-row"]')?.textContent).toContain("Reel thumbnail");
+    const vodRow = page.querySelector('[data-testid="highlight-vod-thumbnail-row"]');
+    expect(vodRow?.textContent).toContain("VOD thumbnail");
+    expect(vodRow?.textContent).toContain("The thumbnail for the full stream VOD. If you don't pick one, the VOD keeps the thumbnail YouTube gives it.");
+    expect(page.querySelector('[data-testid="highlight-vod-thumbnail-choose-option-a"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="highlight-vod-thumbnail-choose-option-b"]')).not.toBeNull();
+    // The reel pick is option-a; the VOD pick starts empty and stays independent.
+    expect(page.querySelector('[data-testid="highlight-thumbnail-choose-option-a"]')?.textContent).toBe("Chosen");
+    expect(page.querySelector('[data-testid="highlight-vod-thumbnail-choose-option-a"]')?.textContent).toBe("Choose");
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlight-vod-thumbnail-choose-option-b"]')?.click();
+    });
+
+    expect(vodChoices).toEqual(["option-b"]);
+    expect(reelChoices).toEqual([]);
+    expect(page.querySelector('[data-testid="highlight-vod-thumbnail-choose-option-b"]')?.textContent).toBe("Chosen");
+    expect(page.querySelector('[data-testid="highlight-thumbnail-choose-option-a"]')?.textContent).toBe("Chosen");
+    expect(page.querySelector('[data-testid="highlight-thumbnail-choose-option-b"]')?.textContent).toBe("Choose");
+  });
+
+  it("publishes a rendered reel from Final outputs and shows a thumbnail failure after the video lands", async () => {
+    const published: string[] = [];
+    const rendered = reviewView({ state: "rendered", outputs: { reel: "/runs/run-1/reel.mp4" } });
+    window.streamCleric = reviewBridge(() => rendered, {
+      highlightsPublish: async (runId: string) => {
+        published.push(runId);
+        return {
+          review: {
+            ...rendered,
+            state: "published",
+            publishedAt: 9,
+            publishedVideoId: "vid-123",
+            reelThumbnail: "set",
+            vodThumbnail: "failed",
+            vodThumbnailNote: "Thumbnails.set returned 403.",
+          },
+          thumbnailError: "The VOD thumbnail could not be set: Thumbnails.set returned 403.",
+        };
+      },
+    });
+    const page = await mountReview();
+
+    const button = page.querySelector<HTMLButtonElement>('[data-testid="highlights-publish"]');
+    expect(button?.textContent).toBe("Publish to YouTube");
+    expect(page.querySelector('[data-testid="highlights-publish-note"]')?.textContent).toContain("Uploads the reel to your YouTube channel and sets the thumbnails you picked.");
+
+    await act(async () => {
+      button?.click();
+    });
+
+    expect(published).toEqual(["run-1"]);
+    expect(page.querySelector('[data-testid="highlight-review-state"]')?.textContent).toBe("Published.");
+    expect(page.querySelector('[data-testid="highlights-publish-thumbnail-error"]')?.textContent).toContain("The VOD thumbnail could not be set");
+    expect(page.querySelector('[data-testid="highlights-published-id"]')?.textContent).toContain("vid-123");
+  });
+
+  it("surfaces a typed publish refusal through the error line unchanged", async () => {
+    const rendered = reviewView({ state: "rendered", outputs: { reel: "/runs/run-1/reel.mp4" } });
+    window.streamCleric = reviewBridge(() => rendered, {
+      highlightsPublish: async () => {
+        throw new Error("Allow YouTube uploads on your account before publishing.");
+      },
+    });
+    const page = await mountReview();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-publish"]')?.click();
+    });
+    expect(page.querySelector('[data-testid="highlights-publish-error"]')?.textContent).toBe("Allow YouTube uploads on your account before publishing.");
+    expect(page.querySelector('[data-testid="highlight-review-state"]')?.textContent).toBe("Rendered.");
+  });
+
+  it("describes each published thumbnail outcome in plain words, including an unpicked VOD", async () => {
+    const cases: ReadonlyArray<[Partial<HighlightsReviewView>, string[]]> = [
+      [
+        { reelThumbnail: "set", vodThumbnail: "set" },
+        ["Reel thumbnail set.", "VOD thumbnail set."],
+      ],
+      [
+        { reelThumbnail: "skipped-no-pick", vodThumbnail: "skipped-no-pick" },
+        ["Reel thumbnail: none was picked, so none was set.", "VOD thumbnail: none was picked, so the VOD kept YouTube's thumbnail."],
+      ],
+      [
+        { reelThumbnail: "failed", vodThumbnail: "skipped-not-identified", vodThumbnailNote: "No upload matched the stream." },
+        ["Reel thumbnail could not be set.", "VOD thumbnail: the stream's VOD could not be identified — No upload matched the stream."],
+      ],
+      [
+        { reelThumbnail: "failed", vodThumbnail: "failed", vodThumbnailNote: "Thumbnails.set returned 403." },
+        ["Reel thumbnail could not be set.", "VOD thumbnail could not be set — Thumbnails.set returned 403."],
+      ],
+    ];
+
+    for (const [outcomes, lines] of cases) {
+      window.streamCleric = reviewBridge(() => reviewView({
+        state: "published",
+        outputs: { reel: "/runs/run-1/reel.mp4" },
+        publishedAt: 9,
+        publishedVideoId: "vid-42",
+        ...outcomes,
+      }));
+      const page = await mountReview();
+      expect(page.querySelector('[data-testid="highlights-published-id"]')?.textContent).toContain("vid-42");
+      const block = page.querySelector('[data-testid="highlights-published-thumbnails"]');
+      for (const line of lines) expect(block?.textContent).toContain(line);
+
+      act(() => root?.unmount());
+      host?.remove();
+      root = null;
+      host = null;
+    }
   });
 });
