@@ -343,16 +343,23 @@ describe("clips phase machinery (report-gated long step)", () => {
       },
     });
     void runner.startReview(manifest.runId);
+    // Condition-based waits with a generous deadline: under full-suite
+    // parallel load the async chain into the clips step plus the durable
+    // heartbeat write can take well over a few hundred milliseconds of wall
+    // clock, so a short fixed polling budget flakes. The assertions below
+    // are unchanged.
+    const waitFor = async (condition: () => boolean): Promise<void> => {
+      const deadline = Date.now() + 10_000;
+      while (!condition() && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    };
     // The heartbeat tick is scheduled once the clips step is running.
-    for (let i = 0; i < 50 && ticks.length === 0; i += 1) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    await waitFor(() => ticks.length > 0);
     expect(ticks.length).toBeGreaterThan(0);
     clock = BASE + 10_000;
     ticks[0]?.();
-    for (let i = 0; i < 50 && store.read(manifest.runId)?.heartbeat !== BASE + 10_000; i += 1) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    await waitFor(() => store.read(manifest.runId)?.heartbeat === BASE + 10_000);
     expect(store.read(manifest.runId)?.heartbeat).toBe(BASE + 10_000);
   });
 });
