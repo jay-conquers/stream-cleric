@@ -29,6 +29,8 @@ export interface ClipPickState {
   ready: boolean;
   /** The pick overlaps a muted segment of the source VOD. */
   muted: boolean;
+  /** The pick's source, canonical form (omitted for the primary `s1`). */
+  sourceKey?: string;
 }
 
 /** The two thumbnail title lines the review screen edits. Recorded from milestone 1. */
@@ -161,6 +163,7 @@ export function parseReview(value: unknown): HighlightsReview | null {
           endSec: pick.endSec,
           ready: pick.ready === true,
           muted: pick.muted === true,
+          ...(typeof pick.sourceKey === "string" && pick.sourceKey ? { sourceKey: pick.sourceKey } : {}),
         });
       }
       review.clips = { picks: parsed };

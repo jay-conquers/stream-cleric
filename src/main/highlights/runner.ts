@@ -13,7 +13,7 @@ import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence, ShortlistCa
 import { mapSignalsToRecording, parseHighlightSignals, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
 import type { HighlightsSettings, JobManifest, JobSource, RunReport, RunSource } from "../../shared/highlights";
 import { concatList, intermediateArgs } from "../../shared/highlights-render";
-import { snapPickRange, type SnapRange } from "../../shared/highlights-snap";
+import { snapPickRange } from "../../shared/highlights-snap";
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import { HEARTBEAT_MS, closeClipsForSources, type HighlightsJobStore } from "./job-store";
 import type { MediaRunner } from "./media";
@@ -23,8 +23,8 @@ import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
 import type { HighlightPick } from "../../shared/highlights-selection";
-import { formatYmd, primarySourceOf, sourceDisplayName, sourceNameOf, sourcePathOf, sourceStartMsOf, sourceTitleOf, sourcesOf } from "./source";
-import { sourceArtifactDir } from "./source-artifacts";
+import { formatYmd, sourceDisplayName, sourceNameOf, sourceStartMsOf, sourceTitleOf, sourcesOf } from "./source";
+import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
 import {
   CLIPS_CONFIRM_BUDGET_MS,
   CLIPS_DOWNLOAD_WINDOW_MS,
@@ -98,6 +98,11 @@ type WorkStep = "source" | "transcribe" | "scan" | "shortlist" | "clips" | "revi
 interface StepOutcome {
   artifact?: string;
   detail?: string;
+  /**
+   * Per-source artifacts, keyed `"<step>:<sourceKey>"`, merged into the report's
+   * artifacts map alongside the single `artifact` (multi-source runs only).
+   */
+  artifacts?: Record<string, string>;
   /**
    * The run's transcript-degradation state, resolved by the transcribe and
    * clips steps. `noTranscript` is true when every source lacks a transcript;
@@ -285,7 +290,7 @@ export class HighlightsRunner {
    */
   startReview(runId: string): Promise<JobManifest> {
     return this.runPostSequence(runId, (manifest) =>
-      primarySourceOf(manifest).kind === "twitch-vod" ? ["clips", "review"] : ["review"],
+      sourcesOf(manifest).some((runSource) => runSource.source.kind === "twitch-vod") ? ["clips", "review"] : ["review"],
     );
   }
 
@@ -298,7 +303,7 @@ export class HighlightsRunner {
    */
   renderFinal(runId: string): Promise<JobManifest> {
     return this.runPostSequence(runId, (manifest) =>
-      primarySourceOf(manifest).kind === "twitch-vod" ? ["clips", "render"] : ["render"],
+      sourcesOf(manifest).some((runSource) => runSource.source.kind === "twitch-vod") ? ["clips", "render"] : ["render"],
     );
   }
 
@@ -373,7 +378,12 @@ export class HighlightsRunner {
     let stopHeartbeat: (() => Promise<void>) | null = null;
     try {
       stopHeartbeat = this.armHeartbeat(runId);
-      const outcome = await this.withTimeout(step, () => this.performStep(step, runId, stepController.signal), stepController);
+      // The clips step re-arms its timeout per source (mirroring the prep
+      // loop), so it is not wrapped in the step-level timeout; review and
+      // render keep the single step-level budget.
+      const outcome = step === "clips"
+        ? await this.performStep(step, runId, stepController.signal)
+        : await this.withTimeout(step, () => this.performStep(step, runId, stepController.signal), stepController);
       // Quiesce the heartbeat before the terminal write: a tick that read the
       // still-running manifest must not queue behind this write and undo it.
       await stopHeartbeat();
@@ -441,6 +451,7 @@ export class HighlightsRunner {
       if (current.steps[step].status === "done") continue;
       const result = await this.runStep(current, step, signal);
       if (result.artifact) artifacts[step] = result.artifact;
+      if (result.artifacts) Object.assign(artifacts, result.artifacts);
       current = result.manifest;
       if (current.report) {
         // Carry the artifacts of steps that finished before this one failed.
@@ -459,7 +470,7 @@ export class HighlightsRunner {
     return this.finish(current, artifacts, "success", summary, undefined, "");
   }
 
-  private async runStep(manifest: JobManifest, step: WorkStep, runSignal: AbortSignal): Promise<{ manifest: JobManifest; artifact?: string }> {
+  private async runStep(manifest: JobManifest, step: WorkStep, runSignal: AbortSignal): Promise<{ manifest: JobManifest; artifact?: string; artifacts?: Record<string, string> }> {
     const started = this.now();
     const runId = manifest.runId;
     // Per-step controller: a step failure aborts this so the step's child work
@@ -498,7 +509,7 @@ export class HighlightsRunner {
       const done = applyTranscriptState(base, outcome.transcript);
       await this.store.write(done);
       this.log(`highlights step done: ${step}${outcome.detail ? `: ${outcome.detail}` : ""}`);
-      return { manifest: done, artifact: outcome.artifact };
+      return { manifest: done, artifact: outcome.artifact, artifacts: outcome.artifacts };
     } catch (err) {
       await stopHeartbeat?.();
       if (runSignal.aborted) {
@@ -581,7 +592,17 @@ export class HighlightsRunner {
       (_runSource, sourceDir) => readDuration(path.join(sourceDir, "probe.json")) > 0,
       (runSource, sourceDir) => this.performSourceWork(runSource, sourceDir),
     );
-    return { artifact: path.join(sourceArtifactDir(dir, manifest.sources, manifest.sources[0].key), "probe.json") };
+    return { artifact: path.join(sourceArtifactDir(dir, manifest.sources, manifest.sources[0].key), "probe.json"), artifacts: this.perSourceArtifacts(manifest, dir, "source", "probe.json") };
+  }
+
+  /** The per-source artifact paths for a prep step, keyed `"<step>:<sourceKey>"` (multi-source only). */
+  private perSourceArtifacts(manifest: JobManifest, dir: string, step: string, file: string): Record<string, string> | undefined {
+    if (manifest.sources.length <= 1) return undefined;
+    const artifacts: Record<string, string> = {};
+    for (const runSource of manifest.sources) {
+      artifacts[`${step}:${runSource.key}`] = path.join(sourceArtifactDir(dir, manifest.sources, runSource.key), file);
+    }
+    return artifacts;
   }
 
   private async performSourceWork(runSource: RunSource, sourceDir: string): Promise<void> {
@@ -630,6 +651,7 @@ export class HighlightsRunner {
       : (allNoTranscript ? SIGNALS_ONLY_DETAIL : undefined);
     return {
       artifact: path.join(sourceArtifactDir(dir, manifest.sources, manifest.sources[0].key), "transcript.json"),
+      artifacts: this.perSourceArtifacts(manifest, dir, "transcribe", "transcript.json"),
       ...(detail ? { detail } : {}),
       transcript: { noTranscript: allNoTranscript, sources: degradedSources.map((rs) => rs.key) },
     };
@@ -666,7 +688,7 @@ export class HighlightsRunner {
       (_runSource, sourceDir) => readScan(path.join(sourceDir, "scan.json")) !== null,
       (runSource, sourceDir, childSignal) => this.performScanWork(runSource, sourceDir, childSignal),
     );
-    return { artifact: path.join(sourceArtifactDir(dir, manifest.sources, manifest.sources[0].key), "scan.json") };
+    return { artifact: path.join(sourceArtifactDir(dir, manifest.sources, manifest.sources[0].key), "scan.json"), artifacts: this.perSourceArtifacts(manifest, dir, "scan", "scan.json") };
   }
 
   private async performScanWork(runSource: RunSource, sourceDir: string, signal: AbortSignal): Promise<void> {
@@ -692,6 +714,18 @@ export class HighlightsRunner {
       (runSource, sourceDir) => Promise.resolve(this.buildSourceCandidates(runSource, sourceDir)),
     );
     const candidates = results.flatMap((result) => result.value);
+    // Multi-source runs also persist each source's own tagged candidate list
+    // (design §5), which MS-6's assembly reuses; single-source keeps the
+    // root-only shape.
+    if (manifest.sources.length > 1) {
+      for (const result of results) {
+        const sourceDir = sourceArtifactDir(dir, manifest.sources, result.runSource.key);
+        writeArtifact(path.join(sourceDir, "candidates.json"), {
+          candidates: result.value,
+          quiet: result.value.length === 0,
+        });
+      }
+    }
     writeArtifact(path.join(dir, "candidates.json"), {
       candidates,
       quiet: candidates.length === 0,
@@ -721,25 +755,42 @@ export class HighlightsRunner {
 
   private async performStep(step: WorkStep, runId: string, signal: AbortSignal): Promise<StepOutcome> {
     const manifest = this.store.read(runId);
-    const primary = manifest ? primarySourceOf(manifest) : null;
-    const sourcePath = primary ? sourcePathOf(primary) : "";
     const dir = this.store.dirOf(runId);
     if (step === "clips") {
       return this.performClipsStep(runId, dir, signal);
     }
+    if (!manifest) throw new StepError(`The ${step} step could not be found.`);
     if (step === "review") {
-      if (primary?.kind === "twitch-vod") {
-        return { artifact: await this.renderClipPreviews(primary, dir, signal) };
-      }
-      return { artifact: await this.renderPreviews(sourcePath, dir, manifest?.sources ?? [], signal) };
+      return { artifact: await this.renderPreviewsForRun(manifest, dir, signal) };
     }
     if (step === "render") {
-      if (primary?.kind === "twitch-vod") {
-        return { artifact: await this.renderClipFinal(primary, dir, signal) };
-      }
-      return { artifact: await this.renderFinalStep(sourcePath, dir, manifest?.sources ?? [], signal) };
+      return { artifact: await this.renderFinalForRun(manifest, dir, signal) };
     }
     throw new StepError(`The ${step} step is not a post-prep step.`);
+  }
+
+  /** The `review` step's dispatcher: single-vod, all-file, and mixed/multi paths. */
+  private async renderPreviewsForRun(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<string> {
+    const sources = manifest.sources;
+    if (sources.length === 1 && sources[0].source.kind === "twitch-vod") {
+      return this.renderClipPreviews(sources[0].source, dir, signal);
+    }
+    if (!sources.some((runSource) => runSource.source.kind === "twitch-vod")) {
+      return this.renderPreviews(dir, sources, signal);
+    }
+    return this.renderPreviewsCombined(manifest, dir, signal);
+  }
+
+  /** The `render` step's dispatcher: single-vod, all-file, and mixed/multi paths. */
+  private async renderFinalForRun(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<string> {
+    const sources = manifest.sources;
+    if (sources.length === 1 && sources[0].source.kind === "twitch-vod") {
+      return this.renderClipFinal(sources[0].source, dir, signal);
+    }
+    if (!sources.some((runSource) => runSource.source.kind === "twitch-vod")) {
+      return this.renderFinalStep(dir, sources, signal);
+    }
+    return this.renderFinalCombined(manifest, dir, signal);
   }
 
   /**
@@ -783,15 +834,18 @@ export class HighlightsRunner {
     for (let index = 0; index < chunkCount; index += 1) {
       const startSec = index * TRANSCRIBE_CHUNK_SEC;
       const chunkFile = path.join(dir, `transcript-chunk-${index}.json`);
+      const chunkWav = path.join(dir, `chunk-${index}.wav`);
       // A chunk file that already exists and parses is reused, never
       // re-transcribed — this is what lets a retry resume at the missing
       // chunk instead of restarting.
       const existing = readChunk(chunkFile);
       if (existing) {
         chunks.push(existing.segments);
+        // The chunk WAV is reclaimed once its transcript chunk exists (design
+        // §5); a cached chunk's WAV is already gone, so this is a defensive no-op.
+        fs.rmSync(chunkWav, { force: true });
         continue;
       }
-      const chunkWav = path.join(dir, `chunk-${index}.wav`);
       const cut = await this.media.run("ffmpeg", transcriptionChunkArgs(wav, startSec, TRANSCRIBE_CHUNK_SEC, chunkWav), { signal });
       if (!cut.ok) throw new StepError(cut.message);
       if (cut.code !== 0) throw new StepError("The recording could not be transcribed.");
@@ -803,6 +857,8 @@ export class HighlightsRunner {
       if (!transcribed.ok) throw new StepError(transcribed.detail ? `${transcribed.message} ${transcribed.detail}` : transcribed.message, transcribed.code);
       const offsetSegments = transcribed.segments.map((segment) => offsetSegment(segment, startSec));
       writeArtifact(chunkFile, { startSec, segments: offsetSegments });
+      // The chunk WAV is reclaimed once its transcript chunk exists (design §5).
+      fs.rmSync(chunkWav, { force: true });
       chunks.push(offsetSegments);
     }
     const artifact = path.join(dir, "transcript.json");
@@ -815,19 +871,23 @@ export class HighlightsRunner {
    * boundaries on ITS OWN source's transcript, silence, and duration (via the
    * resolver and the pick's normalized source key), preserving pick order.
    */
-  private renderRanges(dir: string, sources: RunSource[]): SnapRange[] {
+  private renderRanges(dir: string, sources: RunSource[]): Array<{ sourcePath: string; startSec: number; endSec: number }> {
     const picks = readSelection(dir).picks;
     return picks.map((pick) => {
-      const sourceDir = sourceArtifactDir(dir, sources, normalizeSourceKey(pick.sourceKey));
+      const key = normalizeSourceKey(pick.sourceKey);
+      const runSource = sourceForKey(sources, key);
+      const sourcePath = runSource?.source.kind === "file" ? runSource.source.path : "";
+      const sourceDir = sourceArtifactDir(dir, sources, key);
       const transcript = readSegments(path.join(sourceDir, "transcript.json"));
       const scan = readScan(path.join(sourceDir, "scan.json"));
       const durationSec = readDuration(path.join(sourceDir, "probe.json")) / 1000;
-      return snapPickRange(pick, transcript, scan?.silence ?? [], durationSec);
+      const snap = snapPickRange(pick, transcript, scan?.silence ?? [], durationSec);
+      return { sourcePath, startSec: snap.startSec, endSec: snap.endSec };
     });
   }
 
   /** The `review` step: render each pick to a playable preview. */
-  private async renderPreviews(sourcePath: string, dir: string, sources: RunSource[], signal: AbortSignal): Promise<string> {
+  private async renderPreviews(dir: string, sources: RunSource[], signal: AbortSignal): Promise<string> {
     const picks = this.renderRanges(dir, sources);
     const previewsDir = path.join(dir, "previews");
     fs.mkdirSync(previewsDir, { recursive: true });
@@ -835,7 +895,7 @@ export class HighlightsRunner {
       const pick = picks[index];
       if (!pick) continue;
       const out = path.join(previewsDir, `preview-${index}.mp4`);
-      const result = await this.media.run("ffmpeg", intermediateArgs(sourcePath, pick.startSec, pick.endSec, out), { signal });
+      const result = await this.media.run("ffmpeg", intermediateArgs(pick.sourcePath, pick.startSec, pick.endSec, out), { signal });
       if (!result.ok) throw new StepError(result.message);
       if (result.code !== 0) throw new StepError("A preview could not be rendered.");
     }
@@ -843,7 +903,7 @@ export class HighlightsRunner {
   }
 
   /** The `render` step: reel (concat + two-pass loudnorm). */
-  private async renderFinalStep(sourcePath: string, dir: string, sources: RunSource[], signal: AbortSignal): Promise<string> {
+  private async renderFinalStep(dir: string, sources: RunSource[], signal: AbortSignal): Promise<string> {
     const picks = this.renderRanges(dir, sources);
     const reelDir = path.join(dir, "reel");
     fs.mkdirSync(reelDir, { recursive: true });
@@ -852,7 +912,7 @@ export class HighlightsRunner {
       const pick = picks[index];
       if (!pick) continue;
       const out = path.join(reelDir, `intermediate-${index}.mp4`);
-      const result = await this.media.run("ffmpeg", intermediateArgs(sourcePath, pick.startSec, pick.endSec, out), { signal });
+      const result = await this.media.run("ffmpeg", intermediateArgs(pick.sourcePath, pick.startSec, pick.endSec, out), { signal });
       if (!result.ok) throw new StepError(result.message);
       if (result.code !== 0) throw new StepError("A clip could not be cut for the reel.");
       intermediates.push(out);
@@ -871,6 +931,114 @@ export class HighlightsRunner {
   /** A twitch-vod run's media plans: each pick cut from its downloaded tile files (#443 CP-6). */
   private clipPlans(source: Extract<JobSource, { kind: "twitch-vod" }>, dir: string): PickMediaPlan[] {
     return planPickMedia(readSelection(dir).picks, source.vodDurationSec, readSegmentMap(dir));
+  }
+
+  /** Every vod source's picks' media plans, with their GLOBAL selection index and source key (multi-source §3). */
+  private clipPlansForRun(dir: string, sources: RunSource[]): PickMediaPlan[] {
+    const picks = readSelection(dir).picks;
+    const out: PickMediaPlan[] = [];
+    for (const runSource of sources) {
+      if (runSource.source.kind !== "twitch-vod") continue;
+      const source = runSource.source;
+      const sourceDir = sourceArtifactDir(dir, sources, runSource.key);
+      const map = readSegmentMap(sourceDir);
+      const indices: number[] = [];
+      const sourcePicks: HighlightPick[] = [];
+      for (let i = 0; i < picks.length; i += 1) {
+        const pick = picks[i];
+        if (pick && normalizeSourceKey(pick.sourceKey) === runSource.key) {
+          indices.push(i);
+          sourcePicks.push(pick);
+        }
+      }
+      const plans = planPickMedia(sourcePicks, source.vodDurationSec, map);
+      for (let j = 0; j < plans.length; j += 1) {
+        const plan = plans[j];
+        out.push({ ...plan, index: indices[j], sourceKey: canonicalSourceKey(runSource.key) });
+      }
+    }
+    out.sort((a, b) => a.index - b.index);
+    return out;
+  }
+
+  /**
+   * The `review` step for a mixed or multi-source run: render every pick in
+   * selection order, vod picks cut from their source's tiles and file picks
+   * from their own recording, into the one previews dir.
+   */
+  private async renderPreviewsCombined(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<string> {
+    const picks = readSelection(dir).picks;
+    const plans = this.clipPlansForRun(dir, manifest.sources);
+    const ranges = this.renderRanges(dir, manifest.sources);
+    const planByIndex = new Map(plans.map((plan) => [plan.index, plan]));
+    const previewsDir = path.join(dir, "previews");
+    fs.mkdirSync(previewsDir, { recursive: true });
+    // A preview left from an earlier, larger pick set would not belong to this cut.
+    const current = new Set(picks.map((_pick, index) => `preview-${index}.mp4`));
+    for (const name of fs.readdirSync(previewsDir)) {
+      if (/^preview-\d+\.mp4$/.test(name) && !current.has(name)) {
+        await fs.promises.rm(path.join(previewsDir, name), { force: true }).catch(() => undefined);
+      }
+    }
+    for (let index = 0; index < picks.length; index += 1) {
+      const out = path.join(previewsDir, `preview-${index}.mp4`);
+      const plan = planByIndex.get(index);
+      if (plan) {
+        if (!plan.ready) {
+          await fs.promises.rm(out, { force: true }).catch(() => undefined);
+          continue;
+        }
+        await this.cutClipRanges(plan.ranges, out, path.join(previewsDir, "parts"), `preview-${index}`, signal, "A preview could not be rendered.");
+        continue;
+      }
+      const range = ranges[index];
+      if (!range || range.sourcePath === "") continue;
+      const result = await this.media.run("ffmpeg", intermediateArgs(range.sourcePath, range.startSec, range.endSec, out), { signal });
+      if (!result.ok) throw new StepError(result.message);
+      if (result.code !== 0) throw new StepError("A preview could not be rendered.");
+    }
+    return previewsDir;
+  }
+
+  /**
+   * The `render` step for a mixed or multi-source run: cut each pick (vod from
+   * its source's tiles, file from its own recording) in selection order, then
+   * assemble the reel through the existing concat + loudnorm pipeline.
+   */
+  private async renderFinalCombined(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<string> {
+    const picks = readSelection(dir).picks;
+    const plans = this.clipPlansForRun(dir, manifest.sources);
+    const notReady = plans.filter((plan) => !plan.ready);
+    if (notReady.length > 0) throw new StepError(clipReadinessRefusal(notReady));
+    const ranges = this.renderRanges(dir, manifest.sources);
+    const planByIndex = new Map(plans.map((plan) => [plan.index, plan]));
+    const reelDir = path.join(dir, "reel");
+    fs.mkdirSync(reelDir, { recursive: true });
+    const partsDir = path.join(reelDir, "parts");
+    const intermediates: string[] = [];
+    for (let index = 0; index < picks.length; index += 1) {
+      const out = path.join(reelDir, `intermediate-${index}.mp4`);
+      const plan = planByIndex.get(index);
+      if (plan) {
+        await this.cutClipRanges(plan.ranges, out, partsDir, `pick-${index}`, signal, "A clip could not be cut for the reel.");
+      } else {
+        const range = ranges[index];
+        if (!range || range.sourcePath === "") continue;
+        const result = await this.media.run("ffmpeg", intermediateArgs(range.sourcePath, range.startSec, range.endSec, out), { signal });
+        if (!result.ok) throw new StepError(result.message);
+        if (result.code !== 0) throw new StepError("A clip could not be cut for the reel.");
+      }
+      intermediates.push(out);
+    }
+    const listPath = path.join(reelDir, "concat.txt");
+    fs.writeFileSync(listPath, concatList(intermediates));
+    const concatOut = path.join(reelDir, "concat.mp4");
+    const assembled = await concatReel(this.media, listPath, concatOut, signal);
+    if (!assembled.ok) throw new StepError(assembled.message);
+    const reelPath = path.join(dir, "reel.mp4");
+    const loud = await loudnormTwoPass(this.media, concatOut, reelPath, signal);
+    if (!loud.ok) throw new StepError(loud.message);
+    return reelPath;
   }
 
   /**
@@ -1013,7 +1181,34 @@ export class HighlightsRunner {
       const source = runSource.source as Extract<JobSource, { kind: "twitch-vod" }>;
       const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
       const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
-      const result = await this.clipsForSource(source, sourceDir, sourcePicks, runId, signal);
+
+      // Each source's clips work runs under its OWN timeout (a child controller
+      // linked to the step signal), mirroring the prep loop. A source that
+      // times out has its work aborted, its segments stay not-ready, and the
+      // step continues with the next source and still ends `done`. An abort of
+      // the step signal (cancel) stops everything and follows the cancel path;
+      // only a refusal (no provider / not signed in / wrong channel) throws.
+      const child = new AbortController();
+      const forwardAbort = () => child.abort();
+      if (signal.aborted) child.abort();
+      else signal.addEventListener("abort", forwardAbort, { once: true });
+
+      let result: { segments: ShortlistSegment[]; detail?: string; transcriptionFailed: boolean };
+      try {
+        result = await this.withTimeout("clips", () => this.clipsForSource(source, sourceDir, sourcePicks, runId, child.signal), child);
+      } catch (err) {
+        if (signal.aborted) throw err;
+        if (child.signal.aborted) {
+          // A per-source timeout: record a detail naming the source and the
+          // timeout, leave its segments not-ready, and continue.
+          detailParts.push(`Clip fetching timed out for ${sourceDisplayName(source)}.`);
+          continue;
+        }
+        throw err;
+      } finally {
+        signal.removeEventListener("abort", forwardAbort);
+      }
+
       if (manifest.sources.length <= 1) {
         // Single-source: the merged write IS today's root transcript.json write.
         writeArtifact(path.join(dir, "transcript.json"), { segments: result.segments });
@@ -1349,6 +1544,8 @@ export class HighlightsRunner {
         entry.record.state = "ready";
         entry.record.localFile = destFile;
         entry.record.durationSec = actualSec;
+        entry.record.width = probe.info.width;
+        entry.record.height = probe.info.height;
         await writeSegmentMap(dir, map);
       }
       if (next.length > 0 && next.length === remaining.length) await this.delayMs(CLIPS_POLL_INTERVAL_MS, signal);

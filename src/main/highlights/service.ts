@@ -101,6 +101,7 @@ import type { ArchivedVideo } from "../twitch/helix";
 import { clipPickStates, clipReadinessRefusal, pickOverlapsMuted, planPickMedia, planTiles, readSegmentMap, resolveClipEditor, type ClipTile, type ClipsProvider, type PickMediaPlan, type SegmentMap } from "./clips";
 import type { ClipPickState } from "../../shared/highlights-review";
 import { HighlightsPoolStore } from "./pool";
+import { seedSourceFromPool as seedSourceSegments } from "./assembly";
 
 export type { ClipsProvider } from "./clips";
 
@@ -509,6 +510,27 @@ export class HighlightsService {
     await this.pool.removeEntry(poolId);
   }
 
+  /**
+   * Seed a vod source's segment map from a pool entry's provenance (design
+   * §6.4). MS-6's assembly calls this before its clips step, so a clip that
+   * already exists is re-downloaded or read from copied pool media — never
+   * re-created.
+   */
+  async seedSourceFromPool(runId: string, entry: PoolEntry): Promise<void> {
+    const manifest = this.store.read(runId);
+    if (!manifest) throw new Error("That run could not be found.");
+    const dir = this.store.dirOf(runId);
+    const sourceKey = this.sourceKeyForEntry(manifest, entry.origin.source);
+    await seedSourceSegments({
+      runDir: dir,
+      manifest,
+      sourceKey,
+      pick: { startSec: entry.origin.startSec, endSec: entry.origin.endSec },
+      entry,
+      poolMediaDir: path.join(this.pool.mediaRoot, entry.poolId),
+    });
+  }
+
   /** The pool browser's read model (design §4.4), computed live at read time. */
   async listPoolMaterial(): Promise<PoolMaterial> {
     const { entries, collections } = this.pool.list();
@@ -670,6 +692,16 @@ export class HighlightsService {
       throw new Error(`This cut is ${state}, so the picks can no longer be changed.`);
     }
     const next = parsePicks(picks);
+    // Boundary validation (§5.1): a pick whose normalized source key is not one
+    // of the run's source keys is a refused save, with a named reason, before
+    // anything is written.
+    const manifest = this.store.read(runId);
+    if (manifest) {
+      const knownKeys = new Set(manifest.sources.map((runSource) => runSource.key));
+      if (next.some((pick) => !knownKeys.has(normalizeSourceKey(pick.sourceKey)))) {
+        throw new Error("One of the picks names a source that is not part of this run, so the selection was not saved.");
+      }
+    }
     const save = (): Promise<HighlightsSelection> => writeSelection(dir, next);
     // The author's claim is withdrawn before the new picks land, so a stop
     // between the two writes leaves a run with no claimed author, never one
@@ -1003,30 +1035,32 @@ export class HighlightsService {
    */
   private assertClipsReady(runId: string): void {
     const manifest = this.store.read(runId);
-    if (!manifest || primarySourceOf(manifest).kind !== "twitch-vod") return;
+    if (!manifest || !manifest.sources.some((runSource) => runSource.source.kind === "twitch-vod")) return;
     const states = this.clipMediaState(manifest);
     const notReady = states.filter((pick) => !pick.ready);
     if (notReady.length === 0) return;
     throw new Error(clipReadinessRefusal(notReady));
   }
 
-  /** Compute the per-pick clip-media state (readiness + muted) for a twitch-vod run. */
+  /** Compute the per-pick clip-media state (readiness + muted) across every vod source. */
   private clipMediaState(manifest: JobManifest): ClipPickState[] {
-    const source = primarySourceOf(manifest);
-    if (source.kind !== "twitch-vod") return [];
     const dir = this.store.dirOf(manifest.runId);
-    return clipPickStates(
-      readSelection(dir).picks,
-      source.vodDurationSec,
-      source.mutedSegments,
-      readSegmentMap(dir),
-    );
+    const selection = readSelection(dir);
+    const states: ClipPickState[] = [];
+    for (const runSource of manifest.sources) {
+      if (runSource.source.kind !== "twitch-vod") continue;
+      const source = runSource.source;
+      const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
+      const sourcePicks = selection.picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
+      states.push(...clipPickStates(sourcePicks, source.vodDurationSec, source.mutedSegments, readSegmentMap(sourceDir)));
+    }
+    return states;
   }
 
-  /** Persist the per-pick clip-media state into `review.json` for a twitch-vod run. */
+  /** Persist the per-pick clip-media state into `review.json` for any run with a vod source. */
   private async persistClipMedia(runId: string): Promise<void> {
     const manifest = this.store.read(runId);
-    if (!manifest || primarySourceOf(manifest).kind !== "twitch-vod") return;
+    if (!manifest || !manifest.sources.some((runSource) => runSource.source.kind === "twitch-vod")) return;
     const dir = this.store.dirOf(runId);
     const review = readReview(dir);
     await writeReview(dir, { ...review, clips: { picks: this.clipMediaState(manifest) } });
@@ -1217,11 +1251,15 @@ export class HighlightsService {
     this.requirePicks(runId);
     const dir = this.store.dirOf(runId);
     const manifest0 = this.store.read(runId);
-    const source0 = manifest0 ? primarySourceOf(manifest0) : null;
-    if (source0?.kind === "twitch-vod") {
+    if (manifest0) {
       // Precondition, before any clip is created: the signed-in account must be
-      // this channel. A refusal here leaves the run in `draft`.
-      await resolveClipEditor(this.clips, source0.broadcasterId);
+      // this channel for every vod source. A refusal here leaves the run in
+      // `draft`.
+      for (const runSource of manifest0.sources) {
+        if (runSource.source.kind === "twitch-vod") {
+          await resolveClipEditor(this.clips, runSource.source.broadcasterId);
+        }
+      }
     }
     const review = readReview(dir);
     const state = transitionReview(review.state, "start");
@@ -1229,7 +1267,7 @@ export class HighlightsService {
     const vodTitleLine = typeof lines?.vodTitleLine === "string" ? lines.vodTitleLine : review.vodTitleLine;
     await writeReview(dir, { ...review, state, reelTitleLine, vodTitleLine });
     const manifest = await this.runner.startReview(runId);
-    if (primarySourceOf(manifest).kind === "twitch-vod") await this.persistClipMedia(runId);
+    await this.persistClipMedia(runId);
     return this.reviewView(runId, dir, manifest.steps.review.detail, manifest.steps.render.detail);
   }
 
@@ -1651,7 +1689,7 @@ export class HighlightsService {
     if (reviewError) view.reviewError = reviewError;
     if (renderError) view.renderError = renderError;
     const manifest = this.store.read(runId);
-    if (manifest && primarySourceOf(manifest).kind === "twitch-vod") view.picks = this.reviewPicks(manifest, dir, view.previews);
+    if (manifest && manifest.sources.some((runSource) => runSource.source.kind === "twitch-vod")) view.picks = this.reviewPicks(manifest, dir, view.previews);
     const awaiting = this.awaitingFor(dir, this.brains());
     if (awaiting) view.awaitingAgent = awaiting;
     return view;
@@ -1660,30 +1698,41 @@ export class HighlightsService {
   /**
    * A clip run's per-pick review rows (#443 CP-6): readiness and its reason
    * from the media plan, mutedness from the binding, the rendered preview's
-   * filename, and the clip transcript that overlaps the pick. Built from disk
-   * on every read, so a re-ensured run always shows its current state.
+   * filename, and the clip transcript that overlaps the pick. Built per vod
+   * source from disk on every read, so a re-ensured run always shows its
+   * current state. File picks are not review rows.
    */
   private reviewPicks(manifest: JobManifest, dir: string, previews: readonly string[]): HighlightsReviewPick[] {
-    const source = primarySourceOf(manifest);
-    if (source.kind !== "twitch-vod") return [];
-    const mutedSegments = source.mutedSegments;
-    const plans = planPickMedia(readSelection(dir).picks, source.vodDurationSec, readSegmentMap(dir));
+    const picks = readSelection(dir).picks;
     const previewSet = new Set(previews);
-    const segments = readTranscriptSegments(path.join(dir, "transcript.json"));
-    return plans.map((plan) => {
-      const name = `preview-${plan.index}.mp4`;
-      const pick: HighlightsReviewPick = {
-        index: plan.index,
+    const out: HighlightsReviewPick[] = [];
+    for (let i = 0; i < picks.length; i += 1) {
+      const pick = picks[i];
+      if (!pick) continue;
+      const key = normalizeSourceKey(pick.sourceKey);
+      const runSource = sourceForKey(manifest.sources, key);
+      if (!runSource || runSource.source.kind !== "twitch-vod") continue;
+      const source = runSource.source;
+      const sourceDir = sourceArtifactDir(dir, manifest.sources, key);
+      const plans = planPickMedia([pick], source.vodDurationSec, readSegmentMap(sourceDir));
+      const plan = plans[0];
+      if (!plan) continue;
+      const clipTranscript = path.join(sourceDir, "clip-transcript.json");
+      const transcriptFile = fs.existsSync(clipTranscript) ? clipTranscript : path.join(sourceDir, "transcript.json");
+      const name = `preview-${i}.mp4`;
+      const row: HighlightsReviewPick = {
+        index: i,
         startSec: plan.startSec,
         endSec: plan.endSec,
         ready: plan.ready,
-        muted: pickOverlapsMuted(plan, mutedSegments),
+        muted: pickOverlapsMuted(plan, source.mutedSegments),
         preview: previewSet.has(name) ? name : null,
-        transcript: transcriptSnippet(segments, plan.startSec, plan.endSec),
+        transcript: transcriptSnippet(readTranscriptSegments(transcriptFile), plan.startSec, plan.endSec),
       };
-      if (plan.reason) pick.reason = plan.reason;
-      return pick;
-    });
+      if (plan.reason) row.reason = plan.reason;
+      out.push(row);
+    }
+    return out;
   }
 
   /** Watchdog: mark any non-terminal run as interrupted at app start (forced). */

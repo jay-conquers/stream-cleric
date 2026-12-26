@@ -11,6 +11,7 @@ import { enqueueDurableWrite, flushDurableWrites } from "../../shared/durable-wr
 import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type CleanupDeleted, type CleanupEvent, type CleanupSkipped, type HighlightsRunView, type HighlightStepId, type JobManifest, type JobSource, type RunReport, type RunSource, type StepRecord } from "../../shared/highlights";
 import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
 import { primarySourceOf, runSourceLabel, sourceNamesOf, sourcePathOf } from "./source";
+import { sourceArtifactDir } from "./source-artifacts";
 
 /** How often the runner touches the manifest heartbeat during a long step. */
 export const HEARTBEAT_MS = 5_000;
@@ -339,7 +340,7 @@ export class HighlightsJobStore {
     return enqueueDurableWrite(manifestPath(this.root, next.runId), Buffer.from(JSON.stringify(next)), { missingDirectoryIsBenign: true }).then(() => {
       // A terminal run keeps its transcript and shortlist, never the decoded
       // prep WAV. The scan step re-derives it from the source if retried.
-      if (next.report) this.reclaimPrepWav(next.runId);
+      if (next.report) this.reclaimPrepWav(next.runId, next.sources);
     });
   }
 
@@ -367,11 +368,14 @@ export class HighlightsJobStore {
     fs.rmSync(runDir(this.root, runId), { recursive: true, force: true });
   }
 
-  private reclaimPrepWav(runId: string): void {
-    try {
-      fs.rmSync(path.join(runDir(this.root, runId), "audio.wav"), { force: true });
-    } catch {
-      this.log(`could not reclaim the prep audio for highlights run ${runId}`);
+  private reclaimPrepWav(runId: string, sources: RunSource[]): void {
+    const dir = runDir(this.root, runId);
+    for (const runSource of sources) {
+      try {
+        fs.rmSync(path.join(sourceArtifactDir(dir, sources, runSource.key), "audio.wav"), { force: true });
+      } catch {
+        this.log(`could not reclaim the prep audio for highlights run ${runId}`);
+      }
     }
   }
 
