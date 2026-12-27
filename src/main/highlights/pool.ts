@@ -213,20 +213,45 @@ export class HighlightsPoolStore {
   }
 }
 
-/** The recording paths the pool index protects, read fresh from disk at sweep start (§4). */
-export function readProtectedRecordingPaths(indexPath: string): Set<string> {
-  const row = jsonObject(readJson(indexPath));
-  if (!row || row.version !== INDEX_VERSION || !Array.isArray(row.entries)) return new Set<string>();
+/**
+ * The recording paths the pool index protects, read fresh from disk at sweep
+ * start (§4).
+ *
+ * Fails CLOSED (#776): a missing index file is a known empty pool, but an
+ * index that exists and cannot be read or parsed — or that has the wrong
+ * version, a non-array `entries`, or any malformed entry row — is an UNKNOWN
+ * pool state. The sweep must not treat that as "nothing is protected".
+ */
+export type ProtectedRecordingPathsResult =
+  | { ok: true; paths: Set<string> }
+  | { ok: false };
+
+export function readProtectedRecordingPaths(indexPath: string): ProtectedRecordingPathsResult {
+  let text: string;
+  try {
+    text = fs.readFileSync(indexPath, "utf8");
+  } catch (error) {
+    // A missing index means the pool was never used: a known empty pool.
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { ok: true, paths: new Set<string>() };
+    return { ok: false };
+  }
+  let input: unknown;
+  try {
+    input = JSON.parse(text);
+  } catch {
+    return { ok: false };
+  }
+  const row = jsonObject(input);
+  if (!row || row.version !== INDEX_VERSION || !Array.isArray(row.entries)) return { ok: false };
   const paths = new Set<string>();
   for (const item of row.entries) {
-    const entry = jsonObject(item);
-    const origin = jsonObject(entry?.origin);
-    const source = jsonObject(origin?.source);
-    if (source?.kind === "file" && typeof source.path === "string" && source.path) {
-      paths.add(source.path);
+    const entry = storedEntry(item);
+    if (!entry) return { ok: false };
+    if (entry.origin.source.kind === "file" && entry.origin.source.path) {
+      paths.add(entry.origin.source.path);
     }
   }
-  return paths;
+  return { ok: true, paths };
 }
 
 function cloneEntry(entry: PoolEntry): PoolEntry {
