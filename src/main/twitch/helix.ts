@@ -636,14 +636,26 @@ export class Helix {
   async listClipsByBroadcaster(input: { broadcasterId: string; startedAt: string }, signal?: AbortSignal): Promise<HelixClip[]> {
     const broadcasterId = input.broadcasterId.trim();
     if (!/^\d+$/.test(broadcasterId)) return [];
-    const query = new URLSearchParams({
-      broadcaster_id: broadcasterId,
-      first: "100",
-      started_at: input.startedAt,
-    });
-    const json = await this.request("GET", `/clips?${query.toString()}`, undefined, false, [], signal);
-    const rows = Array.isArray(json.data) ? json.data : [];
-    return rows.map(parseHelixClip).filter((clip): clip is HelixClip => clip !== null);
+    // The query window has no upper bound and can span days on a delayed retry,
+    // so a single `first=100` page can miss the orphan (#772 SB1). Follow the
+    // pagination cursor until a page returns none, bounded at 20 pages (2,000
+    // rows). The signal reaches every page request.
+    const out: HelixClip[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page += 1) {
+      const query = new URLSearchParams({
+        broadcaster_id: broadcasterId,
+        first: "100",
+        started_at: input.startedAt,
+      });
+      if (cursor) query.set("after", cursor);
+      const json = await this.request("GET", `/clips?${query.toString()}`, undefined, false, [], signal);
+      const rows = Array.isArray(json.data) ? json.data : [];
+      out.push(...rows.map(parseHelixClip).filter((clip): clip is HelixClip => clip !== null));
+      cursor = str(asRecord(json.pagination)?.cursor) || undefined;
+      if (!cursor) break;
+    }
+    return out;
   }
 
   /**

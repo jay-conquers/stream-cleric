@@ -1583,6 +1583,10 @@ export class HighlightsRunner {
       await writeSegmentMap(dir, map);
       return true;
     }
+    // Recheck the step after the listing resolves: an abort that raced the
+    // provider's response must not mutate or write on the adopt/ambiguity paths
+    // (#773). The marker on disk already carries the unknown state.
+    if (signal.aborted) return false;
     const matches = clips.filter((clip) => clipMatchesTile(clip, source.vodId, tile, attemptedAtMs));
     if (matches.length === 1) {
       const adopted = matches[0] as HelixClip;
@@ -1632,6 +1636,8 @@ export class HighlightsRunner {
         // aborted step the segments stay untouched, like the loop-exit stamp.
         if (!signal.aborted) {
           for (const entry of remaining) {
+            // Recheck per iteration: an abort during the stamp must stop the loop.
+            if (signal.aborted) break;
             entry.record.state = "failed";
             entry.record.reason = "The clip could not be confirmed — Twitch returned an error.";
             await writeSegmentMap(dir, map);
@@ -1662,6 +1668,8 @@ export class HighlightsRunner {
     // leaves segments the loop never resolved at their prior state.
     if (!signal.aborted) {
       for (const entry of remaining) {
+        // Recheck per iteration: an abort during the stamp must stop the loop.
+        if (signal.aborted) break;
         entry.record.state = "failed";
         entry.record.reason = "The clip is still processing.";
         await writeSegmentMap(dir, map);
@@ -1706,6 +1714,8 @@ export class HighlightsRunner {
         // aborted step the segments stay untouched, like the loop-exit stamp.
         if (!signal.aborted) {
           for (const entry of remaining) {
+            // Recheck per iteration: an abort during the stamp must stop the loop.
+            if (signal.aborted) break;
             entry.record.state = "failed";
             entry.record.reason = "The clip could not be downloaded — Twitch returned an error.";
             await writeSegmentMap(dir, map);

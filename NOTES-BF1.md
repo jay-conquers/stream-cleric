@@ -162,3 +162,86 @@ abort recheck (the download path already rechecked).
   now; confirm the `missingDirectoryIsBenign` addition does not mask a real
   write failure (it only resolves ENOENT when the run directory is actually
   gone).
+
+---
+
+# SB1 addendum — the Ember PASS WITH NOTES items (Major 1 + Minors 1–2)
+
+Appended 2026-12-27 (DeepSeek V4 Pro, per `BRIEF-BF1-SB1.md`). Fixes the three
+findings inside the #772/#773 perimeter from `AUDIT-BF1-VERDICT.md`; nothing
+else was refactored.
+
+## Item 1 (Major) — reconciliation now pages through the broadcaster's clips
+
+`Helix.listClipsByBroadcaster` (`src/main/twitch/helix.ts`) now follows the
+Helix pagination cursor (`pagination.cursor` in the response body, sent as the
+`after` query param) until a page returns no cursor, with a hard cap of 20
+pages (2,000 rows). The existing `broadcasterId` validation and signal
+threading are unchanged — the `signal` is passed into every page's `request()`.
+`asRecord` is reused to read the cursor; a missing/non-string cursor ends the
+loop (never a silent infinite page).
+
+**Red on pre-SB1 tree** (source changes stashed; new tests kept):
+
+- `listClipsByBroadcaster follows the pagination cursor and returns clips from later pages` — FAIL (made 1 request, no `after` follow).
+- `listClipsByBroadcaster stops after 20 pages even when the cursor never ends` — FAIL (1 request, not 20).
+- `adopts an orphan that arrives on the second page of the broadcaster listing, without creating` — FAIL (`after` sequence `[null]`, orphan on page 2 never read → fresh duplicate).
+
+**Green after the fix:** all three pass (plus the pre-existing 46 in the two
+targeted files).
+
+## Item 2 (Minor 2) — abort recheck before every reconcile/stamp-loop mutate+write
+
+- `reconcileClip` rechecks `signal.aborted` after `listClipsByBroadcaster`
+  resolves, before the adopt and ambiguity paths mutate and `writeSegmentMap`.
+  On abort it returns without writing; the on-disk marker still carries the
+  unknown state. (The error path already rechecked; the zero-match path mutates
+  nothing and returns `false`, so it needed no write guard.)
+- The confirm poll-error and budget-expiry stamp loops, and the download
+  poll-error stamp loop, now recheck `signal.aborted` per iteration (before each
+  entry's write), stopping the loop when aborted.
+
+**Red on pre-SB1 tree:**
+
+- `does not adopt or write when a reconcile resolves after the step aborted` — FAIL (the orphan was adopted and its `clipId` written despite the aborted step).
+
+**Green after the fix:** passes; the map is untouched (`clipId` absent, still
+`failed`, marker intact).
+
+A per-iteration stamp-loop regression is not added: the confirm budget-expiry
+loop is unreachable under the test harness's fixed `now()` (the deadline never
+advances), and a deterministic mid-loop abort would need to fire off the
+durable-write lane, which is queued/coalesced and non-deterministic. The
+reconcile test covers the identical mutate-then-write discipline; the stamp-loop
+rechecks are the same one-line guard, verified by code review and by the full
+suite staying green.
+
+## Item 3 (Minor 1, skew half) — reconciliation clock slack widened to 300 s
+
+`RECONCILE_CLOCK_SLACK_MS` (`src/main/highlights/clips.ts`) went 60_000 →
+300_000, matching the HL6 slack. This widens both the `clipMatchesTile`
+`created_at` predicate and the `started_at` query bound (`runner.ts`), so a
+local clock up to 5 min ahead of Twitch's no longer makes the true orphan fail.
+No existing test pinned 60 s (grep-verified); the false-match cost stays bounded
+(same VOD moment; two matches fail closed as ambiguous).
+
+**Red on pre-SB1 tree:**
+
+- `adopts an orphan created up to 5 minutes before the marker (clock slack)` — FAIL (the 2-minute-old orphan failed the 60 s predicate and a fresh clip was created).
+
+**Green after the fix:** passes — the orphan is adopted with no create.
+
+## Not touched (per brief)
+
+- `writeSegmentMap`'s merge-on-write (audit Minor 3) — coordinator handles it
+  separately.
+- Signal-less ffprobe (Nit 1) and the listing-lag half of Minor 1 — accepted
+  residuals.
+
+## Gates (final tree, PATH from the brief)
+
+- `npm run typecheck` — clean.
+- `npm run typecheck:packages` — clean.
+- `npm run lint` — 0 errors, 135 warnings (≤ 136).
+- `npm test` — 3,882 / 3,882 passed (five new tests over the 3,877 baseline;
+  no flakes this run).

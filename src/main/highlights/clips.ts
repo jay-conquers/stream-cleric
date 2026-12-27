@@ -207,8 +207,13 @@ export function durationWithinTolerance(actualSec: number, expectedSec: number):
   return Math.abs(actualSec - expectedSec) <= Math.max(2, 0.1 * expectedSec);
 }
 
-/** The clock slack (ms) allowed when judging a clip's creation time against the attempt marker. */
-export const RECONCILE_CLOCK_SLACK_MS = 60_000;
+/**
+ * The clock slack (ms) allowed when judging a clip's creation time against the
+ * attempt marker. Widened from 60 s to 300 s (matching the HL6 reconciliation
+ * slack): a local clock up to 5 min ahead of Twitch's must not make the true
+ * orphan fail the `created_at` predicate (or the `started_at` bound).
+ */
+export const RECONCILE_CLOCK_SLACK_MS = 300_000;
 
 /**
  * Whether a broadcaster's clip is the orphan a tile's creation attempt left

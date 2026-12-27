@@ -11,6 +11,7 @@ import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
 import { defaultHighlights, type JobManifest, type JobSource } from "../src/shared/highlights";
 import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
 import type { ClipsProvider } from "../src/main/highlights/clips";
+import { Helix } from "../src/main/twitch/helix";
 import type { HelixClip, ClipDownload } from "../src/main/twitch/helix";
 import type { HighlightSignals } from "../src/shared/highlights-signals";
 
@@ -228,6 +229,92 @@ describe("#772 durable create intent + reconciliation", () => {
     expect(creates).toBe(0);
   });
 
+  it("adopts an orphan that arrives on the second page of the broadcaster listing, without creating", async () => {
+    const root = tempDir();
+    const source: JobSource = { ...VOD_SOURCE, broadcasterId: "123456" };
+    const { store, manifest } = await writeTwitchRun(root, source);
+    fs.writeFileSync(path.join(store.dirOf(manifest.runId), CLIPS_MAP_FILE), JSON.stringify({
+      version: 1,
+      segments: { [TILE.id]: { state: "failed", createAttemptedAtMs: BASE, reason: "The clip could not be created." } },
+    }));
+
+    // A real Helix whose listing fetch serves two pages: page one has an
+    // unrelated clip and a cursor; page two carries the matching orphan.
+    const afters: (string | null)[] = [];
+    const helix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        const after = url.searchParams.get("after");
+        afters.push(after);
+        if (after !== "cursor-1") {
+          return new Response(
+            JSON.stringify({
+              data: [
+                { id: "unrelated-1", video_id: "vod-1", vod_offset: 999, duration: 40, created_at: new Date(BASE).toISOString(), url: "", view_count: 0, language: "en" },
+              ],
+              pagination: { cursor: "cursor-1" },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: "orphan-1", video_id: "vod-1", vod_offset: TILE.vodOffsetSec, duration: TILE.durationSec, created_at: new Date(BASE).toISOString(), url: "", view_count: 0, language: "en" },
+            ],
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    let creates = 0;
+    const clips = provider({
+      tokenUserId: async () => "123456",
+      createClipFromVod: async () => {
+        creates += 1;
+        return { id: "clip-duplicate", editUrl: "https://clips.twitch.tv/edit" };
+      },
+      listClipsByBroadcaster: (input, signal) => helix.listClipsByBroadcaster(input, signal),
+    });
+    const runner = runnerFor(store, clips);
+    await runner.startReview(manifest.runId);
+
+    // The listing followed the cursor onto the second page.
+    expect(afters).toEqual([null, "cursor-1"]);
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    expect(map.segments[TILE.id]).toMatchObject({ clipId: "orphan-1", state: "ready" });
+    expect(creates).toBe(0);
+  });
+
+  it("adopts an orphan created up to 5 minutes before the marker (clock slack)", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    fs.writeFileSync(path.join(store.dirOf(manifest.runId), CLIPS_MAP_FILE), JSON.stringify({
+      version: 1,
+      segments: { [TILE.id]: { state: "failed", createAttemptedAtMs: BASE, reason: "The clip could not be created." } },
+    }));
+    let creates = 0;
+    // A local clock ~2 min ahead of Twitch's: the orphan's `created_at` reads
+    // 2 min before the marker, past the old 60 s slack but within 300 s.
+    const clips = provider({
+      createClipFromVod: async () => {
+        creates += 1;
+        return { id: "clip-duplicate", editUrl: "https://clips.twitch.tv/edit" };
+      },
+      listClipsByBroadcaster: async () => [clip({ id: "orphan-1", createdAt: new Date(BASE - 2 * MIN).toISOString() })],
+    });
+    const runner = runnerFor(store, clips);
+    await runner.startReview(manifest.runId);
+
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    expect(map.segments[TILE.id]).toMatchObject({ clipId: "orphan-1", state: "ready" });
+    expect(creates).toBe(0);
+  });
+
   it("creates fresh when reconciliation finds zero matches", async () => {
     const root = tempDir();
     const { store, manifest } = await writeTwitchRun(root);
@@ -395,5 +482,42 @@ describe("#773 abort signal threading + stale-snapshot guard", () => {
     // A stale snapshot (a detached write) that lacks the persisted clipId.
     await writeSegmentMap(dir, { version: 1, segments: { [TILE.id]: { state: "pending" } } });
     expect(readSegmentMap(dir).segments[TILE.id]).toMatchObject({ clipId: "clip-retry" });
+  });
+
+  it("does not adopt or write when a reconcile resolves after the step aborted", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    fs.writeFileSync(path.join(store.dirOf(manifest.runId), CLIPS_MAP_FILE), JSON.stringify({
+      version: 1,
+      segments: { [TILE.id]: { state: "failed", createAttemptedAtMs: BASE, reason: "The clip could not be created." } },
+    }));
+
+    // The listing hangs until the step signal aborts, then returns a matching
+    // orphan — the provider resolving despite the abort (#773).
+    let observedSignal: AbortSignal | undefined;
+    const clips = provider({
+      listClipsByBroadcaster: async (_input, signal) => {
+        observedSignal = signal;
+        await new Promise<void>((resolve) => {
+          if (signal?.aborted) resolve();
+          else signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return [clip({ id: "orphan-1" })];
+      },
+    });
+    const runner = runnerFor(store, clips);
+
+    const pending = runner.startReview(manifest.runId);
+    await waitFor(() => observedSignal !== undefined);
+    await runner.cancel(manifest.runId);
+    await pending;
+
+    expect(observedSignal?.aborted).toBe(true);
+    // The orphan was surfaced but the step had already aborted: no adoption,
+    // no write. The marker on disk still carries the unknown state.
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    expect(map.segments[TILE.id].clipId).toBeUndefined();
+    expect(map.segments[TILE.id].state).toBe("failed");
+    expect(map.segments[TILE.id].createAttemptedAtMs).toBe(BASE);
   });
 });
