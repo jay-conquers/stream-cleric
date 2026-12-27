@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HighlightsService } from "../src/main/highlights/service";
 import { emptySteps } from "../src/main/highlights/job-store";
 import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
+import { HIGHLIGHTS_PROPOSAL_FILE } from "../src/shared/highlights-proposal";
 import { HIGHLIGHTS_REVIEW_FILE } from "../src/shared/highlights-review";
 import { defaultHighlights, type JobManifest } from "../src/shared/highlights";
 import type { MediaRunner } from "../src/main/highlights/media";
@@ -229,5 +230,48 @@ describe("published is terminal for picks and thumbnails (#793)", () => {
     const view = await service.chooseThumbnail(runId, "option-b");
     expect(view.chosenThumbnail).toBe("option-b");
     expect(service.getReview(runId).chosenThumbnail).toBe("option-b");
+  });
+
+  it("refuses a selection proposal on a published run, leaving selection.json untouched", async () => {
+    const { configDir, runId } = makeRun();
+    writeState(configDir, runId, "published");
+    const service = makeService(configDir);
+    const runDir = path.join(configDir, "highlights", "runs", runId);
+    const before = fs.readFileSync(path.join(runDir, HIGHLIGHTS_SELECTION_FILE), "utf8");
+
+    await expect(service.proposeSelection(runId)).rejects.toThrow(/picks can no longer be changed/);
+    expect(fs.readFileSync(path.join(runDir, HIGHLIGHTS_SELECTION_FILE), "utf8")).toBe(before);
+    expect(fs.existsSync(path.join(runDir, HIGHLIGHTS_PROPOSAL_FILE))).toBe(false);
+  });
+
+  it("refuses a selection proposal on a rendered run", async () => {
+    const { configDir, runId } = makeRun();
+    writeState(configDir, runId, "rendered");
+    const service = makeService(configDir);
+    const runDir = path.join(configDir, "highlights", "runs", runId);
+    const before = fs.readFileSync(path.join(runDir, HIGHLIGHTS_SELECTION_FILE), "utf8");
+
+    await expect(service.proposeSelection(runId)).rejects.toThrow(/picks can no longer be changed/);
+    expect(fs.readFileSync(path.join(runDir, HIGHLIGHTS_SELECTION_FILE), "utf8")).toBe(before);
+  });
+
+  it("refuses a titling draft on a published run, leaving the proposal file unchanged", async () => {
+    const { configDir, runId } = makeRun();
+    writeState(configDir, runId, "published");
+    const service = makeService(configDir);
+    const runDir = path.join(configDir, "highlights", "runs", runId);
+
+    await expect(service.draftTitles(runId)).rejects.toThrow(/Titles can no longer be drafted/);
+    expect(fs.existsSync(path.join(runDir, HIGHLIGHTS_PROPOSAL_FILE))).toBe(false);
+  });
+
+  it("refuses a titling draft on a rendered run", async () => {
+    const { configDir, runId } = makeRun();
+    writeState(configDir, runId, "rendered");
+    const service = makeService(configDir);
+    const runDir = path.join(configDir, "highlights", "runs", runId);
+
+    await expect(service.draftTitles(runId)).rejects.toThrow(/Titles can no longer be drafted/);
+    expect(fs.existsSync(path.join(runDir, HIGHLIGHTS_PROPOSAL_FILE))).toBe(false);
   });
 });

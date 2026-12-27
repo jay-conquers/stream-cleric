@@ -1166,6 +1166,16 @@ export class HighlightsService {
   async proposeSelection(runId: string): Promise<ProposeSelectionOutcome> {
     this.requireRun(runId);
     const dir = this.store.dirOf(runId);
+    // Post-approval gate (#793): once the cut is approved (or rendered, or
+    // published), the selection is frozen. The model door must refuse at the
+    // same states `saveSelection` refuses, before any brain branch or model
+    // call, so a published run never spends a model call or overwrites its
+    // picks. The MCP door is preflight-gated; this is the floor every door
+    // stands on.
+    const state = readReview(dir).state;
+    if (state === "approved" || state === "rendered" || state === "published") {
+      throw new Error(`This cut is ${state}, so the picks can no longer be changed.`);
+    }
     const manifest = this.store.read(runId);
     const candidates = readCandidateList(dir);
     const sources = manifest && manifest.sources.length > 1 ? this.selectionPromptSources(manifest, dir) : [];
@@ -1249,6 +1259,13 @@ export class HighlightsService {
   async draftTitles(runId: string): Promise<DraftTitlesOutcome> {
     this.requireRun(runId);
     const dir = this.store.dirOf(runId);
+    // Post-approval gate (#793): titles can no longer be drafted once the run
+    // is approved, rendered, or published. Refused before any brain branch or
+    // model call, so a frozen run spends nothing.
+    const state = readReview(dir).state;
+    if (state === "approved" || state === "rendered" || state === "published") {
+      throw new Error(`Titles can no longer be drafted for a ${state} run.`);
+    }
     const picks = readSelection(dir).picks;
     if (picks.length === 0) throw new Error("Pick the moments to cut before drafting titles.");
     const brain = this.brains().titling;
@@ -1860,6 +1877,11 @@ export class HighlightsService {
     // Its reel id is excluded from VOD identification below, so the run's own
     // just-uploaded reel can never be mistaken for the VOD it was cut from.
     const record = readUploadSessionRecord(dir);
+    // Whether the record already carried a video id at publish start. When it
+    // did not, the upload step below (a fresh upload, or the #774 adoption of
+    // a reconciled reel) produces an id the pre-upload identification never
+    // excluded, so the thumbnail identification must be recomputed after (#791).
+    const recordHadVideoId = record?.videoId !== undefined;
 
     // Identify the VOD (for the description link and the VOD thumbnail). A
     // failure here must not abort the publish: it is treated as not-identified.
@@ -1871,8 +1893,14 @@ export class HighlightsService {
     const reelSize = fs.statSync(reelPath).size;
     const videoId = record?.videoId ?? (await this.uploadReel(provider, dir, manifest, review, identified, reelPath, reelSize, record));
 
-    // 4. Thumbnails: the run's own picks, or an honest skip/failure.
-    const { reelThumbnail, vodThumbnail, vodThumbnailNote, thumbnailError } = await this.publishThumbnails(provider, dir, review, videoId, identified);
+    // 4. Thumbnails: the run's own picks, or an honest skip/failure. When the
+    // video id did not come from the record, the identification used for
+    // thumbnails is recomputed with that id excluded, so the run's own reel can
+    // never be "identified" as the VOD (M1 #791). The metadata above keeps the
+    // pre-upload identification, which was computed before the reel existed and
+    // is already clean.
+    const thumbnailIdentified = recordHadVideoId ? identified : await this.identifyVodSafe(provider, dir, manifest, videoId);
+    const { reelThumbnail, vodThumbnail, vodThumbnailNote, thumbnailError } = await this.publishThumbnails(provider, dir, review, videoId, thumbnailIdentified);
 
     // 5. Persist the publish through the serialized read-modify-write lane
     // (#775), so a concurrent `exportedAt` stamp or pick change that landed
@@ -1913,10 +1941,15 @@ export class HighlightsService {
     // from every source's VOD identification, so the run's own reel can never
     // be mistaken for one of the VODs it was cut from.
     const record = readUploadSessionRecord(dir);
+    const recordHadVideoId = record?.videoId !== undefined;
     const sources = await this.identifySources(provider, dir, manifest, record?.videoId);
     const reelSize = fs.statSync(reelPath).size;
     const videoId = record?.videoId ?? (await this.uploadReelMulti(provider, dir, manifest, review, sources, reelPath, reelSize, record));
-    const { reelThumbnail, outcomes, thumbnailError } = await this.publishThumbnailsMulti(provider, dir, review, videoId, sources);
+    // The thumbnail identification is recomputed when the id did not come from
+    // the record, excluding the fresh/adopted id (M1 #791). Metadata keeps the
+    // pre-upload `sources`, which were computed before the reel existed.
+    const thumbnailSources = recordHadVideoId ? sources : await this.identifySources(provider, dir, manifest, videoId);
+    const { reelThumbnail, outcomes, thumbnailError } = await this.publishThumbnailsMulti(provider, dir, review, videoId, thumbnailSources);
 
     // The publish record lands through the serialized read-modify-write lane
     // (#775), as HL6 does; the per-source rows were already persisted
@@ -2299,27 +2332,27 @@ export class HighlightsService {
       } else {
         const target = state.identification.videoId;
         const sharedFailure = sharedFailures.get(target);
-        if (sharedFailure !== undefined) {
+        const imagePath = path.join(dir, "thumbnails", vodThumbnailOptionFileName(state.key, chosen));
+        if (!fs.existsSync(imagePath)) {
+          // No set was attempted, so this failure stays with THIS source. A
+          // shared provider failure never masks a source's own missing file:
+          // the missing file is this source's real reason (#795). A later
+          // source on the same video tries its own file instead of inheriting
+          // a `failed` it never caused.
+          const message = "The VOD thumbnail file was missing.";
+          errors.push(message);
+          outcome = { sourceKey: state.key, outcome: "failed", note: `${stream}: ${message}` };
+        } else if (sharedFailure !== undefined) {
           outcome = { sourceKey: state.key, outcome: "failed", note: `${stream}: ${sharedFailure}` };
         } else {
-          const imagePath = path.join(dir, "thumbnails", vodThumbnailOptionFileName(state.key, chosen));
-          if (fs.existsSync(imagePath)) {
-            try {
-              await provider.setThumbnail({ videoId: target, imagePath });
-              outcome = { sourceKey: state.key, outcome: "set", videoId: target, pick: chosen };
-            } catch (err) {
-              const message = err instanceof Error ? err.message : "The VOD thumbnail could not be set.";
-              errors.push(message);
-              outcome = { sourceKey: state.key, outcome: "failed", note: `${stream}: ${message}` };
-              sharedFailures.set(target, message);
-            }
-          } else {
-            // No set was attempted, so this failure stays with THIS source. A
-            // later source on the same video tries its own file instead of
-            // inheriting a `failed` it never caused.
-            const message = "The VOD thumbnail file was missing.";
+          try {
+            await provider.setThumbnail({ videoId: target, imagePath });
+            outcome = { sourceKey: state.key, outcome: "set", videoId: target, pick: chosen };
+          } catch (err) {
+            const message = err instanceof Error ? err.message : "The VOD thumbnail could not be set.";
             errors.push(message);
             outcome = { sourceKey: state.key, outcome: "failed", note: `${stream}: ${message}` };
+            sharedFailures.set(target, message);
           }
         }
       }
