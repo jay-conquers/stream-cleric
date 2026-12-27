@@ -557,6 +557,7 @@ describe("desk settings and bot link", () => {
           hooks: [],
           regulars: [],
           log: [],
+          changes: [],
           seJwtSet: false,
           platforms: [],
           youtubeLogin: null,

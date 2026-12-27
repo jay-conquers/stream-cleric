@@ -71,14 +71,6 @@ export class RemoteBot {
     };
   }
 
-  importSe(jwt = ""): Promise<BotSnapshot> {
-    return this.send("POST", "/api/import/streamelements", { jwt });
-  }
-
-  importJson(body: unknown): Promise<BotSnapshot> {
-    return this.send("POST", "/api/import/json", body);
-  }
-
   async addImported(body: unknown): Promise<BotImportAddResult> {
     const json: unknown = await this.request("POST", "/api/import/add", body);
     const row = json && typeof json === "object" ? (json as Record<string, unknown>) : {};
@@ -229,6 +221,16 @@ export function isBotSnapshot(value: unknown): value is BotSnapshot {
     typeof fields(item).user === "string" &&
     typeof fields(item).text === "string" &&
     typeof fields(item).by === "string";
+  // BotLogView reads these fields directly. A non-object entry in either
+  // collection must fail the snapshot here, before it reaches the renderer
+  // (#854).
+  const change = (item: unknown): boolean =>
+    record(item) &&
+    typeof fields(item).t === "number" &&
+    typeof fields(item).area === "string" &&
+    typeof fields(item).op === "string" &&
+    typeof fields(item).name === "string" &&
+    typeof fields(item).via === "string";
   return (
     typeof row.connected === "boolean" &&
     typeof row.status === "string" &&
@@ -248,8 +250,12 @@ export function isBotSnapshot(value: unknown): value is BotSnapshot {
     record(row.shoutout) &&
     Array.isArray(row.hooks) &&
     row.hooks.every(hook) &&
+    Array.isArray(row.regulars) &&
+    row.regulars.every((login) => typeof login === "string") &&
     Array.isArray(row.log) &&
     row.log.every(logEntry) &&
+    Array.isArray(row.changes) &&
+    row.changes.every(change) &&
     typeof row.seJwtSet === "boolean" &&
     Array.isArray(row.platforms) &&
     prompt(row.youtubeLogin) &&

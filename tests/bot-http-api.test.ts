@@ -183,7 +183,7 @@ describe("bot http api", () => {
     const fixture = createBot({
       twitch: false,
       extra: (request) => {
-        if (request.where === "api.streamelements.com/kappa/v2/channels/me") {
+        if (request.where === "id.twitch.tv/oauth2/device") {
           throw new Error("connect ECONNREFUSED 10.0.0.8:443 while opening /data/bot.json with Bearer abcSECRET");
         }
         return portalApis(request);
@@ -199,8 +199,7 @@ describe("bot http api", () => {
     });
     servers.push(server);
     const auth = { Authorization: `Bearer ${fixture.service.apiKey()}` };
-    const jwt = `header.${Buffer.from("not a channel").toString("base64url")}.sig`;
-    const reply = await call(server.port, { method: "POST", path: "/api/import/streamelements", headers: auth, body: { jwt } });
+    const reply = await call(server.port, { method: "POST", path: "/api/login", headers: auth, body: {} });
     expect(reply.status).toBe(500);
     expect(reply.json).toEqual({ error: "Bot request failed." });
     expect(reply.text).not.toContain("10.0.0.8");
@@ -216,7 +215,7 @@ describe("bot http api", () => {
 
   it("exports and imports config, JSON, StreamElements, and sessions", async () => {
     vi.stubGlobal("WebSocket", FakeSocket);
-    const { port, auth, dir } = await serve();
+    const { port, auth, dir, service } = await serve();
     const post = (pathname: string, body: unknown) => call(port, { method: "POST", path: pathname, headers: auth, body });
     await post("/api/import/config", { commands: [{ name: "one", response: "1" }], channelLogin: "imported" });
     const exported = await call(port, { path: "/api/export", headers: auth });
@@ -228,14 +227,24 @@ describe("bot http api", () => {
       commands: [expect.objectContaining({ name: "one", response: "1" })],
     });
     expect(canonical.json.summary).toContain("`!one` — 1");
-    expect((await post("/api/import/json", { commands: [{ command: "two", response: "2" }] })).json.commands.map((item: { name: string }) => item.name)).toEqual(["one", "two"]);
+    // The legacy replace-by-name routes refuse and name the supported flow (#814).
+    const legacyJson = await post("/api/import/json", { commands: [{ command: "two", response: "2" }] });
+    expect(legacyJson.status).toBe(410);
+    expect(legacyJson.json.error).toMatch(/preview.*confirm/i);
     const jwt = `header.${Buffer.from(JSON.stringify({ channel: "a".repeat(24) })).toString("base64url")}.sig-SECRET`;
-    const imported = await post("/api/import/streamelements", { jwt });
-    expect(imported.json.commands.map((item: { name: string }) => item.name)).toEqual(["one", "two", "se"]);
-    expect(imported.json.seJwtSet).toBe(false);
-    expect(imported.text).not.toContain("sig-SECRET");
+    const legacySe = await post("/api/import/streamelements", { jwt });
+    expect(legacySe.status).toBe(410);
+    expect(legacySe.text).not.toContain("sig-SECRET");
+    // The supported flow applies through /api/import/add; the bot itself still
+    // owns the one-time StreamElements read.
+    expect((await post("/api/import/add", { commands: [{ name: "two", response: "2" }] })).json.commandsAdded).toBe(1);
+    await service.importSe(jwt);
+    const state = await call(port, { path: "/api/state", headers: auth });
+    expect(state.json.commands.map((item: { name: string }) => item.name)).toEqual(["one", "two", "se"]);
+    expect(state.json.seJwtSet).toBe(false);
+    expect(state.text).not.toContain("sig-SECRET");
     await flushDurableWrites();
-    expect(readJson(dir, "bot-secrets.json").seJwt).toBe("");
+    expect(readJson(dir, "bot-secrets.json").seJwt).toBeUndefined();
     expect((await post("/api/import/tokens", { accessToken: "a", refreshToken: "r", userId: BOT_USER_ID, login: BOT_LOGIN })).json.botLogin).toBe(BOT_LOGIN);
     expect((await post("/api/import/youtube-tokens", { accessToken: "ya29.a", refreshToken: "r", channelId: YT_BOT_CHANNEL, title: "Bot" })).json.platforms[1].separateAccount).toBe("Bot");
     expect(readJson(dir, "bot-youtube-tokens.json").channelId).toBe(YT_BOT_CHANNEL);
@@ -420,6 +429,49 @@ describe("mod portal", () => {
     // Owner-only routes stay owner-only even with portal writes on.
     expect((await call(port, { path: "/portal/api/export", headers: session })).status).toBe(403);
     expect((await call(port, { method: "POST", path: "/portal/api/hooks", headers: session, body: { name: "reader", trigger: "ask", url: "https://hooks.example/in" } })).status).toBe(403);
+  });
+
+  it("checks Origin and content type on portal writes (#861)", async () => {
+    const { port, auth } = await serve({ config: { portalModeratorWrites: true } });
+    const session = { Cookie: await portalCookie(port) };
+    const origin = `http://localhost:${port}`;
+
+    // A valid session cookie does not let another site write.
+    const crossed = await call(port, {
+      method: "POST",
+      path: "/portal/api/commands",
+      headers: { ...session, Origin: "https://evil.example" },
+      body: { name: "crossed", response: "should not land" },
+    });
+    expect(crossed.status).toBe(403);
+    expect((await call(port, { path: "/portal/api/state", headers: session })).json.commands).toEqual([]);
+
+    // The portal's own origin works, and a Referer is enough when Origin is absent.
+    expect(
+      (await call(port, { method: "POST", path: "/portal/api/commands", headers: { ...session, Origin: origin }, body: { name: "same", response: "ok" } })).json.commands[0].name,
+    ).toBe("same");
+    expect(
+      (await call(port, {
+        method: "POST",
+        path: "/portal/api/timers",
+        headers: { ...session, Referer: `${origin}/portal` },
+        body: { name: "plug", message: "follow" },
+      })).json.timers[0].name,
+    ).toBe("plug");
+
+    // A text/plain body is a cross-origin simple request, so it is refused
+    // before the route parses it.
+    const plain = await call(port, {
+      method: "POST",
+      path: "/portal/api/filters",
+      headers: { ...session, Origin: origin, "Content-Type": "text/plain" },
+      body: JSON.stringify({ permitSec: 90 }),
+    });
+    expect(plain.status).toBe(415);
+    expect((await call(port, { path: "/portal/api/state", headers: session })).json.filters.permitSec).toBe(60);
+
+    // A non-browser desk call with no Origin and the API key still works.
+    expect((await call(port, { method: "POST", path: "/api/commands", headers: auth, body: { name: "desk", response: "ok" } })).status).toBe(200);
   });
 
   it("lets the channel owner and the admin token use owner routes", async () => {

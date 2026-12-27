@@ -9,7 +9,9 @@ import { normalizeEnabledIds } from "../../../src/shared/platform/selection.ts";
 import { BOT_CHANGE_FILE, readChangeLog, type BotChangeEntry } from "./change-log.ts";
 import { MOD_LOG_FILE, readModLog } from "./mod-log.ts";
 import { normalizeBotFile, type BotFile, type ModLogEntry } from "./model.ts";
-import { asRecord } from "../../../src/shared/record.ts";
+import { enqueueDurableTransform } from "../../../src/shared/durable-write.ts";
+import { jsonTextForDisk, revealJson } from "../../../src/shared/secret-vault.ts";
+import { parseJsonOrNull, asRecord } from "../../../src/shared/record.ts";
 
 export interface BotTokens {
   clientId: string;
@@ -131,6 +133,33 @@ export class BotStore {
   saveConfig(file: BotFile): Promise<BotFile> {
     const queued = this.queueConfig(file);
     return queued.pending.then(() => queued.next);
+  }
+
+  /**
+   * A config read-modify-write on the same serial lane every config save uses
+   * (#815). The transform runs when the lane reaches it, against the config
+   * as it is on disk, so two callers cannot both read the same snapshot and
+   * land the same number. It is never coalesced or superseded.
+   *
+   * The transform is synchronous by design: it sees a normalized copy and
+   * returns the next file plus whatever it wants the caller to read back. A
+   * null answer skips the write, the way a transform that changes nothing does
+   * on the shared lane. The caller folds the landed value into memory itself.
+   */
+  transformConfig<T>(transform: (file: BotFile) => { next: BotFile; result: T } | null): Promise<{ next: BotFile; result: T } | null> {
+    let landed: { next: BotFile; result: T } | null = null;
+    this.files.assertCanReplace(this.configFile);
+    return enqueueDurableTransform(this.configFile, (current) => {
+      const parsed = current ? revealJson(this.configFile, parseJsonOrNull(current.toString("utf8"))) : null;
+      const outcome = transform(normalizeBotFile(parsed));
+      if (!outcome) return null;
+      const next = normalizeBotFile(outcome.next);
+      landed = { next, result: outcome.result };
+      return Buffer.from(jsonTextForDisk(this.configFile, next));
+    }).then(() => {
+      if (landed) this.files.markReplaced(this.configFile);
+      return landed;
+    });
   }
 
   loadTokens(): BotTokens | null {
@@ -257,11 +286,16 @@ export class BotStore {
     const sessionSecret =
       secretFromEnv("BOT_SESSION_SECRET") ||
       (typeof row?.sessionSecret === "string" && row.sessionSecret.length >= 16 ? row.sessionSecret : generateSecret());
-    const seJwt = typeof row?.seJwt === "string" ? row.seJwt : "";
-    const secrets = { apiKey, sessionSecret, seJwt };
-    const changed = !row || row.apiKey !== apiKey || row.sessionSecret !== sessionSecret;
+    // The one-time StreamElements token flow is the only supported path now.
+    // Older builds persisted an seJwt here; it is never read and is removed on
+    // the next load so the credential does not sit on disk indefinitely (#820).
+    const legacySeJwt = row !== null && "seJwt" in row;
+    const secrets = { apiKey, sessionSecret, seJwt: "" };
+    const changed = !row || row.apiKey !== apiKey || row.sessionSecret !== sessionSecret || legacySeJwt;
     const blocked = read.kind === "blocked" || (read.kind === "corrupt" && read.backupPath === null);
-    if (changed && !blocked) void this.writeStored(this.secretFile, secrets);
+    // Write the key out entirely rather than an empty seJwt, so the legacy
+    // credential is removed from disk (#820).
+    if (changed && !blocked) void this.writeStored(this.secretFile, { apiKey, sessionSecret });
     return secrets;
   }
 

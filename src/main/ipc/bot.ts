@@ -32,11 +32,6 @@ export function registerBotIpc(deps: WindowIpc): void {
     if (typeof id !== "string") throw new Error("Missing hook.");
     return runtime.botTestHook(id);
   });
-  on("app:bot-import-se", (jwt) => {
-    if (jwt !== undefined && jwt !== null && typeof jwt !== "string") throw new Error("Paste the StreamElements JWT.");
-    return runtime.botImportSe(typeof jwt === "string" ? jwt : "");
-  });
-  on("app:bot-import-json", (payload) => runtime.botImportJson(payload));
   on("app:bot-link", () => runtime.botLink());
   on("app:bot-link-save", (patch) => runtime.saveBotLink(patch));
   on("app:bot-export", () => runtime.botExport());

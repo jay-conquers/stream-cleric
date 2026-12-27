@@ -48,13 +48,15 @@ export class RecordRing<T extends RecordRow> {
     source: RecordSource<T>,
     private readonly sink: RecordSink,
     private readonly onError: (err: unknown) => void,
+    /** The scrub a row gets before the ring keeps it. The change record adds the value-shaped prose scrub (#816). */
+    private readonly scrub: (value: unknown) => unknown = redactDeep,
   ) {
     this.rows = source().slice(-cap);
   }
 
   /** Add a row. The oldest row goes when the ring is over its cap. */
   push(row: T): void {
-    this.rows.push(redactDeep(row) as T);
+    this.rows.push(this.scrub(row) as T);
     const over = this.rows.length - this.cap;
     if (over > 0) this.rows.splice(0, over);
     if (this.saveQueued) return;

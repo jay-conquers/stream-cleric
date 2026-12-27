@@ -5,6 +5,7 @@ import { LOOPBACK_APPROVAL_MESSAGE } from "../../../src/shared/platform/connecti
 import { secretsMatch } from "../../../src/shared/kick/signature.ts";
 import { redact, redactError } from "../../../src/shared/redact.ts";
 import { DomainError } from "./errors.ts";
+import { IMPORT_BODY_LIMIT } from "./import-limits.ts";
 import { classifyIp } from "./hook-guard.ts";
 import { PORTAL_SCOPES } from "./model.ts";
 import type { BotChangeVia } from "./change-log.ts";
@@ -19,7 +20,7 @@ interface PendingLogin {
 }
 
 const OAUTH_COOKIE = `${brand.portalCookie}_oauth`;
-const DEFAULT_BODY_LIMIT = 1_048_576;
+const DEFAULT_BODY_LIMIT = IMPORT_BODY_LIMIT;
 const DEFAULT_RATE_LIMIT = 600;
 const MAX_PENDING = 64;
 
@@ -219,6 +220,20 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sendJson(res, 401, { error: "Missing bot API key." });
       return;
     }
+    // A portal write rides the session cookie, which SameSite=Lax does not
+    // stop a cross-origin simple request from sending. Check Origin (or the
+    // Referer when Origin is absent) against the origin the portal sees, and
+    // require a JSON body so a text/plain form cannot reach a handler (#861).
+    if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && url.pathname.startsWith("/portal/api/")) {
+      if (!originMatches(req, service.snapshot(port).redirectUri)) {
+        sendJson(res, 403, { error: "That request came from another site." });
+        return;
+      }
+      if (hasBody(req) && !jsonContentType(req)) {
+        sendJson(res, 415, { error: "Send the request body as JSON." });
+        return;
+      }
+    }
     // The layer a write came through, for the change record. A /portal/api route is a browser session and an /api route is the bot key. Each edit below passes it to the service, which records the change.
     const via: BotChangeVia = url.pathname.startsWith("/portal/api/") ? "portal" : "api";
     if (method === "GET" && apiPath(url, "state")) {
@@ -288,15 +303,14 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sendJson(res, 200, snapshotForRequest());
       return;
     }
-    if (method === "POST" && url.pathname === "/api/import/streamelements") {
-      // The JWT is used for this read only. It is not written to bot-secrets.json.
-      await service.importSe(text(body.jwt).trim(), via);
-      sendJson(res, 200, snapshotForRequest());
-      return;
-    }
-    if (method === "POST" && url.pathname === "/api/import/json") {
-      await service.importJson(body, via);
-      sendJson(res, 200, snapshotForRequest());
+    // The legacy import routes skipped the Phase 5 preview/confirm flow and
+    // replaced by name. The hosted package keeps them as named refusals so a
+    // caller gets a clear answer instead of a silent 404 (#814). The supported
+    // apply route (/api/import/add) stays wired.
+    if (method === "POST" && (url.pathname === "/api/import/streamelements" || url.pathname === "/api/import/json")) {
+      sendJson(res, 410, {
+        error: "This import route is retired. Preview the import, then confirm it through the supported preview/confirm flow (POST /api/import/add).",
+      });
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/add") {
@@ -525,6 +539,40 @@ function requestHostname(req: http.IncomingMessage): string {
   return (raw.split(":")[0] ?? "").toLowerCase();
 }
 
+/**
+ * The portal's own origin as this request sees it: the scheme the portal uses
+ * for cookies and absolute URLs, and the Host this request arrived on. A
+ * browser's Origin (or Referer, when Origin is absent) must match it. Both
+ * headers absent is a non-browser client and is allowed.
+ */
+function originMatches(req: http.IncomingMessage, redirectUri: string): boolean {
+  const presented = headerValue(req.headers.origin) || headerValue(req.headers.referer);
+  if (!presented) return true;
+  let seen: URL;
+  let own: URL;
+  try {
+    seen = new URL(presented);
+    const protocol = new URL(redirectUri).protocol;
+    own = new URL(`${protocol}//${headerValue(req.headers.host)}`);
+  } catch {
+    return false;
+  }
+  return seen.origin === own.origin;
+}
+
+/** Whether the request declares or streams a body. An empty POST needs no content type. */
+function hasBody(req: http.IncomingMessage): boolean {
+  const declared = headerValue(req.headers["content-length"]);
+  if (declared && Number(declared) > 0) return true;
+  return headerValue(req.headers["transfer-encoding"]).length > 0;
+}
+
+/** `application/json`, with an optional charset or a `+json` structured suffix. */
+function jsonContentType(req: http.IncomingMessage): boolean {
+  const type = headerValue(req.headers["content-type"]).split(";")[0]?.trim().toLowerCase() ?? "";
+  return type === "application/json" || type.endsWith("+json");
+}
+
 function requestTarget(req: http.IncomingMessage, host: string): URL {
   const raw = req.url ?? "/";
   if (!raw.startsWith("/") || raw.startsWith("//")) return new URL("/invalid", `http://${host}`);
@@ -583,6 +631,13 @@ function readBody(req: http.IncomingMessage, limit: number): Promise<BodyResult>
       if (failed) return;
       if (chunks.length === 0) {
         resolve({ ok: true, value: {} });
+        return;
+      }
+      // A body is JSON only when it says it is. A text/plain body can be a
+      // cross-origin simple request, so it is never parsed as this route's
+      // object (#861).
+      if (!jsonContentType(req)) {
+        resolve({ ok: false, reason: "invalid" });
         return;
       }
       try {

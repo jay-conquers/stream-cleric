@@ -119,6 +119,15 @@ describe("redactDeep", () => {
     expect(redactDeep(input)).toEqual(Object.fromEntries(keys.map((key) => [key, REDACTED])));
   });
 
+  it("redacts jwt-shaped key names too (#853)", () => {
+    expect(redactDeep({ jwt: "a", seJwt: "b", jwtToken: "c", jwt_token: "d" })).toEqual({
+      jwt: REDACTED,
+      seJwt: REDACTED,
+      jwtToken: REDACTED,
+      jwt_token: REDACTED,
+    });
+  });
+
   it("covers every name the two sources of truth use", () => {
     // The argument names in the SECRET regex of redact.ts, in its own snake_case and in camelCase.
     const names = fs.readFileSync("src/shared/redact.ts", "utf8").match(/"\?\(\?:([\w|]+)\)"\?\\s\*\[:=\]/)?.[1]?.split("|") ?? [];

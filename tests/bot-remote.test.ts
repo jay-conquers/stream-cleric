@@ -30,6 +30,7 @@ function snapshot(patch: Record<string, unknown> = {}): Record<string, unknown> 
     hooks: [],
     regulars: [],
     log: [],
+    changes: [],
     seJwtSet: false,
     platforms: [],
     youtubeLogin: null,
@@ -115,6 +116,7 @@ describe("remote bot boundary", () => {
       timers: [{ id: "plug", name: "plug", message: "follow", enabled: true, messages: ["follow", "again"] }],
       hooks: [{ id: "reader", name: "reader", trigger: "ask", url: "https://hooks.example/in", enabled: true }],
       log: [{ t: 1, action: "delete", user: "someone", text: "a line", by: "bot" }],
+      changes: [{ t: 1, area: "commands", op: "add", name: "hi", via: "desk" }],
     });
     expect(isBotSnapshot(full)).toBe(true);
     await expect(botResponding(jsonResponse(full)).state()).resolves.toMatchObject({ channelLogin: "examplechannel" });
@@ -128,6 +130,12 @@ describe("remote bot boundary", () => {
       snapshot({ hooks: [null] }),
       snapshot({ log: [{ t: "now", action: "delete", user: "someone", text: "a line", by: "bot" }] }),
       snapshot({ log: [{ t: 1, action: "delete", user: "someone", text: "a line" }] }),
+      // #854: these two collections reach BotLogView, so a type-confused
+      // entry must fail before render.
+      snapshot({ changes: [42] }),
+      snapshot({ changes: [{ t: 1, area: "commands", op: "add", via: "desk" }] }),
+      snapshot({ regulars: [42] }),
+      snapshot({ regulars: "alice" }),
     ];
     for (const body of confused) {
       expect(isBotSnapshot(body)).toBe(false);

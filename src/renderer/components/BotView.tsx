@@ -1564,6 +1564,9 @@ export function BotView({
               Download config
             </button>
           </div>
+          <p className="form-note bot-secret-warning" data-testid="bot-download-config-warning">
+            This raw file contains secrets: chat-hook signing secrets and full webhook URLs. Treat it like a password — do not share it or post it.
+          </p>
         </section>
         <section className="bot-card" data-testid="bot-export-card">
           <h3 title="Download a portable copy of the bot's commands, timers, spam protection, regulars, and quotes.">Export</h3>

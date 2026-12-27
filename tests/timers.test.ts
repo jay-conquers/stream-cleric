@@ -285,15 +285,17 @@ describe("streamelements import", () => {
         });
       authorizations.length = 0;
       const missing = await post(undefined);
-      expect(missing.ok).toBe(false);
+      expect(missing.status).toBe(410);
       const blank = await post({ jwt: "  " });
-      expect(blank.ok).toBe(false);
+      expect(blank.status).toBe(410);
       const text = await (await post({ jwt: "" })).text();
       expect(text).not.toContain(replacement);
       expect(text).not.toContain(secret);
+      // The legacy route no longer reads a JWT; it names the supported flow.
       const again = await post({ jwt: second });
-      expect(again.ok).toBe(true);
+      expect(again.status).toBe(410);
       const againText = await again.text();
+      expect(againText).toMatch(/preview/i);
       expect(againText).not.toContain(replacement);
       expect(againText).not.toContain(secret);
       await flushDurableWrites();

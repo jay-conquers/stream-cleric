@@ -219,6 +219,13 @@ export interface BotDecision {
   quotes: Quote[] | null;
   /** A counter command's new value, set when a moderator adjusted it. The service persists it. */
   counterSet: { id: string; value: number } | null;
+  /**
+   * The adjustment a counter command asks for, kept so the serialized step can
+   * compute the landed value from the saved count (#815). `counterSet` is the
+   * decide-time provisional value, used only to render a template before the
+   * step runs.
+   */
+  counterAdjust: { id: string; args: string } | null;
 }
 
 export interface ChannelFacts {

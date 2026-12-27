@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SECRET_PATTERN, redactProse, redactText } from "../src/shared/redact";
+import { SECRET_PATTERN, redact, redactProse, redactText } from "../src/shared/redact";
 
 /** Obviously fake values. None of these looks like a real credential. */
 const FAKE = {
@@ -65,6 +65,20 @@ describe("redactText", () => {
     const out = redactText(`bot down oauth:${FAKE.oauth}`);
     expect(out).toBe("bot down oauth:[redacted]");
     noSecretPattern(out);
+  });
+
+  it("strips jwt-shaped keys and a fragment-carried secret (#853)", () => {
+    const jwt = "fake-jwt-VALUE-000000";
+    expect(redact(`seJwt=${jwt}`)).not.toContain(jwt);
+    expect(redact(`jwtToken=${jwt}`)).not.toContain(jwt);
+    expect(redact(`jwt=${jwt}`)).not.toContain(jwt);
+    const out = redactProse(`see https://hooks.example/cb#token=${jwt} now`);
+    expect(out).not.toContain(jwt);
+    expect(out).toContain("hooks.example/cb");
+    // Pins: query-carried and prefixed credentials are unchanged.
+    expect(redactText(`https://hooks.example/in?token=${FAKE.queryToken}`)).not.toContain(FAKE.queryToken);
+    expect(redact(`oauth:${FAKE.oauth}`)).toBe("oauth:[redacted]");
+    expect(redact(`Authorization: Bearer ${FAKE.queryToken}`)).toBe("Authorization: Bearer [redacted]");
   });
 });
 

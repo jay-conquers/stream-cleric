@@ -151,6 +151,10 @@ describe("the Bot page", () => {
     expect(html).toContain("Chat timers");
     expect(html).toContain("New timer");
     expect(html).toContain('data-testid="bot-download-config"');
+    expect(html).toContain('data-testid="bot-download-config-warning"');
+    expect(plain(html)).toContain("chat-hook signing secrets and full webhook URLs");
+    expect(plain(html)).toContain("Treat it like a password");
+    expect(plain(html)).toContain("no passwords or tokens");
     // Panels follow the tab order.
     const commandsPanel = place(html, 'data-testid="bot-tab-panel-commands"');
     const shoutoutsPanel = place(html, 'data-testid="bot-tab-panel-shoutouts"');

@@ -269,14 +269,6 @@ export class RuntimeBot extends RuntimeChat {
     return this.accounts.botInvokeCommand(input);
   }
 
-  botImportSe(jwt = ""): Promise<BotSnapshot> {
-    return this.accounts.botImportSe(jwt);
-  }
-
-  botImportJson(payload: unknown): Promise<BotSnapshot> {
-    return this.accounts.botImportJson(payload);
-  }
-
   botExport(): Promise<unknown> {
     return this.accounts.botExport();
   }

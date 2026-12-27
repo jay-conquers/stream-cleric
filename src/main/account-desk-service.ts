@@ -323,14 +323,6 @@ export class AccountDeskService {
     return this.botOps().invokeCommand(input);
   }
 
-  botImportSe(jwt = ""): Promise<BotSnapshot> {
-    return this.botOps().importSe(jwt);
-  }
-
-  botImportJson(payload: unknown): Promise<BotSnapshot> {
-    return this.botOps().importJson(payload);
-  }
-
   botExport(): Promise<unknown> {
     return this.botOps().exportConfig();
   }
@@ -379,8 +371,6 @@ export class AccountDeskService {
         deleteHook: (id: string) => remote.deleteHook(id),
         testHook: (id: string) => remote.testHook(id),
         invokeCommand: (input: BotInvokeInput) => remote.invokeCommand(input),
-        importSe: (jwt: string) => remote.importSe(jwt),
-        importJson: (payload: unknown) => remote.importJson(payload),
         addImported: (payload: unknown) => remote.addImported(payload),
         exportConfig: () => remote.exportConfig(),
         exportCanonical: () => remote.exportCanonical(),
@@ -442,14 +432,6 @@ export class AccountDeskService {
       },
       testHook: async (id: string) => bot.service.testHook(id),
       invokeCommand: (input: BotInvokeInput) => bot.service.invokeCommand(input),
-      importSe: async (jwt: string) => {
-        await bot.service.importSe(jwt);
-        return snap();
-      },
-      importJson: async (payload: unknown) => {
-        await bot.service.importJson(payload);
-        return snap();
-      },
       addImported: async (payload: unknown) => bot.service.addImported(payload),
       exportConfig: async () => bot.service.exportConfig(),
       exportCanonical: async () => bot.service.exportCanonical(),
