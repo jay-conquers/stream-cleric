@@ -184,3 +184,90 @@ below).
 
 #778+ are later waves; the upload client's chunking/resume semantics are
 unchanged beyond the progress `videoId` addition; no exports were deleted.
+
+---
+
+## SB1 addendum — Ember audit F1–F3, F5 + title anchor
+
+`AUDIT-BF2-VERDICT.md` returned PASS WITH NOTES with two Majors and two
+smaller items inside the #774/#775 perimeter. This addendum closes all five
+(`BRIEF-BF2-SB1.md`); nothing else in BF2 was touched. Each item below has its
+red-on-base → green-after-fix evidence where the item changes behavior. Red was
+measured by stashing the four `src/` files (leaving the new tests in place) and
+running the two suites, then restoring.
+
+### Item 1 (F1) — probe the rendered reel's duration for reconciliation
+
+The pick-sum duration had no aggregate bound, so a large compilation could
+differ from the rendered reel by more than the 300 s matcher tolerance → `none`
+→ fresh duplicate. In `uploadReelWithMetadata`'s session-expired branch only,
+the service now probes `reelPath` through the existing `probeDurationBudgeted`
+(8 s race over the injected `MediaRunner`, 0 on failure) and uses the probed
+duration when `> 0`, falling back to the pick-sum on 0/failure.
+
+- Test `probes the rendered reel and reconciles on its true duration when the
+  pick-sum is far off` (pick-sum 20 s, fake-probed 600 s) — **red on base**
+  (base passed `durationSec: 20`), green after.
+- Test `falls back to the pick-sum when the reel probe returns 0` — green on
+  both (a guard for the unchanged 0-fallback).
+
+### Item 2 (F2) — anchor reconciliation on session initiation, not last progress
+
+`UploadSessionRecord` gains optional `createdAtMs`; `writeUploadSession`
+carries it through every write. The `persist` callback captures
+`record?.createdAtMs ?? record?.updatedAt ?? this.now()` once before the first
+`uploadFile` and includes it (with the metadata title) in every session write,
+including the adoption and final writes. `notBeforeMs` for reconciliation is
+that initiation value. A record with neither a finite `createdAtMs` nor a
+finite `updatedAt` (corrupt/legacy) refuses with the plain-words error — never
+anchored at 0, never fresh-uploaded. The 5 min clock slack is unchanged.
+
+- Test `anchors reconciliation on initiation time, not last progress`
+  (`createdAtMs: 1`, `updatedAt` 10 min later; the true video sits at
+  initiation) — **red on base** (base anchored on `updatedAt`), green after.
+- Test `refuses reconciliation when the record has no usable timestamp, without
+  a fresh upload` — **red on base** (base anchored at 0 and adopted), green
+  after.
+
+### Item 3 (F3) — lane coalescing never swallows a transform
+
+`enqueueDurableWrite`'s enqueue-time coalescing now also checks
+`!tail.transform`, so a normal write enqueued while a transform is still QUEUED
+becomes its own job instead of being merged into it (whose bytes never landed
+yet its waiter resolved as success).
+
+- Test `a normal write enqueued while a transform is still queued does not
+  coalesce into it` (write A inflight, transform queued, write S enqueued →
+  both land in order, both waiters resolve after their own bytes) — **red on
+  base** (S coalesced into the transform), green after. The existing inflight
+  case already covered the transform-inflight side.
+
+### Item 4 (Q2) — reconcile against the title actually uploaded
+
+The metadata title is rebuilt at retry time from the current proposal/review; a
+title re-draft between attempts excluded the true video. `UploadSessionRecord`
+gains optional `title`; the `persist` callback writes the upload metadata's
+title from the first write onward; reconciliation uses `record.title ??
+metadata.title`.
+
+- Test `reconciles against the persisted title when the title was re-drafted
+  between attempts` — **red on base** (base used the rebuilt title), green
+  after.
+
+### Item 5 (F5) — delete the dead `writeReview` export
+
+Grep of `src/`, `packages/`, renderer, and preload confirmed no production
+caller (the only other use was the two `tests/highlights-clip-session.test.ts`
+sites). Deleted `writeReview` from `review.ts` (and its now-unused
+`enqueueDurableWrite` import) and migrated the test's two uses to
+`updateReview`. No production caller was found, so no stop was needed. (This is
+dead-code removal with no behavior change; the migrated tests pass on both base
+and fix.)
+
+### Gates (on the SB1 tree)
+
+- `npm run typecheck` — clean.
+- `npm run typecheck:packages` — clean.
+- `npm run lint` — 0 errors, 134 warnings (≤ 136).
+- `npm test` — **3,881 passed / 0 failed** (331 files). No waived flakes this
+  run (the known widget-registry / rvc-runtime timeouts did not occur).

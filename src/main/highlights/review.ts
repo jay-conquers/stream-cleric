@@ -6,7 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { enqueueDurableTransform, enqueueDurableWrite } from "../../shared/durable-write";
+import { enqueueDurableTransform } from "../../shared/durable-write";
 import {
   defaultReview,
   HIGHLIGHTS_REVIEW_FILE,
@@ -26,12 +26,6 @@ export function readReview(runDir: string): HighlightsReview {
   } catch {
     return defaultReview();
   }
-}
-
-export async function writeReview(runDir: string, review: HighlightsReview, now = Date.now()): Promise<HighlightsReview> {
-  const next: HighlightsReview = { ...review, updatedAt: now };
-  await enqueueDurableWrite(reviewPath(runDir), Buffer.from(JSON.stringify(next)));
-  return next;
 }
 
 /**

@@ -19,6 +19,7 @@ import {
   type VodIdentification,
 } from "../src/main/highlights/upload";
 import { HighlightsService } from "../src/main/highlights/service";
+import type { MediaRunner } from "../src/main/highlights/media";
 import { emptySteps } from "../src/main/highlights/job-store";
 import type { YoutubeUploadResult } from "../src/shared/platform/youtube-upload";
 import { defaultHighlights, type JobManifest } from "../src/shared/highlights";
@@ -179,8 +180,8 @@ describe("HighlightsService.publishRun", () => {
     };
   }
 
-  function makeService(configDir: string, uploads: UploadsProvider): HighlightsService {
-    return new HighlightsService({ configDir, settings: () => defaultHighlights(), uploads });
+  function makeService(configDir: string, uploads: UploadsProvider, media?: MediaRunner): HighlightsService {
+    return new HighlightsService({ configDir, settings: () => defaultHighlights(), uploads, ...(media ? { media } : {}) });
   }
 
   it("refuses from every non-rendered state", async () => {
@@ -465,6 +466,88 @@ describe("HighlightsService.publishRun", () => {
 
       await expect(service.publishRun(runId)).rejects.toThrow(/previous upload/);
       expect(uploadFile).toHaveBeenCalledTimes(1);
+    });
+
+    describe("send-back SB1 (#774 follow-up)", () => {
+      it("probes the rendered reel and reconciles on its true duration when the pick-sum is far off", async () => {
+        const { configDir, runId } = makeRun(review("rendered"), { uploadSession: expiredSession });
+        const uploadFile = vi.fn<UploadsProvider["uploadFile"]>()
+          .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" });
+        // The pick-sum is 20 s (one 10–30 pick); the fake probe reports 600 s —
+        // more than the 300 s tolerance away. Reconciliation must use the probe.
+        const media = {
+          probe: async () => ({ ok: true as const, info: { durationMs: 600_000, width: 1280, height: 720, fps: 30, hasAudio: true, hasVideo: true } }),
+        } as unknown as MediaRunner;
+        const findUploadedReel = vi.fn<UploadsProvider["findUploadedReel"]>(async () => ({ kind: "found", videoId: "video-9" }));
+        const service = makeService(configDir, provider({ uploadFile, findUploadedReel }), media);
+
+        const result = await service.publishRun(runId);
+
+        expect(uploadFile).toHaveBeenCalledTimes(1);
+        expect(findUploadedReel).toHaveBeenCalledWith({ title: "Reel title", durationSec: 600, notBeforeMs: 1 });
+        expect(result.review.publishedVideoId).toBe("video-9");
+      });
+
+      it("falls back to the pick-sum when the reel probe returns 0", async () => {
+        const { configDir, runId } = makeRun(review("rendered"), { uploadSession: expiredSession });
+        const uploadFile = vi.fn<UploadsProvider["uploadFile"]>()
+          .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" });
+        const media = {
+          probe: async () => ({ ok: true as const, info: { durationMs: 0, width: 1280, height: 720, fps: 30, hasAudio: true, hasVideo: true } }),
+        } as unknown as MediaRunner;
+        const findUploadedReel = vi.fn<UploadsProvider["findUploadedReel"]>(async () => ({ kind: "found", videoId: "video-9" }));
+        const service = makeService(configDir, provider({ uploadFile, findUploadedReel }), media);
+
+        await service.publishRun(runId);
+
+        // Pick-sum (20 s) survives when the probe yields 0.
+        expect(findUploadedReel).toHaveBeenCalledWith({ title: "Reel title", durationSec: 20, notBeforeMs: 1 });
+      });
+
+      it("anchors reconciliation on initiation time, not last progress", async () => {
+        const session = { version: 1, sessionUri: "https://upload.example/expired", totalBytes: 4, createdAtMs: 1, updatedAt: 1 + 10 * 60_000 };
+        const { configDir, runId } = makeRun(review("rendered"), { uploadSession: session });
+        const uploadFile = vi.fn<UploadsProvider["uploadFile"]>()
+          .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" });
+        const findUploadedReel = vi.fn<UploadsProvider["findUploadedReel"]>(async () => ({ kind: "found", videoId: "video-9" }));
+        const service = makeService(configDir, provider({ uploadFile, findUploadedReel }));
+
+        const result = await service.publishRun(runId);
+
+        expect(uploadFile).toHaveBeenCalledTimes(1);
+        // The anchor is the initiation time, not the last-progress updatedAt.
+        expect(findUploadedReel).toHaveBeenCalledWith(expect.objectContaining({ notBeforeMs: 1 }));
+        expect(result.review.publishedVideoId).toBe("video-9");
+      });
+
+      it("refuses reconciliation when the record has no usable timestamp, without a fresh upload", async () => {
+        const session = { version: 1, sessionUri: "https://upload.example/expired", totalBytes: 4 };
+        const { configDir, runId } = makeRun(review("rendered"), { uploadSession: session });
+        const uploadFile = vi.fn<UploadsProvider["uploadFile"]>()
+          .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" });
+        const findUploadedReel = vi.fn<UploadsProvider["findUploadedReel"]>(async () => ({ kind: "found", videoId: "video-9" }));
+        const service = makeService(configDir, provider({ uploadFile, findUploadedReel }));
+
+        await expect(service.publishRun(runId)).rejects.toThrow(/previous upload/);
+        expect(uploadFile).toHaveBeenCalledTimes(1);
+        expect(findUploadedReel).not.toHaveBeenCalled();
+      });
+
+      it("reconciles against the persisted title when the title was re-drafted between attempts", async () => {
+        const session = { version: 1, sessionUri: "https://upload.example/expired", totalBytes: 4, updatedAt: 1, title: "Original title" };
+        const { configDir, runId } = makeRun(review("rendered", { reelTitleLine: "New title" }), { uploadSession: session });
+        const uploadFile = vi.fn<UploadsProvider["uploadFile"]>()
+          .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" });
+        const findUploadedReel = vi.fn<UploadsProvider["findUploadedReel"]>(async () => ({ kind: "found", videoId: "video-9" }));
+        const service = makeService(configDir, provider({ uploadFile, findUploadedReel }));
+
+        const result = await service.publishRun(runId);
+
+        expect(uploadFile).toHaveBeenCalledTimes(1);
+        // The persisted title is preferred over the rebuilt metadata title.
+        expect(findUploadedReel).toHaveBeenCalledWith(expect.objectContaining({ title: "Original title" }));
+        expect(result.review.publishedVideoId).toBe("video-9");
+      });
     });
   });
 });

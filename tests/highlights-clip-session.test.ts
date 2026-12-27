@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HighlightsJobStore, manifestPath, parseManifest, runsRoot } from "../src/main/highlights/job-store";
 import { HighlightsService, type VideosProvider } from "../src/main/highlights/service";
 import { VOD_MISSING_REASON } from "../src/main/highlights/sessions";
-import { writeReview } from "../src/main/highlights/review";
+import { updateReview } from "../src/main/highlights/review";
 import { defaultHighlights } from "../src/shared/highlights";
 import { defaultReview } from "../src/shared/highlights-review";
 import type { HighlightSignals } from "../src/shared/highlights-signals";
@@ -202,7 +202,7 @@ describe("saveSelection for clip runs and the post-approval gate", () => {
     const dir = tempDir();
     const { service } = await archiveBoundSession(dir);
     const run = await service.startClipSession(SESSION_ID);
-    await writeReview(path.join(runsRoot(dir), run.runId), { ...defaultReview(), state: "approved" });
+    await updateReview(path.join(runsRoot(dir), run.runId), () => ({ ...defaultReview(), state: "approved" }));
     expect(() => service.saveSelection(run.runId, [{ startSec: 20, endSec: 40 }])).toThrow("approved");
   });
 
@@ -212,7 +212,7 @@ describe("saveSelection for clip runs and the post-approval gate", () => {
     // A file run created through the same store the service reads, then approved.
     const store = new HighlightsJobStore({ root: runsRoot(dir) });
     const manifest = await store.createRun({ kind: "file", path: "/x/stream.mp4", startMs: 0 });
-    await writeReview(store.dirOf(manifest.runId), { ...defaultReview(), state: "approved" });
+    await updateReview(store.dirOf(manifest.runId), () => ({ ...defaultReview(), state: "approved" }));
     expect(() => service.saveSelection(manifest.runId, [{ startSec: 20, endSec: 40 }])).toThrow("approved");
   });
 });

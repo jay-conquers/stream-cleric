@@ -133,7 +133,7 @@ export function enqueueDurableWrite(
     const waiter = { resolve, reject };
     if (coalesce && lane.queue.length > 0) {
       const tail = lane.queue[lane.queue.length - 1];
-      if (tail && !tail.exclusive) {
+      if (tail && !tail.exclusive && !tail.transform) {
         // Only coalesce the stricter outcome: one caller that needs the error
         // to surface must not be silenced by another caller's benign flag.
         tail.missingDirectoryIsBenign = tail.missingDirectoryIsBenign && missingDirectoryIsBenign;

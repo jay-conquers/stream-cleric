@@ -401,6 +401,14 @@ export interface UploadSessionRecord {
   sessionUri: string;
   totalBytes: number;
   updatedAt: number;
+  /**
+   * The session's initiation time, captured once before the first upload and
+   * preserved through every write (SB1 F2). Reconciliation anchors on this, not
+   * the last-progress `updatedAt`.
+   */
+  createdAtMs?: number;
+  /** The upload metadata's title, persisted from the first write onward (SB1 Q2). */
+  title?: string;
   /** The uploaded video id, set the moment the upload completes (M1). */
   videoId?: string;
   /** The server-confirmed byte count, updated as chunks confirm (m3). */
@@ -413,6 +421,10 @@ export interface UploadSessionWrite {
   totalBytes: number;
   confirmedBytes?: number;
   videoId?: string;
+  /** Preserved initiation time, carried through every write (SB1 F2). */
+  createdAtMs?: number;
+  /** The upload metadata's title, carried through every write (SB1 Q2). */
+  title?: string;
 }
 
 /** Read a persisted upload session record, or null when the file is missing or broken. */
@@ -428,6 +440,8 @@ export function readUploadSessionRecord(runDir: string): UploadSessionRecord | n
       totalBytes: parsed.totalBytes,
       updatedAt: typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0,
     };
+    if (typeof parsed.createdAtMs === "number" && Number.isFinite(parsed.createdAtMs)) record.createdAtMs = parsed.createdAtMs;
+    if (typeof parsed.title === "string" && parsed.title) record.title = parsed.title;
     if (typeof parsed.videoId === "string" && parsed.videoId) record.videoId = parsed.videoId;
     if (typeof parsed.confirmedBytes === "number" && Number.isFinite(parsed.confirmedBytes)) record.confirmedBytes = parsed.confirmedBytes;
     return record;
@@ -449,6 +463,8 @@ export function writeUploadSession(runDir: string, session: UploadSessionWrite, 
     sessionUri: session.sessionUri,
     totalBytes: session.totalBytes,
     updatedAt: now,
+    ...(session.createdAtMs !== undefined ? { createdAtMs: session.createdAtMs } : {}),
+    ...(session.title !== undefined ? { title: session.title } : {}),
     ...(session.videoId ? { videoId: session.videoId } : {}),
     ...(session.confirmedBytes !== undefined ? { confirmedBytes: session.confirmedBytes } : {}),
   };

@@ -2037,14 +2037,25 @@ export class HighlightsService {
     const session = record && record.totalBytes === reelSize ? { sessionUri: record.sessionUri, totalBytes: record.totalBytes } : null;
     if (record && !session) await clearUploadSession(dir);
 
-    // The reconciliation anchor (#774): the session record's pre-call
-    // `updatedAt`, captured BEFORE the first uploadFile call. If the resumed
-    // upload reports session-expired, any own upload published at or after this
-    // (minus a little clock slack) is a candidate for "already completed".
-    const notBeforeMs = record?.updatedAt ?? 0;
-    // The reel's duration: the sum of the picked ranges the reel was assembled
-    // from (readSelection). This is within the VOD duration tolerance of the
-    // rendered reel's true length — the picks are the reel's whole content.
+    // The reconciliation anchor (#774, SB1 F2): the session's initiation time,
+    // captured ONCE before the first uploadFile call. It is the record's
+    // `createdAtMs` when present, else its last-progress `updatedAt`, else now
+    // (a brand-new session's initiation is this moment). Anchoring on initiation
+    // is correct under both possible YouTube `publishedAt` semantics — completion
+    // is always ≥ initiation — whereas `updatedAt` is overwritten on every chunk
+    // persist and so only tracks the LAST progress, not the start.
+    const createdAtMs = Number.isFinite(record?.createdAtMs) ? record?.createdAtMs : undefined;
+    const updatedAtMs = record && Number.isFinite(record.updatedAt) && record.updatedAt > 0 ? record.updatedAt : undefined;
+    const initiatedAtMs = createdAtMs ?? updatedAtMs ?? this.now();
+    // A record with neither a finite `createdAtMs` nor a finite `updatedAt`
+    // (corrupt/legacy) has no usable anchor: reconciliation must refuse rather
+    // than anchor at 0 (or at "now"), and must never start a fresh upload.
+    const hasUsableAnchor = createdAtMs !== undefined || updatedAtMs !== undefined;
+    // The reel's duration fallback: the sum of the picked ranges the reel was
+    // assembled from (readSelection). Within the VOD duration tolerance for a
+    // default reel, but a large compilation's per-pick snapping can inflate the
+    // pick-sum past the tolerance — the session-expired branch probes the
+    // rendered file's true duration instead (SB1 F1).
     const reelDurationSec = readSelection(dir).picks.reduce((total, pick) => total + Math.max(0, pick.endSec - pick.startSec), 0);
 
     let lastSessionUri = session?.sessionUri ?? "";
@@ -2057,6 +2068,8 @@ export class HighlightsService {
           sessionUri: progress.sessionUri,
           totalBytes: progress.totalBytes,
           confirmedBytes: progress.confirmedBytes,
+          createdAtMs: initiatedAtMs,
+          title: metadata.title,
           ...(progress.videoId ? { videoId: progress.videoId } : {}),
         },
         this.now(),
@@ -2072,12 +2085,24 @@ export class HighlightsService {
       if (session) {
         // Reconcile before any fresh restart: the resumed upload may have
         // actually completed at Google before its video id was persisted (#774).
-        const found = await this.reconcileExpiredUpload(provider, metadata, reelDurationSec, notBeforeMs);
+        if (!hasUsableAnchor) {
+          throw new Error("A previous upload of this reel may already have completed. Check YouTube Studio before publishing again.");
+        }
+        // Probe the rendered reel's true duration so a large compilation whose
+        // pick-sum is far off the rendered length still reconciles (SB1 F1).
+        // 0 on failure/timeout falls back to the pick-sum below.
+        const probedDurationSec = await this.probeDurationBudgeted(reelPath);
+        const durationSec = probedDurationSec > 0 ? probedDurationSec : reelDurationSec;
+        const found = await this.reconcileExpiredUpload(provider, record?.title ?? metadata.title, durationSec, initiatedAtMs);
         if (found.kind === "found") {
           // Adopt the found video: persist the id as the success path does and
           // let publish continue at thumbnails. No fresh upload.
           await sessionWrite.catch(() => undefined);
-          await writeUploadSession(dir, { sessionUri: lastSessionUri, totalBytes: reelSize, confirmedBytes: reelSize, videoId: found.videoId }, this.now());
+          await writeUploadSession(
+            dir,
+            { sessionUri: lastSessionUri, totalBytes: reelSize, confirmedBytes: reelSize, videoId: found.videoId, createdAtMs: initiatedAtMs, title: metadata.title },
+            this.now(),
+          );
           return found.videoId;
         }
         if (found.kind === "ambiguous") {
@@ -2096,7 +2121,11 @@ export class HighlightsService {
     // cleared, so a crash after the video is public resumes instead of
     // uploading a duplicate.
     await sessionWrite.catch(() => undefined);
-    await writeUploadSession(dir, { sessionUri: lastSessionUri, totalBytes: reelSize, confirmedBytes: reelSize, videoId }, this.now());
+    await writeUploadSession(
+      dir,
+      { sessionUri: lastSessionUri, totalBytes: reelSize, confirmedBytes: reelSize, videoId, createdAtMs: initiatedAtMs, title: metadata.title },
+      this.now(),
+    );
     return videoId;
   }
 
@@ -2107,12 +2136,12 @@ export class HighlightsService {
    */
   private async reconcileExpiredUpload(
     provider: UploadsProvider,
-    metadata: ReturnType<typeof buildUploadMetadata>,
+    title: string,
     durationSec: number,
     notBeforeMs: number,
   ): Promise<UploadedReelMatch> {
     try {
-      return await provider.findUploadedReel({ title: metadata.title, durationSec, notBeforeMs });
+      return await provider.findUploadedReel({ title, durationSec, notBeforeMs });
     } catch {
       return { kind: "ambiguous" };
     }
