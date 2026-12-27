@@ -1425,7 +1425,8 @@ export class HighlightsRunner {
     sourcePicks: HighlightPick[],
     runId: string,
     signal: AbortSignal,
-  ): Promise<{ segments: ShortlistSegment[]; detail?: string; transcriptionFailed: boolean }> {    const provider = this.clips;
+  ): Promise<{ segments: ShortlistSegment[]; detail?: string; transcriptionFailed: boolean }> {
+    const provider = this.clips;
     const editorId = await resolveClipEditor(provider, source.broadcasterId);
     // `resolveClipEditor` guarantees `provider` is present (it throws otherwise).
     const clips = provider as ClipsProvider;

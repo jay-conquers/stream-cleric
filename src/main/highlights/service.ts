@@ -1580,7 +1580,18 @@ export class HighlightsService {
         this.log(`could not complete pool entry media for ${entry.poolId}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    if (completed.length > 0) await this.pool.updateEntryTiles(completed);
+    if (completed.length > 0) {
+      // The completion hook is a fire-and-forget internal path: a failed
+      // pool-index write leaves the newly copied tiles as harmless orphans and
+      // the entries still awaiting (their media will retry next time), so
+      // swallowing the error here — with a log — is safe and must never fail
+      // the review flow (#790).
+      try {
+        await this.pool.updateEntryTiles(completed);
+      } catch (err) {
+        this.log(`could not record completed pool media: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   }
 
   /** The per-source clip-media geometry for a run's current selection, keyed by source key. */
