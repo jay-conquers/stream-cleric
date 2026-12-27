@@ -641,6 +641,7 @@ export class Helix {
     // pagination cursor until a page returns none, bounded at 20 pages (2,000
     // rows). The signal reaches every page request.
     const out: HelixClip[] = [];
+    const seen = new Set<string>();
     let cursor: string | undefined;
     for (let page = 0; page < 20; page += 1) {
       const query = new URLSearchParams({
@@ -651,7 +652,14 @@ export class Helix {
       if (cursor) query.set("after", cursor);
       const json = await this.request("GET", `/clips?${query.toString()}`, undefined, false, [], signal);
       const rows = Array.isArray(json.data) ? json.data : [];
-      out.push(...rows.map(parseHelixClip).filter((clip): clip is HelixClip => clip !== null));
+      for (const clip of rows.map(parseHelixClip).filter((parsed): parsed is HelixClip => parsed !== null)) {
+        // Pages can overlap while the listing shifts (or a cursor repeats), and
+        // reconciliation counts matches by row: a duplicated clip would read as
+        // two matches and fail the segment as ambiguous. Dedupe by clip id.
+        if (seen.has(clip.id)) continue;
+        seen.add(clip.id);
+        out.push(clip);
+      }
       cursor = str(asRecord(json.pagination)?.cursor) || undefined;
       if (!cursor) break;
     }

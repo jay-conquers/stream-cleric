@@ -1002,6 +1002,35 @@ describe("helix clips and VODs", () => {
     expect(clips.map((clip) => clip.id)).toEqual(["clip-0", "clip-1"]);
   });
 
+  it("listClipsByBroadcaster dedupes a clip repeated across pages", async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      const params = new URL(String(input)).searchParams;
+      if (params.get("after") === null) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: "clip-0", video_id: "vod-1", vod_offset: 40, duration: 40, created_at: "2026-12-01T18:00:00Z" },
+            ],
+            pagination: { cursor: "cursor-1" },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            { id: "clip-0", video_id: "vod-1", vod_offset: 40, duration: 40, created_at: "2026-12-01T18:00:00Z" },
+            { id: "clip-1", video_id: "vod-1", vod_offset: 80, duration: 40, created_at: "2026-12-01T18:00:00Z" },
+          ],
+        }),
+        { status: 200 },
+      );
+    };
+    const helix = helixWith(fetchImpl);
+    const clips = await helix.listClipsByBroadcaster({ broadcasterId: "42", startedAt: "2026-12-01T00:00:00Z" });
+    expect(clips.map((clip) => clip.id)).toEqual(["clip-0", "clip-1"]);
+  });
+
   it("listClipsByBroadcaster stops after 20 pages even when the cursor never ends", async () => {
     let calls = 0;
     const fetchImpl: typeof fetch = async () => {
