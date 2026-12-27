@@ -61,11 +61,9 @@ interface Session {
 }
 
 /**
- * Ticket mint/verify wiring (design §6). A host given it verifies a stamp on
- * every relayed frame; a host without it (tests that predate widget binding)
- * dispatches as before. The stage always passes the server's auth wiring, so in
- * the app the binding always applies. `signer` is rotation-aware, matching the
- * server's auth.
+ * Ticket mint/verify wiring (design §6). Required (#884): a host always
+ * carries it and verifies a stamp on every relayed frame. `signer` is
+ * rotation-aware, matching the server's auth.
  */
 export interface WidgetAuth {
   signer: () => TicketSigner;

@@ -364,8 +364,10 @@ export class OverlayServer {
    *
    * #848: the unknown-path 404 and the invalid-ticket 401 collapse to one 401,
    * and a per-path probe budget (30/60 s) bounds how many times a prober can
-   * turn a candidate ticket into a status. Past the budget the answer is 401 —
-   * the same as an invalid ticket — so the limiter itself leaks nothing.
+   * turn a VALID ticket into a status (invalid candidates are answered 401
+   * before the budget is consulted and are indistinguishable from one another).
+   * Past the budget the answer is 401 — the same as an invalid ticket — so the
+   * limiter itself leaks nothing.
    */
   private handleSocketStatus(url: URL, res: ServerResponse): void {
     const pathname = url.searchParams.get("path") ?? "";
