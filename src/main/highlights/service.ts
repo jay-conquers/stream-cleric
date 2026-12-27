@@ -1899,7 +1899,15 @@ export class HighlightsService {
     // never be "identified" as the VOD (M1 #791). The metadata above keeps the
     // pre-upload identification, which was computed before the reel existed and
     // is already clean.
-    const thumbnailIdentified = recordHadVideoId ? identified : await this.identifyVodSafe(provider, dir, manifest, videoId);
+    // A pre-upload identification that named a DIFFERENT video is provably not
+    // the reel (had the reel been a matching candidate, the result would have
+    // been ambiguous, not identified), so it is reused as-is; only an
+    // identification that named the uploaded id itself, or none, is recomputed
+    // with the id excluded (re-audit n1: a plain first publish then never
+    // depends on a second listing for its VOD thumbnail).
+    const thumbnailIdentified = recordHadVideoId || (identified.kind === "identified" && identified.videoId !== videoId)
+      ? identified
+      : await this.identifyVodSafe(provider, dir, manifest, videoId);
     const { reelThumbnail, vodThumbnail, vodThumbnailNote, thumbnailError } = await this.publishThumbnails(provider, dir, review, videoId, thumbnailIdentified);
 
     // 5. Persist the publish through the serialized read-modify-write lane
@@ -1948,7 +1956,26 @@ export class HighlightsService {
     // The thumbnail identification is recomputed when the id did not come from
     // the record, excluding the fresh/adopted id (M1 #791). Metadata keeps the
     // pre-upload `sources`, which were computed before the reel existed.
-    const thumbnailSources = recordHadVideoId ? sources : await this.identifySources(provider, dir, manifest, videoId);
+    // Per source, the singular path's rule: a pre-upload identification that
+    // named a different video is provably not the reel and is reused; one that
+    // named the uploaded id, or none, is recomputed with the id excluded.
+    const thumbnailSources = recordHadVideoId ? sources : await Promise.all(sources.map(async (sourceState) => {
+      if (sourceState.identification.kind === "identified" && sourceState.identification.videoId !== videoId) return sourceState;
+      const identification = await this.identifyVodForSource(provider, dir, manifest, sourceState.key, sourceState.source, videoId);
+      const vodUrl = sourceState.source.kind === "twitch-vod"
+        ? twitchVodUrl(sourceState.source.vodId)
+        : identification.kind === "identified"
+          ? youtubeWatchUrl(identification.videoId)
+          : undefined;
+      return {
+        key: sourceState.key,
+        index: sourceState.index,
+        source: sourceState.source,
+        displayName: sourceState.displayName,
+        identification,
+        ...(vodUrl ? { vodUrl } : {}),
+      };
+    }));
     const { reelThumbnail, outcomes, thumbnailError } = await this.publishThumbnailsMulti(provider, dir, review, videoId, thumbnailSources);
 
     // The publish record lands through the serialized read-modify-write lane

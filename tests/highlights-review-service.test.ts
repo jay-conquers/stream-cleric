@@ -198,7 +198,7 @@ describe("published is terminal for picks and thumbnails (#793)", () => {
     return path.join(configDir, "highlights", "runs", runId, HIGHLIGHTS_REVIEW_FILE);
   }
 
-  function writeState(configDir: string, runId: string, state: "rendered" | "published"): void {
+  function writeState(configDir: string, runId: string, state: "approved" | "rendered" | "published"): void {
     fs.writeFileSync(
       reviewPath(configDir, runId),
       JSON.stringify({ version: 1, state, reelTitleLine: "Reel", vodTitleLine: "VOD", updatedAt: 1, chosenThumbnail: "option-a" }),
@@ -253,6 +253,27 @@ describe("published is terminal for picks and thumbnails (#793)", () => {
 
     await expect(service.proposeSelection(runId)).rejects.toThrow(/picks can no longer be changed/);
     expect(fs.readFileSync(path.join(runDir, HIGHLIGHTS_SELECTION_FILE), "utf8")).toBe(before);
+  });
+
+  it("refuses a selection proposal on an approved run", async () => {
+    const { configDir, runId } = makeRun();
+    writeState(configDir, runId, "approved");
+    const service = makeService(configDir);
+    const runDir = path.join(configDir, "highlights", "runs", runId);
+    const before = fs.readFileSync(path.join(runDir, HIGHLIGHTS_SELECTION_FILE), "utf8");
+
+    await expect(service.proposeSelection(runId)).rejects.toThrow(/picks can no longer be changed/);
+    expect(fs.readFileSync(path.join(runDir, HIGHLIGHTS_SELECTION_FILE), "utf8")).toBe(before);
+  });
+
+  it("refuses a titling draft on an approved run", async () => {
+    const { configDir, runId } = makeRun();
+    writeState(configDir, runId, "approved");
+    const service = makeService(configDir);
+    const runDir = path.join(configDir, "highlights", "runs", runId);
+
+    await expect(service.draftTitles(runId)).rejects.toThrow(/Titles can no longer be drafted/);
+    expect(fs.existsSync(path.join(runDir, HIGHLIGHTS_PROPOSAL_FILE))).toBe(false);
   });
 
   it("refuses a titling draft on a published run, leaving the proposal file unchanged", async () => {
