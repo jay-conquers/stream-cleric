@@ -98,8 +98,60 @@ Result: **54 passed** (3 files).
   pool state" behavior, not a behavior change to `PoolStore` runtime loading.
 - `sweepAutoDelete` treats an omitted `poolIndexPath` as "no pool check"
   (unchanged for direct test callers); production always passes the path.
-- The #777 missing-review block is scoped to `report.status === "success"` as
-  the brief specifies. `partial` and `cancelled` reports with no review keep
-  their previous non-blocking behavior.
+- The #777 missing-review block covers the non-terminal report statuses that
+  can still reach that branch — `success` and `partial` (see the SB1 addendum
+  below). `cancelled` reports with no review keep their terminal, non-blocking
+  behavior; `failed`/`interrupted` block earlier.
 - A malformed review blocks regardless of report status because its state is
   unknown; a published review still never blocks.
+
+## SB1 addendum — `partial` siblings also block (2026-12-27)
+
+BF3-SB1 send-back from the coordinator. The #777 missing-review block was
+scoped to `report.status === "success"`, so a `partial` sibling with no
+`review.json` still let the sweep delete the recording — the same fail-open
+shape one status over. `partial` means prep finished with degradation: it
+produced a report, it is reviewable, and its review/render still read the file
+sources' recordings.
+
+Change (`src/main/highlights/auto-delete.ts`, `siblingBlockReason`, in the
+`otherReview.kind === "missing"` branch): block for every non-terminal report
+status that reaches the branch — `success` and `partial` — with the same
+plain-words reason
+`Another run for this recording has not been reviewed yet (<id>).`
+`cancelled` stays terminal and non-blocking (recorded design decision).
+`failed`/`interrupted` still take their earlier branch, and the malformed-review
+branch stays status-independent.
+
+Regression: `tests/highlights-auto-delete.test.ts` →
+"blocks when a partial-report sibling has no review.json yet (BF3-SB1)".
+Exported run A + sibling run B (same recording, `partial` report, no
+`review.json`) → the sweep does NOT delete the recording, and the skip reason
+is recorded.
+
+Red on the BF3 tree before the change:
+
+```sh
+npx vitest run tests/highlights-auto-delete.test.ts -t "partial-report sibling"
+```
+
+Result: **1 failed / 22 skipped** — `expected false to be true` at the
+`fs.existsSync(source)` assertion (the sweep deleted the recording).
+
+Green after the change:
+
+```sh
+npx vitest run tests/highlights-auto-delete.test.ts tests/highlights-pool.test.ts tests/highlights-sweep.test.ts
+```
+
+Result: **55 passed** (3 files).
+
+Gates (final tree, 2026-12-27):
+
+- `npm run typecheck` — clean.
+- `npm run typecheck:packages` — clean.
+- `npm run lint` — exit 0, **0 errors / 134 warnings** (limit 136).
+- `npm test` — **3,875 passed / 1 failed** (330 files, 3,876 tests). The sole
+  failure was the known waived macOS `tests/widget-registry.test.ts` browser
+  timeout (`checks, reviews, and confirms from the library in a browser`,
+  30,000 ms). No rvc-runtime failure occurred in this run.
