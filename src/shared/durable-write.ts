@@ -40,6 +40,13 @@ interface Job {
    * leave this off, so their contract does not change.
    */
   missingDirectoryIsBenign: boolean;
+  /**
+   * A read-modify-write job (#775). At execution time (on the serial lane, so
+   * every earlier job for the file has landed) it reads the file's current
+   * on-disk bytes, applies the transform, and writes the result. Transform jobs
+   * are never coalesced and never superseded.
+   */
+  transform?: (current: Buffer | null) => Buffer;
   waiters: Waiter[];
 }
 
@@ -140,6 +147,32 @@ export function enqueueDurableWrite(
   });
 }
 
+/**
+ * Queue a read-modify-write job (#775). The transform reads the file's current
+ * on-disk bytes at execution time — the lane is serial per file, so every
+ * earlier job for the file has already landed — applies the transform, and
+ * writes the result through the performer. Unlike `enqueueDurableWrite`, a
+ * transform job is never coalesced and never superseded, and its waiters
+ * resolve only after its own bytes have landed.
+ */
+export function enqueueDurableTransform(
+  file: string,
+  transform: (current: Buffer | null) => Buffer,
+  options?: { missingDirectoryIsBenign?: boolean },
+): Promise<void> {
+  const missingDirectoryIsBenign = options?.missingDirectoryIsBenign === true;
+  const key = path.resolve(file);
+  const lane = lanes.get(key) ?? { inflight: false, queue: [] };
+  lanes.set(key, lane);
+  return new Promise((resolve, reject) => {
+    const waiter = { resolve, reject };
+    // Never coalesce: each transform must observe the file's latest state and
+    // apply in order. The data buffer is filled at execution time.
+    lane.queue.push({ file: key, data: Buffer.alloc(0), exclusive: false, missingDirectoryIsBenign, transform, waiters: [waiter] });
+    pump(lane);
+  });
+}
+
 export async function flushDurableWrites(): Promise<void> {
   const errors: unknown[] = [];
   for (;;) {
@@ -198,14 +231,33 @@ function pump(lane: Lane): void {
 
 async function execute(lane: Lane, job: Job): Promise<void> {
   if (!job.exclusive) await waitToReplace(job.file);
+  if (job.transform) {
+    // Read-modify-write: read the file's current bytes (a missing file reads
+    // as null), apply the transform, and write the result. Never coalesced or
+    // superseded; the waiter resolves only after these bytes land.
+    const current = await readCurrentBytes(job.file);
+    const data = job.transform(current);
+    await performer({ file: job.file, data, exclusive: job.exclusive });
+    return;
+  }
   const newer = lane.queue[0];
-  if (!job.exclusive && newer && !newer.exclusive) {
+  if (!job.exclusive && newer && !newer.exclusive && !newer.transform) {
     newer.missingDirectoryIsBenign = newer.missingDirectoryIsBenign && job.missingDirectoryIsBenign;
     newer.waiters.unshift(...job.waiters);
     job.waiters = [];
     return;
   }
   await performer({ file: job.file, data: job.data, exclusive: job.exclusive });
+}
+
+/** The file's current on-disk bytes, or null when it does not exist. */
+async function readCurrentBytes(file: string): Promise<Buffer | null> {
+  try {
+    return await fs.promises.readFile(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") return null;
+    throw err;
+  }
 }
 
 /** True only when the failure is ENOENT and the target's directory is gone. */

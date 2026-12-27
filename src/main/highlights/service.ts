@@ -80,7 +80,7 @@ import type { HighlightsConnection, HighlightsConnections } from "./connections"
 import { copyRunBundle, HIGHLIGHTS_EXPORT_REEL, HIGHLIGHTS_EXPORT_THUMBNAILS, HIGHLIGHTS_EXPORT_TITLES } from "./export";
 import { readSelection, writeSelection } from "./selection";
 import { readProposal as readRunProposal, savePicksWithProposalWithdrawal, writeSelectionProposal, writeTitlingProposal } from "./proposal";
-import { buildReviewView, readReview, readRunMedia, writeReview } from "./review";
+import { buildReviewView, readReview, readRunMedia, updateReview } from "./review";
 import {
   buildUploadMetadata,
   clearUploadSession,
@@ -90,6 +90,7 @@ import {
   UploadRefusalError,
   writeUploadSession,
   youtubeWatchUrl,
+  type UploadedReelMatch,
   type UploadsProvider,
   type VodIdentification,
 } from "./upload";
@@ -643,12 +644,13 @@ export class HighlightsService {
     const manifest = this.store.read(runId);
     if (!manifest) throw new Error("That run could not be found.");
     const dir = this.store.dirOf(runId);
-    const review = readReview(dir);
     const value = targetMinutes(minutes);
-    const next = { ...review };
-    if (value === null) delete next.targetDurationMinutes;
-    else next.targetDurationMinutes = value;
-    await writeReview(dir, next, this.now());
+    await updateReview(dir, (current) => {
+      const next = { ...current };
+      if (value === null) delete next.targetDurationMinutes;
+      else next.targetDurationMinutes = value;
+      return next;
+    }, this.now());
     return this.reviewView(runId, dir, manifest.steps.review.detail, manifest.steps.render.detail);
   }
 
@@ -1492,8 +1494,7 @@ export class HighlightsService {
     const manifest = this.store.read(runId);
     if (!manifest || !manifest.sources.some((runSource) => runSource.source.kind === "twitch-vod")) return;
     const dir = this.store.dirOf(runId);
-    const review = readReview(dir);
-    await writeReview(dir, { ...review, clips: { picks: this.clipMediaState(manifest) } });
+    await updateReview(dir, (current) => ({ ...current, clips: { picks: this.clipMediaState(manifest) } }));
     // The clips phase is the completion point for awaiting pool entries: once
     // the run's clip media is persisted, retry the tile copy for its entries.
     await this.completePoolMedia(runId);
@@ -1703,7 +1704,7 @@ export class HighlightsService {
     const state = transitionReview(review.state, "start");
     const reelTitleLine = typeof lines?.reelTitleLine === "string" ? lines.reelTitleLine : review.reelTitleLine;
     const vodTitleLine = typeof lines?.vodTitleLine === "string" ? lines.vodTitleLine : review.vodTitleLine;
-    await writeReview(dir, { ...review, state, reelTitleLine, vodTitleLine });
+    await updateReview(dir, (current) => ({ ...current, state, reelTitleLine, vodTitleLine }));
     const manifest = await this.runner.startReview(runId);
     await this.persistClipMedia(runId);
     return this.reviewView(runId, dir, manifest.steps.review.detail, manifest.steps.render.detail);
@@ -1721,7 +1722,7 @@ export class HighlightsService {
     const review = readReview(dir);
     this.assertClipsReady(runId);
     const approved = transitionReview(review.state, "approve");
-    await writeReview(dir, { ...review, state: approved });
+    await updateReview(dir, (current) => ({ ...current, state: approved }));
     return this.renderFinal(runId);
   }
 
@@ -1737,7 +1738,7 @@ export class HighlightsService {
     const next = transitionReview(review.state, "render");
     const manifest = await this.runner.renderFinal(runId);
     if (manifest.steps.render.status === "done") {
-      await writeReview(dir, { ...review, state: next });
+      await updateReview(dir, (current) => ({ ...current, state: next }));
     }
     return this.reviewView(runId, dir, manifest.steps.review.detail, manifest.steps.render.detail);
   }
@@ -1748,7 +1749,7 @@ export class HighlightsService {
     const dir = this.store.dirOf(runId);
     const review = readReview(dir);
     const state = transitionReview(review.state, "reject");
-    await writeReview(dir, { ...review, state });
+    await updateReview(dir, (current) => ({ ...current, state }));
     return this.reviewView(runId, dir);
   }
 
@@ -1787,16 +1788,15 @@ export class HighlightsService {
       const result = await copyRunBundle({ runDir: dir, destination, manifest, review, proposal: readRunProposal(dir) });
       // The export record is the durable "this run was exported" stamp the
       // auto-delete sweep keys off. It lands only after the bundle landed, so
-      // a failed export writes nothing — and it lands on a FRESHLY re-read
-      // review, so a publish that landed during the copy is never overwritten
-      // by the stale snapshot read at the top.
-      const fresh = readReview(dir);
-      await writeReview(dir, {
-        ...fresh,
+      // a failed export writes nothing — and it lands through the serialized
+      // read-modify-write lane (#775), so a publish that landed during the copy
+      // is never overwritten by the stale snapshot read at the top.
+      await updateReview(dir, (current) => ({
+        ...current,
         exportedAt: this.now(),
-        firstExportedAt: fresh.firstExportedAt ?? this.now(),
+        firstExportedAt: current.firstExportedAt ?? this.now(),
         exportBundle: result.bundleName,
-      });
+      }));
       // Retention 0 and the intermediates toggle both fire immediately.
       await this.sweepCleanup();
       return result;
@@ -1868,21 +1868,22 @@ export class HighlightsService {
     // 4. Thumbnails: the run's own picks, or an honest skip/failure.
     const { reelThumbnail, vodThumbnail, vodThumbnailNote, thumbnailError } = await this.publishThumbnails(provider, dir, review, videoId, identified);
 
-    // 5. Persist the publish from a FRESHLY re-read review, so a concurrent
-    // `exportedAt` stamp or pick change that landed mid-upload is never
-    // overwritten by a stale snapshot.
-    const fresh = readReview(dir);
-    await writeReview(dir, {
-      ...fresh,
+    // 5. Persist the publish through the serialized read-modify-write lane
+    // (#775), so a concurrent `exportedAt` stamp or pick change that landed
+    // mid-upload is never overwritten by a stale snapshot.
+    await updateReview(dir, (current) => ({
+      ...current,
       state,
       publishedAt: this.now(),
       publishedVideoId: videoId,
       reelThumbnail,
       vodThumbnail,
       ...(vodThumbnailNote ? { vodThumbnailNote } : {}),
-    });
-    // The session (and its video id) has now been folded into review.json, so
-    // a later publish reads `published` and refuses rather than resuming.
+    }));
+    // The publish transform has now landed, and the session's video id has been
+    // folded into review.json, so a later publish reads `published` and refuses
+    // rather than resuming. clearUploadSession runs only after that write has
+    // landed, so the video id is never dropped before it is backed up.
     await clearUploadSession(dir);
     return { review: this.reviewView(runId, dir), ...(thumbnailError ? { thumbnailError } : {}) };
   }
@@ -1908,17 +1909,17 @@ export class HighlightsService {
     const videoId = record?.videoId ?? (await this.uploadReelMulti(provider, dir, manifest, review, sources, reelPath, reelSize, record));
     const { reelThumbnail, outcomes, thumbnailError } = await this.publishThumbnailsMulti(provider, dir, review, videoId, sources);
 
-    // The publish record is written from a fresh read, as HL6 does; the
-    // per-source rows were already persisted incrementally above.
-    const fresh = readReview(dir);
-    await writeReview(dir, {
-      ...fresh,
+    // The publish record lands through the serialized read-modify-write lane
+    // (#775), as HL6 does; the per-source rows were already persisted
+    // incrementally above.
+    await updateReview(dir, (current) => ({
+      ...current,
       state,
       publishedAt: this.now(),
       publishedVideoId: videoId,
       reelThumbnail,
       vodThumbnails: outcomes,
-    });
+    }));
     await clearUploadSession(dir);
     return { review: this.reviewView(runId, dir), ...(thumbnailError ? { thumbnailError } : {}) };
   }
@@ -2036,11 +2037,30 @@ export class HighlightsService {
     const session = record && record.totalBytes === reelSize ? { sessionUri: record.sessionUri, totalBytes: record.totalBytes } : null;
     if (record && !session) await clearUploadSession(dir);
 
+    // The reconciliation anchor (#774): the session record's pre-call
+    // `updatedAt`, captured BEFORE the first uploadFile call. If the resumed
+    // upload reports session-expired, any own upload published at or after this
+    // (minus a little clock slack) is a candidate for "already completed".
+    const notBeforeMs = record?.updatedAt ?? 0;
+    // The reel's duration: the sum of the picked ranges the reel was assembled
+    // from (readSelection). This is within the VOD duration tolerance of the
+    // rendered reel's true length — the picks are the reel's whole content.
+    const reelDurationSec = readSelection(dir).picks.reduce((total, pick) => total + Math.max(0, pick.endSec - pick.startSec), 0);
+
     let lastSessionUri = session?.sessionUri ?? "";
     let sessionWrite: Promise<void> = Promise.resolve();
-    const persist = (progress: { sessionUri: string; totalBytes: number; confirmedBytes: number }): void => {
+    const persist = (progress: { sessionUri: string; totalBytes: number; confirmedBytes: number; videoId?: string }): void => {
       lastSessionUri = progress.sessionUri;
-      sessionWrite = writeUploadSession(dir, { sessionUri: progress.sessionUri, totalBytes: progress.totalBytes, confirmedBytes: progress.confirmedBytes }, this.now());
+      sessionWrite = writeUploadSession(
+        dir,
+        {
+          sessionUri: progress.sessionUri,
+          totalBytes: progress.totalBytes,
+          confirmedBytes: progress.confirmedBytes,
+          ...(progress.videoId ? { videoId: progress.videoId } : {}),
+        },
+        this.now(),
+      );
     };
     let upload = await provider.uploadFile({
       filePath: reelPath,
@@ -2049,6 +2069,23 @@ export class HighlightsService {
       onProgress: persist,
     });
     if (!upload.ok && upload.kind === "session-expired") {
+      if (session) {
+        // Reconcile before any fresh restart: the resumed upload may have
+        // actually completed at Google before its video id was persisted (#774).
+        const found = await this.reconcileExpiredUpload(provider, metadata, reelDurationSec, notBeforeMs);
+        if (found.kind === "found") {
+          // Adopt the found video: persist the id as the success path does and
+          // let publish continue at thumbnails. No fresh upload.
+          await sessionWrite.catch(() => undefined);
+          await writeUploadSession(dir, { sessionUri: lastSessionUri, totalBytes: reelSize, confirmedBytes: reelSize, videoId: found.videoId }, this.now());
+          return found.videoId;
+        }
+        if (found.kind === "ambiguous") {
+          throw new Error("A previous upload of this reel may already have completed. Check YouTube Studio before publishing again.");
+        }
+        // Zero matches: the earlier upload truly never completed — fall through
+        // to the fresh restart below.
+      }
       await clearUploadSession(dir);
       upload = await provider.uploadFile({ filePath: reelPath, metadata, session: null, onProgress: persist });
     }
@@ -2061,6 +2098,24 @@ export class HighlightsService {
     await sessionWrite.catch(() => undefined);
     await writeUploadSession(dir, { sessionUri: lastSessionUri, totalBytes: reelSize, confirmedBytes: reelSize, videoId }, this.now());
     return videoId;
+  }
+
+  /**
+   * Reconcile a session-expired resume against the channel's own uploads (#774).
+   * A failed lookup is ambiguous: never start a fresh upload when we cannot
+   * rule out that the earlier upload already completed.
+   */
+  private async reconcileExpiredUpload(
+    provider: UploadsProvider,
+    metadata: ReturnType<typeof buildUploadMetadata>,
+    durationSec: number,
+    notBeforeMs: number,
+  ): Promise<UploadedReelMatch> {
+    try {
+      return await provider.findUploadedReel({ title: metadata.title, durationSec, notBeforeMs });
+    } catch {
+      return { kind: "ambiguous" };
+    }
   }
 
   /** Identify the VOD for a publish, or refuse with a reason when the lookup throws. Never aborts the publish. */
@@ -2241,7 +2296,7 @@ export class HighlightsService {
       record(outcome);
       // Incremental durability: this target's outcome is on disk before the
       // next source's work begins, so a crash never loses it.
-      await writeReview(dir, { ...readReview(dir), vodThumbnails: [...outcomes] });
+      await updateReview(dir, (current) => ({ ...current, vodThumbnails: [...outcomes] }));
     }
 
     // Only the current manifest's sources belong in the final record.
@@ -2342,8 +2397,7 @@ export class HighlightsService {
       if (!optionB.ok) throw new Error(optionB.message);
     }
 
-    const review = readReview(dir);
-    await writeReview(dir, { ...review, reelTitleLine, vodTitleLine });
+    await updateReview(dir, (current) => ({ ...current, reelTitleLine, vodTitleLine }));
     return this.reviewView(runId, dir, manifest?.steps.review.detail, manifest?.steps.render.detail);
   }
 
@@ -2418,8 +2472,7 @@ export class HighlightsService {
     this.requireRun(runId);
     if (option !== "option-a" && option !== "option-b") throw new Error("Choose one of the thumbnail options.");
     const dir = this.store.dirOf(runId);
-    const review = readReview(dir);
-    await writeReview(dir, { ...review, chosenThumbnail: option });
+    await updateReview(dir, (current) => ({ ...current, chosenThumbnail: option }));
     return this.reviewView(runId, dir);
   }
 
@@ -2444,10 +2497,9 @@ export class HighlightsService {
         const index = manifest.sources.findIndex((runSource) => runSource.key === key);
         throw new Error(`Stream ${index + 1}'s thumbnail options have not been generated, so its VOD pick cannot be saved.`);
       }
-      const picks: Record<string, "option-a" | "option-b"> = { ...review.chosenVodThumbnails, [key]: option };
-      await writeReview(dir, { ...review, chosenVodThumbnails: picks });
+      await updateReview(dir, (current) => ({ ...current, chosenVodThumbnails: { ...current.chosenVodThumbnails, [key]: option } }));
     } else {
-      await writeReview(dir, { ...review, chosenVodThumbnail: option });
+      await updateReview(dir, (current) => ({ ...current, chosenVodThumbnail: option }));
     }
     return this.reviewView(runId, dir);
   }

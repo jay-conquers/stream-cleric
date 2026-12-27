@@ -119,6 +119,8 @@ export interface YoutubeOwnVideo {
   videoId: string;
   publishedAtMs: number;
   durationSec: number;
+  /** The upload's snippet title, used to reconcile a resumed publish (#774). */
+  title: string;
 }
 
 /** `channels.list` statistics. `refused` is HTTP 403. `skipped` spent no units. */
@@ -403,7 +405,7 @@ export class YoutubeDataApi {
       const publishedAtMs = Date.parse(text(asRecord(row?.snippet)?.publishedAt));
       const durationSec = parseIsoDuration(text(asRecord(row?.contentDetails)?.duration));
       if (!Number.isFinite(publishedAtMs) || durationSec === null) continue;
-      rows.push({ videoId, publishedAtMs, durationSec });
+      rows.push({ videoId, publishedAtMs, durationSec, title: text(asRecord(row?.snippet)?.title) });
     }
     return rows;
   }

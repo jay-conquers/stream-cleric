@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildTags,
   buildUploadMetadata,
+  findUploadedReel,
   identifyVod,
   readUploadSession,
   twitchVodUrl,
@@ -13,6 +14,7 @@ import {
   VOD_WINDOW_AFTER_MS,
   VOD_WINDOW_BEFORE_MS,
   youtubeWatchUrl,
+  type UploadedReelMatch,
   type UploadsProvider,
   type VodIdentification,
 } from "../src/main/highlights/upload";
@@ -113,16 +115,16 @@ describe("VOD identification", () => {
   it("identifies exactly one matching upload and never guesses", () => {
     const startMs = 10_000;
     const durationSec = 600;
-    const match = { videoId: "vod-1", publishedAtMs: startMs + 5 * 60_000, durationSec: 605 };
+    const match = { videoId: "vod-1", publishedAtMs: startMs + 5 * 60_000, durationSec: 605, title: "VOD 1" };
     expect(identifyVod({ videos: [match], startMs, durationSec })).toEqual({ kind: "identified", videoId: "vod-1" });
     // Outside the time window.
-    const tooLate = { videoId: "late", publishedAtMs: startMs + durationSec * 1000 + VOD_WINDOW_AFTER_MS + 1, durationSec: 600 };
+    const tooLate = { videoId: "late", publishedAtMs: startMs + durationSec * 1000 + VOD_WINDOW_AFTER_MS + 1, durationSec: 600, title: "Late" };
     expect(identifyVod({ videos: [tooLate], startMs, durationSec }).kind).toBe("not-identified");
     // Outside the duration tolerance.
-    const tooLong = { videoId: "long", publishedAtMs: startMs, durationSec: durationSec + VOD_DURATION_TOLERANCE_SEC + 1 };
+    const tooLong = { videoId: "long", publishedAtMs: startMs, durationSec: durationSec + VOD_DURATION_TOLERANCE_SEC + 1, title: "Long" };
     expect(identifyVod({ videos: [tooLong], startMs, durationSec }).kind).toBe("not-identified");
     // Two matches → ambiguous.
-    const second = { videoId: "vod-2", publishedAtMs: startMs + 5 * 60_000, durationSec: 600 };
+    const second = { videoId: "vod-2", publishedAtMs: startMs + 5 * 60_000, durationSec: 600, title: "VOD 2" };
     expect(identifyVod({ videos: [match, second], startMs, durationSec }).kind).toBe("not-identified");
     expect(VOD_WINDOW_BEFORE_MS).toBe(15 * 60_000);
     expect(VOD_WINDOW_AFTER_MS).toBe(6 * 60 * 60_000);
@@ -172,6 +174,7 @@ describe("HighlightsService.publishRun", () => {
       uploadFile: async () => ({ ok: true, videoId: "video-1" }),
       setThumbnail: async () => undefined,
       identifyVod: async (): Promise<VodIdentification> => ({ kind: "not-identified", reason: "No upload matches this stream." }),
+      findUploadedReel: async (): Promise<UploadedReelMatch> => ({ kind: "none" }),
       ...overrides,
     };
   }
@@ -406,5 +409,83 @@ describe("HighlightsService.publishRun", () => {
     const { configDir, runId } = makeRun(review("published", { publishedAt: 1, publishedVideoId: "v" }));
     const service = makeService(configDir, provider());
     await expect(service.chooseVodThumbnail(runId, "option-a")).rejects.toThrow(/already published/);
+  });
+
+  describe("publish retry reconciliation (#774)", () => {
+    const expiredSession = { version: 1, sessionUri: "https://upload.example/expired", totalBytes: 4, updatedAt: 1 };
+
+    it("adopts a matching own upload after session-expired instead of re-uploading", async () => {
+      const { configDir, runId } = makeRun(review("rendered"), { uploadSession: expiredSession });
+      const uploadFile = vi.fn<UploadsProvider["uploadFile"]>()
+        .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" });
+      const findUploadedReel = vi.fn<UploadsProvider["findUploadedReel"]>(async () => ({ kind: "found", videoId: "video-9" }));
+      const service = makeService(configDir, provider({ uploadFile, findUploadedReel }));
+
+      const result = await service.publishRun(runId);
+
+      // No fresh upload: the resumed upload was reconciled to the adopted id.
+      expect(uploadFile).toHaveBeenCalledTimes(1);
+      expect(result.review.state).toBe("published");
+      expect(result.review.publishedVideoId).toBe("video-9");
+    });
+
+    it("starts a fresh upload when no own upload matches after session-expired", async () => {
+      const { configDir, runId } = makeRun(review("rendered"), { uploadSession: expiredSession });
+      const uploadFile = vi.fn<UploadsProvider["uploadFile"]>()
+        .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" })
+        .mockResolvedValueOnce({ ok: true as const, videoId: "video-1" });
+      const findUploadedReel = vi.fn<UploadsProvider["findUploadedReel"]>(async () => ({ kind: "none" }));
+      const service = makeService(configDir, provider({ uploadFile, findUploadedReel }));
+
+      await service.publishRun(runId);
+
+      expect(uploadFile).toHaveBeenCalledTimes(2);
+      expect(uploadFile.mock.calls[1][0].session).toBeNull();
+    });
+
+    it("refuses an ambiguous reconciliation without a fresh upload", async () => {
+      const { configDir, runId } = makeRun(review("rendered"), { uploadSession: expiredSession });
+      const uploadFile = vi.fn<UploadsProvider["uploadFile"]>()
+        .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" });
+      const findUploadedReel = vi.fn<UploadsProvider["findUploadedReel"]>(async () => ({ kind: "ambiguous" }));
+      const service = makeService(configDir, provider({ uploadFile, findUploadedReel }));
+
+      await expect(service.publishRun(runId)).rejects.toThrow(/previous upload/);
+      expect(uploadFile).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses when the reconciliation lookup throws, without a fresh upload", async () => {
+      const { configDir, runId } = makeRun(review("rendered"), { uploadSession: expiredSession });
+      const uploadFile = vi.fn<UploadsProvider["uploadFile"]>()
+        .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" });
+      const findUploadedReel = vi.fn<UploadsProvider["findUploadedReel"]>(async () => {
+        throw new Error("list boom");
+      });
+      const service = makeService(configDir, provider({ uploadFile, findUploadedReel }));
+
+      await expect(service.publishRun(runId)).rejects.toThrow(/previous upload/);
+      expect(uploadFile).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe("upload reconciliation matching (#774)", () => {
+  it("matches exactly one own upload by title, duration, and publish time", () => {
+    const title = "The Reel";
+    const match = { videoId: "reel-1", publishedAtMs: 1_000_000, durationSec: 120, title };
+    // Exact title + duration within tolerance + published at/after the anchor.
+    expect(findUploadedReel({ videos: [match], title, durationSec: 120, notBeforeMs: 500_000 })).toEqual({ kind: "found", videoId: "reel-1" });
+    // Wrong title.
+    const wrongTitle = { ...match, videoId: "other", title: "Different" };
+    expect(findUploadedReel({ videos: [wrongTitle], title, durationSec: 120, notBeforeMs: 0 }).kind).toBe("none");
+    // Duration outside the tolerance.
+    const wrongDuration = { ...match, videoId: "long", durationSec: 120 + VOD_DURATION_TOLERANCE_SEC + 1 };
+    expect(findUploadedReel({ videos: [wrongDuration], title, durationSec: 120, notBeforeMs: 0 }).kind).toBe("none");
+    // Published before the anchor minus the clock slack.
+    const tooEarly = { ...match, videoId: "early", publishedAtMs: 100_000 };
+    expect(findUploadedReel({ videos: [tooEarly], title, durationSec: 120, notBeforeMs: 500_000 }).kind).toBe("none");
+    // Two matches → ambiguous.
+    const second = { ...match, videoId: "reel-2" };
+    expect(findUploadedReel({ videos: [match, second], title, durationSec: 120, notBeforeMs: 0 }).kind).toBe("ambiguous");
   });
 });
