@@ -12,6 +12,28 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-27 — Muse (AP2 Wave 2 coordinator): Batch 2D bot import & portal merged (PR #880, `704932b`)
+
+- **#781–#784 closed.** The portal snapshot blanks chat-hook URLs
+  (`portalSnapshot()`; the desk keeps real URLs for editing). Import
+  Preview and Apply now share ONE main-process derivation: the source
+  stays in the main process (token echoes sanitized), the preview
+  carries an opaque `importId`, and Apply re-derives — a tampered
+  renderer preview installs nothing extra. The preview discloses full
+  command fields, Firebot effect paths, and the filter-replace
+  consequences. An import's filter replace is applied authoritatively
+  to the shared blocked-words store (no union-sync resurrection;
+  Speech/Ask-owned words outside the bot's contribution survive), and
+  the preview names the cross-surface effect. Empty-response
+  canonical commands import as previewed (the import-them branch:
+  the store and the desk both accept them, and the format doc
+  already said they are kept).
+- No send-back. macOS CI leg merged under the standing
+  widget-registry timeout waiver, job-log verified.
+- Cost: $0.18 metered (Flash — held the standard on the
+  well-trodden Phase 5 surface), pool $124.11782 → $123.9408.
+  Coordinator audited the full diff line-by-line.
+
 ## 2026-12-27 — Muse (AP2 Wave 2 coordinator): Batch 2C pool & sweep integrity merged (PR #878, `cdc0a57`)
 
 - **#780, #785–#790 closed.** Assembly reads the self-contained pool
