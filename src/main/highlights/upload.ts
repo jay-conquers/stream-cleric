@@ -18,9 +18,11 @@ import type { HighlightPick } from "../../shared/highlights-selection";
 import type { HighlightsProposal } from "../../shared/highlights-proposal";
 import type { HighlightsReview } from "../../shared/highlights-review";
 import { normalizeSourceKey } from "../../shared/highlights-source-key";
-import type { YoutubeOwnVideo } from "../../shared/platform/youtube-api";
+import { assertYoutubeTitle } from "../../shared/platform/youtube-broadcast";
+import type { YoutubeOwnVideo, YoutubeOwnVideoScan } from "../../shared/platform/youtube-api";
 import type {
   YoutubeUploadClient,
+  YoutubeUploadIdentityGuard,
   YoutubeUploadMetadata,
   YoutubeUploadProgress,
   YoutubeUploadResult,
@@ -104,6 +106,9 @@ export const YOUTUBE_DESCRIPTION_MAX = 5000;
 export function buildUploadMetadata(input: UploadMetadataInput): YoutubeUploadMetadata {
   const draft = input.proposal.titling?.titles?.[0]?.trim();
   const title = (draft || input.review.reelTitleLine.trim() || input.sourceName).trim() || "Highlights";
+  // YouTube rejects a 101-character title with an opaque 400 (#829); refuse it
+  // in-app with the real limit named instead of letting the API fail later.
+  assertYoutubeTitle(title);
 
   const sources = input.sources ?? [];
   const single = sources.length === 1 ? sources[0] : undefined;
@@ -119,16 +124,38 @@ export function buildUploadMetadata(input: UploadMetadataInput): YoutubeUploadMe
   };
 }
 
-/** Today's flat description, unchanged for single-source runs. Reasons stay positional. */
+/**
+ * Today's flat description, unchanged for single-source runs. Reasons stay
+ * positional. It obeys the SAME `YOUTUBE_DESCRIPTION_MAX` cap as the grouped
+ * path (#829): reason text goes first, then whole pick lines, and the VOD link
+ * is never dropped. If even the link alone is over the cap, assembly throws
+ * rather than hand YouTube metadata it will reject.
+ */
 function buildFlatDescription(picks: readonly HighlightPick[], proposal: HighlightsProposal, vodUrl?: string): string {
   const reasons = proposal.selection?.picks ?? [];
-  const lines = picks.map((pick, index) => {
-    const range = `${formatClipClock(pick.startSec)}–${formatClipClock(pick.endSec)}`;
+  const ranges = picks.map((pick) => `${formatClipClock(pick.startSec)}–${formatClipClock(pick.endSec)}`);
+  const withReasons = picks.map((_pick, index) => {
     const reason = reasons[index]?.reason?.trim();
-    return reason ? `${range} — ${reason}` : range;
+    return reason ? `${ranges[index]} — ${reason}` : ranges[index];
   });
-  if (vodUrl) lines.push(`Full VOD: ${vodUrl}`);
-  return lines.join("\n");
+  const render = (lines: readonly string[]): string => {
+    const out = [...lines];
+    if (vodUrl) out.push(`Full VOD: ${vodUrl}`);
+    return out.join("\n");
+  };
+  let text = render(withReasons);
+  if (text.length <= YOUTUBE_DESCRIPTION_MAX) return text;
+  text = render(ranges);
+  if (text.length <= YOUTUBE_DESCRIPTION_MAX) return text;
+  const kept = [...ranges];
+  while (text.length > YOUTUBE_DESCRIPTION_MAX && kept.length > 0) {
+    kept.pop();
+    text = render(kept);
+  }
+  if (text.length > YOUTUBE_DESCRIPTION_MAX) {
+    throw new Error("The VOD link alone exceeds YouTube's 5,000-character description limit, so this run cannot be published as-is.");
+  }
+  return text;
 }
 
 interface DescriptionSection {
@@ -271,6 +298,12 @@ export function identifyVod(input: {
   durationSec: number;
   /** A video id that can never be a candidate (the run's own reel, #791). */
   excludeVideoId?: string;
+  /**
+   * Whether the listing scanned every upload inside the scan bound (#826).
+   * When false, a zero-candidate result says older uploads were not checked,
+   * instead of claiming no upload matches.
+   */
+  scanComplete?: boolean;
 }): VodIdentification {
   const windowStart = input.startMs - VOD_WINDOW_BEFORE_MS;
   const windowEnd = input.startMs + input.durationSec * 1000 + VOD_WINDOW_AFTER_MS;
@@ -281,6 +314,12 @@ export function identifyVod(input: {
   });
   if (candidates.length === 1) return { kind: "identified", videoId: candidates[0].videoId };
   if (candidates.length === 0) {
+    if (input.scanComplete === false) {
+      return {
+        kind: "not-identified",
+        reason: "No upload in the uploads scanned matches this stream; older uploads beyond the scan limit were not checked, so the VOD was left alone.",
+      };
+    }
     return { kind: "not-identified", reason: "No upload matches this stream's time and length, so the VOD was left alone." };
   }
   return { kind: "not-identified", reason: "Several uploads match this stream, so the VOD was not chosen for you." };
@@ -337,36 +376,56 @@ export interface UploadsProvider {
     metadata: YoutubeUploadMetadata;
     session?: YoutubeUploadSession | null;
     onProgress?: (progress: YoutubeUploadProgress) => void;
+    /** The identity/scopes the publish gate checked (#866). */
+    guard?: YoutubeUploadIdentityGuard;
   }): Promise<YoutubeUploadResult>;
   /** `thumbnails.set` on a video with a local image file. */
-  setThumbnail(input: { videoId: string; imagePath: string }): Promise<void>;
+  setThumbnail(input: { videoId: string; imagePath: string; guard?: YoutubeUploadIdentityGuard }): Promise<void>;
   /** Own-channel VOD identification: exactly one video id, or a human reason. */
   identifyVod(input: { startMs: number; durationSec: number; excludeVideoId?: string }): Promise<VodIdentification>;
   /** Reconcile a session-expired resume against the channel's own uploads (#774). */
   findUploadedReel(input: { title: string; durationSec: number; notBeforeMs: number }): Promise<UploadedReelMatch>;
+  /** Apply rebuilt metadata to a video created by an earlier attempt (#827). */
+  updateVideoMetadata?(input: { videoId: string; metadata: YoutubeUploadMetadata; guard?: YoutubeUploadIdentityGuard }): Promise<void>;
+  /** Begin a publish attempt so the uploads listing is fetched once and reused (#826). */
+  beginPublish?(): void;
+  /** End a publish attempt; the reused listing is released. */
+  endPublish?(): void;
+  /** Snapshot the identity/scopes the gate checked (#866). */
+  publishGuard?(): YoutubeUploadIdentityGuard | null;
 }
 
 /** The desk/client pieces the runtime hands in; this factory adds the file I/O and the log. */
 export interface UploadsProviderDeps {
   connected: () => boolean;
   canUpload: () => boolean;
-  client: () => YoutubeUploadClient;
-  listVideos: () => Promise<YoutubeOwnVideo[]>;
+  client: (guard?: YoutubeUploadIdentityGuard) => YoutubeUploadClient;
+  listVideos: () => Promise<YoutubeOwnVideoScan>;
+  publishGuard?: () => YoutubeUploadIdentityGuard | null;
   log?: (message: string) => void;
 }
 
 /** Build the upload provider from the desk's seams, adding file I/O and logging. */
 export function uploadsProvider(deps: UploadsProviderDeps): UploadsProvider {
-  return {
+  // A publish attempt reuses ONE uploads listing across every source (#826).
+  // Outside a publish attempt each lookup fetches fresh, as before.
+  let inPublish = false;
+  let publishListing: Promise<YoutubeOwnVideoScan> | null = null;
+  const listing = (): Promise<YoutubeOwnVideoScan> => {
+    if (!inPublish) return deps.listVideos();
+    publishListing ??= deps.listVideos();
+    return publishListing;
+  };
+  const provider: UploadsProvider = {
     connected: () => deps.connected(),
     canUpload: () => deps.canUpload(),
-    uploadFile: async ({ filePath, metadata, session, onProgress }) => {
+    uploadFile: async ({ filePath, metadata, session, onProgress, guard }) => {
       deps.log?.("youtube upload started");
       const stat = await fs.promises.stat(filePath);
       const contentType = IMAGE_MIME[path.extname(filePath).toLowerCase()] ?? "video/mp4";
       const handle = await fs.promises.open(filePath, "r");
       try {
-        const result = await deps.client().uploadVideo({
+        const result = await deps.client(guard).uploadVideo({
           metadata,
           session: session ?? undefined,
           onProgress,
@@ -386,20 +445,49 @@ export function uploadsProvider(deps: UploadsProviderDeps): UploadsProvider {
         await handle.close();
       }
     },
-    setThumbnail: async ({ videoId, imagePath }) => {
+    setThumbnail: async ({ videoId, imagePath, guard }) => {
       const bytes = new Uint8Array(await fs.promises.readFile(imagePath));
       const contentType = IMAGE_MIME[path.extname(imagePath).toLowerCase()] ?? "image/jpeg";
-      await deps.client().setThumbnail({ videoId, bytes, contentType });
+      await deps.client(guard).setThumbnail({ videoId, bytes, contentType });
     },
     identifyVod: async ({ startMs, durationSec, excludeVideoId }) => {
-      const videos = await deps.listVideos();
-      return identifyVod({ videos, startMs, durationSec, excludeVideoId });
+      const scan = await listing();
+      return identifyVod({ videos: scan.videos, startMs, durationSec, excludeVideoId, scanComplete: scan.complete });
     },
     findUploadedReel: async ({ title, durationSec, notBeforeMs }) => {
-      const videos = await deps.listVideos();
-      return findUploadedReel({ videos, title, durationSec, notBeforeMs });
+      const scan = await listing();
+      return findUploadedReel({ videos: scan.videos, title, durationSec, notBeforeMs });
+    },
+    beginPublish: () => {
+      inPublish = true;
+      publishListing = null;
+    },
+    endPublish: () => {
+      inPublish = false;
+      publishListing = null;
     },
   };
+  if (deps.publishGuard) provider.publishGuard = () => deps.publishGuard!();
+  provider.updateVideoMetadata = async ({ videoId, metadata, guard }) => {
+    await deps.client(guard).updateVideoMetadata({ videoId, metadata });
+  };
+  return provider;
+}
+
+/**
+ * A stable fingerprint of the metadata a resumable session was created with
+ * (#827). A later attempt whose rebuilt metadata differs compares against this
+ * to know it must patch the resulting video rather than silently keep the
+ * original details.
+ */
+export function uploadMetadataFingerprint(metadata: YoutubeUploadMetadata): string {
+  const text = JSON.stringify([metadata.title, metadata.description, metadata.tags, metadata.categoryId]);
+  let hash = 2_166_136_261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16_777_619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
 /** The persisted resumable session, from `<runDir>/upload.json`. */
@@ -408,6 +496,8 @@ export interface UploadSessionRecord {
   sessionUri: string;
   totalBytes: number;
   updatedAt: number;
+  /** The metadata fingerprint the session was created with (#827). */
+  metadataFingerprint?: string;
   /**
    * The session's initiation time, captured once before the first upload and
    * preserved through every write (SB1 F2). Reconciliation anchors on this, not
@@ -432,6 +522,8 @@ export interface UploadSessionWrite {
   createdAtMs?: number;
   /** The upload metadata's title, carried through every write (SB1 Q2). */
   title?: string;
+  /** The metadata fingerprint the session was created with (#827). */
+  metadataFingerprint?: string;
 }
 
 /** Read a persisted upload session record, or null when the file is missing or broken. */
@@ -449,6 +541,7 @@ export function readUploadSessionRecord(runDir: string): UploadSessionRecord | n
     };
     if (typeof parsed.createdAtMs === "number" && Number.isFinite(parsed.createdAtMs)) record.createdAtMs = parsed.createdAtMs;
     if (typeof parsed.title === "string" && parsed.title) record.title = parsed.title;
+    if (typeof parsed.metadataFingerprint === "string" && parsed.metadataFingerprint) record.metadataFingerprint = parsed.metadataFingerprint;
     if (typeof parsed.videoId === "string" && parsed.videoId) record.videoId = parsed.videoId;
     if (typeof parsed.confirmedBytes === "number" && Number.isFinite(parsed.confirmedBytes)) record.confirmedBytes = parsed.confirmedBytes;
     return record;
@@ -472,6 +565,7 @@ export function writeUploadSession(runDir: string, session: UploadSessionWrite, 
     updatedAt: now,
     ...(session.createdAtMs !== undefined ? { createdAtMs: session.createdAtMs } : {}),
     ...(session.title !== undefined ? { title: session.title } : {}),
+    ...(session.metadataFingerprint !== undefined ? { metadataFingerprint: session.metadataFingerprint } : {}),
     ...(session.videoId ? { videoId: session.videoId } : {}),
     ...(session.confirmedBytes !== undefined ? { confirmedBytes: session.confirmedBytes } : {}),
   };

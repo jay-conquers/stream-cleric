@@ -4,6 +4,7 @@ import { YOUTUBE_MEMBERS_SCOPE, youtubeAuthScopes, youtubeMembersAuthScopes, you
 import {
   parseRangeEnd,
   YOUTUBE_UPLOAD_CHUNK_BYTES,
+  YOUTUBE_UPLOAD_MAX_STALLS,
   YoutubeUploadClient,
   type YoutubeUploadSource,
 } from "../src/shared/platform/youtube-upload";
@@ -139,6 +140,99 @@ describe("youtube upload client", () => {
       });
       expect(result).toMatchObject({ ok: false, kind: "session-expired" });
     }
+  });
+
+  it("does not reset the resume offset when the status query returns 500 (#828)", async () => {
+    const total = 100;
+    const ranges: string[] = [];
+    const fetchImpl = fakeFetch(async (_url, init) => {
+      const range = new Headers(init?.headers).get("content-range") ?? "";
+      ranges.push(range);
+      if (range.startsWith("bytes */")) return new Response("server error", { status: 500 });
+      return new Response(JSON.stringify({ id: "video-828" }), { status: 200 });
+    });
+    const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl });
+    const result = await client.uploadVideo({
+      metadata: { title: "T", description: "", tags: [], categoryId: "20" },
+      source: fixedSource(total),
+      session: { sessionUri: "https://upload.example/session", totalBytes: total },
+    });
+    // A 500 is an attempt failure, not "0 bytes confirmed". No chunk may be
+    // resent from byte 0 after it.
+    expect(result).toMatchObject({ ok: false, kind: "error" });
+    expect(result.ok === false && result.message).toMatch(/HTTP 500/);
+    expect(ranges.some((range) => range.startsWith("bytes ") && !range.startsWith("bytes */"))).toBe(false);
+  });
+
+  it("still restarts the session for 404/410 from the status query (#828)", async () => {
+    for (const status of [404, 410]) {
+      const fetchImpl = fakeFetch(async (_url, init) => {
+        const range = new Headers(init?.headers).get("content-range") ?? "";
+        if (range.startsWith("bytes */")) return new Response("gone", { status });
+        return new Response("", { status: 200, headers: { Location: "https://upload.example/session" } });
+      });
+      const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl });
+      const result = await client.uploadVideo({
+        metadata: { title: "T", description: "", tags: [], categoryId: "20" },
+        source: fixedSource(10),
+        session: { sessionUri: "https://upload.example/session", totalBytes: 10 },
+      });
+      expect(result).toMatchObject({ ok: false, kind: "session-expired" });
+    }
+  });
+
+  it("resumes from status-confirmed bytes when a chunk PUT throws (#830)", async () => {
+    const total = 100;
+    const confirmed = 40;
+    const ranges: string[] = [];
+    let chunks = 0;
+    const fetchImpl = fakeFetch(async (_url, init) => {
+      if (init?.method === "POST") return new Response("", { status: 200, headers: { Location: "https://upload.example/session" } });
+      const range = new Headers(init?.headers).get("content-range") ?? "";
+      ranges.push(range);
+      if (range.startsWith("bytes */")) {
+        return new Response("", { status: 308, headers: { Range: `bytes=0-${confirmed - 1}` } });
+      }
+      chunks += 1;
+      if (chunks === 1) throw new Error("chunk timeout");
+      return new Response(JSON.stringify({ id: "video-830" }), { status: 200 });
+    });
+    const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl });
+    const result = await client.uploadVideo({
+      metadata: { title: "T", description: "", tags: [], categoryId: "20" },
+      source: fixedSource(total),
+    });
+    expect(result).toEqual({ ok: true, videoId: "video-830" });
+    const chunkRanges = ranges.filter((range) => range.startsWith("bytes ") && !range.startsWith("bytes */"));
+    // First chunk threw; the resumed send starts where the server confirmed,
+    // never again at byte 0.
+    expect(chunkRanges[0]).toContain("bytes 0-");
+    expect(chunkRanges[1]).toContain(`bytes ${confirmed}-`);
+  });
+
+  it("aborts within the no-progress budget when a failing chunk never advances (#830)", async () => {
+    let chunks = 0;
+    let statuses = 0;
+    const fetchImpl = fakeFetch(async (_url, init) => {
+      if (init?.method === "POST") return new Response("", { status: 200, headers: { Location: "https://upload.example/session" } });
+      const range = new Headers(init?.headers).get("content-range") ?? "";
+      if (range.startsWith("bytes */")) {
+        statuses += 1;
+        // 308 with no Range: the server has confirmed nothing.
+        return new Response("", { status: 308 });
+      }
+      chunks += 1;
+      throw new Error("chunk timeout");
+    });
+    const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl });
+    const result = await client.uploadVideo({
+      metadata: { title: "T", description: "", tags: [], categoryId: "20" },
+      source: fixedSource(100),
+    });
+    expect(result).toMatchObject({ ok: false, kind: "error" });
+    expect(result.ok === false && result.message).toMatch(/no progress/);
+    expect(chunks).toBe(YOUTUBE_UPLOAD_MAX_STALLS);
+    expect(statuses).toBe(YOUTUBE_UPLOAD_MAX_STALLS);
   });
 
   it("treats a network failure during the resume status query as a generic error, not expired", async () => {

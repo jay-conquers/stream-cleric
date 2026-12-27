@@ -1,12 +1,12 @@
 import { readBrandEnv } from "../../shared/brand";
 import { YOUTUBE_CLIENT_MISSING, youtubeSendStatus, type YoutubeSendStatus } from "../../shared/platform/youtube-send";
-import { YoutubeDataApi, isChatClosedError, isYoutubeNotLive, isYoutubeScopeError, type ChannelMemberRead, type ChannelSubscriberRead, type YoutubeLiveSnapshot, type YoutubeOwnVideo } from "../../shared/platform/youtube-api";
+import { YoutubeDataApi, isChatClosedError, isYoutubeNotLive, isYoutubeScopeError, type ChannelMemberRead, type ChannelSubscriberRead, type YoutubeLiveSnapshot, type YoutubeOwnVideoScan } from "../../shared/platform/youtube-api";
 import type { LiveStreamingViewers } from "../../shared/parsers/youtube";
 import { redactError } from "../../shared/redact";
 import { youtubeBroadcastScopeMissing, youtubeTitleBlock } from "../../shared/platform/youtube-broadcast";
-import { youtubeAuthScopes, youtubeMembersAuthScopes, youtubeTokenAcceptable, youtubeUploadAuthScopes } from "../../shared/optional-counts";
-import { youtubeScopesCanQuery, youtubeScopesCanUpload } from "../../shared/platform/youtube-scope";
-import { YoutubeUploadClient } from "../../shared/platform/youtube-upload";
+import { YOUTUBE_MEMBERS_SCOPE, youtubeAuthScopes, youtubeMembersAuthScopes, youtubeTokenAcceptable, youtubeUploadAuthScopes } from "../../shared/optional-counts";
+import { YOUTUBE_UPLOAD_SCOPE, youtubeScopesCanQuery, youtubeScopesCanUpload } from "../../shared/platform/youtube-scope";
+import { YoutubeUploadClient, type YoutubeUploadIdentityGuard } from "../../shared/platform/youtube-upload";
 import {
   createYoutubeAuthRequest,
   exchangeYoutubeCode,
@@ -190,30 +190,50 @@ export class YoutubeDesk {
     await this.begin("upload");
   }
 
-  /** Whether a connected sender's scopes can upload (#433). */
+  /**
+   * Whether the DESK (channel account) slot can upload (#433, #865). Publish
+   * never falls back to the separate bot slot: that token exists for chat
+   * sending, not for uploading to an identity the user never put through the
+   * explicit allow-uploads action.
+   */
   uploadsCanUpload(): boolean {
-    const sender = this.sender();
-    return sender !== null && youtubeScopesCanUpload(sender.scopes);
+    const tokens = this.deskTokens();
+    return tokens !== null && youtubeScopesCanUpload(tokens.scopes);
   }
 
-  /** Whether any sender is connected (#433). */
+  /** Whether the DESK (channel account) slot is connected (#433, #865). */
   uploadsConnected(): boolean {
-    return this.sender() !== null;
+    return this.deskTokens() !== null;
   }
 
-  /** An upload client bound to the desk's token handling. Raw tokens never leave the desk (#433). */
-  uploadsClient(): YoutubeUploadClient {
+  /**
+   * Snapshot the identity and upload-scope grant the publish gate checked
+   * (#866). Null when the desk slot is not connected.
+   */
+  uploadsGuard(): YoutubeUploadIdentityGuard | null {
+    const tokens = this.deskTokens();
+    if (!tokens) return null;
+    return { channelId: tokens.channelId, canUpload: youtubeScopesCanUpload(tokens.scopes) };
+  }
+
+  /**
+   * An upload client bound to the desk slot's token handling. Raw tokens never
+   * leave the desk (#433). When a guard is supplied, every token fetch refuses
+   * if the desk identity or its upload grant no longer matches the snapshot
+   * (#866).
+   */
+  uploadsClient(guard?: YoutubeUploadIdentityGuard): YoutubeUploadClient {
     return new YoutubeUploadClient({
-      token: () => this.freshToken(),
+      token: () => this.publishToken(guard),
       fetchImpl: this.fetchImpl,
       meter: sharedQuotaMeter(),
     });
   }
 
-  /** The channel's own uploads, for VOD identification (#433). Empty when nobody is signed in. */
-  async listMyVideos(): Promise<YoutubeOwnVideo[]> {
-    if (!this.sender()) return [];
-    return this.api().listMyVideos();
+  /** The channel's own uploads, for VOD identification (#433). Empty when the desk slot is not signed in. */
+  async listMyVideos(): Promise<YoutubeOwnVideoScan> {
+    if (!this.deskTokens()) return { videos: [], complete: true };
+    return this.publishApi().listMyVideos();
   }
 
   async concurrentViewers(videoId: string): Promise<LiveStreamingViewers | null> {
@@ -360,20 +380,59 @@ export class YoutubeDesk {
     return own.liveChatId;
   }
 
+  /**
+   * The chat/publish-agnostic sender: the desk slot when present, else the bot
+   * slot. Chat sending keeps this fallback; every publish-facing surface uses
+   * `deskTokens()` instead (#865).
+   */
   private sender(): YoutubeBotTokens | null {
     return this.tokens ?? this.store.loadYoutubeTokens();
+  }
+
+  /** The desk (channel account) slot only. Publish never uses the bot slot. */
+  private deskTokens(): YoutubeBotTokens | null {
+    return this.tokens;
+  }
+
+  /** A publish token from the desk slot, refusing if the checked identity/grant changed (#866). */
+  private async publishToken(guard?: YoutubeUploadIdentityGuard): Promise<string> {
+    if (!this.deskTokens()) throw new Error("Connect your YouTube channel account before publishing.");
+    const token = await this.freshToken("desk");
+    if (guard) this.assertUploadGuard(guard);
+    return token;
+  }
+
+  private assertUploadGuard(guard: YoutubeUploadIdentityGuard): void {
+    const tokens = this.deskTokens();
+    const stillGranted = tokens !== null
+      && tokens.channelId === guard.channelId
+      && youtubeScopesCanUpload(tokens.scopes);
+    if (!guard.canUpload || !stillGranted) {
+      throw new Error(
+        "The YouTube connection changed while this publish was running, so it stopped before using a different channel or a narrower grant. Publish again from the same channel with uploads allowed.",
+      );
+    }
   }
 
   private async begin(purpose: "desk" | "bot" | "members" | "upload", onBot?: (tokens: YoutubeBotTokens) => void): Promise<void> {
     if (this.abort) throw new Error("YouTube login is already waiting.");
     this.authBlock = null;
     const client = this.google();
+    const saved = this.sender()?.scopes ?? [];
+    const deskSaved = this.deskTokens()?.scopes ?? [];
+    // A routine desk re-login asks for every optional scope the channel account
+    // already has, so it never narrows the grant away (#832). The finish check
+    // below still refuses if Google returns less than that.
     const scopes =
       purpose === "members"
-        ? youtubeMembersAuthScopes(this.sender()?.scopes ?? [])
+        ? youtubeMembersAuthScopes(saved)
         : purpose === "upload"
-          ? youtubeUploadAuthScopes(this.sender()?.scopes ?? [])
-          : youtubeAuthScopes(false);
+          ? youtubeUploadAuthScopes(saved)
+          : purpose === "desk" && deskSaved.includes(YOUTUBE_UPLOAD_SCOPE)
+            ? youtubeUploadAuthScopes(deskSaved)
+            : purpose === "desk" && deskSaved.includes(YOUTUBE_MEMBERS_SCOPE)
+              ? youtubeMembersAuthScopes(deskSaved)
+              : youtubeAuthScopes(false);
     const request = createYoutubeAuthRequest(client, undefined, undefined, scopes);
     this.prompt = request;
     this.purpose = purpose;
@@ -412,13 +471,23 @@ export class YoutubeDesk {
         title: identity.title,
       };
       if (!tokens.refreshToken) throw new Error("Google did not return a refresh token. Approve the prompt again.");
-      if (purpose === "members" || purpose === "upload") {
+      if (purpose === "desk") {
+        // A routine channel re-login must never narrow a previously granted
+        // scope away (#832). This is the same superset rule members/upload
+        // enforce; a narrowing response is refused and the wider stored grant
+        // is kept, with the reason surfaced through the desk's status.
+        const saved = this.deskTokens()?.scopes ?? [];
+        if (!youtubeTokenAcceptable(saved, tokens.scopes)) {
+          throw new Error("Google did not keep the permissions this login already had.");
+        }
+        this.replace(tokens);
+      } else if (purpose === "members" || purpose === "upload") {
         const saved = this.sender()?.scopes ?? [];
         if (!youtubeTokenAcceptable(saved, tokens.scopes)) {
           throw new Error("Google did not keep the permissions this login already had.");
         }
         this.replace(tokens);
-      } else if (purpose === "desk") this.replace(tokens);
+      }
       onBot?.(tokens);
       this.failBot = null;
       this.prompt = null;
@@ -440,8 +509,8 @@ export class YoutubeDesk {
     }
   }
 
-  private async freshToken(): Promise<string> {
-    const tokens = this.sender();
+  private async freshToken(slot: "any" | "desk" = "any"): Promise<string> {
+    const tokens = slot === "desk" ? this.deskTokens() : this.sender();
     if (!tokens) throw new Error("Connect a YouTube account under Settings → Accounts & connections, on the YouTube card, before sending.");
     if (!tokens.refreshToken.trim()) {
       this.blockAuth("missing");
@@ -453,8 +522,9 @@ export class YoutubeDesk {
     }
     if (tokens.expiresAt - Date.now() > 60_000) return tokens.accessToken;
     // Capture the slot before Google answers. This is what keeps a desk refresh
-    // from ever landing in the bot token file, and the other way round.
-    const source: RefreshSource = this.tokens ? "desk" : "bot";
+    // from ever landing in the bot token file, and the other way round. The
+    // publish path passes `desk`, so it can never refresh the bot slot.
+    const source: RefreshSource = slot === "desk" ? "desk" : this.tokens ? "desk" : "bot";
     const inFlight = this.refreshInFlight;
     if (inFlight?.source === source) return inFlight.token;
     if (this.authBlock) throw new YoutubeAuthError(this.authBlock.kind, this.authBlock.message);
@@ -542,6 +612,15 @@ export class YoutubeDesk {
   private api(): YoutubeDataApi {
     return new YoutubeDataApi({
       token: () => this.freshToken(),
+      fetchImpl: this.fetchImpl,
+      meter: sharedQuotaMeter(),
+    });
+  }
+
+  /** A Data API bound to the desk slot only, for publish-side reads (#865). */
+  private publishApi(): YoutubeDataApi {
+    return new YoutubeDataApi({
+      token: () => this.freshToken("desk"),
       fetchImpl: this.fetchImpl,
       meter: sharedQuotaMeter(),
     });

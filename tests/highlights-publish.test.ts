@@ -13,11 +13,13 @@ import {
   VOD_DURATION_TOLERANCE_SEC,
   VOD_WINDOW_AFTER_MS,
   VOD_WINDOW_BEFORE_MS,
+  YOUTUBE_DESCRIPTION_MAX,
   youtubeWatchUrl,
   type UploadedReelMatch,
   type UploadsProvider,
   type VodIdentification,
 } from "../src/main/highlights/upload";
+import { YoutubeDataApi, type YoutubeOwnVideo } from "../src/shared/platform/youtube-api";
 import { HighlightsService } from "../src/main/highlights/service";
 import type { MediaRunner } from "../src/main/highlights/media";
 import { emptySteps } from "../src/main/highlights/job-store";
@@ -109,6 +111,83 @@ describe("upload metadata assembly", () => {
     expect(tags.filter((tag) => tag === long.slice(0, 100))).toHaveLength(1);
     expect(tags).toContain("word");
     expect(tags).toContain("Elden Ring");
+  });
+
+  it("refuses a title over YouTube's 100-character limit, naming the limit (#829)", () => {
+    const title = "x".repeat(101);
+    expect(() => buildUploadMetadata({
+      sourceName: "stream.mp4",
+      review: review("rendered", { reelTitleLine: title }),
+      proposal: proposal(),
+      picks: [{ startSec: 10, endSec: 30 }],
+    })).toThrow(/YouTube titles stop at 100 characters/);
+    // Exactly 100 is still publishable.
+    const atLimit = buildUploadMetadata({
+      sourceName: "stream.mp4",
+      review: review("rendered", { reelTitleLine: "y".repeat(100) }),
+      proposal: proposal(),
+      picks: [{ startSec: 10, endSec: 30 }],
+    });
+    expect(atLimit.title).toHaveLength(100);
+  });
+
+  it("caps a single-source description at the same 5,000 limit as the grouped path (#829)", () => {
+    const picks = Array.from({ length: 600 }, (_, index) => ({ startSec: index * 60, endSec: index * 60 + 30 }));
+    const meta = buildUploadMetadata({
+      sourceName: "stream.mp4",
+      review: review("rendered"),
+      proposal: proposal(undefined, picks.map((pick) => ({ ...pick, reason: "r".repeat(200) }))),
+      picks,
+      vodUrl: "https://www.twitch.tv/videos/123",
+    });
+    expect(meta.description.length).toBeLessThanOrEqual(YOUTUBE_DESCRIPTION_MAX);
+    // The link is never dropped by truncation.
+    expect(meta.description).toContain("Full VOD: https://www.twitch.tv/videos/123");
+  });
+});
+
+describe("VOD identification pagination (#826)", () => {
+  function ownVideo(index: number, publishedAtMs: number, durationSec = 600): YoutubeOwnVideo {
+    return { videoId: `video-${index}`, publishedAtMs, durationSec, title: `Video ${index}` };
+  }
+
+  it("finds a VOD beyond the first 50 uploads by following page tokens", async () => {
+    // Newer than the target and well outside its identification window.
+    const firstPage = Array.from({ length: 50 }, (_, index) => ownVideo(index, 100_000_000 + index * 1_000));
+    const target = ownVideo(60, 1_000_000);
+    const pages: Record<string, YoutubeOwnVideo[]> = { "": firstPage, page2: [target] };
+    const seenTokens: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const token = new URL(String(input)).searchParams.get("pageToken") ?? "";
+      seenTokens.push(token);
+      const items = (pages[token] ?? []).map((video) => ({
+        id: video.videoId,
+        snippet: { publishedAt: new Date(video.publishedAtMs).toISOString(), title: video.title },
+        contentDetails: { duration: `PT${Math.floor(video.durationSec / 60)}M${video.durationSec % 60}S` },
+      }));
+      return new Response(JSON.stringify({ items, ...(token === "" ? { nextPageToken: "page2" } : {}) }), { status: 200 });
+    }) as typeof fetch;
+    const api = new YoutubeDataApi({ token: async () => "token", fetchImpl });
+
+    const scan = await api.listMyVideos();
+
+    expect(scan.complete).toBe(true);
+    expect(scan.videos).toHaveLength(51);
+    expect(seenTokens).toEqual(["", "page2"]);
+    // The target is older than the whole first page but identification finds it.
+    const found = identifyVod({ videos: scan.videos, startMs: target.publishedAtMs, durationSec: target.durationSec });
+    expect(found).toEqual({ kind: "identified", videoId: "video-60" });
+  });
+
+  it("distinguishes 'no match in the uploads scanned' from 'beyond the scan limit'", () => {
+    const complete = identifyVod({ videos: [], startMs: 1_000, durationSec: 600, scanComplete: true });
+    const bounded = identifyVod({ videos: [], startMs: 1_000, durationSec: 600, scanComplete: false });
+    expect(complete.kind).toBe("not-identified");
+    expect(bounded.kind).toBe("not-identified");
+    if (complete.kind !== "not-identified" || bounded.kind !== "not-identified") throw new Error("expected not-identified");
+    expect(complete.reason).not.toBe(bounded.reason);
+    expect(bounded.reason).toMatch(/beyond the scan limit/);
+    expect(bounded.reason).toMatch(/not checked/);
   });
 });
 
@@ -242,6 +321,92 @@ describe("HighlightsService.publishRun", () => {
     expect(uploadFile).toHaveBeenCalledTimes(1);
     const arg = uploadFile.mock.calls[0][0];
     expect(arg.session).toEqual({ sessionUri: "https://upload.example/session", totalBytes: 4 });
+  });
+
+  it("applies rebuilt metadata to a resumed upload after identification succeeds (#827)", async () => {
+    // The session was created before identification, so its fingerprint is the
+    // metadata without the VOD link. The resumed attempt rebuilds one with it.
+    const oldMetadata = buildUploadMetadata({
+      sourceName: "stream.mp4",
+      review: review("rendered"),
+      proposal: proposal(),
+      picks: [{ startSec: 10, endSec: 30 }],
+    });
+    const session = {
+      version: 1,
+      sessionUri: "https://upload.example/session",
+      totalBytes: 4,
+      updatedAt: 1,
+      title: oldMetadata.title,
+      // The pre-identification metadata: different from the rebuilt one.
+      metadataFingerprint: "stale-session-fingerprint",
+    };
+    const { configDir, runId } = makeRun(review("rendered"), { uploadSession: session });
+    const uploadFile = vi.fn<UploadsProvider["uploadFile"]>(async () => ({ ok: true, videoId: "video-1" }));
+    const updateVideoMetadata = vi.fn(async () => undefined);
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+    const service = makeService(configDir, provider({ uploadFile, updateVideoMetadata, identifyVod }));
+
+    const result = await service.publishRun(runId);
+
+    expect(updateVideoMetadata).toHaveBeenCalledWith(expect.objectContaining({
+      videoId: "video-1",
+      metadata: expect.objectContaining({ description: expect.stringContaining("Full VOD: https://www.youtube.com/watch?v=vod-9") }),
+    }));
+    expect(result.metadataNote).toBeUndefined();
+    expect(result.review.state).toBe("published");
+  });
+
+  it("patches rebuilt metadata when an earlier attempt already recorded the video id (#827)", async () => {
+    const session = {
+      version: 1,
+      sessionUri: "https://upload.example/session",
+      totalBytes: 4,
+      updatedAt: 1,
+      videoId: "video-1",
+      title: "Reel title",
+      metadataFingerprint: "stale-session-fingerprint",
+    };
+    const { configDir, runId } = makeRun(review("rendered"), { uploadSession: session });
+    const uploadFile = vi.fn<UploadsProvider["uploadFile"]>();
+    const updateVideoMetadata = vi.fn(async () => undefined);
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+    const service = makeService(configDir, provider({ uploadFile, updateVideoMetadata, identifyVod }));
+
+    const result = await service.publishRun(runId);
+
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(updateVideoMetadata).toHaveBeenCalledWith(expect.objectContaining({
+      videoId: "video-1",
+      metadata: expect.objectContaining({ description: expect.stringContaining("Full VOD: https://www.youtube.com/watch?v=vod-9") }),
+    }));
+    expect(result.review.state).toBe("published");
+  });
+
+  it("surfaces a note instead of silently dropping rebuilt metadata when it cannot be applied (#827)", async () => {
+    const oldMetadata = buildUploadMetadata({
+      sourceName: "stream.mp4",
+      review: review("rendered"),
+      proposal: proposal(),
+      picks: [{ startSec: 10, endSec: 30 }],
+    });
+    const session = {
+      version: 1,
+      sessionUri: "https://upload.example/session",
+      totalBytes: 4,
+      updatedAt: 1,
+      title: oldMetadata.title,
+      metadataFingerprint: "stale-session-fingerprint",
+    };
+    const { configDir, runId } = makeRun(review("rendered"), { uploadSession: session });
+    const uploadFile = vi.fn<UploadsProvider["uploadFile"]>(async () => ({ ok: true, videoId: "video-1" }));
+    // No updateVideoMetadata capability on this provider: the drop is surfaced.
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+    const service = makeService(configDir, provider({ uploadFile, identifyVod }));
+
+    const result = await service.publishRun(runId);
+
+    expect(result.metadataNote).toMatch(/newer title or description was not applied/);
   });
 
   it("clears an expired session and retries one fresh session", async () => {

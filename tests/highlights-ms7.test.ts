@@ -5,11 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildTags,
   buildUploadMetadata,
+  uploadsProvider,
   YOUTUBE_DESCRIPTION_MAX,
   type UploadedReelMatch,
   type UploadsProvider,
   type VodIdentification,
 } from "../src/main/highlights/upload";
+import type { YoutubeUploadClient } from "../src/shared/platform/youtube-upload";
+import type { YoutubeOwnVideoScan } from "../src/shared/platform/youtube-api";
 import { HighlightsService } from "../src/main/highlights/service";
 import { emptySteps } from "../src/main/highlights/job-store";
 import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
@@ -612,6 +615,45 @@ describe("MS-7 per-source publish", () => {
   });
 });
 
+describe("MS-7 publish listing reuse (#826)", () => {
+  it("fetches the uploads listing once for a two-source publish, not once per source", async () => {
+    const { configDir, runId } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      probes: { s1: 600, s2: 600 },
+      picks: [{ startSec: 10, endSec: 30 }, { startSec: 100, endSec: 130, sourceKey: "s2" }],
+      review: review("rendered"),
+    });
+    // An array carrying the scan fields works for both shapes: the pre-#826
+    // provider reads it as a plain video list; the fixed provider reads
+    // `videos`/`complete` and caches it for the publish attempt.
+    const emptyScan = Object.assign([], { videos: [], complete: true }) as unknown as YoutubeOwnVideoScan;
+    let listingCalls = 0;
+    const listVideos = async (): Promise<YoutubeOwnVideoScan> => {
+      listingCalls += 1;
+      return emptyScan;
+    };
+    const client = {
+      uploadVideo: async () => ({ ok: true as const, videoId: "video-1" }),
+      setThumbnail: async () => undefined,
+      updateVideoMetadata: async () => undefined,
+    } as unknown as YoutubeUploadClient;
+    const uploads = uploadsProvider({
+      connected: () => true,
+      canUpload: () => true,
+      client: () => client,
+      listVideos,
+    });
+    const service = makeService(configDir, uploads);
+
+    await service.publishRun(runId);
+
+    expect(listingCalls).toBe(1);
+  });
+});
+
 describe("MS-7 per-source thumbnail generation", () => {
   it("renders a file source from its recording and a vod source from its tile at the in-file offset", async () => {
     const { configDir, runId, runDir } = makeMultiRun({
@@ -668,6 +710,46 @@ describe("MS-7 per-source thumbnail generation", () => {
     expect(vodCall?.[vodCall.indexOf("-ss") + 1]).toBe("20.000");
   });
 
+  it("leaves the previous complete set intact when a later source's render fails (#831)", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      picks: [{ startSec: 10, endSec: 30 }, { startSec: 100, endSec: 130, sourceKey: "s2" }],
+      review: review("draft"),
+    });
+    // The previous generation is complete on disk.
+    for (const key of ["s1", "s2"]) {
+      writeVodOption(runDir, key, "option-a");
+      writeVodOption(runDir, key, "option-b");
+    }
+    const media = {
+      probe: async () => ({ ok: true as const, info: { durationMs: 60_000, width: 1920, height: 1080, fps: 30, hasAudio: true, hasVideo: true } }),
+      run: async (_binary: string, args: string[]) => {
+        const out = args[args.length - 1];
+        if (typeof out === "string" && out.endsWith(".jpg")) {
+          if (out.includes("vod-s2-")) return { ok: false as const, code: "exit" as const, message: "second source render failed" };
+          fs.mkdirSync(path.dirname(out), { recursive: true });
+          fs.writeFileSync(out, "new generation");
+        }
+        return { ok: true as const, code: 0, stdout: "", stderr: "" };
+      },
+    } as unknown as MediaRunner;
+    const service = makeService(configDir, provider(), media);
+
+    await expect(service.generateThumbnails(runId, { reelTitleLine: "Reel", vodTitleLine: "VOD" })).rejects.toThrow(/second source render failed/);
+
+    // Every file still belongs to the previous complete generation: nothing
+    // from the failed run was swapped in, so publish cannot see a mixed set.
+    for (const key of ["s1", "s2"]) {
+      for (const option of ["option-a", "option-b"] as const) {
+        expect(fs.readFileSync(path.join(runDir, "thumbnails", vodThumbnailOptionFileName(key, option)), "utf8")).toBe("image");
+      }
+    }
+    expect(fs.readdirSync(path.join(runDir, "thumbnails")).filter((name) => name.startsWith(".thumb-generation-"))).toEqual([]);
+  });
+
   it("resolves each reel option frame from the source of the pick that produced its midpoint", async () => {
     const { configDir, runId, runDir } = makeMultiRun({
       sources: [
@@ -705,12 +787,14 @@ describe("MS-7 per-source thumbnail generation", () => {
     const service = makeService(configDir, provider(), media);
     await service.generateThumbnails(runId, { reelTitleLine: "Reel", vodTitleLine: "VOD" });
 
-    const optionACall = calls.find((args) => args[args.length - 1].endsWith(path.join("thumbnails", "option-a.jpg")));
+    // Generation now renders into a staging folder and swaps the set in, so the
+    // render destination is `<staging>/option-a.jpg`, still the shared pair.
+    const optionACall = calls.find((args) => args[args.length - 1].endsWith(`${path.sep}option-a.jpg`));
     expect(optionACall).toBeDefined();
     expect(optionACall).toContain("/recordings/a.mp4");
     expect(optionACall?.[optionACall.indexOf("-ss") + 1]).toBe("20.000");
 
-    const optionBCall = calls.find((args) => args[args.length - 1].endsWith(path.join("thumbnails", "option-b.jpg")));
+    const optionBCall = calls.find((args) => args[args.length - 1].endsWith(`${path.sep}option-b.jpg`));
     expect(optionBCall).toBeDefined();
     expect(optionBCall).toContain("/recordings/b.mp4");
     expect(optionBCall?.[optionBCall.indexOf("-ss") + 1]).toBe("30.000");

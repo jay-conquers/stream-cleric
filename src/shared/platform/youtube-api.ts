@@ -16,6 +16,17 @@ import { asRecord } from "../record";
 
 const API = "https://www.googleapis.com/youtube/v3";
 
+/** One uploads page (YouTube's `videos.list` maximum for this call). */
+export const YOUTUBE_UPLOADS_PAGE_SIZE = 50;
+/**
+ * The scan bound for VOD identification (#826): 10 pages × 50 = 500 uploads.
+ * Recent streams are normally covered by the first page; the bound exists so
+ * an unusual upload volume cannot make identification spend unbounded quota.
+ * When it is reached with more pages remaining, the reason says older uploads
+ * were not checked rather than claiming no upload matches.
+ */
+export const YOUTUBE_UPLOADS_MAX_PAGES = 10;
+
 /**
  * `myChannel()` found an approved Google identity with no YouTube channel.
  * A Brand Account channel is hidden from the email identity, so the login
@@ -121,6 +132,16 @@ export interface YoutubeOwnVideo {
   durationSec: number;
   /** The upload's snippet title, used to reconcile a resumed publish (#774). */
   title: string;
+}
+
+/** One uploads listing: the videos read, and whether the scan reached the end of the channel's uploads. */
+export interface YoutubeOwnVideoScan {
+  videos: YoutubeOwnVideo[];
+  /**
+   * True when every page inside the scan bound was read (nothing was skipped).
+   * False means older uploads exist beyond the bound and were not checked.
+   */
+  complete: boolean;
 }
 
 /** `channels.list` statistics. `refused` is HTTP 403. `skipped` spent no units. */
@@ -386,28 +407,40 @@ export class YoutubeDataApi {
   }
 
   /**
-   * The signed-in channel's own uploads, newest first (#433). One `videos.list`
-   * page (1 quota unit), `part=snippet,contentDetails`. Rows without a usable
-   * publish time or duration are dropped; the caller does the window matching.
+   * The signed-in channel's own uploads, newest first (#433, #826). Follows
+   * `nextPageToken` up to a bounded number of pages so a VOD older than the
+   * newest 50 uploads is still found. Rows without a usable publish time or
+   * duration are dropped; the caller does the window matching. `complete` is
+   * false only when uploads exist beyond the scan bound and were not read.
    */
-  async listMyVideos(maxResults = 50): Promise<YoutubeOwnVideo[]> {
-    const json = await this.request("GET", "/videos", YOUTUBE_QUOTA_COSTS.videosList, {
-      part: "snippet,contentDetails",
-      mine: "true",
-      maxResults: String(maxResults),
-      order: "date",
-    });
-    const rows: YoutubeOwnVideo[] = [];
-    for (const item of arrayOf(json.items)) {
-      const row = asRecord(item);
-      const videoId = text(row?.id);
-      if (!videoId) continue;
-      const publishedAtMs = Date.parse(text(asRecord(row?.snippet)?.publishedAt));
-      const durationSec = parseIsoDuration(text(asRecord(row?.contentDetails)?.duration));
-      if (!Number.isFinite(publishedAtMs) || durationSec === null) continue;
-      rows.push({ videoId, publishedAtMs, durationSec, title: text(asRecord(row?.snippet)?.title) });
+  async listMyVideos(options: { maxResults?: number; maxPages?: number } = {}): Promise<YoutubeOwnVideoScan> {
+    const maxResults = options.maxResults ?? YOUTUBE_UPLOADS_PAGE_SIZE;
+    const maxPages = options.maxPages ?? YOUTUBE_UPLOADS_MAX_PAGES;
+    const videos: YoutubeOwnVideo[] = [];
+    let pageToken = "";
+    for (let page = 0; page < maxPages; page += 1) {
+      const query: Record<string, string> = {
+        part: "snippet,contentDetails",
+        mine: "true",
+        maxResults: String(maxResults),
+        order: "date",
+      };
+      if (pageToken) query.pageToken = pageToken;
+      const json = await this.request("GET", "/videos", YOUTUBE_QUOTA_COSTS.videosList, query);
+      for (const item of arrayOf(json.items)) {
+        const row = asRecord(item);
+        const videoId = text(row?.id);
+        if (!videoId) continue;
+        const publishedAtMs = Date.parse(text(asRecord(row?.snippet)?.publishedAt));
+        const durationSec = parseIsoDuration(text(asRecord(row?.contentDetails)?.duration));
+        if (!Number.isFinite(publishedAtMs) || durationSec === null) continue;
+        videos.push({ videoId, publishedAtMs, durationSec, title: text(asRecord(row?.snippet)?.title) });
+      }
+      const nextPageToken = text(json.nextPageToken);
+      if (!nextPageToken) return { videos, complete: true };
+      pageToken = nextPageToken;
     }
-    return rows;
+    return { videos, complete: false };
   }
 
   private async listBroadcastItems(part: string, filter: YoutubeBroadcastListFilter): Promise<unknown[]> {

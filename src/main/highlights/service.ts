@@ -88,6 +88,7 @@ import {
   readProbeDurationSec,
   readUploadSessionRecord,
   twitchVodUrl,
+  uploadMetadataFingerprint,
   UploadRefusalError,
   writeUploadSession,
   youtubeWatchUrl,
@@ -95,6 +96,7 @@ import {
   type UploadsProvider,
   type VodIdentification,
 } from "./upload";
+import type { YoutubeUploadIdentityGuard } from "../../shared/platform/youtube-upload";
 import { renderThumbnail } from "./render";
 import { thumbnailFontPath } from "./thumbnail-font";
 import { listSourceFiles } from "./sources";
@@ -1985,9 +1987,12 @@ export class HighlightsService {
     if (this.publishing.has(runId)) throw new Error("That run is already publishing.");
     this.publishing.add(runId);
 
+    // One publish attempt reuses one uploads listing across every source (#826).
+    this.uploads?.beginPublish?.();
     try {
       return await this.publish(runId, dir, manifest);
     } finally {
+      this.uploads?.endPublish?.();
       this.publishing.delete(runId);
     }
   }
@@ -2006,11 +2011,14 @@ export class HighlightsService {
     if (!provider) throw new Error("YouTube upload is not available in this build.");
     if (!provider.connected()) throw new UploadRefusalError("not-connected", "Connect your YouTube account before publishing.");
     if (!provider.canUpload()) throw new UploadRefusalError("needs-allow", "Allow YouTube uploads on your account before publishing.");
+    // Bind the attempt to the identity and upload grant this gate just checked
+    // (#866): every later token fetch refuses if either changed under us.
+    const guard = provider.publishGuard?.() ?? undefined;
 
     // A multi-source run keeps the singular behavior wholly separate: grouped
     // metadata, per-source identification, and per-source thumbnail outcomes
     // (#753 MS-7). A single-source run takes exactly the HL6 path below.
-    if (manifest.sources.length > 1) return this.publishMulti(runId, dir, manifest, review, state, provider, reelPath);
+    if (manifest.sources.length > 1) return this.publishMulti(runId, dir, manifest, review, state, provider, reelPath, guard);
 
     // 3. Read the upload session record FIRST (#791): a persisted record that
     // already carries a video id means an earlier publish finished the upload.
@@ -2031,7 +2039,21 @@ export class HighlightsService {
     // publish finished the upload: resume at thumbnails instead of uploading
     // (and publishing) a second copy.
     const reelSize = fs.statSync(reelPath).size;
-    const videoId = record?.videoId ?? (await this.uploadReel(provider, dir, manifest, review, identified, reelPath, reelSize, record));
+    let uploaded: { videoId: string; metadataNote?: string };
+    if (record?.videoId) {
+      // The upload finished in an earlier attempt; rebuild the metadata now
+      // that identification could have succeeded and patch the video if it
+      // differs from what the session was created with (#827).
+      const metadata = this.singleUploadMetadata(dir, manifest, review, identified);
+      uploaded = {
+        videoId: record.videoId,
+        ...(await this.applyResumedMetadata(provider, metadata, record.videoId, record.metadataFingerprint !== uploadMetadataFingerprint(metadata), guard)),
+      };
+    } else {
+      uploaded = await this.uploadReel(provider, dir, manifest, review, identified, reelPath, reelSize, record, guard);
+    }
+    const videoId = uploaded.videoId;
+    const metadataNote = uploaded.metadataNote;
 
     // 4. Thumbnails: the run's own picks, or an honest skip/failure. When the
     // video id did not come from the record, the identification used for
@@ -2048,7 +2070,7 @@ export class HighlightsService {
     const thumbnailIdentified = recordHadVideoId || (identified.kind === "identified" && identified.videoId !== videoId)
       ? identified
       : await this.identifyVodSafe(provider, dir, manifest, videoId);
-    const { reelThumbnail, vodThumbnail, vodThumbnailNote, thumbnailError } = await this.publishThumbnails(provider, dir, review, videoId, thumbnailIdentified);
+    const { reelThumbnail, vodThumbnail, vodThumbnailNote, thumbnailError } = await this.publishThumbnails(provider, dir, review, videoId, thumbnailIdentified, guard);
 
     // 5. Persist the publish through the serialized read-modify-write lane
     // (#775), so a concurrent `exportedAt` stamp or pick change that landed
@@ -2067,7 +2089,11 @@ export class HighlightsService {
     // rather than resuming. clearUploadSession runs only after that write has
     // landed, so the video id is never dropped before it is backed up.
     await clearUploadSession(dir);
-    return { review: this.reviewView(runId, dir), ...(thumbnailError ? { thumbnailError } : {}) };
+    return {
+      review: this.reviewView(runId, dir),
+      ...(thumbnailError ? { thumbnailError } : {}),
+      ...(metadataNote ? { metadataNote } : {}),
+    };
   }
 
   /**
@@ -2084,6 +2110,7 @@ export class HighlightsService {
     state: ReturnType<typeof transitionReview>,
     provider: UploadsProvider,
     reelPath: string,
+    guard?: YoutubeUploadIdentityGuard,
   ): Promise<HighlightsPublishResult> {
     // Read the upload session record FIRST (#791): its reel id is excluded
     // from every source's VOD identification, so the run's own reel can never
@@ -2092,7 +2119,20 @@ export class HighlightsService {
     const recordHadVideoId = record?.videoId !== undefined;
     const sources = await this.identifySources(provider, dir, manifest, record?.videoId);
     const reelSize = fs.statSync(reelPath).size;
-    const videoId = record?.videoId ?? (await this.uploadReelMulti(provider, dir, manifest, review, sources, reelPath, reelSize, record));
+    let uploaded: { videoId: string; metadataNote?: string };
+    if (record?.videoId) {
+      // As the singular path: patch rebuilt metadata onto a video an earlier
+      // attempt already uploaded (#827).
+      const metadata = this.multiUploadMetadata(dir, manifest, review, sources);
+      uploaded = {
+        videoId: record.videoId,
+        ...(await this.applyResumedMetadata(provider, metadata, record.videoId, record.metadataFingerprint !== uploadMetadataFingerprint(metadata), guard)),
+      };
+    } else {
+      uploaded = await this.uploadReelMulti(provider, dir, manifest, review, sources, reelPath, reelSize, record, guard);
+    }
+    const videoId = uploaded.videoId;
+    const metadataNote = uploaded.metadataNote;
     // The thumbnail identification is recomputed when the id did not come from
     // the record, excluding the fresh/adopted id (M1 #791). Metadata keeps the
     // pre-upload `sources`, which were computed before the reel existed.
@@ -2116,7 +2156,7 @@ export class HighlightsService {
         ...(vodUrl ? { vodUrl } : {}),
       };
     }));
-    const { reelThumbnail, outcomes, thumbnailError } = await this.publishThumbnailsMulti(provider, dir, review, videoId, thumbnailSources);
+    const { reelThumbnail, outcomes, thumbnailError } = await this.publishThumbnailsMulti(provider, dir, review, videoId, thumbnailSources, guard);
 
     // The publish record lands through the serialized read-modify-write lane
     // (#775), as HL6 does; the per-source rows were already persisted
@@ -2130,7 +2170,11 @@ export class HighlightsService {
       vodThumbnails: outcomes,
     }));
     await clearUploadSession(dir);
-    return { review: this.reviewView(runId, dir), ...(thumbnailError ? { thumbnailError } : {}) };
+    return {
+      review: this.reviewView(runId, dir),
+      ...(thumbnailError ? { thumbnailError } : {}),
+      ...(metadataNote ? { metadataNote } : {}),
+    };
   }
 
   /** Every source's identification, label, and full-VOD link, in manifest order. */
@@ -2183,7 +2227,14 @@ export class HighlightsService {
     reelPath: string,
     reelSize: number,
     record: ReturnType<typeof readUploadSessionRecord>,
-  ): Promise<string> {
+    guard?: YoutubeUploadIdentityGuard,
+  ): Promise<{ videoId: string; metadataNote?: string }> {
+    const metadata = this.singleUploadMetadata(dir, manifest, review, identified);
+    return this.uploadReelWithMetadata(provider, dir, metadata, reelPath, reelSize, record, guard);
+  }
+
+  /** The singular path's upload metadata, shared by the upload and resume-patch paths. */
+  private singleUploadMetadata(dir: string, manifest: JobManifest, review: HighlightsReview, identified: VodIdentification): ReturnType<typeof buildUploadMetadata> {
     const source = primarySourceOf(manifest);
     const vodUrl =
       source.kind === "twitch-vod"
@@ -2191,7 +2242,7 @@ export class HighlightsService {
         : identified.kind === "identified"
           ? youtubeWatchUrl(identified.videoId)
           : undefined;
-    const metadata = buildUploadMetadata({
+    return buildUploadMetadata({
       sourceName: sourceNameOf(source),
       review,
       proposal: readRunProposal(dir),
@@ -2199,7 +2250,6 @@ export class HighlightsService {
       vodUrl,
       gameName: source.kind === "twitch-vod" ? source.title : undefined,
     });
-    return this.uploadReelWithMetadata(provider, dir, metadata, reelPath, reelSize, record);
   }
 
   /** Build the grouped multi-source metadata and upload the reel. */
@@ -2212,10 +2262,17 @@ export class HighlightsService {
     reelPath: string,
     reelSize: number,
     record: ReturnType<typeof readUploadSessionRecord>,
-  ): Promise<string> {
+    guard?: YoutubeUploadIdentityGuard,
+  ): Promise<{ videoId: string; metadataNote?: string }> {
+    const metadata = this.multiUploadMetadata(dir, manifest, review, sources);
+    return this.uploadReelWithMetadata(provider, dir, metadata, reelPath, reelSize, record, guard);
+  }
+
+  /** The grouped multi-source upload metadata, shared by the upload and resume-patch paths. */
+  private multiUploadMetadata(dir: string, manifest: JobManifest, review: HighlightsReview, sources: readonly SourceVodState[]): ReturnType<typeof buildUploadMetadata> {
     const picks = readSelection(dir).picks;
     const proposal = readRunProposal(dir);
-    const metadata = buildUploadMetadata({
+    return buildUploadMetadata({
       sourceName: sourceNameOf(primarySourceOf(manifest)),
       review,
       proposal,
@@ -2228,7 +2285,6 @@ export class HighlightsService {
       })),
       gameNames: sources.flatMap((state) => (state.source.kind === "twitch-vod" && state.source.title ? [state.source.title] : [])),
     });
-    return this.uploadReelWithMetadata(provider, dir, metadata, reelPath, reelSize, record);
   }
 
   /** The resumable upload itself, shared by the singular and multi-source paths. */
@@ -2239,12 +2295,23 @@ export class HighlightsService {
     reelPath: string,
     reelSize: number,
     record: ReturnType<typeof readUploadSessionRecord>,
-  ): Promise<string> {
+    guard?: YoutubeUploadIdentityGuard,
+  ): Promise<{ videoId: string; metadataNote?: string }> {
     // A persisted session only resumes when its total bytes still match the
     // actual reel file; a mismatch means the session belongs to a different
     // file, so it is cleared and the upload starts fresh.
     const session = record && record.totalBytes === reelSize ? { sessionUri: record.sessionUri, totalBytes: record.totalBytes } : null;
     if (record && !session) await clearUploadSession(dir);
+    // A resumed session cannot change the metadata its initiate request
+    // carried. Compare what this attempt rebuilt against what the session was
+    // created with; a difference is patched on the resulting video (#827),
+    // never silently dropped. A legacy record with no fingerprint is treated
+    // as different so an upgrade never loses the rebuilt details either.
+    const metadataFingerprint = uploadMetadataFingerprint(metadata);
+    const metadataChanged = record !== null && record.metadataFingerprint !== metadataFingerprint;
+    // A fresh initiate carries the current metadata; only a resumed or adopted
+    // video (created with the old details) needs the patch.
+    let metadataNeedsPatch = session !== null && metadataChanged;
 
     // The reconciliation anchor (#774, SB1 F2): the session's initiation time,
     // captured ONCE before the first uploadFile call. It is the record's
@@ -2279,6 +2346,7 @@ export class HighlightsService {
           confirmedBytes: progress.confirmedBytes,
           createdAtMs: initiatedAtMs,
           title: metadata.title,
+          metadataFingerprint,
           ...(progress.videoId ? { videoId: progress.videoId } : {}),
         },
         this.now(),
@@ -2289,6 +2357,7 @@ export class HighlightsService {
       metadata,
       session,
       onProgress: persist,
+      ...(guard ? { guard } : {}),
     });
     if (!upload.ok && upload.kind === "session-expired") {
       if (session) {
@@ -2309,10 +2378,10 @@ export class HighlightsService {
           await sessionWrite.catch(() => undefined);
           await writeUploadSession(
             dir,
-            { sessionUri: lastSessionUri, totalBytes: reelSize, confirmedBytes: reelSize, videoId: found.videoId, createdAtMs: initiatedAtMs, title: metadata.title },
+            { sessionUri: lastSessionUri, totalBytes: reelSize, confirmedBytes: reelSize, videoId: found.videoId, createdAtMs: initiatedAtMs, title: metadata.title, metadataFingerprint },
             this.now(),
           );
-          return found.videoId;
+          return { videoId: found.videoId, ...(await this.applyResumedMetadata(provider, metadata, found.videoId, metadataChanged, guard)) };
         }
         if (found.kind === "ambiguous") {
           throw new Error("A previous upload of this reel may already have completed. Check YouTube Studio before publishing again.");
@@ -2321,7 +2390,9 @@ export class HighlightsService {
         // to the fresh restart below.
       }
       await clearUploadSession(dir);
-      upload = await provider.uploadFile({ filePath: reelPath, metadata, session: null, onProgress: persist });
+      // A fresh initiate is created with the current metadata: no patch needed.
+      metadataNeedsPatch = false;
+      upload = await provider.uploadFile({ filePath: reelPath, metadata, session: null, onProgress: persist, ...(guard ? { guard } : {}) });
     }
     if (!upload.ok) throw new Error(upload.message);
     const videoId = upload.videoId;
@@ -2332,10 +2403,35 @@ export class HighlightsService {
     await sessionWrite.catch(() => undefined);
     await writeUploadSession(
       dir,
-      { sessionUri: lastSessionUri, totalBytes: reelSize, confirmedBytes: reelSize, videoId, createdAtMs: initiatedAtMs, title: metadata.title },
+      { sessionUri: lastSessionUri, totalBytes: reelSize, confirmedBytes: reelSize, videoId, createdAtMs: initiatedAtMs, title: metadata.title, metadataFingerprint },
       this.now(),
     );
-    return videoId;
+    return { videoId, ...(await this.applyResumedMetadata(provider, metadata, videoId, metadataNeedsPatch, guard)) };
+  }
+
+  /**
+   * Apply rebuilt metadata to a video a resumed session created before the
+   * rebuilt details existed (#827). Returns a surfaced note when the update
+   * could not be applied, so the caller never silently keeps stale details.
+   */
+  private async applyResumedMetadata(
+    provider: UploadsProvider,
+    metadata: ReturnType<typeof buildUploadMetadata>,
+    videoId: string,
+    changed: boolean,
+    guard?: YoutubeUploadIdentityGuard,
+  ): Promise<{ metadataNote?: string }> {
+    if (!changed) return {};
+    if (!provider.updateVideoMetadata) {
+      return { metadataNote: "This upload resumed with the video details it was created with; the newer title or description was not applied." };
+    }
+    try {
+      await provider.updateVideoMetadata({ videoId, metadata, ...(guard ? { guard } : {}) });
+      return {};
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "the update failed";
+      return { metadataNote: `The video was uploaded, but its newer details could not be applied (${reason}). It keeps the details it was created with.` };
+    }
   }
 
   /**
@@ -2378,6 +2474,7 @@ export class HighlightsService {
     review: HighlightsReview,
     videoId: string,
     identified: VodIdentification,
+    guard?: YoutubeUploadIdentityGuard,
   ): Promise<{ reelThumbnail: "set" | "skipped-no-pick" | "failed"; vodThumbnail: "set" | "skipped-no-pick" | "skipped-not-identified" | "failed"; vodThumbnailNote?: string; thumbnailError?: string }> {
     const errors: string[] = [];
     let reelThumbnail: "set" | "skipped-no-pick" | "failed" = "skipped-no-pick";
@@ -2385,7 +2482,7 @@ export class HighlightsService {
       const imagePath = path.join(dir, "thumbnails", `${review.chosenThumbnail}.jpg`);
       if (fs.existsSync(imagePath)) {
         try {
-          await provider.setThumbnail({ videoId, imagePath });
+          await provider.setThumbnail({ videoId, imagePath, ...(guard ? { guard } : {}) });
           reelThumbnail = "set";
         } catch (err) {
           reelThumbnail = "failed";
@@ -2408,7 +2505,7 @@ export class HighlightsService {
       const imagePath = path.join(dir, "thumbnails", `${review.chosenVodThumbnail}.jpg`);
       if (fs.existsSync(imagePath)) {
         try {
-          await provider.setThumbnail({ videoId: identified.videoId, imagePath });
+          await provider.setThumbnail({ videoId: identified.videoId, imagePath, ...(guard ? { guard } : {}) });
           vodThumbnail = "set";
         } catch (err) {
           vodThumbnail = "failed";
@@ -2446,6 +2543,7 @@ export class HighlightsService {
     review: HighlightsReview,
     videoId: string,
     sources: readonly SourceVodState[],
+    guard?: YoutubeUploadIdentityGuard,
   ): Promise<{ reelThumbnail: "set" | "skipped-no-pick" | "failed"; outcomes: VodThumbnailResult[]; thumbnailError?: string }> {
     const errors: string[] = [];
     let reelThumbnail: "set" | "skipped-no-pick" | "failed" = "skipped-no-pick";
@@ -2453,7 +2551,7 @@ export class HighlightsService {
       const imagePath = path.join(dir, "thumbnails", `${review.chosenThumbnail}.jpg`);
       if (fs.existsSync(imagePath)) {
         try {
-          await provider.setThumbnail({ videoId, imagePath });
+          await provider.setThumbnail({ videoId, imagePath, ...(guard ? { guard } : {}) });
           reelThumbnail = "set";
         } catch (err) {
           reelThumbnail = "failed";
@@ -2513,7 +2611,7 @@ export class HighlightsService {
           outcome = { sourceKey: state.key, outcome: "failed", note: `${stream}: ${sharedFailure}` };
         } else {
           try {
-            await provider.setThumbnail({ videoId: target, imagePath });
+            await provider.setThumbnail({ videoId: target, imagePath, ...(guard ? { guard } : {}) });
             outcome = { sourceKey: state.key, outcome: "set", videoId: target, pick: chosen };
           } catch (err) {
             const message = err instanceof Error ? err.message : "The VOD thumbnail could not be set.";
@@ -2641,45 +2739,63 @@ export class HighlightsService {
     vodTitleLine: string,
   ): Promise<void> {
     const thumbnailsDir = path.join(dir, "thumbnails");
-    // The reel's two shared outputs are today's pair. Each midpoint carries the
-    // source of the pick that produced it, so the frame resolves against THAT
-    // pick's own media — never the first pick across all sources that happens to
-    // cover the same number (#753 MS-7 fix round).
-    const { a, b } = thumbnailOptionMidpointsBySource(picks, readCandidateList(dir));
-    const frameA = a ? this.thumbnailFrameForKey(manifest, dir, a.sourceKey, a.midSec) : null;
-    if (!frameA) throw new Error("The frames for the reel thumbnail could not be found in this run.");
-    const optionA = await renderThumbnail(this.media, frameA.source, frameA.offsetSec, path.join(thumbnailsDir, "option-a.jpg"), recipe(reelTitleLine, vodTitleLine));
-    if (!optionA.ok) throw new Error(optionA.message);
-    const frameB = b ? this.thumbnailFrameForKey(manifest, dir, b.sourceKey, b.midSec) : null;
-    if (!frameB) throw new Error("The frames for the reel thumbnail could not be found in this run.");
-    const optionB = await renderThumbnail(this.media, frameB.source, frameB.offsetSec, path.join(thumbnailsDir, "option-b.jpg"), recipe(vodTitleLine, reelTitleLine));
-    if (!optionB.ok) throw new Error(optionB.message);
+    // Render the whole generation into a staging folder and swap it in only
+    // after every file exists (#831). A mid-loop failure leaves the previous
+    // complete set untouched, so publish can never accept a mixed generation.
+    const staging = await fs.promises.mkdtemp(path.join(thumbnailsDir, ".thumb-generation-"));
+    const staged: { from: string; to: string }[] = [];
+    const stage = (name: string): string => {
+      const from = path.join(staging, name);
+      staged.push({ from, to: path.join(thumbnailsDir, name) });
+      return from;
+    };
+    try {
+      // The reel's two shared outputs are today's pair. Each midpoint carries
+      // the source of the pick that produced it, so the frame resolves against
+      // THAT pick's own media — never the first pick across all sources that
+      // happens to cover the same number (#753 MS-7 fix round).
+      const { a, b } = thumbnailOptionMidpointsBySource(picks, readCandidateList(dir));
+      const frameA = a ? this.thumbnailFrameForKey(manifest, dir, a.sourceKey, a.midSec) : null;
+      if (!frameA) throw new Error("The frames for the reel thumbnail could not be found in this run.");
+      const optionA = await renderThumbnail(this.media, frameA.source, frameA.offsetSec, stage("option-a.jpg"), recipe(reelTitleLine, vodTitleLine));
+      if (!optionA.ok) throw new Error(optionA.message);
+      const frameB = b ? this.thumbnailFrameForKey(manifest, dir, b.sourceKey, b.midSec) : null;
+      if (!frameB) throw new Error("The frames for the reel thumbnail could not be found in this run.");
+      const optionB = await renderThumbnail(this.media, frameB.source, frameB.offsetSec, stage("option-b.jpg"), recipe(vodTitleLine, reelTitleLine));
+      if (!optionB.ok) throw new Error(optionB.message);
 
-    for (const runSource of manifest.sources) {
-      const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
-      const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
-      const sourceCandidates = readCandidateList(sourceDir);
-      // A source with no picks still gets a pair when its own stream offers a
-      // frame (a file source's candidates give a midpoint). A vod source with
-      // no picks and no fetched media has no frame to offer and is skipped.
-      const midpointPicks = sourcePicks.length > 0
-        ? sourcePicks
-        : sourceCandidates.map((candidate) => ({ startSec: candidate.startSec, endSec: candidate.endSec }));
-      if (midpointPicks.length === 0) continue;
-      const { a: sourceA, b: sourceB } = thumbnailOptionMidpoints(midpointPicks, sourceCandidates);
-      const frameSA = this.thumbnailFrameForSource(manifest, dir, runSource, sourceA);
-      const frameSB = this.thumbnailFrameForSource(manifest, dir, runSource, sourceB);
-      if (!frameSA || !frameSB) {
-        if (sourcePicks.length === 0) continue;
-        throw new Error(`The frames for Stream ${manifest.sources.indexOf(runSource) + 1}'s thumbnail could not be found.`);
+      for (const runSource of manifest.sources) {
+        const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
+        const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
+        const sourceCandidates = readCandidateList(sourceDir);
+        // A source with no picks still gets a pair when its own stream offers a
+        // frame (a file source's candidates give a midpoint). A vod source with
+        // no picks and no fetched media has no frame to offer and is skipped.
+        const midpointPicks = sourcePicks.length > 0
+          ? sourcePicks
+          : sourceCandidates.map((candidate) => ({ startSec: candidate.startSec, endSec: candidate.endSec }));
+        if (midpointPicks.length === 0) continue;
+        const { a: sourceA, b: sourceB } = thumbnailOptionMidpoints(midpointPicks, sourceCandidates);
+        const frameSA = this.thumbnailFrameForSource(manifest, dir, runSource, sourceA);
+        const frameSB = this.thumbnailFrameForSource(manifest, dir, runSource, sourceB);
+        if (!frameSA || !frameSB) {
+          if (sourcePicks.length === 0) continue;
+          throw new Error(`The frames for Stream ${manifest.sources.indexOf(runSource) + 1}'s thumbnail could not be found.`);
+        }
+        const fileA = stage(vodThumbnailOptionFileName(runSource.key, "option-a"));
+        const fileB = stage(vodThumbnailOptionFileName(runSource.key, "option-b"));
+        const renderedA = await renderThumbnail(this.media, frameSA.source, frameSA.offsetSec, fileA, recipe(reelTitleLine, vodTitleLine));
+        if (!renderedA.ok) throw new Error(renderedA.message);
+        const renderedB = await renderThumbnail(this.media, frameSB.source, frameSB.offsetSec, fileB, recipe(vodTitleLine, reelTitleLine));
+        if (!renderedB.ok) throw new Error(renderedB.message);
       }
-      const fileA = path.join(thumbnailsDir, vodThumbnailOptionFileName(runSource.key, "option-a"));
-      const fileB = path.join(thumbnailsDir, vodThumbnailOptionFileName(runSource.key, "option-b"));
-      const renderedA = await renderThumbnail(this.media, frameSA.source, frameSA.offsetSec, fileA, recipe(reelTitleLine, vodTitleLine));
-      if (!renderedA.ok) throw new Error(renderedA.message);
-      const renderedB = await renderThumbnail(this.media, frameSB.source, frameSB.offsetSec, fileB, recipe(vodTitleLine, reelTitleLine));
-      if (!renderedB.ok) throw new Error(renderedB.message);
+      // Every file for this generation exists in staging; swap the set in.
+      for (const item of staged) await fs.promises.rename(item.from, item.to);
+    } catch (err) {
+      await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      throw err;
     }
+    await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
   }
 
   /** Resolve a midpoint against the media of the source key that produced it. */

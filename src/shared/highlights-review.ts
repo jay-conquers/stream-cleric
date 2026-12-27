@@ -357,4 +357,9 @@ export interface HighlightsPublishResult {
   review: HighlightsReviewView;
   /** A thumbnails.set failure surfaced after the video was already published. */
   thumbnailError?: string;
+  /**
+   * Surfaced when a resumed upload could not apply rebuilt metadata and keeps
+   * the details it was created with (#827). Never a silent drop.
+   */
+  metadataNote?: string;
 }

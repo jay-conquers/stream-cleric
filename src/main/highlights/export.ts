@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { HighlightsExportResult, JobManifest } from "../../shared/highlights";
 import type { HighlightsProposal } from "../../shared/highlights-proposal";
-import type { HighlightsReview } from "../../shared/highlights-review";
+import { vodThumbnailOptionFileName, type HighlightsReview } from "../../shared/highlights-review";
 import { sourceDisplayName } from "./source";
 
 /** The reel's name inside the bundle. The run directory's own name is kept. */
@@ -140,6 +140,17 @@ export async function copyRunBundle(input: ExportBundleInput): Promise<Highlight
       const source = path.join(runDir, "thumbnails", THUMBNAIL_SOURCES[bundleNameOfThumb]);
       if (!fs.existsSync(source)) continue;
       await fs.promises.copyFile(source, path.join(staging, bundleNameOfThumb), fs.constants.COPYFILE_EXCL);
+    }
+    // Every source's chosen VOD thumbnail pick travels with the bundle (#833),
+    // under the same source-qualified name publish reads, so an exported
+    // compilation can reproduce the VOD thumbnails it published.
+    for (const runSource of input.manifest.sources) {
+      const option = input.review.chosenVodThumbnails?.[runSource.key];
+      if (!option) continue;
+      const name = vodThumbnailOptionFileName(runSource.key, option);
+      const source = path.join(runDir, "thumbnails", name);
+      if (!fs.existsSync(source)) continue;
+      await fs.promises.copyFile(source, path.join(staging, name), fs.constants.COPYFILE_EXCL);
     }
     const lines = exportTitleOptions(input.proposal, input.review);
     await fs.promises.writeFile(path.join(staging, HIGHLIGHTS_EXPORT_TITLES), lines.length > 0 ? `${lines.join("\n")}\n` : "", { flag: "wx" });

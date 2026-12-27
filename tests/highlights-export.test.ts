@@ -6,7 +6,7 @@ import { HighlightsService } from "../src/main/highlights/service";
 import { emptySteps } from "../src/main/highlights/job-store";
 import { exportBasename } from "../src/main/highlights/export";
 import { defaultHighlights, type JobManifest, type JobSource } from "../src/shared/highlights";
-import { HIGHLIGHTS_REVIEW_FILE } from "../src/shared/highlights-review";
+import { HIGHLIGHTS_REVIEW_FILE, vodThumbnailOptionFileName } from "../src/shared/highlights-review";
 import { HIGHLIGHTS_PROPOSAL_FILE } from "../src/shared/highlights-proposal";
 import type { MediaRunner } from "../src/main/highlights/media";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
@@ -149,6 +149,41 @@ describe("highlights export bundle (#451)", () => {
       expect(fs.existsSync(target), name).toBe(true);
       expect(path.basename(path.dirname(target))).toBe(result.bundleName);
     }
+  });
+
+  it("includes every source's chosen VOD thumbnail pick in a multi-source bundle (#833)", async () => {
+    const configDir = tempDir();
+    const destination = tempDir();
+    const { runId, runDir } = makeRun(configDir);
+    // Turn the run into a two-source compilation with per-source VOD picks.
+    const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "job.json"), "utf8")) as Record<string, unknown>;
+    manifest.sources = [
+      { key: "s1", source: { kind: "file", path: "/recordings/My Stream.mp4", startMs: 0 } },
+      { key: "s2", source: { kind: "file", path: "/recordings/Second.mp4", startMs: 0 } },
+    ];
+    fs.writeFileSync(path.join(runDir, "job.json"), JSON.stringify(manifest));
+    fs.writeFileSync(
+      path.join(runDir, HIGHLIGHTS_REVIEW_FILE),
+      JSON.stringify({
+        version: 1,
+        state: "rendered",
+        reelTitleLine: "",
+        vodTitleLine: "",
+        updatedAt: Date.UTC(2026, 11, 22, 13),
+        chosenVodThumbnails: { s1: "option-a", s2: "option-b" },
+      }),
+    );
+    fs.writeFileSync(path.join(runDir, "thumbnails", vodThumbnailOptionFileName("s1", "option-a")), "s1 picked");
+    fs.writeFileSync(path.join(runDir, "thumbnails", vodThumbnailOptionFileName("s2", "option-b")), "s2 picked");
+    // An unchosen option must not be bundled.
+    fs.writeFileSync(path.join(runDir, "thumbnails", vodThumbnailOptionFileName("s1", "option-b")), "s1 unpicked");
+    const service = makeService(configDir, destination);
+
+    const result = await service.exportRun(runId);
+
+    expect(fs.readFileSync(path.join(result.folder, vodThumbnailOptionFileName("s1", "option-a")), "utf8")).toBe("s1 picked");
+    expect(fs.readFileSync(path.join(result.folder, vodThumbnailOptionFileName("s2", "option-b")), "utf8")).toBe("s2 picked");
+    expect(fs.existsSync(path.join(result.folder, vodThumbnailOptionFileName("s1", "option-b")))).toBe(false);
   });
 
   it("refuses with a clear reason when no export folder is saved", async () => {
