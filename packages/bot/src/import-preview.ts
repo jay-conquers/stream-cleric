@@ -482,7 +482,11 @@ function canonicalCommands(value: unknown, skipped: string[]): BotCommand[] {
   if (unknownFields.length > 0) {
     pushSkip(skipped, `Unrecognized command fields were not imported: ${[...new Set(unknownFields)].join(", ")}.`);
   }
-  return dedupeCommands(out);
+  const deduped = dedupeCommands(out);
+  // The shared pipeline caps silently; the preview still says so, the way it
+  // always has, rather than dropping the overflow unreported (#813).
+  if (new Set(out.map((command) => command.name)).size > deduped.length) pushSkip(skipped, "Further items were skipped.");
+  return deduped;
 }
 
 function canonicalTimers(value: unknown, skipped: string[], allowRuntime = false): BotTimer[] {
@@ -512,7 +516,9 @@ function canonicalTimers(value: unknown, skipped: string[], allowRuntime = false
   if (unknownFields.length > 0) {
     pushSkip(skipped, `Unrecognized timer fields were not imported: ${[...new Set(unknownFields)].join(", ")}.`);
   }
-  return dedupeTimers(out);
+  const deduped = dedupeTimers(out);
+  if (new Set(out.map((timer) => timer.name.toLowerCase())).size > deduped.length) pushSkip(skipped, "Further items were skipped.");
+  return deduped;
 }
 
 function canonicalQuotes(value: unknown, skipped: string[], allowId = false): ImportedQuote[] {

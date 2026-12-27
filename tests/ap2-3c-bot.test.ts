@@ -150,6 +150,13 @@ describe("import contract (#813)", () => {
     expect(preview.commands).toEqual([]);
     expect(preview.notes.some((line) => line.includes("version 2"))).toBe(true);
   });
+
+  it("says so when the canonical caps leave items behind (#813)", () => {
+    const commands = Array.from({ length: 205 }, (_, i) => ({ name: `c${i}`, response: "x" }));
+    const preview = previewImport({ format: "stream-cleric-bot", version: 1, commands });
+    expect(preview.commands).toHaveLength(200);
+    expect(preview.skipped.some((line) => line.includes("Further items were skipped."))).toBe(true);
+  });
 });
 
 describe("desktop import size bound (#818)", () => {
