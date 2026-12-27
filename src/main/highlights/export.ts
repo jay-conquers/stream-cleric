@@ -25,6 +25,12 @@ export const HIGHLIGHTS_EXPORT_REEL = "reel.mp4";
 export const HIGHLIGHTS_EXPORT_TITLES = "title-options.txt";
 /** The thumbnail option names inside the bundle, in the order they are written. */
 export const HIGHLIGHTS_EXPORT_THUMBNAILS = ["thumbnail-a.jpg", "thumbnail-b.jpg"] as const;
+/**
+ * The bundle's own record of which run it belongs to (#858). A retry after a
+ * post-copy failure uses it to finish recording the SAME bundle instead of
+ * minting a suffixed duplicate beside it.
+ */
+export const HIGHLIGHTS_EXPORT_RUN_FILE = ".streamcleric-run.json";
 
 /** The run-directory thumbnail each bundle thumbnail is copied from. */
 const THUMBNAIL_SOURCES: Record<(typeof HIGHLIGHTS_EXPORT_THUMBNAILS)[number], string> = {
@@ -88,9 +94,35 @@ export interface ExportBundleInput {
   runDir: string;
   /** The saved export destination. Must already be a directory. */
   destination: string;
-  manifest: Pick<JobManifest, "createdAt" | "sources">;
+  manifest: Pick<JobManifest, "runId" | "createdAt" | "sources">;
   review: HighlightsReview;
   proposal: HighlightsProposal;
+}
+
+/**
+ * A bundle in `destination` that carries this run's own marker, or null. Used
+ * by a retry to complete the bundle an earlier attempt copied but could not
+ * record on the run (#858).
+ */
+export function findRunBundle(destination: string, runId: string): string | null {
+  let names: string[];
+  try {
+    names = fs.readdirSync(destination);
+  } catch {
+    return null;
+  }
+  for (const name of names.sort()) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fs.readFileSync(path.join(destination, name, HIGHLIGHTS_EXPORT_RUN_FILE), "utf8"));
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const row = parsed as Record<string, unknown>;
+    if (row.version === 1 && row.runId === runId) return name;
+  }
+  return null;
 }
 
 /**
@@ -111,6 +143,11 @@ export async function copyRunBundle(input: ExportBundleInput): Promise<Highlight
     }
     const lines = exportTitleOptions(input.proposal, input.review);
     await fs.promises.writeFile(path.join(staging, HIGHLIGHTS_EXPORT_TITLES), lines.length > 0 ? `${lines.join("\n")}\n` : "", { flag: "wx" });
+    await fs.promises.writeFile(
+      path.join(staging, HIGHLIGHTS_EXPORT_RUN_FILE),
+      JSON.stringify({ version: 1, runId: input.manifest.runId }),
+      { flag: "wx" },
+    );
     await fs.promises.rename(staging, path.join(destination, bundleName));
     return { bundleName, folder: path.join(destination, bundleName) };
   } catch (error) {

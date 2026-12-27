@@ -178,7 +178,15 @@ function writeManifest(dir: string, input: {
     createdAt: input.createdAt,
     updatedAt: input.heartbeat,
     step: input.step,
-    steps: {},
+    steps: {
+      source: { status: "done" },
+      transcribe: { status: "done" },
+      scan: { status: "done" },
+      shortlist: { status: "done" },
+      render: { status: "done" },
+      review: { status: "done" },
+      upload: { status: "done" },
+    },
     heartbeat: input.heartbeat,
     report: input.report,
   });

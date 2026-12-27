@@ -191,7 +191,14 @@ export function parseReview(value: unknown): HighlightsReview | null {
   // The export record is optional and additive: an older file without it parses
   // unchanged, and a run exported since keeps its stamp on the next read.
   if (typeof row.exportedAt === "number" && Number.isFinite(row.exportedAt)) review.exportedAt = row.exportedAt;
-  if (typeof row.firstExportedAt === "number" && Number.isFinite(row.firstExportedAt)) review.firstExportedAt = row.firstExportedAt;
+  if (typeof row.firstExportedAt === "number" && Number.isFinite(row.firstExportedAt)) {
+    review.firstExportedAt = row.firstExportedAt;
+  } else if (review.exportedAt !== undefined) {
+    // A pre-MS-3 record kept only `exportedAt`. Carry it through upconversion as
+    // the first export (#825), so the #444 retention window anchors to the true
+    // first export instead of re-anchoring to the next v3 re-export.
+    review.firstExportedAt = review.exportedAt;
+  }
   if (typeof row.exportBundle === "string") review.exportBundle = row.exportBundle;
   // The clip-media state is optional and additive (CP-5); an older file reads
   // with no `clips` section.

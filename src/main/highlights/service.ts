@@ -78,7 +78,7 @@ import { readCandidates, resolveVodFrame } from "./candidates";
 import { primarySourceOf, sourceDisplayName, sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
 import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
 import type { HighlightsConnection, HighlightsConnections } from "./connections";
-import { copyRunBundle, HIGHLIGHTS_EXPORT_REEL, HIGHLIGHTS_EXPORT_THUMBNAILS, HIGHLIGHTS_EXPORT_TITLES } from "./export";
+import { copyRunBundle, findRunBundle, HIGHLIGHTS_EXPORT_REEL, HIGHLIGHTS_EXPORT_THUMBNAILS, HIGHLIGHTS_EXPORT_TITLES } from "./export";
 import { readSelection, writeSelection } from "./selection";
 import { readProposal as readRunProposal, savePicksWithProposalWithdrawal, writeSelectionProposal, writeTitlingProposal } from "./proposal";
 import { buildReviewView, readReview, readRunMedia, updateReview } from "./review";
@@ -421,6 +421,13 @@ export class HighlightsService {
       const key = normalizeSourceKey(pick.sourceKey);
       const runSource = sourceForKey(manifest.sources, key)!;
       const source = runSource.source;
+      // A reference-style file entry points at the origin recording, so saving
+      // one that is already gone would land a born-dead entry (#822). Refuse the
+      // whole save the way the unknown-pick case does: nothing is copied or
+      // replaced, and the reason says nothing was saved.
+      if (source.kind === "file" && !fs.existsSync(source.path)) {
+        throw new Error("The recording for one of the picks is not there any more, so nothing was saved.");
+      }
       const sourceDir = sourceArtifactDir(dir, manifest.sources, key);
 
       const origin: PoolEntry["origin"] = {
@@ -486,7 +493,22 @@ export class HighlightsService {
     for (const job of copyJobs) {
       await this.pool.copyTileFiles(job.poolId, job.files);
     }
+    // Discard wins (T4-S3): the copy phase is the window in which a discard can
+    // land. If the run was discarded while copying, this save must not add
+    // entries for a deleted run — remove exactly the copies it just made and
+    // report nothing saved. Entries saved before the discard stay untouched.
+    if (this.store.isTombstoned(runId)) {
+      this.pool.discardCopiedMedia(copyJobs.map((job) => job.poolId));
+      return { saved: 0 };
+    }
     await this.pool.replaceEntriesForRun(runId, entries);
+    // A discard can also land between the check above and the index write; the
+    // entries that just landed are this save's own fresh poolIds, so remove
+    // exactly those (and their media) and report nothing saved.
+    if (this.store.isTombstoned(runId)) {
+      await this.pool.removeEntriesByIds(entries.map((entry) => entry.poolId));
+      return { saved: 0 };
+    }
     return { saved: entries.length };
   }
 
@@ -1904,8 +1926,23 @@ export class HighlightsService {
       throw new Error("The export folder is not there any more. Choose it again in the Highlights settings.");
     }
     if (!stat.isDirectory()) throw new Error("That export path is not a folder. Choose it again in the Highlights settings.");
+    let result: HighlightsExportResult;
     try {
-      const result = await copyRunBundle({ runDir: dir, destination, manifest, review, proposal: readRunProposal(dir) });
+      // A retry after a post-copy failure completes the bundle the earlier
+      // attempt copied but could not record on the run (#858), instead of
+      // minting a suffixed duplicate beside it. A recorded export is never
+      // reused: a deliberate re-export still takes the next suffix.
+      const unrecorded = review.exportBundle === undefined && review.exportedAt === undefined
+        ? findRunBundle(destination, manifest.runId)
+        : null;
+      result = unrecorded
+        ? { bundleName: unrecorded, folder: path.join(destination, unrecorded) }
+        : await copyRunBundle({ runDir: dir, destination, manifest, review, proposal: readRunProposal(dir) });
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("already taken")) throw error;
+      throw new Error("The export could not be written to that folder. Nothing in the run was changed.");
+    }
+    try {
       // The export record is the durable "this run was exported" stamp the
       // auto-delete sweep keys off. It lands only after the bundle landed, so
       // a failed export writes nothing — and it lands through the serialized
@@ -1914,16 +1951,17 @@ export class HighlightsService {
       await updateReview(dir, (current) => ({
         ...current,
         exportedAt: this.now(),
-        firstExportedAt: current.firstExportedAt ?? this.now(),
+        firstExportedAt: current.firstExportedAt ?? current.exportedAt ?? this.now(),
         exportBundle: result.bundleName,
       }));
       // Retention 0 and the intermediates toggle both fire immediately.
       await this.sweepCleanup();
-      return result;
-    } catch (error) {
-      if (error instanceof Error && error.message.includes("already taken")) throw error;
-      throw new Error("The export could not be written to that folder. Nothing in the run was changed.");
+    } catch {
+      // The bundle is already in the export folder, so the message must not
+      // claim the run is untouched (#858).
+      throw new Error(`The export bundle "${result.bundleName}" was copied to the export folder, but this run could not be marked exported. Export again to finish recording it.`);
     }
+    return result;
   }
 
   /**

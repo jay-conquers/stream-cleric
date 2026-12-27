@@ -11,6 +11,7 @@
  * is empty.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import type { JobManifest, JobSource, RunSource } from "../../shared/highlights";
 
@@ -27,6 +28,30 @@ export function sourceTitleOf(source: JobSource): string {
 /** The path a job reads its media from: the file's path, empty for a clip run. */
 export function sourcePathOf(source: JobSource): string {
   return source.kind === "file" ? source.path : "";
+}
+
+/**
+ * One recording's canonical identity (#864). Two spellings of the same file —
+ * a symlinked folder, a different separator or `.`/`..` segment, or a case
+ * variant on a case-insensitive filesystem — must compare equal wherever the
+ * sweep or the pool decides whether two references are the same recording.
+ *
+ * The path is resolved absolutely, then `realpath`d when it exists so a
+ * symlinked folder spelling collapses to the file it names. On macOS and
+ * Windows the filesystem is case-insensitive, so the canonical form is
+ * case-folded there; on a case-sensitive platform case is part of the name and
+ * is kept. A path that does not exist still resolves structurally (its parent
+ * segments are not realpath'd), which is the honest best effort for a recording
+ * that was already deleted.
+ */
+export function canonicalRecordingPath(file: string): string {
+  let resolved = path.resolve(file);
+  try {
+    resolved = fs.realpathSync(resolved);
+  } catch {
+    // Missing or unreadable: the resolved spelling is the best identity we have.
+  }
+  return process.platform === "darwin" || process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
 /** The recording-relative zero for signals: the file's start, else the session start. */

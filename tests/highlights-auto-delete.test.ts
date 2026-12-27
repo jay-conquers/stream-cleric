@@ -51,6 +51,7 @@ const DONE_STEPS = {
   transcribe: { status: "done" },
   scan: { status: "done" },
   shortlist: { status: "done" },
+  clips: { status: "done" },
   render: { status: "done" },
   review: { status: "done" },
   upload: { status: "done" },

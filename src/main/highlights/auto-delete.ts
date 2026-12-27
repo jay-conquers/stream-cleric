@@ -33,8 +33,9 @@ import path from "node:path";
 import type { CleanupDeleted, CleanupEvent, CleanupSkipped, HighlightsSettings, JobManifest } from "../../shared/highlights";
 import { parseReview, type HighlightsReview } from "../../shared/highlights-review";
 import { HighlightsJobStore } from "./job-store";
-import { readProtectedRecordingPaths, type ProtectedRecordingPathsResult } from "./pool";
+import { readProtectedRecordingPaths } from "./pool";
 import { readReview, reviewPath } from "./review";
+import { canonicalRecordingPath } from "./source";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -52,16 +53,39 @@ export interface SweepAutoDeleteOptions {
   now: () => number;
   /** Failure logging (the same log the store uses). */
   log?: (message: string) => void;
-  /** The pool index path, read fresh at sweep start for the recording protection. */
+  /** The pool index path, re-read per recording so a mid-sweep save is seen (#822b). */
   poolIndexPath?: string;
 }
+
+/**
+ * Sweeps currently running or queued, keyed by runs folder (#863).
+ */
+const sweepsInFlight = new Map<string, Promise<void>>();
 
 /**
  * Process every run directory once. A run that is not eligible (no
  * `exportedAt`) or already cleaned for a rule is left alone. Per-run failures
  * are logged, never thrown, so one bad run cannot stop the rest.
+ *
+ * Sweeps are serialized per runs folder (#863): two entry points (startup
+ * reconcile and the end of every export) can call while one is still going,
+ * and overlapping sweeps would read the same pre-sweep manifest and drop the
+ * earlier sweep's cleanup event on the later wholesale write. A second call
+ * runs after the first settles instead of processing runs beside it.
  */
-export async function sweepAutoDelete(options: SweepAutoDeleteOptions): Promise<void> {
+export function sweepAutoDelete(options: SweepAutoDeleteOptions): Promise<void> {
+  const key = path.resolve(options.runsRoot);
+  const previous = sweepsInFlight.get(key) ?? Promise.resolve();
+  const current = previous.then(() => runSweep(options), () => runSweep(options));
+  const settled = current.then(() => undefined, () => undefined);
+  sweepsInFlight.set(key, settled);
+  void settled.then(() => {
+    if (sweepsInFlight.get(key) === settled) sweepsInFlight.delete(key);
+  });
+  return current;
+}
+
+async function runSweep(options: SweepAutoDeleteOptions): Promise<void> {
   const log = options.log ?? (() => undefined);
   const names = readRunDirectoryNames(options.runsRoot);
   // An unreadable runs root means there is nothing to enumerate. The fail-closed
@@ -70,17 +94,15 @@ export async function sweepAutoDelete(options: SweepAutoDeleteOptions): Promise<
     log("auto-delete sweep could not read the runs folder, so nothing was cleaned");
     return;
   }
-  const poolProtection: ProtectedRecordingPathsResult = options.poolIndexPath
-    ? readProtectedRecordingPaths(options.poolIndexPath)
-    : { ok: true, paths: new Set<string>() };
-  // Fails CLOSED (#776): an index that exists but cannot be understood means the
-  // pool's protected recordings are unknown, so no source recording may go.
-  if (!poolProtection.ok) {
+  let warnedUnreadablePool = false;
+  const warnUnreadablePool = (): void => {
+    if (warnedUnreadablePool) return;
+    warnedUnreadablePool = true;
     log("The pool index could not be read, so no recordings were deleted.");
-  }
+  };
   for (const runId of names) {
     try {
-      await processRun(options, runId, poolProtection);
+      await processRun(options, runId, warnUnreadablePool);
     } catch (error) {
       log(`auto-delete sweep could not process highlights run ${runId}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -90,7 +112,7 @@ export async function sweepAutoDelete(options: SweepAutoDeleteOptions): Promise<
 async function processRun(
   options: SweepAutoDeleteOptions,
   runId: string,
-  poolProtection: ProtectedRecordingPathsResult,
+  warnUnreadablePool: () => void,
 ): Promise<void> {
   const manifest = options.store.read(runId);
   if (!manifest) return;
@@ -106,7 +128,7 @@ async function processRun(
     deleteIntermediates(runDir, options.settings.exportFolder, deleted, skipped);
   }
 
-  if (options.settings.autoDeleteSource && poolProtection.ok) {
+  if (options.settings.autoDeleteSource) {
     for (const runSource of manifest.sources) {
       if (runSource.source.kind !== "file") continue;
       const sourcePath = runSource.source.path;
@@ -114,7 +136,12 @@ async function processRun(
       if (hasSourceDeletion(manifest, sourcePath)) continue;
       const eligibleAt = (review.firstExportedAt ?? review.exportedAt) + options.settings.autoDeleteSourceRetentionDays * MS_PER_DAY;
       if (options.now() < eligibleAt) continue;
-      deleteRecording(options, manifest, sourcePath, poolProtection.paths, deleted, skipped);
+      const protection = options.poolIndexPath ? readProtectedRecordingPaths(options.poolIndexPath) : { ok: true as const, paths: new Set<string>() };
+      if (!protection.ok) {
+        warnUnreadablePool();
+        continue;
+      }
+      deleteRecording(options, manifest, sourcePath, protection.paths, deleted, skipped);
     }
   }
 
@@ -132,7 +159,10 @@ function hasIntermediatesDeletion(manifest: JobManifest): boolean {
 
 /** Whether an earlier sweep already recorded a source deletion for this exact path. */
 function hasSourceDeletion(manifest: JobManifest, sourcePath: string): boolean {
-  return (manifest.cleanup ?? []).some((event) => event.deleted.some((item) => item.rule === "source" && item.path === sourcePath));
+  const identity = canonicalRecordingPath(sourcePath);
+  return (manifest.cleanup ?? []).some((event) =>
+    event.deleted.some((item) => item.rule === "source" && canonicalRecordingPath(item.path) === identity),
+  );
 }
 
 /** Delete the run's `previews/` folder contents, never anything at or under the export folder. */
@@ -185,7 +215,7 @@ function deleteRecording(
   deleted: CleanupDeleted[],
   skipped: CleanupSkipped[],
 ): void {
-  if (poolProtected.has(sourcePath)) {
+  if (poolProtected.has(canonicalRecordingPath(sourcePath))) {
     recordSkipOnce(manifest, skipped, sourcePath, POOL_PROTECTED_REASON);
     return;
   }
@@ -229,6 +259,7 @@ function recordSkipOnce(manifest: JobManifest, skipped: CleanupSkipped[], path: 
  * never as clear.
  */
 export function recordingBlocked(options: SweepAutoDeleteOptions, manifest: JobManifest, sourcePath: string): string | null {
+  const identity = canonicalRecordingPath(sourcePath);
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(options.runsRoot, { withFileTypes: true });
@@ -242,7 +273,9 @@ export function recordingBlocked(options: SweepAutoDeleteOptions, manifest: JobM
     const other = options.store.read(entry.name);
     // A sibling run directory whose manifest cannot be read blocks (fail-closed).
     if (!other) return "The other runs could not be checked.";
-    const shares = other.sources.some((runSource) => runSource.source.kind === "file" && runSource.source.path === sourcePath);
+    const shares = other.sources.some((runSource) =>
+      runSource.source.kind === "file" && canonicalRecordingPath(runSource.source.path) === identity,
+    );
     if (!shares) continue;
     const blocker = siblingBlockReason(options, other);
     if (blocker) return blocker;

@@ -340,9 +340,13 @@ describe("window ipc", () => {
 
   it("kicks off the highlights startup reconcile before any highlights handler can start a run", () => {
     const text = readFileSync("src/main/ipc/highlights.ts", "utf8");
-    const reconcile = text.indexOf("void service.reconcileAtStartup();");
+    const reconcile = text.indexOf("service.reconcileAtStartup()");
+    // The reconcile is awaited through a readiness gate every handler checks
+    // (#862), so no handler can start a run before it settles.
+    const gate = text.indexOf("startupReady.then(");
     const firstHandler = text.indexOf('on("app:highlights-sources"');
     expect(reconcile).toBeGreaterThan(-1);
-    expect(firstHandler).toBeGreaterThan(reconcile);
+    expect(gate).toBeGreaterThan(reconcile);
+    expect(firstHandler).toBeGreaterThan(gate);
   });
 });

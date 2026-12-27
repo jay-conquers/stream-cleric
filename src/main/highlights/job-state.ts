@@ -35,14 +35,23 @@ export interface ActiveJob {
  * skipped, never thrown over.
  */
 export function readActiveJob(runsRoot: string, index: HighlightsRunIndex): ActiveJob | null {
+  return readActiveJobs(runsRoot, index)[0] ?? null;
+}
+
+/**
+ * Every run still in flight right now, newest first (#824). The close guard
+ * asks about all of them so an older run's interrupted marking is not skipped
+ * just because a newer run became the newest one.
+ */
+export function readActiveJobs(runsRoot: string, index: HighlightsRunIndex): ActiveJob[] {
   let names: string[] = [];
   try {
     names = fs.readdirSync(runsRoot);
   } catch {
-    return null;
+    return [];
   }
   const finished = new Set(index.rows().map((row) => row.runId));
-  let newest: JobManifest | null = null;
+  const active: JobManifest[] = [];
   for (const name of names) {
     let text: string;
     try {
@@ -63,14 +72,16 @@ export function readActiveJob(runsRoot: string, index: HighlightsRunIndex): Acti
       // ending: a run in it has already finished, whatever its manifest says.
       if (finished.has(manifest.runId)) continue;
     }
-    if (!newest || manifest.createdAt > newest.createdAt) newest = manifest;
+    active.push(manifest);
   }
-  if (!newest) return null;
-  const detail = newest.steps[newest.step]?.detail;
-  return {
-    runId: newest.runId,
-    sourceName: runSourceLabel(newest),
-    step: newest.step,
-    ...(detail ? { detail } : {}),
-  };
+  active.sort((a, b) => b.createdAt - a.createdAt);
+  return active.map((manifest) => {
+    const detail = manifest.steps[manifest.step]?.detail;
+    return {
+      runId: manifest.runId,
+      sourceName: runSourceLabel(manifest),
+      step: manifest.step,
+      ...(detail ? { detail } : {}),
+    };
+  });
 }
