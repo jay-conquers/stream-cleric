@@ -2444,12 +2444,13 @@ async function highlightsPreflight(desk: McpReadDesk, call: McpCall): Promise<st
       return null;
     }
     case "highlights_export": {
-      // The app's export action is a rendered-state action: `approved` has no
-      // reel yet. The service makes the same check again at dispatch, so this
-      // only keeps a known-ineligible call from reaching the dialog.
+      // The app's export action is a rendered-or-published-state action:
+      // `approved` has no reel yet. The service makes the same check again at
+      // dispatch, so this only keeps a known-ineligible call from reaching the
+      // dialog.
       const prepared = await readHighlightReview(desk, call.runId);
       if (!prepared.ok) return prepared.message;
-      if (prepared.review.state !== "rendered") return "Render the reel before exporting it.";
+      if (prepared.review.state !== "rendered" && prepared.review.state !== "published") return "Render the reel before exporting it.";
       // The destination is a setting, never an argument. Its value stays in the
       // desk; this check only refuses an export that has nowhere to land.
       const saved = jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")());

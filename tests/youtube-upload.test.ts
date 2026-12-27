@@ -10,14 +10,16 @@ import {
 import { YOUTUBE_QUOTA_COSTS, sharedQuotaMeter } from "../src/shared/platform/youtube-quota";
 
 describe("youtube upload scope helpers", () => {
-  it("can-upload matrix mirrors can-query", () => {
-    // Empty list is an older login; the upload is still attempted.
-    expect(youtubeScopesCanUpload([])).toBe(true);
+  it("can-upload requires the recorded upload scope, while can-query keeps its leniency", () => {
+    // Empty list is an older login that recorded no scopes: query still
+    // attempts, but upload refuses — the upload scope exists only after the
+    // explicit allow-uploads action (#433).
+    expect(youtubeScopesCanUpload([])).toBe(false);
     expect(youtubeScopesCanUpload([YOUTUBE_OAUTH_SCOPE])).toBe(false);
     expect(youtubeScopesCanUpload([YOUTUBE_UPLOAD_SCOPE])).toBe(true);
     expect(youtubeScopesCanUpload([YOUTUBE_OAUTH_SCOPE, YOUTUBE_UPLOAD_SCOPE])).toBe(true);
     expect(youtubeScopesCanUpload(["openid"])).toBe(false);
-    // The query helper is unchanged.
+    // The query helper is unchanged: an empty list is still attempted.
     expect(youtubeScopesCanQuery([])).toBe(true);
     expect(youtubeScopesCanQuery([YOUTUBE_OAUTH_SCOPE])).toBe(true);
   });

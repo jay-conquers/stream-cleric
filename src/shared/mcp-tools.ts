@@ -2299,7 +2299,7 @@ export function redactBlockedTerms(input: unknown): McpBlockedTerms {
 
 const HIGHLIGHT_STEP_IDS: readonly HighlightStepId[] = HIGHLIGHT_STEPS;
 const RUN_STATUSES: readonly RunStatus[] = ["running", "success", "partial", "failed", "cancelled", "interrupted"];
-const REVIEW_STATES: readonly ReviewState[] = ["draft", "in-review", "approved", "rendered"];
+const REVIEW_STATES: readonly ReviewState[] = ["draft", "in-review", "approved", "rendered", "published"];
 const HIGHLIGHTS_CANDIDATE_ID = /^[a-f0-9]{16}$/;
 const HIGHLIGHTS_SOURCE_ID = /^[a-f0-9]{16}$/;
 const HIGHLIGHTS_PREVIEWS_MAX = 100;

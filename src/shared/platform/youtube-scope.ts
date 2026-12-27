@@ -24,13 +24,14 @@ export function youtubeScopesCanQuery(scopes: readonly string[]): boolean {
 }
 
 /**
- * Whether the saved scopes can upload. Mirrors `youtubeScopesCanQuery`: an
- * empty list is an older file that did not record scopes, so the upload is
- * still attempted. A list that has no upload scope refuses until the streamer
- * runs the explicit allow-uploads connect.
+ * Whether the saved scopes can upload. This deliberately does NOT mirror
+ * `youtubeScopesCanQuery`'s leniency: the upload scope is granted only by the
+ * explicit Settings → Accounts allow-uploads action (#433), so a token record
+ * with no recorded upload scope — including the empty list an older file
+ * records before it knew about scopes — cannot upload. A list that has no
+ * upload scope refuses until the streamer runs that action.
  */
 export function youtubeScopesCanUpload(scopes: readonly string[]): boolean {
-  if (scopes.length === 0) return true;
   return scopes.some((scope) => {
     const value = scope.trim();
     if (!value) return false;

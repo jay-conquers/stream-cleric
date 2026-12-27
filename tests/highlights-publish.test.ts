@@ -131,6 +131,20 @@ describe("VOD identification", () => {
     expect(VOD_WINDOW_AFTER_MS).toBe(6 * 60 * 60_000);
   });
 
+  it("excludes one video id from candidacy, so the run's own reel can never match (#791)", () => {
+    const startMs = 10_000;
+    const durationSec = 600;
+    const reel = { videoId: "reel-1", publishedAtMs: startMs + 5 * 60_000, durationSec: 600, title: "The Reel" };
+    const vod = { videoId: "vod-9", publishedAtMs: startMs + 6 * 60_000, durationSec: 605, title: "VOD 9" };
+    // Both would match on window + duration; the reel is excluded, leaving the VOD.
+    expect(identifyVod({ videos: [reel, vod], startMs, durationSec, excludeVideoId: "reel-1" }))
+      .toEqual({ kind: "identified", videoId: "vod-9" });
+    // The reel as the ONLY candidate is excluded → not-identified, never the reel.
+    expect(identifyVod({ videos: [reel], startMs, durationSec, excludeVideoId: "reel-1" }).kind).toBe("not-identified");
+    // Without an exclusion the two candidates are ambiguous, exactly as before.
+    expect(identifyVod({ videos: [reel, vod], startMs, durationSec }).kind).toBe("not-identified");
+  });
+
   it("builds the twitch and youtube VOD links", () => {
     expect(twitchVodUrl("123")).toBe("https://www.twitch.tv/videos/123");
     expect(youtubeWatchUrl("abc")).toBe("https://www.youtube.com/watch?v=abc");
@@ -333,6 +347,35 @@ describe("HighlightsService.publishRun", () => {
     expect(uploadFile).not.toHaveBeenCalled();
     expect(result.review.state).toBe("published");
     expect(result.review.publishedVideoId).toBe("video-9");
+  });
+
+  it("excludes the recorded reel from VOD identification on resume, identifying the true VOD (#791)", async () => {
+    const record = { version: 1, sessionUri: "https://upload.example/session", totalBytes: 4, updatedAt: 1, videoId: "video-1" };
+    const { configDir, runId } = makeRun(review("rendered", { chosenVodThumbnail: "option-a" }), { uploadSession: record });
+    // The channel's own uploads hold the just-uploaded reel (video-1) and the
+    // true VOD (vod-9), both inside the window and duration tolerance.
+    const videos = [
+      { videoId: "video-1", publishedAtMs: 1_000, durationSec: 60, title: "The Reel" },
+      { videoId: "vod-9", publishedAtMs: 61_000, durationSec: 60, title: "VOD 9" },
+    ];
+    const identifyVodProvider = vi.fn(async (input: { startMs: number; durationSec: number; excludeVideoId?: string }) =>
+      identifyVod({ videos, ...input }));
+    const setThumbnail = vi.fn(async () => undefined);
+    const service = makeService(configDir, provider({ identifyVod: identifyVodProvider, setThumbnail }));
+    const result = await service.publishRun(runId);
+    // The reel id is threaded as the exclusion.
+    expect(identifyVodProvider).toHaveBeenCalledWith(expect.objectContaining({ excludeVideoId: "video-1" }));
+    // The true VOD is identified and its thumbnail set, never the reel.
+    expect(result.review.vodThumbnail).toBe("set");
+    expect(setThumbnail).toHaveBeenCalledWith({ videoId: "vod-9", imagePath: expect.stringContaining("option-a.jpg") });
+  });
+
+  it("does not exclude anything when there is no recorded video id", async () => {
+    const { configDir, runId } = makeRun(review("rendered"));
+    const identifyVodProvider = vi.fn(async (): Promise<VodIdentification> => ({ kind: "not-identified", reason: "No upload matches this stream." }));
+    const service = makeService(configDir, provider({ identifyVod: identifyVodProvider }));
+    await service.publishRun(runId);
+    expect(identifyVodProvider).toHaveBeenCalledWith({ startMs: 1_000, durationSec: 60 });
   });
 
   it("persists the publish from a fresh read, preserving a concurrent exportedAt stamp", async () => {

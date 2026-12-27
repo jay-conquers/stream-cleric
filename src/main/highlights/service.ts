@@ -36,7 +36,7 @@ import { transcriptExcerptFor } from "../../shared/highlights-candidates";
 import { parsePicks, previewNameForPick, type HighlightsSelection, type HighlightPick } from "../../shared/highlights-selection";
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import type { PoolAvailability, PoolCollection, PoolEntry, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
-import { foldTitleLine, transitionReview, vodThumbnailOptionFileName, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView, type VodThumbnailOutcome, type VodThumbnailResult } from "../../shared/highlights-review";
+import { foldTitleLine, transitionReview, vodThumbnailOptionFileName, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView, type VodThumbnailResult } from "../../shared/highlights-review";
 import { intermediateArgs, thumbnailOptionMidpoints, thumbnailOptionMidpointsBySource, type ThumbnailRecipe } from "../../shared/highlights-render";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
 import {
@@ -1060,13 +1060,13 @@ export class HighlightsService {
   saveSelection(runId: string, picks: unknown): Promise<HighlightsSelection> {
     this.requireRun(runId);
     const dir = this.store.dirOf(runId);
-    // Post-approval gate (#443 CP-4): once the cut is approved (or rendered),
-    // the picks are frozen — a change after approval would invalidate the
-    // approval the render was built from. The same gate serves both source
-    // kinds, and both transports route through it (the desk's manual-edit
-    // door and the MCP selection tool).
+    // Post-approval gate (#443 CP-4): once the cut is approved (or rendered,
+    // or published), the picks are frozen — a change after approval would
+    // invalidate the approval the render was built from. The same gate serves
+    // both source kinds, and both transports route through it (the desk's
+    // manual-edit door and the MCP selection tool).
     const state = readReview(dir).state;
-    if (state === "approved" || state === "rendered") {
+    if (state === "approved" || state === "rendered" || state === "published") {
       throw new Error(`This cut is ${state}, so the picks can no longer be changed.`);
     }
     const next = parsePicks(picks);
@@ -1758,9 +1758,10 @@ export class HighlightsService {
    * bundle holds the reel, the thumbnail options that exist, and the title
    * options as plain text, all under one run-derived basename. Export is
    * available only once the review state is `rendered` (the state the app
-   * calls finished, after the final reel has landed); `approved` has no reel
-   * yet. An unset destination or a missing folder refuses with a plain reason
-   * instead of doing nothing.
+   * calls finished, after the final reel has landed) or `published`; a
+   * publish-first run still exports, which starts its #444 retention clock.
+   * `approved` has no reel yet. An unset destination or a missing folder
+   * refuses with a plain reason instead of doing nothing.
    *
    * Every artifact is copied, never moved: the run folder is only read. A
    * failed copy removes its staging folder, so no half bundle lands and no
@@ -1771,7 +1772,7 @@ export class HighlightsService {
     if (!manifest) throw new Error("That run could not be found.");
     const dir = this.store.dirOf(runId);
     const review = readReview(dir);
-    if (review.state !== "rendered") throw new Error("Render the reel before exporting it.");
+    if (review.state !== "rendered" && review.state !== "published") throw new Error("Render the reel before exporting it.");
     if (!fs.existsSync(path.join(dir, HIGHLIGHTS_EXPORT_REEL))) {
       throw new Error("The rendered reel is missing from this run, so there is nothing to export.");
     }
@@ -1854,14 +1855,19 @@ export class HighlightsService {
     // (#753 MS-7). A single-source run takes exactly the HL6 path below.
     if (manifest.sources.length > 1) return this.publishMulti(runId, dir, manifest, review, state, provider, reelPath);
 
-    // 3. Identify the VOD (for the description link and the VOD thumbnail). A
+    // 3. Read the upload session record FIRST (#791): a persisted record that
+    // already carries a video id means an earlier publish finished the upload.
+    // Its reel id is excluded from VOD identification below, so the run's own
+    // just-uploaded reel can never be mistaken for the VOD it was cut from.
+    const record = readUploadSessionRecord(dir);
+
+    // Identify the VOD (for the description link and the VOD thumbnail). A
     // failure here must not abort the publish: it is treated as not-identified.
-    const identified = await this.identifyVodSafe(provider, dir, manifest);
+    const identified = await this.identifyVodSafe(provider, dir, manifest, record?.videoId);
 
     // A persisted record that already carries a video id means an earlier
     // publish finished the upload: resume at thumbnails instead of uploading
     // (and publishing) a second copy.
-    const record = readUploadSessionRecord(dir);
     const reelSize = fs.statSync(reelPath).size;
     const videoId = record?.videoId ?? (await this.uploadReel(provider, dir, manifest, review, identified, reelPath, reelSize, record));
 
@@ -1903,8 +1909,11 @@ export class HighlightsService {
     provider: UploadsProvider,
     reelPath: string,
   ): Promise<HighlightsPublishResult> {
-    const sources = await this.identifySources(provider, dir, manifest);
+    // Read the upload session record FIRST (#791): its reel id is excluded
+    // from every source's VOD identification, so the run's own reel can never
+    // be mistaken for one of the VODs it was cut from.
     const record = readUploadSessionRecord(dir);
+    const sources = await this.identifySources(provider, dir, manifest, record?.videoId);
     const reelSize = fs.statSync(reelPath).size;
     const videoId = record?.videoId ?? (await this.uploadReelMulti(provider, dir, manifest, review, sources, reelPath, reelSize, record));
     const { reelThumbnail, outcomes, thumbnailError } = await this.publishThumbnailsMulti(provider, dir, review, videoId, sources);
@@ -1925,12 +1934,12 @@ export class HighlightsService {
   }
 
   /** Every source's identification, label, and full-VOD link, in manifest order. */
-  private async identifySources(provider: UploadsProvider, dir: string, manifest: JobManifest): Promise<SourceVodState[]> {
+  private async identifySources(provider: UploadsProvider, dir: string, manifest: JobManifest, excludeVideoId?: string): Promise<SourceVodState[]> {
     const states: SourceVodState[] = [];
     for (let index = 0; index < manifest.sources.length; index += 1) {
       const runSource = manifest.sources[index];
       if (!runSource) continue;
-      const identification = await this.identifyVodForSource(provider, dir, manifest, runSource.key, runSource.source);
+      const identification = await this.identifyVodForSource(provider, dir, manifest, runSource.key, runSource.source, excludeVideoId);
       const vodUrl = runSource.source.kind === "twitch-vod"
         ? twitchVodUrl(runSource.source.vodId)
         : identification.kind === "identified"
@@ -1949,7 +1958,7 @@ export class HighlightsService {
   }
 
   /** Identify one source's VOD from ITS OWN start and length; never a guess, never fatal. */
-  private async identifyVodForSource(provider: UploadsProvider, dir: string, manifest: JobManifest, key: string, source: JobSource): Promise<VodIdentification> {
+  private async identifyVodForSource(provider: UploadsProvider, dir: string, manifest: JobManifest, key: string, source: JobSource, excludeVideoId?: string): Promise<VodIdentification> {
     const startMs = sourceStartMsOf(source);
     const durationSec = source.kind === "twitch-vod"
       ? source.vodDurationSec
@@ -1958,7 +1967,7 @@ export class HighlightsService {
       return { kind: "not-identified", reason: "The recording length is unknown, so the VOD was not chosen." };
     }
     try {
-      return await provider.identifyVod({ startMs, durationSec });
+      return await provider.identifyVod({ startMs, durationSec, ...(excludeVideoId ? { excludeVideoId } : {}) });
     } catch (err) {
       return { kind: "not-identified", reason: err instanceof Error ? err.message : "The VOD could not be identified." };
     }
@@ -2148,7 +2157,7 @@ export class HighlightsService {
   }
 
   /** Identify the VOD for a publish, or refuse with a reason when the lookup throws. Never aborts the publish. */
-  private async identifyVodSafe(provider: UploadsProvider, dir: string, manifest: JobManifest): Promise<VodIdentification> {
+  private async identifyVodSafe(provider: UploadsProvider, dir: string, manifest: JobManifest, excludeVideoId?: string): Promise<VodIdentification> {
     const source = primarySourceOf(manifest);
     const startMs = sourceStartMsOf(source);
     const durationSec = source.kind === "twitch-vod" ? source.vodDurationSec : readProbeDurationSec(dir);
@@ -2156,7 +2165,7 @@ export class HighlightsService {
       return { kind: "not-identified", reason: "The recording length is unknown, so the VOD was not chosen." };
     }
     try {
-      return await provider.identifyVod({ startMs, durationSec });
+      return await provider.identifyVod({ startMs, durationSec, ...(excludeVideoId ? { excludeVideoId } : {}) });
     } catch (err) {
       return { kind: "not-identified", reason: err instanceof Error ? err.message : "The VOD could not be identified." };
     }
@@ -2224,10 +2233,12 @@ export class HighlightsService {
   /**
    * Set each identified source's VOD thumbnail from that source's own pick
    * (#753 MS-7). Outcomes are recorded per source and persisted after every
-   * target, before the next one starts. Two sources that identify the same
-   * YouTube video share ONE `thumbnails.set`; a source with no pick is skipped
-   * and surfaced, never given the reel's image. No-pick is checked before
-   * not-identified.
+   * target, before the next one starts. Every source makes its OWN
+   * `thumbnails.set` with its own pick's file: a `set` never transfers between
+   * sources, so two sources that happen to identify the same YouTube video
+   * each send their own pick (last writer wins on YouTube, and every recorded
+   * `set` is then true). A source with no pick is skipped and surfaced, never
+   * given the reel's image. No-pick is checked before not-identified.
    */
   private async publishThumbnailsMulti(
     provider: UploadsProvider,
@@ -2263,20 +2274,12 @@ export class HighlightsService {
       if (at >= 0) outcomes[at] = row;
       else outcomes.push(row);
     };
-    // A shared video that a prior attempt already set must not be set again.
-    // The prior `set` is honored only when it recorded the video the source
-    // identifies NOW; a changed identification leaves the new video unset.
-    const targetOutcomes = new Map<string, { outcome: VodThumbnailOutcome; note?: string }>();
-    for (const state of sources) {
-      const prior = seeded.get(state.key);
-      if (
-        prior?.outcome === "set"
-        && state.identification.kind === "identified"
-        && prior.videoId === state.identification.videoId
-      ) {
-        targetOutcomes.set(state.identification.videoId, { outcome: "set" });
-      }
-    }
+    // A provider FAILURE is shared across sources that identify the same video
+    // (#795): a recorded failure claims nothing false, and re-trying every
+    // source's set against a provider that is down only spends quota. A
+    // successful `set` is NEVER shared — every source's `set` is its own call
+    // with its own pick's file.
+    const sharedFailures = new Map<string, string>();
 
     for (const state of sources) {
       const stream = `Stream ${state.index + 1}'s VOD`;
@@ -2287,35 +2290,33 @@ export class HighlightsService {
       if (!chosen) {
         // Precedence #1: no pick is surfaced per source before identification.
         outcome = { sourceKey: state.key, outcome: "skipped-no-pick", note: `${stream}: no thumbnail pick — left as-is` };
-      } else if (prior && prior.outcome === "set" && identifiedId !== undefined && prior.videoId === identifiedId) {
-        // The prior set was for exactly this source's current video: honor it.
+      } else if (prior && prior.outcome === "set" && identifiedId !== undefined && prior.videoId === identifiedId && prior.pick === chosen) {
+        // The prior set sent exactly this source's current pick to exactly its
+        // current video: honor it, no second call.
         outcome = prior;
       } else if (state.identification.kind !== "identified") {
         outcome = { sourceKey: state.key, outcome: "skipped-not-identified", note: `${stream}: ${state.identification.reason}` };
       } else {
         const target = state.identification.videoId;
-        const shared = targetOutcomes.get(target);
-        if (shared) {
-          outcome = shared.outcome === "set"
-            ? { sourceKey: state.key, outcome: "set", videoId: target }
-            : { sourceKey: state.key, outcome: "failed", ...(shared.note ? { note: `${stream}: ${shared.note}` } : {}) };
+        const sharedFailure = sharedFailures.get(target);
+        if (sharedFailure !== undefined) {
+          outcome = { sourceKey: state.key, outcome: "failed", note: `${stream}: ${sharedFailure}` };
         } else {
           const imagePath = path.join(dir, "thumbnails", vodThumbnailOptionFileName(state.key, chosen));
           if (fs.existsSync(imagePath)) {
             try {
               await provider.setThumbnail({ videoId: target, imagePath });
-              outcome = { sourceKey: state.key, outcome: "set", videoId: target };
-              targetOutcomes.set(target, { outcome: "set" });
+              outcome = { sourceKey: state.key, outcome: "set", videoId: target, pick: chosen };
             } catch (err) {
               const message = err instanceof Error ? err.message : "The VOD thumbnail could not be set.";
               errors.push(message);
               outcome = { sourceKey: state.key, outcome: "failed", note: `${stream}: ${message}` };
-              targetOutcomes.set(target, { outcome: "failed", note: message });
+              sharedFailures.set(target, message);
             }
           } else {
             // No set was attempted, so this failure stays with THIS source. A
             // later source on the same video tries its own file instead of
-            // inheriting a shared `failed` it never caused.
+            // inheriting a `failed` it never caused.
             const message = "The VOD thumbnail file was missing.";
             errors.push(message);
             outcome = { sourceKey: state.key, outcome: "failed", note: `${stream}: ${message}` };
@@ -2501,6 +2502,8 @@ export class HighlightsService {
     this.requireRun(runId);
     if (option !== "option-a" && option !== "option-b") throw new Error("Choose one of the thumbnail options.");
     const dir = this.store.dirOf(runId);
+    const review = readReview(dir);
+    if (review.state === "published") throw new Error("This run is already published, so its thumbnails can no longer be changed.");
     await updateReview(dir, (current) => ({ ...current, chosenThumbnail: option }));
     return this.reviewView(runId, dir);
   }

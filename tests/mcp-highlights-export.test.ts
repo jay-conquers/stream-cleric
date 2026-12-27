@@ -206,6 +206,18 @@ describe("highlights_export", () => {
     }
   });
 
+  it("allows a published run through to export (#794)", async () => {
+    const f = fake({ review: review("published") });
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm);
+
+    const text = await call(started.port, started.token, "highlights_export", { runId: RUN });
+
+    expect(text).toContain("\"ok\":true");
+    expect(confirm).toHaveBeenCalled();
+    expect(f.exportRun).toHaveBeenCalledWith(RUN);
+  });
+
   it("re-checks at dispatch and refuses when the run leaves rendered during the dialog", async () => {
     const f = fake();
     const confirm = vi.fn<McpConfirmer>(async () => {
