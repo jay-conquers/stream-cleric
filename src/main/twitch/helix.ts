@@ -574,14 +574,17 @@ export class Helix {
    * required by Twitch. The response is a 202 with the new clip's id and
    * edit URL.
    */
-  async createClipFromVod(input: {
-    editorId: string;
-    broadcasterId: string;
-    vodId: string;
-    vodOffsetSec: number;
-    durationSec: number;
-    title: string;
-  }): Promise<{ id: string; editUrl: string }> {
+  async createClipFromVod(
+    input: {
+      editorId: string;
+      broadcasterId: string;
+      vodId: string;
+      vodOffsetSec: number;
+      durationSec: number;
+      title: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ id: string; editUrl: string }> {
     if (!input.editorId.trim()) throw new Error("Editor ID is required.");
     if (!input.broadcasterId.trim()) throw new Error("Broadcaster ID is required.");
     if (!input.vodId.trim()) throw new Error("VOD ID is required.");
@@ -598,7 +601,7 @@ export class Helix {
       vod_offset: Math.round(input.vodOffsetSec),
       duration,
       title,
-    });
+    }, false, [], signal);
     const row = first(json);
     const id = str(row?.id);
     if (!id) throw new Error("Twitch did not return the new clip.");
@@ -611,18 +614,36 @@ export class Helix {
    * chunking. Empty input makes no request. Ids Twitch does not return are
    * absent from the result; match rows by `HelixClip.id`, not by position.
    */
-  async getClipsById(ids: string[]): Promise<HelixClip[]> {
+  async getClipsById(ids: string[], signal?: AbortSignal): Promise<HelixClip[]> {
     const list = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
     if (list.length === 0) return [];
     const out: HelixClip[] = [];
     for (let index = 0; index < list.length; index += 100) {
       const query = new URLSearchParams();
       for (const id of list.slice(index, index + 100)) query.append("id", id);
-      const json = await this.request("GET", `/clips?${query.toString()}`);
+      const json = await this.request("GET", `/clips?${query.toString()}`, undefined, false, [], signal);
       const rows = Array.isArray(json.data) ? json.data : [];
       out.push(...rows.map(parseHelixClip).filter((clip): clip is HelixClip => clip !== null));
     }
     return out;
+  }
+
+  /**
+   * The broadcaster's clips since a start time, for orphan reconciliation
+   * (#772). Helix Get Clips supports `broadcaster_id` and `started_at`; the
+   * rows are the same `HelixClip` shape `getClipsById` parses.
+   */
+  async listClipsByBroadcaster(input: { broadcasterId: string; startedAt: string }, signal?: AbortSignal): Promise<HelixClip[]> {
+    const broadcasterId = input.broadcasterId.trim();
+    if (!/^\d+$/.test(broadcasterId)) return [];
+    const query = new URLSearchParams({
+      broadcaster_id: broadcasterId,
+      first: "100",
+      started_at: input.startedAt,
+    });
+    const json = await this.request("GET", `/clips?${query.toString()}`, undefined, false, [], signal);
+    const rows = Array.isArray(json.data) ? json.data : [];
+    return rows.map(parseHelixClip).filter((clip): clip is HelixClip => clip !== null);
   }
 
   /**
@@ -635,7 +656,7 @@ export class Helix {
     editorId: string;
     broadcasterId: string;
     clipIds: string[];
-  }): Promise<ClipDownload[]> {
+  }, signal?: AbortSignal): Promise<ClipDownload[]> {
     if (!input.editorId.trim()) throw new Error("Editor ID is required.");
     if (!input.broadcasterId.trim()) throw new Error("Broadcaster ID is required.");
     const list = [...new Set(input.clipIds.map((id) => id.trim()).filter(Boolean))];
@@ -644,7 +665,7 @@ export class Helix {
     for (let index = 0; index < list.length; index += 10) {
       const query = new URLSearchParams({ editor_id: input.editorId, broadcaster_id: input.broadcasterId });
       for (const id of list.slice(index, index + 10)) query.append("clip_id", id);
-      const json = await this.request("GET", `/clips/downloads?${query.toString()}`);
+      const json = await this.request("GET", `/clips/downloads?${query.toString()}`, undefined, false, [], signal);
       const rows = Array.isArray(json.data) ? json.data : [];
       for (const row of rows) {
         const parsed = parseClipDownload(row);
@@ -746,12 +767,13 @@ export class Helix {
     body?: unknown,
     retried = false,
     tolerate: number[] = [],
+    signal?: AbortSignal,
   ): Promise<HelixBody> {
     const token = await this.deps.getToken();
-    const response = await this.fetch(method, pathname, token, body);
+    const response = await this.fetch(method, pathname, token, body, signal);
     if (response.status === 401 && !retried) {
       await this.deps.refresh();
-      return this.request(method, pathname, body, true, tolerate);
+      return this.request(method, pathname, body, true, tolerate, signal);
     }
     const text = await response.text();
     let json: HelixBody = {};
@@ -768,7 +790,7 @@ export class Helix {
     return json;
   }
 
-  private fetch(method: string, pathname: string, token: string, body?: unknown): Promise<Response> {
+  private fetch(method: string, pathname: string, token: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
     const fetchImpl = this.deps.fetchImpl ?? fetch;
     return fetchImpl(`https://api.twitch.tv/helix${pathname}`, {
       method,
@@ -778,6 +800,7 @@ export class Helix {
         "Content-Type": "application/json",
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+      ...(signal ? { signal } : {}),
     });
   }
 }
@@ -799,9 +822,13 @@ export interface ArchivedVideo {
 export interface HelixClip {
   id: string;
   vodId: string | null;
+  /** The clip's offset into its VOD, in seconds. null when Twitch omits it. */
+  vodOffsetSec?: number | null;
   durationSec: number | null;
   url: string | null;
   createdAt: string | null;
+  /** The clip's title. null when Twitch omits it. */
+  title?: string | null;
   viewCount: number | null;
   language: string | null;
   /** Twitch's clip state (`ready`, `pending`, …). null when Twitch omits it. */
@@ -874,12 +901,15 @@ function parseHelixClip(value: unknown): HelixClip | null {
   if (!id) return null;
   const duration = row?.duration;
   const viewCount = row?.view_count;
+  const vodOffset = row?.vod_offset;
   return {
     id,
     vodId: str(row?.video_id) || null,
+    vodOffsetSec: typeof vodOffset === "number" && Number.isFinite(vodOffset) ? vodOffset : null,
     durationSec: typeof duration === "number" && Number.isFinite(duration) ? duration : null,
     url: str(row?.url) || null,
     createdAt: str(row?.created_at) || null,
+    title: str(row?.title) || null,
     viewCount: typeof viewCount === "number" && Number.isFinite(viewCount) ? viewCount : null,
     language: str(row?.language) || null,
     state: str(row?.state) || null,

@@ -360,6 +360,7 @@ describe("per-source clip transcripts (MS-2 §3)", () => {
         },
         getClipsById: async (ids) => ids.map((id) => ({ id, vodId: null, durationSec: null, url: null, createdAt: null, viewCount: null, language: null, state: "ready" } as HelixClip)),
         getClipDownloads: async ({ clipIds }) => clipIds.map((clipId) => ({ clipId, landscapeUrl: "https://downloads.twitch.tv/clip.mp4", portraitUrl: null } as ClipDownload)),
+        listClipsByBroadcaster: async () => [],
       },
     };
   }

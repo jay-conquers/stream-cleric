@@ -227,9 +227,10 @@ export class Runtime extends RuntimeBot {
             if (!this.auth.state().loggedIn) return null;
             return this.auth.state().userId;
           },
-          createClipFromVod: (input) => this.helix.createClipFromVod(input),
-          getClipsById: (ids) => this.helix.getClipsById(ids),
-          getClipDownloads: (input) => this.helix.getClipDownloads(input),
+          createClipFromVod: (input, signal) => this.helix.createClipFromVod(input, signal),
+          getClipsById: (ids, signal) => this.helix.getClipsById(ids, signal),
+          getClipDownloads: (input, signal) => this.helix.getClipDownloads(input, signal),
+          listClipsByBroadcaster: (input, signal) => this.helix.listClipsByBroadcaster(input, signal),
         },
         clipsScope: () => {
           // The picker's "Past streams" group must not offer a start that the

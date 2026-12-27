@@ -45,12 +45,13 @@ function fakeFetch(): typeof fetch {
   return (async () => new Response("fake-clip-bytes", { status: 200 })) as typeof fetch;
 }
 
-function fakeClips(): { tokenUserId: () => Promise<string>; createClipFromVod: (input: { vodId: string }) => Promise<{ id: string; editUrl: string }>; getClipsById: (ids: string[]) => Promise<HelixClip[]>; getClipDownloads: (input: { clipIds: string[] }) => Promise<ClipDownload[]> } {
+function fakeClips(): { tokenUserId: () => Promise<string>; createClipFromVod: (input: { vodId: string }) => Promise<{ id: string; editUrl: string }>; getClipsById: (ids: string[]) => Promise<HelixClip[]>; getClipDownloads: (input: { clipIds: string[] }) => Promise<ClipDownload[]>; listClipsByBroadcaster: () => Promise<HelixClip[]> } {
   return {
     tokenUserId: async () => "broadcaster-123",
     createClipFromVod: async (input) => ({ id: `clip-${input.vodId}`, editUrl: "https://clips.twitch.tv/edit" }),
     getClipsById: async (ids) => ids.map((id) => ({ id, vodId: null, durationSec: null, url: null, createdAt: null, viewCount: null, language: null, state: "ready" } as HelixClip)),
     getClipDownloads: async ({ clipIds }) => clipIds.map((clipId) => ({ clipId, landscapeUrl: "https://downloads.twitch.tv/clip.mp4", portraitUrl: null } as ClipDownload)),
+    listClipsByBroadcaster: async () => [],
   };
 }
 
