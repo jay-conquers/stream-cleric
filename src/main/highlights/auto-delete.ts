@@ -17,7 +17,10 @@
  * fail-closed: an unreadable runs root or a sibling whose manifest cannot be
  * read blocks rather than clears. A pool entry referencing a recording blocks
  * it with the exact reason `Saved for a future compilation.`, even after its
- * origin run was discarded.
+ * origin run was discarded. The pool check fails CLOSED too: when the index
+ * exists but cannot be read, no source recording is deleted this sweep. A
+ * success-report sibling whose review has not started (or whose review file is
+ * malformed) also still needs its recording and blocks the delete.
  *
  * The sweep never throws. Every run is processed in its own try/catch, a
  * failed delete is recorded as a skipped entry with its reason, and any other
@@ -29,7 +32,7 @@ import path from "node:path";
 import type { CleanupDeleted, CleanupEvent, CleanupSkipped, HighlightsSettings, JobManifest } from "../../shared/highlights";
 import { parseReview, type HighlightsReview } from "../../shared/highlights-review";
 import { HighlightsJobStore } from "./job-store";
-import { readProtectedRecordingPaths } from "./pool";
+import { readProtectedRecordingPaths, type ProtectedRecordingPathsResult } from "./pool";
 import { readReview, reviewPath } from "./review";
 
 const MS_PER_DAY = 86_400_000;
@@ -66,17 +69,28 @@ export async function sweepAutoDelete(options: SweepAutoDeleteOptions): Promise<
     log("auto-delete sweep could not read the runs folder, so nothing was cleaned");
     return;
   }
-  const poolProtected = options.poolIndexPath ? readProtectedRecordingPaths(options.poolIndexPath) : new Set<string>();
+  const poolProtection: ProtectedRecordingPathsResult = options.poolIndexPath
+    ? readProtectedRecordingPaths(options.poolIndexPath)
+    : { ok: true, paths: new Set<string>() };
+  // Fails CLOSED (#776): an index that exists but cannot be understood means the
+  // pool's protected recordings are unknown, so no source recording may go.
+  if (!poolProtection.ok) {
+    log("The pool index could not be read, so no recordings were deleted.");
+  }
   for (const runId of names) {
     try {
-      await processRun(options, runId, poolProtected);
+      await processRun(options, runId, poolProtection);
     } catch (error) {
       log(`auto-delete sweep could not process highlights run ${runId}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 }
 
-async function processRun(options: SweepAutoDeleteOptions, runId: string, poolProtected: ReadonlySet<string>): Promise<void> {
+async function processRun(
+  options: SweepAutoDeleteOptions,
+  runId: string,
+  poolProtection: ProtectedRecordingPathsResult,
+): Promise<void> {
   const manifest = options.store.read(runId);
   if (!manifest) return;
   const runDir = options.store.dirOf(runId);
@@ -91,7 +105,7 @@ async function processRun(options: SweepAutoDeleteOptions, runId: string, poolPr
     deleteIntermediates(runDir, options.settings.exportFolder, deleted, skipped);
   }
 
-  if (options.settings.autoDeleteSource) {
+  if (options.settings.autoDeleteSource && poolProtection.ok) {
     for (const runSource of manifest.sources) {
       if (runSource.source.kind !== "file") continue;
       const sourcePath = runSource.source.path;
@@ -99,7 +113,7 @@ async function processRun(options: SweepAutoDeleteOptions, runId: string, poolPr
       if (hasSourceDeletion(manifest, sourcePath)) continue;
       const eligibleAt = (review.firstExportedAt ?? review.exportedAt) + options.settings.autoDeleteSourceRetentionDays * MS_PER_DAY;
       if (options.now() < eligibleAt) continue;
-      deleteRecording(options, manifest, sourcePath, poolProtected, deleted, skipped);
+      deleteRecording(options, manifest, sourcePath, poolProtection.paths, deleted, skipped);
     }
   }
 
@@ -248,13 +262,25 @@ function siblingBlockReason(options: SweepAutoDeleteOptions, other: JobManifest)
   }
   // A cancelled report is terminal and does not hold the recording.
   const otherReview = readReviewIfPresent(options.store.dirOf(otherId));
-  if (!otherReview) return null; // A success report with no review does not block.
+  if (otherReview.kind === "malformed") {
+    // The review exists but cannot be understood, so its state is unknown.
+    return `Another run for this recording has an unreadable review (${otherId}).`;
+  }
+  if (otherReview.kind === "missing") {
+    // A successful run whose review has not started still needs the recording:
+    // review.json is written only when review begins (#777).
+    if (other.report.status === "success") {
+      return `Another run for this recording has not been reviewed yet (${otherId}).`;
+    }
+    return null;
+  }
+  const review = otherReview.review;
   // A published run is past rendered and delivered, so it never blocks.
-  if (otherReview.state === "published") return null;
-  if (otherReview.state !== "rendered") {
+  if (review.state === "published") return null;
+  if (review.state !== "rendered") {
     return `Another run for this recording has not been rendered yet (${otherId}).`;
   }
-  if (typeof otherReview.exportedAt !== "number") {
+  if (typeof review.exportedAt !== "number") {
     return `Another run for this recording has not been exported yet (${otherId}).`;
   }
   return null;
@@ -271,14 +297,30 @@ function readRunDirectoryNames(runsRoot: string): string[] | null {
   return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 }
 
-/** The persisted review, or null when the file is missing or malformed. */
-function readReviewIfPresent(runDir: string): HighlightsReview | null {
+/**
+ * The persisted review, distinguishing a missing file from one whose state is
+ * unknown (unreadable text or a malformed shape). Both used to collapse to
+ * `null`, which let a prep-complete sibling look terminal (#777).
+ */
+type ReviewReadResult =
+  | { kind: "present"; review: HighlightsReview }
+  | { kind: "missing" }
+  | { kind: "malformed" };
+
+function readReviewIfPresent(runDir: string): ReviewReadResult {
   const file = reviewPath(runDir);
-  if (!fs.existsSync(file)) return null;
+  let text: string;
   try {
-    return parseReview(JSON.parse(fs.readFileSync(file, "utf8")));
+    text = fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { kind: "missing" };
+    return { kind: "malformed" };
+  }
+  try {
+    const review = parseReview(JSON.parse(text));
+    return review ? { kind: "present", review } : { kind: "malformed" };
   } catch {
-    return null;
+    return { kind: "malformed" };
   }
 }
 
