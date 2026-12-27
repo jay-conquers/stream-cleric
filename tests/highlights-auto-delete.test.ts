@@ -60,6 +60,8 @@ interface RunOptions {
   sourcePath?: string;
   /** A report is present unless this is explicitly false (an active run). */
   report?: boolean;
+  /** The report's status (defaults to a success report). */
+  reportStatus?: "success" | "partial" | "failed" | "cancelled" | "interrupted";
   reviewState?: "draft" | "in-review" | "approved" | "rendered";
   /** Omit to leave the review unexported; set to stamp `exportedAt`. */
   exportedAt?: number;
@@ -80,7 +82,7 @@ function writeRun(configDir: string, runId: string, options: RunOptions = {}): s
     step: "render",
     steps: DONE_STEPS,
     heartbeat: 2_000,
-    ...(options.report === false ? {} : { report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: 2_000 } }),
+    ...(options.report === false ? {} : { report: { status: options.reportStatus ?? "success", summary: "Done.", artifacts: {}, finishedAt: 2_000 } }),
     ...(options.cleanup ? { cleanup: options.cleanup } : {}),
   };
   fs.writeFileSync(path.join(runDir, "job.json"), JSON.stringify(manifest));
@@ -286,18 +288,19 @@ describe("source cleanup (#444)", () => {
     expect(skipped).toContainEqual({ path: source, reason: "Another run for this recording has not been exported yet (run-b)." });
   });
 
-  it("does not block on a failed run (report, no review) sharing the source", async () => {
+  it("blocks on a genuinely failed run sharing the source", async () => {
     const configDir = tempDir();
     const source = path.join(tempDir(), "stream.mp4");
     fs.writeFileSync(source, "x".repeat(30));
     writeRun(configDir, "run-a", { sourcePath: source, exportedAt: 1_000 });
-    // A reported run with no review file at all.
-    const runDir = writeRun(configDir, "run-b", { sourcePath: source });
-    fs.rmSync(path.join(runDir, HIGHLIGHTS_REVIEW_FILE));
+    // A failed report is retryable, so it still holds the recording.
+    writeRun(configDir, "run-b", { sourcePath: source, reportStatus: "failed" });
 
     await sweep(configDir, { ...defaultHighlights(), autoDeleteSource: true, autoDeleteSourceRetentionDays: 0 }, () => 5_000);
 
-    expect(fs.existsSync(source)).toBe(false);
+    expect(fs.existsSync(source)).toBe(true);
+    const skipped = readManifest(configDir, "run-a").cleanup?.flatMap((event) => event.skipped) ?? [];
+    expect(skipped).toContainEqual({ path: source, reason: "Another run for this recording failed and could still be retried (run-b)." });
   });
 
   it("does not re-skip the same block on a later sweep", async () => {
@@ -339,6 +342,52 @@ describe("source cleanup (#444)", () => {
     // Already cleaned for intermediates, so the new file stays.
     expect(fs.existsSync(path.join(runDir, "previews", "preview-1.mp4"))).toBe(true);
     expect(readManifest(configDir, "run-1").cleanup).toHaveLength(1);
+  });
+});
+
+describe("source cleanup — sibling review state (#777)", () => {
+  it("blocks when a success-report sibling has no review.json yet", async () => {
+    const configDir = tempDir();
+    const source = path.join(tempDir(), "stream.mp4");
+    fs.writeFileSync(source, "x".repeat(30));
+    writeRun(configDir, "run-a", { sourcePath: source, exportedAt: 1_000 });
+    // Prep succeeded, but review has not started, so there is no review.json.
+    const siblingDir = writeRun(configDir, "run-b", { sourcePath: source });
+    fs.rmSync(path.join(siblingDir, HIGHLIGHTS_REVIEW_FILE));
+
+    await sweep(configDir, { ...defaultHighlights(), autoDeleteSource: true, autoDeleteSourceRetentionDays: 0 }, () => 5_000);
+
+    expect(fs.existsSync(source)).toBe(true);
+    const skipped = readManifest(configDir, "run-a").cleanup?.flatMap((event) => event.skipped) ?? [];
+    expect(skipped).toContainEqual({ path: source, reason: "Another run for this recording has not been reviewed yet (run-b)." });
+  });
+
+  it("blocks when a sibling's review.json is malformed", async () => {
+    const configDir = tempDir();
+    const source = path.join(tempDir(), "stream.mp4");
+    fs.writeFileSync(source, "x".repeat(30));
+    writeRun(configDir, "run-a", { sourcePath: source, exportedAt: 1_000 });
+    const siblingDir = writeRun(configDir, "run-b", { sourcePath: source });
+    fs.writeFileSync(path.join(siblingDir, HIGHLIGHTS_REVIEW_FILE), "{not json");
+
+    await sweep(configDir, { ...defaultHighlights(), autoDeleteSource: true, autoDeleteSourceRetentionDays: 0 }, () => 5_000);
+
+    expect(fs.existsSync(source)).toBe(true);
+    const skipped = readManifest(configDir, "run-a").cleanup?.flatMap((event) => event.skipped) ?? [];
+    expect(skipped).toContainEqual({ path: source, reason: "Another run for this recording has an unreadable review (run-b)." });
+  });
+
+  it("does not block on a cancelled run with no review (terminal)", async () => {
+    const configDir = tempDir();
+    const source = path.join(tempDir(), "stream.mp4");
+    fs.writeFileSync(source, "x".repeat(30));
+    writeRun(configDir, "run-a", { sourcePath: source, exportedAt: 1_000 });
+    const siblingDir = writeRun(configDir, "run-b", { sourcePath: source, reportStatus: "cancelled" });
+    fs.rmSync(path.join(siblingDir, HIGHLIGHTS_REVIEW_FILE));
+
+    await sweep(configDir, { ...defaultHighlights(), autoDeleteSource: true, autoDeleteSourceRetentionDays: 0 }, () => 5_000);
+
+    expect(fs.existsSync(source)).toBe(false);
   });
 });
 

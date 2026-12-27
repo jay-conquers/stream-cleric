@@ -7,9 +7,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HighlightsService } from "../src/main/highlights/service";
 import { HighlightsJobStore } from "../src/main/highlights/job-store";
 import { HighlightsPoolStore } from "../src/main/highlights/pool";
+import { sweepAutoDelete } from "../src/main/highlights/auto-delete";
 import { SessionStore } from "../src/main/highlights/sessions";
 import { planTiles } from "../src/main/highlights/clips";
 import { defaultHighlights, type JobManifest, type JobSource, type RunSource } from "../src/shared/highlights";
+import { HIGHLIGHTS_REVIEW_FILE } from "../src/shared/highlights-review";
 import type { PoolEntry } from "../src/shared/highlights-pool";
 import type { HighlightSignals } from "../src/shared/highlights-signals";
 import type { MediaRunner } from "../src/main/highlights/media";
@@ -93,6 +95,52 @@ function writeRun(configDir: string, runId: string, sources: RunSource[], option
   };
   fs.writeFileSync(path.join(runDir, "job.json"), JSON.stringify(manifest));
   return runDir;
+}
+
+/** Lay down an already-exported run whose only file source is `recording`. */
+function writeExportedRun(configDir: string, runId: string, recording: string): string {
+  const runDir = writeRun(configDir, runId, [{ key: "s1", source: fileSource(recording) }]);
+  fs.writeFileSync(
+    path.join(runDir, HIGHLIGHTS_REVIEW_FILE),
+    JSON.stringify({ version: 1, state: "rendered", reelTitleLine: "", vodTitleLine: "", updatedAt: 2_000, exportedAt: 1_000 }),
+  );
+  return runDir;
+}
+
+/** Write a pool index file with the given raw text, returning its path. */
+function writePoolIndexText(configDir: string, text: string): string {
+  const poolDir = path.join(configDir, "highlights", "pool");
+  fs.mkdirSync(poolDir, { recursive: true });
+  const indexFile = path.join(poolDir, "pool.json");
+  fs.writeFileSync(indexFile, text);
+  return indexFile;
+}
+
+/** A pool index (v1) with one file-source entry referencing `recording`. */
+function poolIndexReferencing(recording: string, version = 1, entries?: unknown[]): string {
+  return JSON.stringify({
+    version,
+    entries: entries ?? [{
+      poolId: "p1",
+      createdAt: 1,
+      origin: { runId: "origin-run", runLabel: path.basename(recording), source: { kind: "file", path: recording, startMs: 0 }, startSec: 10, endSec: 20 },
+      collectionIds: [],
+    }],
+    collections: [],
+    sessionPins: {},
+  });
+}
+
+function sweepWithPool(configDir: string, poolIndexPath: string, now = 5_000, log?: (message: string) => void): Promise<void> {
+  const root = runsRoot(configDir);
+  return sweepAutoDelete({
+    runsRoot: root,
+    store: new HighlightsJobStore({ root }),
+    settings: { ...defaultHighlights(), autoDeleteSource: true, autoDeleteSourceRetentionDays: 0 },
+    now: () => now,
+    poolIndexPath,
+    ...(log ? { log } : {}),
+  });
 }
 
 function writeSelection(runDir: string, picks: { startSec: number; endSec: number; sourceKey?: string }[]): void {
@@ -531,5 +579,73 @@ describe("discard tombstone", () => {
     const material = await service.listPoolMaterial();
     expect(material.entries).toHaveLength(1);
     expect(material.entries[0].availability).toBe("ready-copied");
+  });
+});
+
+describe("sweep pool protection fails closed (#776)", () => {
+  it("keeps a pool-referenced recording when the pool index is corrupt JSON", async () => {
+    const configDir = tempDir();
+    const recording = path.join(tempDir(), "pooled.mp4");
+    fs.writeFileSync(recording, "x".repeat(30));
+    writeExportedRun(configDir, "run-a", recording);
+    const poolIndexPath = writePoolIndexText(configDir, "{not json");
+    const messages: string[] = [];
+
+    await sweepWithPool(configDir, poolIndexPath, 5_000, (message) => messages.push(message));
+
+    expect(fs.existsSync(recording)).toBe(true);
+    expect(messages).toContain("The pool index could not be read, so no recordings were deleted.");
+  });
+
+  it("keeps a pool-referenced recording when the pool index has the wrong version", async () => {
+    const configDir = tempDir();
+    const recording = path.join(tempDir(), "pooled.mp4");
+    fs.writeFileSync(recording, "x".repeat(30));
+    writeExportedRun(configDir, "run-a", recording);
+    const poolIndexPath = writePoolIndexText(configDir, poolIndexReferencing(recording, 2));
+
+    await sweepWithPool(configDir, poolIndexPath);
+
+    expect(fs.existsSync(recording)).toBe(true);
+  });
+
+  it("keeps a pool-referenced recording when an entry row is malformed", async () => {
+    const configDir = tempDir();
+    const recording = path.join(tempDir(), "pooled.mp4");
+    fs.writeFileSync(recording, "x".repeat(30));
+    writeExportedRun(configDir, "run-a", recording);
+    const poolIndexPath = writePoolIndexText(configDir, poolIndexReferencing(recording, 1, [42]));
+
+    await sweepWithPool(configDir, poolIndexPath);
+
+    expect(fs.existsSync(recording)).toBe(true);
+  });
+
+  it("deletes an otherwise-eligible recording when no pool index exists", async () => {
+    const configDir = tempDir();
+    const recording = path.join(tempDir(), "stream.mp4");
+    fs.writeFileSync(recording, "x".repeat(30));
+    writeExportedRun(configDir, "run-a", recording);
+    const missingIndex = path.join(configDir, "highlights", "pool", "pool.json");
+
+    await sweepWithPool(configDir, missingIndex);
+
+    expect(fs.existsSync(recording)).toBe(false);
+    const manifest = JSON.parse(fs.readFileSync(path.join(runsRoot(configDir), "run-a", "job.json"), "utf8")) as JobManifest;
+    expect(manifest.cleanup?.flatMap((event) => event.deleted)).toContainEqual({ path: recording, sizeBytes: 30, rule: "source" });
+  });
+
+  it("keeps a pool-referenced recording with a valid index", async () => {
+    const configDir = tempDir();
+    const recording = path.join(tempDir(), "pooled.mp4");
+    fs.writeFileSync(recording, "x".repeat(30));
+    writeExportedRun(configDir, "run-a", recording);
+    const poolIndexPath = writePoolIndexText(configDir, poolIndexReferencing(recording));
+
+    await sweepWithPool(configDir, poolIndexPath);
+
+    expect(fs.existsSync(recording)).toBe(true);
+    const manifest = JSON.parse(fs.readFileSync(path.join(runsRoot(configDir), "run-a", "job.json"), "utf8")) as JobManifest;
+    expect(manifest.cleanup?.flatMap((event) => event.skipped)).toContainEqual({ path: recording, reason: "Saved for a future compilation." });
   });
 });
