@@ -18,6 +18,7 @@ import { HighlightsRunIndex } from "../src/main/highlights/run-index";
 import { planTiles } from "../src/main/highlights/clips";
 import { setDurablePerformer, writeAtomically } from "../src/shared/durable-write";
 import { defaultHighlights, type JobManifest, type JobSource, type RunSource } from "../src/shared/highlights";
+import { readSelection } from "../src/main/highlights/selection";
 import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
 import { HIGHLIGHTS_REVIEW_FILE } from "../src/shared/highlights-review";
 import type { MediaRunner } from "../src/main/highlights/media";
@@ -168,7 +169,11 @@ function waitFor(condition: () => boolean): Promise<void> {
 }
 
 describe("#780 — assembly reads a self-contained entry's pool copy", () => {
-  it("assembles a self-contained entry whose recording is gone to a file source at the pool copy", async () => {
+  function picks(configDir: string, runId: string): { startSec: number; endSec: number; sourceKey?: string }[] {
+    return readSelection(path.join(runsRoot(configDir), runId)).picks;
+  }
+
+  it("assembles a self-contained entry whose recording is gone to a file source at the pool copy, with its pick rebased to the copy timeline", async () => {
     const configDir = tempDir();
     const recording = path.join(tempDir(), "rec.mp4");
     fs.writeFileSync(recording, "recording");
@@ -181,13 +186,15 @@ describe("#780 — assembly reads a self-contained entry's pool copy", () => {
 
     const run = await service.assembleFromPool([entry.poolId]);
     const manifest = JSON.parse(fs.readFileSync(path.join(runsRoot(configDir), run.runId, "job.json"), "utf8")) as JobManifest;
+    expect(manifest.sources).toHaveLength(1);
     expect(manifest.sources[0].source.kind).toBe("file");
     expect((manifest.sources[0].source as Extract<JobSource, { kind: "file" }>).path).toBe(
       path.join(poolMediaRoot(configDir), entry.poolId, "self-contained.mp4"),
     );
+    expect(picks(configDir, run.runId)).toEqual([{ startSec: 0, endSec: 20 }]);
   });
 
-  it("assembles a non-self-contained entry to the origin path unchanged", async () => {
+  it("assembles a non-self-contained entry to the origin path and an unchanged origin-timeline pick", async () => {
     const configDir = tempDir();
     const recording = path.join(tempDir(), "rec.mp4");
     fs.writeFileSync(recording, "recording");
@@ -199,6 +206,56 @@ describe("#780 — assembly reads a self-contained entry's pool copy", () => {
     const run = await service.assembleFromPool([entry.poolId]);
     const manifest = JSON.parse(fs.readFileSync(path.join(runsRoot(configDir), run.runId, "job.json"), "utf8")) as JobManifest;
     expect((manifest.sources[0].source as Extract<JobSource, { kind: "file" }>).path).toBe(recording);
+    expect(picks(configDir, run.runId)).toEqual([{ startSec: 10, endSec: 30 }]);
+  });
+
+  it("assembles two self-contained entries from one origin into two distinct sources, each with its own copy and its own rebased pick", async () => {
+    const configDir = tempDir();
+    const recording = path.join(tempDir(), "rec.mp4");
+    fs.writeFileSync(recording, "recording");
+    writeRun(configDir, "origin-3", [{ key: "s1", source: fileSource(recording) }], [{ startSec: 10, endSec: 30 }, { startSec: 40, endSec: 65 }]);
+    const service = makeService(configDir, fakeMedia({ writeOutputs: true }));
+    await service.saveRunToPool("origin-3");
+    const entries = (await service.listPoolMaterial()).entries.map((item) => item.entry);
+    expect(entries).toHaveLength(2);
+    for (const entry of entries) await service.makePoolEntrySelfContained(entry.poolId);
+
+    const run = await service.assembleFromPool(entries.map((entry) => entry.poolId));
+    const manifest = JSON.parse(fs.readFileSync(path.join(runsRoot(configDir), run.runId, "job.json"), "utf8")) as JobManifest;
+    expect(manifest.sources).toHaveLength(2);
+    expect(manifest.sources.map((runSource) => (runSource.source as Extract<JobSource, { kind: "file" }>).path)).toEqual([
+      path.join(poolMediaRoot(configDir), entries[0].poolId, "self-contained.mp4"),
+      path.join(poolMediaRoot(configDir), entries[1].poolId, "self-contained.mp4"),
+    ]);
+    expect(picks(configDir, run.runId)).toEqual([
+      { startSec: 0, endSec: 20 },
+      { startSec: 0, endSec: 25, sourceKey: "s2" },
+    ]);
+  });
+
+  it("assembles a self-contained entry plus a plain entry from one origin into two sources, leaving the plain pick on the origin timeline", async () => {
+    const configDir = tempDir();
+    const recording = path.join(tempDir(), "rec.mp4");
+    fs.writeFileSync(recording, "recording");
+    writeRun(configDir, "origin-4", [{ key: "s1", source: fileSource(recording) }], [{ startSec: 10, endSec: 30 }, { startSec: 40, endSec: 65 }]);
+    const service = makeService(configDir, fakeMedia({ writeOutputs: true }));
+    await service.saveRunToPool("origin-4");
+    const entries = (await service.listPoolMaterial()).entries.map((item) => item.entry);
+    expect(entries).toHaveLength(2);
+    // Make only the first entry self-contained; the second stays a plain origin entry.
+    await service.makePoolEntrySelfContained(entries[0].poolId);
+
+    const run = await service.assembleFromPool(entries.map((entry) => entry.poolId));
+    const manifest = JSON.parse(fs.readFileSync(path.join(runsRoot(configDir), run.runId, "job.json"), "utf8")) as JobManifest;
+    expect(manifest.sources).toHaveLength(2);
+    expect((manifest.sources[0].source as Extract<JobSource, { kind: "file" }>).path).toBe(
+      path.join(poolMediaRoot(configDir), entries[0].poolId, "self-contained.mp4"),
+    );
+    expect((manifest.sources[1].source as Extract<JobSource, { kind: "file" }>).path).toBe(recording);
+    expect(picks(configDir, run.runId)).toEqual([
+      { startSec: 0, endSec: 20 },
+      { startSec: 40, endSec: 65, sourceKey: "s2" },
+    ]);
   });
 });
 

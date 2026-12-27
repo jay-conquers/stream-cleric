@@ -760,25 +760,25 @@ export class HighlightsService {
 
     // The new run's sources are the entries' distinct origin sources, in the
     // order the entries put them (identity per §8.1). A self-contained file
-    // entry contributes its pool copy as the source path, so the compilation
-    // still renders after the origin recording is deleted (#780).
+    // entry contributes its OWN distinct source — the pool copy — under an
+    // identity unique to that entry (its copy path), not the origin-source
+    // identity. Two self-contained entries from one recording therefore produce
+    // two sources, one per copy, and each pick is rebased to that copy's
+    // timeline (0..length). A plain entry contributes its origin source under
+    // the origin identity exactly as before (#780).
+    const sourceOf = (entry: PoolEntry): { source: JobSource; identity: string; rebased: boolean } => {
+      const copied = this.selfContainedCopyPath(entry);
+      if (copied) {
+        const source = { ...entry.origin.source, path: copied };
+        return { source, identity: sourceIdentityKey(source), rebased: true };
+      }
+      return { source: entry.origin.source, identity: sourceIdentityKey(entry.origin.source), rebased: false };
+    };
     const distinct: { source: JobSource; identity: string }[] = [];
     for (const { entry } of selected) {
-      const identity = sourceIdentityKey(entry.origin.source);
-      const existing = distinct.find((item) => item.identity === identity);
-      const copied = this.selfContainedCopyPath(entry);
-      if (existing) {
-        // Several entries share one origin source; a self-contained copy wins
-        // (it is the one that survives the recording's deletion).
-        if (copied && existing.source.kind === "file") existing.source = { ...existing.source, path: copied };
-        continue;
-      }
-      distinct.push({
-        source: copied && entry.origin.source.kind === "file"
-          ? { ...entry.origin.source, path: copied }
-          : entry.origin.source,
-        identity,
-      });
+      const { source, identity } = sourceOf(entry);
+      if (distinct.some((item) => item.identity === identity)) continue;
+      distinct.push({ source, identity });
     }
     const keyByIdentity = new Map(distinct.map((item, index) => [item.identity, `s${index + 1}`]));
     const manifest = await this.runner.startRunFromSources(distinct.map((item) => item.source), async (runId) => {
@@ -786,7 +786,11 @@ export class HighlightsService {
       if (!runManifest) throw new Error("That run could not be found.");
       const dir = this.store.dirOf(runId);
       // Copy an existing origin's artifacts first, so the prep steps that run
-      // next see complete work and skip it.
+      // next see complete work and skip it. A self-contained entry's source is
+      // the pool copy under its own identity, so no origin source matches it in
+      // the lookup below and it is skipped on purpose: the copy preps fresh on
+      // its own timeline (its pick starts at 0, so origin-timeline artifacts
+      // would be inconsistent with it).
       for (const item of distinct) {
         const entry = selected.find((candidate) => (
           sourceIdentityKey(candidate.entry.origin.source) === item.identity
@@ -799,11 +803,12 @@ export class HighlightsService {
       // The selection is final before seeding: MS-4's seed plans over the saved
       // picks, so a tile merged in the origin run reproduces under the same id.
       const picks: HighlightPick[] = selected.map(({ entry }) => {
-        const key = keyByIdentity.get(sourceIdentityKey(entry.origin.source));
+        const { identity, rebased } = sourceOf(entry);
+        const key = keyByIdentity.get(identity);
         const canonical = canonicalSourceKey(key);
         return {
-          startSec: entry.origin.startSec,
-          endSec: entry.origin.endSec,
+          startSec: rebased ? 0 : entry.origin.startSec,
+          endSec: rebased ? entry.origin.endSec - entry.origin.startSec : entry.origin.endSec,
           ...(canonical ? { sourceKey: canonical } : {}),
         };
       });
