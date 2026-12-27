@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-27 — Muse — v0.46.1 released (AP2 blocker-fix patch)
+
+- **Bump c56dccd on main, tag v0.46.1 on the bump commit.** Same six-file bump shape as v0.46.0 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.46.1). Cut from main @ 71ea5fd, the AP2 blocker-wave closeout tip.
+- **Contents:** exactly the Adversarial Pass 2 Blocker fixes — nothing else. PR #867 (#776/#777: the #444 auto-delete sweep fails closed on a missing, corrupt, or wrong-version segment-pool index, and a prep-complete sibling run with no review.json now protects its source recording), PR #869 (#774/#775: HL6 publish reconciles a completed-but-unrecorded upload before starting a new one, and review writes are serialized so a published run can't revert to rendered and lose its video id), PR #870 (#771/#772/#773: clip-pull candidates anchored to the VOD instead of session time, a clip's identity recorded durably before it can be duplicated, and timed-out or cancelled clip creation aborted instead of running detached). Issues #771–#777 all closed by the wave.
+- **Release run 52090421379: all five jobs success on the first attempt** (gate, appimage, windows, macos, publish) — no re-runs, no flakes, no waivers anywhere in this release. Pre-tag suite in the release clone: 3,907/3,907 fully green under Python 3.12. Release published 2026-12-27T09:55:05Z, not a draft, marked latest: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.46.1
+- **Artifact-verified:** AppImage sha256 three-way match — published SHA256SUMS.txt = downloaded release asset = the release run's release-linux artifact: 8b6db939db472f029df27c6b884d15eb3bbfc0c6e61fa03b05ca53d2b5c54933. All six assets present (AppImage, win exe, mac dmg, SHA256SUMS.txt, latest.yml, latest-linux.yml).
+- **Release body:** set by edit after publish to the CHANGELOG 0.46.1 prose.
+- **Costs:** the release cut itself is coordinator work (no OpenCode spend).
+- **Next / residuals:** this build lifts the gate the AP2 verdict put on the clip-pull live spike and in-app YouTube publishes — both are safe to run on v0.46.1, and Jay's Sun Dec 27 session (install, OBS keyed-URL redo, transcription setup, allow-uploads, Twitch re-login, live verify, follow-up walkthrough, evening test stream) runs on it. AP2 remediation continues per the plan: Wave 2 (Majors #778–#803) is in flight, Wave 3 (Minors/Nits + verification sweep) follows, and v0.47.0 is planned after Wave 2.
+
 ## 2026-12-27 — Muse — AP2 blocker fix wave BF1 + BF2: clip-pull (#771–#773) and HL6 publish (#774, #775) — WAVE COMPLETE
 
 - **PR #870 merged bb82d1a (squash)** — BF1 clips. **PR #869 merged 33ca292 (squash)** — BF2 HL6/export. With BF3's PR #867 (035dcd8, entry below), **all seven Adversarial Pass 2 Blockers (#771–#777) are fixed and CLOSED**. No release was cut in this wave (v0.46.1 is the planned vehicle).
