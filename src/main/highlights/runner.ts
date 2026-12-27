@@ -384,6 +384,9 @@ export class HighlightsRunner {
     for (const step of steps) {
       const next = await this.executePostStep(current, step, runSignal);
       current = this.store.read(runId) ?? next;
+      // A discard during the previous step stops the rest of the sequence: a
+      // discarded run must never be written back into existence (#785).
+      if (this.store.isTombstoned(runId)) break;
     }
     return current;
   }
@@ -1410,6 +1413,11 @@ export class HighlightsRunner {
     };
   }
 
+  /** Write the segment map through the clips lane, no-oping when the run was discarded (#785). */
+  private writeMap(dir: string, map: SegmentMap, runId: string): Promise<void> {
+    return writeSegmentMap(dir, map, () => this.store.isTombstoned(runId));
+  }
+
   /** Run create → confirm → download → transcribe for ONE twitch-vod source's picks. */
   private async clipsForSource(
     source: Extract<JobSource, { kind: "twitch-vod" }>,
@@ -1417,8 +1425,7 @@ export class HighlightsRunner {
     sourcePicks: HighlightPick[],
     runId: string,
     signal: AbortSignal,
-  ): Promise<{ segments: ShortlistSegment[]; detail?: string; transcriptionFailed: boolean }> {
-    const provider = this.clips;
+  ): Promise<{ segments: ShortlistSegment[]; detail?: string; transcriptionFailed: boolean }> {    const provider = this.clips;
     const editorId = await resolveClipEditor(provider, source.broadcasterId);
     // `resolveClipEditor` guarantees `provider` is present (it throws otherwise).
     const clips = provider as ClipsProvider;
@@ -1465,9 +1472,17 @@ export class HighlightsRunner {
     // Persist the resets now: a reset-to-`failed` segment may produce no
     // downstream write in this ensure, and an unpersisted reset would leave
     // the corrupt `ready` record on disk.
-    if (resetAny) await writeSegmentMap(sourceDir, map);
+    if (resetAny) await this.writeMap(sourceDir, map, runId);
 
     await this.ensureClips(clips, editorId, source, tiles, map, sourceDir, runId, signal, resetFailedTiles);
+
+    // A discard while the create/confirm/download ran stops the phase here: the
+    // transcription below would otherwise write clip artifacts back into a run
+    // directory the discard already removed (#785). Throwing (rather than
+    // returning a result) also skips the caller's transcript write.
+    if (this.store.isTombstoned(runId)) {
+      throw new StepError("The run was discarded while its clips were being prepared.");
+    }
 
     let detail: string | undefined;
     let segments: ShortlistSegment[] = [];
@@ -1522,8 +1537,9 @@ export class HighlightsRunner {
 
       // Reconciliation: a marker with no clip id means the clip may exist.
       if (record.createAttemptedAtMs !== undefined) {
-        const resolved = await this.reconcileClip(provider, source, tile, record, map, dir, signal);
+        const resolved = await this.reconcileClip(provider, source, tile, record, map, dir, runId, signal);
         if (signal.aborted) return;
+        if (this.store.isTombstoned(runId)) return;
         if (resolved) continue; // adopted, or failed on ambiguity — never create here.
         // Zero matches: the create never landed. Clear the marker and create fresh.
         delete record.createAttemptedAtMs;
@@ -1533,7 +1549,7 @@ export class HighlightsRunner {
       // un-recorded. If the write fails, do not create: fail the segment honestly.
       record.createAttemptedAtMs = this.now();
       try {
-        await writeSegmentMap(dir, map);
+        await this.writeMap(dir, map, runId);
       } catch {
         if (signal.aborted) return;
         record.state = "failed";
@@ -1554,18 +1570,20 @@ export class HighlightsRunner {
         // The clip exists on Twitch; recheck the step before recording it. An
         // aborted create's outcome is unknown and is left for reconciliation.
         if (signal.aborted) return;
+        if (this.store.isTombstoned(runId)) return;
         record.clipId = created.id;
         record.state = "created";
         delete record.reason;
         delete record.createAttemptedAtMs;
       } catch (err) {
         if (signal.aborted) return;
+        if (this.store.isTombstoned(runId)) return;
         record.state = "failed";
         record.reason = err instanceof Error ? err.message : "The clip could not be created.";
         // Keep the marker: the clip may still exist (a 202 with no parseable id
         // throws after the clip exists); reconciliation adopts it next ensure.
       }
-      await writeSegmentMap(dir, map);
+      await this.writeMap(dir, map, runId);
     }
 
     await this.confirmClips(provider, tiles, map, dir, runId, signal);
@@ -1587,6 +1605,7 @@ export class HighlightsRunner {
     record: SegmentRecord,
     map: SegmentMap,
     dir: string,
+    runId: string,
     signal: AbortSignal,
   ): Promise<boolean> {
     const attemptedAtMs = record.createAttemptedAtMs as number;
@@ -1602,13 +1621,14 @@ export class HighlightsRunner {
       // later ensure can try again.
       record.state = "failed";
       record.reason = "The clip could not be matched to an existing clip — Twitch returned an error.";
-      await writeSegmentMap(dir, map);
+      await this.writeMap(dir, map, runId);
       return true;
     }
     // Recheck the step after the listing resolves: an abort that raced the
     // provider's response must not mutate or write on the adopt/ambiguity paths
     // (#773). The marker on disk already carries the unknown state.
     if (signal.aborted) return false;
+    if (this.store.isTombstoned(runId)) return false;
     const matches = clips.filter((clip) => clipMatchesTile(clip, source.vodId, tile, attemptedAtMs));
     if (matches.length === 1) {
       const adopted = matches[0] as HelixClip;
@@ -1616,13 +1636,13 @@ export class HighlightsRunner {
       record.state = "created";
       delete record.reason;
       delete record.createAttemptedAtMs;
-      await writeSegmentMap(dir, map);
+      await this.writeMap(dir, map, runId);
       return true;
     }
     if (matches.length > 1) {
       record.state = "failed";
       record.reason = "Several clips match this moment and could not be told apart; none was used.";
-      await writeSegmentMap(dir, map);
+      await this.writeMap(dir, map, runId);
       return true;
     }
     return false;
@@ -1647,7 +1667,7 @@ export class HighlightsRunner {
 
     const deadline = this.now() + CLIPS_CONFIRM_BUDGET_MS;
     let remaining = needing;
-    while (remaining.length > 0 && this.now() < deadline && !signal.aborted) {
+    while (remaining.length > 0 && this.now() < deadline && !signal.aborted && !this.store.isTombstoned(runId)) {
       await this.noteProgress(runId, "clips", `Confirming ${remaining.length} clip(s)…`);
       // Each poll is bounded in flight by the remaining confirm budget (#800):
       // a hung `getClipsById` is cut at the deadline, not left to the 30-minute
@@ -1663,10 +1683,10 @@ export class HighlightsRunner {
         if (signal.aborted) return;
         if (poll.signal.aborted) break; // budget expiry → the still-processing stamp below.
         for (const entry of remaining) {
-          if (signal.aborted) break;
+          if (signal.aborted || this.store.isTombstoned(runId)) break;
           entry.record.state = "failed";
           entry.record.reason = "The clip could not be confirmed — Twitch returned an error.";
-          await writeSegmentMap(dir, map);
+          await this.writeMap(dir, map, runId);
         }
         return;
       }
@@ -1674,14 +1694,15 @@ export class HighlightsRunner {
       // Recheck the step before mutating or writing: an abort during the poll
       // leaves the segments at their prior state.
       if (signal.aborted) return;
+      if (this.store.isTombstoned(runId)) return;
       const byId = new Map(clips.map((clip) => [clip.id, clip]));
       const next: typeof remaining = [];
       for (const entry of remaining) {
-        if (signal.aborted) break;
+        if (signal.aborted || this.store.isTombstoned(runId)) break;
         const clip = byId.get(entry.record.clipId as string);
         if (clip && clip.state === "ready") {
           entry.record.state = "confirmed";
-          await writeSegmentMap(dir, map);
+          await this.writeMap(dir, map, runId);
         } else {
           next.push(entry);
         }
@@ -1692,13 +1713,13 @@ export class HighlightsRunner {
     }
     // Only a budget expiry stamps the still-processing reason. An aborted loop
     // leaves segments the loop never resolved at their prior state.
-    if (!signal.aborted) {
+    if (!signal.aborted && !this.store.isTombstoned(runId)) {
       for (const entry of remaining) {
         // Recheck per iteration: an abort during the stamp must stop the loop.
         if (signal.aborted) break;
         entry.record.state = "failed";
         entry.record.reason = "The clip is still processing.";
-        await writeSegmentMap(dir, map);
+        await this.writeMap(dir, map, runId);
       }
     }
   }
@@ -1751,7 +1772,7 @@ export class HighlightsRunner {
 
     const windowStart = new Map<string, number>();
     let remaining = downloading;
-    while (remaining.length > 0 && !signal.aborted) {
+    while (remaining.length > 0 && !signal.aborted && !this.store.isTombstoned(runId)) {
       const nowMs = this.now();
       await this.noteProgress(runId, "clips", `Downloading ${remaining.length} clip(s)…`);
       // Bound the URL poll in flight by the earliest remaining window deadline
@@ -1782,15 +1803,16 @@ export class HighlightsRunner {
           // A genuine poll error marks the affected segments failed and the
           // step completes with the partial state recorded.
           for (const entry of remaining) {
-            if (signal.aborted) break;
+            if (signal.aborted || this.store.isTombstoned(runId)) break;
             entry.record.state = "failed";
             entry.record.reason = "The clip could not be downloaded — Twitch returned an error.";
-            await writeSegmentMap(dir, map);
+            await this.writeMap(dir, map, runId);
           }
           return;
         }
       }
       poll.cleanup();
+      if (this.store.isTombstoned(runId)) return;
       // Refresh the clock after the poll returns or is cut (#800): the
       // per-entry window-expiry check below must see the time that elapsed
       // during a hung poll, not the loop-top timestamp, or a budget-cut poll
@@ -1801,14 +1823,14 @@ export class HighlightsRunner {
       const byId = new Map(rows.map((row) => [row.clipId, row]));
       const next: typeof remaining = [];
       for (const entry of remaining) {
-        if (signal.aborted) break;
+        if (signal.aborted || this.store.isTombstoned(runId)) break;
         if (!windowStart.has(entry.tile.id)) windowStart.set(entry.tile.id, nowMs);
         const startMs = windowStart.get(entry.tile.id) as number;
         const deadlineMs = startMs + CLIPS_DOWNLOAD_WINDOW_MS;
         if (nowAfterPoll - startMs >= CLIPS_DOWNLOAD_WINDOW_MS) {
           entry.record.state = "failed";
           entry.record.reason = "The clip download did not finish in time.";
-          await writeSegmentMap(dir, map);
+          await this.writeMap(dir, map, runId);
           continue;
         }
         // A null or absent URL means not-ready, never an error.
@@ -1818,7 +1840,7 @@ export class HighlightsRunner {
           continue;
         }
         const destFile = path.join(dir, "clips", `${entry.tile.id}.mp4`);
-        const downloaded = await downloadClipUrl(this.fetchImpl, url, destFile, { signal, deadlineMs, now: this.now });
+        const downloaded = await downloadClipUrl(this.fetchImpl, url, destFile, { signal, deadlineMs, now: this.now, isTombstoned: () => this.store.isTombstoned(runId) });
         if (!downloaded.ok) {
           if (downloaded.permanent) {
             // A permanent refusal (non-https URL, redirect validation failure,
@@ -1826,8 +1848,8 @@ export class HighlightsRunner {
             // never retried for the full window.
             entry.record.state = "failed";
             entry.record.reason = downloaded.reason;
-            await writeSegmentMap(dir, map);
-          } else if (!signal.aborted) {
+            await this.writeMap(dir, map, runId);
+          } else if (!signal.aborted && !this.store.isTombstoned(runId)) {
             next.push(entry);
           }
           continue;
@@ -1838,37 +1860,39 @@ export class HighlightsRunner {
         // abort leaves the segment untouched (still `confirmed`, resumable);
         // an expiry fails it with the window reason.
         if (signal.aborted) break;
+        if (this.store.isTombstoned(runId)) break;
         if (this.now() >= deadlineMs) {
           entry.record.state = "failed";
           entry.record.reason = "The clip download did not finish in time.";
-          await writeSegmentMap(dir, map);
+          await this.writeMap(dir, map, runId);
           continue;
         }
         const probe = await this.media.probe(destFile);
         if (signal.aborted) break;
+        if (this.store.isTombstoned(runId)) break;
         if (this.now() >= deadlineMs) {
           entry.record.state = "failed";
           entry.record.reason = "The clip download did not finish in time.";
-          await writeSegmentMap(dir, map);
+          await this.writeMap(dir, map, runId);
           continue;
         }
         if (!probe.ok) {
           entry.record.state = "failed";
           entry.record.reason = probe.message;
-          await writeSegmentMap(dir, map);
+          await this.writeMap(dir, map, runId);
           continue;
         }
         const actualSec = probe.info.durationMs / 1000;
         if (probe.info.width !== null && probe.info.height !== null && probe.info.height > probe.info.width) {
           entry.record.state = "failed";
           entry.record.reason = "Portrait clips are not supported yet.";
-          await writeSegmentMap(dir, map);
+          await this.writeMap(dir, map, runId);
           continue;
         }
         if (!durationWithinTolerance(actualSec, entry.tile.durationSec)) {
           entry.record.state = "failed";
           entry.record.reason = "The clip's length did not match the requested range.";
-          await writeSegmentMap(dir, map);
+          await this.writeMap(dir, map, runId);
           continue;
         }
         entry.record.state = "ready";
@@ -1877,7 +1901,7 @@ export class HighlightsRunner {
         entry.record.width = probe.info.width;
         entry.record.height = probe.info.height;
         entry.record.fps = probe.info.fps;
-        await writeSegmentMap(dir, map);
+        await this.writeMap(dir, map, runId);
       }
       if (next.length > 0 && next.length === remaining.length) await this.delayMs(CLIPS_POLL_INTERVAL_MS, signal);
       remaining = next;

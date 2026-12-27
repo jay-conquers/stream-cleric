@@ -468,14 +468,24 @@ export class HighlightsService {
       entries.push(entry);
     }
 
+    // A pending compilation may reference this run's current copied media, and
+    // the replace below deletes that media. Refuse the whole save before
+    // copying or replacing anything if a compilation is still using a saved
+    // moment (#787).
+    for (const old of this.pool.entriesForRun(runId)) {
+      const reason = this.pendingCompilationBlockReason(old.poolId);
+      if (reason) throw new Error(reason);
+    }
+
     // Copy the ready media first (into fresh pool ids), then replace the old
-    // entries: a failed copy leaves the old entries intact rather than losing
-    // them. Re-save is a replace, never a duplicate pile.
+    // entries in one atomic swap (#788): a failed copy leaves the old entries
+    // intact rather than losing them, and the replaced entries' media is
+    // deleted only after the new index has landed. Re-save is a replace, never
+    // a duplicate pile.
     for (const job of copyJobs) {
       await this.pool.copyTileFiles(job.poolId, job.files);
     }
-    await this.pool.removeEntriesForRun(runId);
-    await this.pool.addEntries(entries);
+    await this.pool.replaceEntriesForRun(runId, entries);
     return { saved: entries.length };
   }
 
@@ -509,11 +519,17 @@ export class HighlightsService {
 
   /** Remove every pool entry saved from a run (copied media deleted, pins decremented). */
   async removeRunFromPool(runId: string): Promise<void> {
+    for (const entry of this.pool.entriesForRun(runId)) {
+      const reason = this.pendingCompilationBlockReason(entry.poolId);
+      if (reason) throw new Error(reason);
+    }
     await this.pool.removeEntriesForRun(runId);
   }
 
   /** Remove one pool entry (copied media deleted, pin decremented). */
   async removePoolEntry(poolId: string): Promise<void> {
+    const reason = this.pendingCompilationBlockReason(poolId);
+    if (reason) throw new Error(reason);
     await this.pool.removeEntry(poolId);
   }
 
@@ -743,11 +759,26 @@ export class HighlightsService {
     });
 
     // The new run's sources are the entries' distinct origin sources, in the
-    // order the entries put them (identity per §8.1).
+    // order the entries put them (identity per §8.1). A self-contained file
+    // entry contributes its pool copy as the source path, so the compilation
+    // still renders after the origin recording is deleted (#780).
     const distinct: { source: JobSource; identity: string }[] = [];
     for (const { entry } of selected) {
       const identity = sourceIdentityKey(entry.origin.source);
-      if (!distinct.some((item) => item.identity === identity)) distinct.push({ source: entry.origin.source, identity });
+      const existing = distinct.find((item) => item.identity === identity);
+      const copied = this.selfContainedCopyPath(entry);
+      if (existing) {
+        // Several entries share one origin source; a self-contained copy wins
+        // (it is the one that survives the recording's deletion).
+        if (copied && existing.source.kind === "file") existing.source = { ...existing.source, path: copied };
+        continue;
+      }
+      distinct.push({
+        source: copied && entry.origin.source.kind === "file"
+          ? { ...entry.origin.source, path: copied }
+          : entry.origin.source,
+        identity,
+      });
     }
     const keyByIdentity = new Map(distinct.map((item, index) => [item.identity, `s${index + 1}`]));
     const manifest = await this.runner.startRunFromSources(distinct.map((item) => item.source), async (runId) => {
@@ -1619,6 +1650,50 @@ export class HighlightsService {
       if (sameSourceIdentity(runSource.source, source)) return runSource.key;
     }
     return "s1";
+  }
+
+  /**
+   * Whether a pending compilation — an existing run that has not finished
+   * rendering — references this entry's copied media, which removing the entry
+   * would break (#787). Cheap and read-only: it reads each run's manifest and
+   * segment map without mutating anything. A run whose review state is
+   * `rendered` or `published` no longer blocks (its reel exists). A run
+   * directory that cannot be read does not block either: it cannot be
+   * rendered, so it has no live reference to act on — `listRuns` skips
+   * unreadable manifests, and those are simply not visited here.
+   */
+  private pendingCompilationBlockReason(poolId: string): string | null {
+    const mediaDir = path.join(this.pool.mediaRoot, poolId);
+    for (const view of this.store.listRuns().runs) {
+      const manifest = this.store.read(view.runId);
+      if (!manifest) continue;
+      const review = readReview(this.store.dirOf(view.runId));
+      if (review.state === "rendered" || review.state === "published") continue;
+      const dir = this.store.dirOf(view.runId);
+      for (const runSource of manifest.sources) {
+        // An assembled run's file source may point at this entry's copied
+        // file (`pool/media/<poolId>/self-contained.mp4`).
+        if (runSource.source.kind === "file" && isPathWithin(runSource.source.path, mediaDir)) {
+          return "A compilation is still using this saved moment, so it cannot be removed. Finish or discard that compilation first.";
+        }
+        // An assembled run's seeded segment records may name this entry's
+        // copied tiles as their `localFile`.
+        const map = readSegmentMap(sourceArtifactDir(dir, manifest.sources, runSource.key));
+        for (const record of Object.values(map.segments)) {
+          if (record.localFile && isPathWithin(record.localFile, mediaDir)) {
+            return "A compilation is still using this saved moment, so it cannot be removed. Finish or discard that compilation first.";
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /** The pool copy path for a self-contained file entry, or null when it has none (or it is missing). */
+  private selfContainedCopyPath(entry: PoolEntry): string | null {
+    if (entry.origin.source.kind !== "file" || !entry.mediaFile) return null;
+    const copied = path.join(this.pool.mediaRoot, entry.poolId, entry.mediaFile);
+    return fs.existsSync(copied) ? copied : null;
   }
 
   /** One entry's live availability, computed at read time (design §4.4). */
@@ -3026,6 +3101,12 @@ function sameSourceIdentity(a: JobSource, b: JobSource): boolean {
 /** The identity string §8.1 uses for assembly's distinct-source rule. */
 function sourceIdentityKey(source: JobSource): string {
   return source.kind === "file" ? `file:${source.path}` : `vod:${source.vodId}`;
+}
+
+/** Whether `child` is strictly inside `dir` (a descendant, not the directory itself). */
+function isPathWithin(child: string, dir: string): boolean {
+  const rel = path.relative(dir, child);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
 /** An entry's first collection position in the collection list, or Infinity for Unsorted. */

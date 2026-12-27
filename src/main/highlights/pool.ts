@@ -105,6 +105,34 @@ export class HighlightsPoolStore {
     await this.save();
   }
 
+  /**
+   * Atomically replace a run's entries (#788): swap the run's entries in
+   * memory, write the index ONCE, and delete the replaced entries' media only
+   * AFTER the new index has landed. A crash before the write leaves the old
+   * index and old media intact (the new entries' already-copied media under
+   * fresh pool ids is harmless orphans); a crash after leaves the new save
+   * durable.
+   */
+  async replaceEntriesForRun(runId: string, entries: PoolEntry[]): Promise<void> {
+    const replaced = this.entries.filter((entry) => entry.origin.runId === runId);
+    this.entries = this.entries.filter((entry) => entry.origin.runId !== runId);
+    for (const entry of replaced) {
+      if (entry.origin.source.kind === "twitch-vod") {
+        this.bumpPin(String(entry.origin.source.sessionStartedAtMs), -1);
+      }
+    }
+    for (const entry of entries) {
+      this.entries.push(cloneEntry(entry));
+      if (entry.origin.source.kind === "twitch-vod") {
+        this.bumpPin(String(entry.origin.source.sessionStartedAtMs), 1);
+      }
+    }
+    await this.save();
+    for (const entry of replaced) {
+      this.removeMediaDir(entry.poolId);
+    }
+  }
+
   /** Create a named collection. */
   async createCollection(name: string): Promise<PoolCollection> {
     const collection: PoolCollection = { collectionId: randomUUID(), name, createdAt: this.clock() };
@@ -177,20 +205,36 @@ export class HighlightsPoolStore {
 
   /**
    * Copy a ready plan's tile files into `pool/media/<poolId>/`, crash-atomically:
-   * copy into a staging directory, then rename it into place. The index write
-   * that lands the entry follows, so a crash before the rename leaves only a
-   * staging directory, never a half-copied entry.
+   * copy into a staging directory, then swap it into place with renames. The
+   * live media dir is never touched until the staging copy has fully succeeded,
+   * so a failed or crashed re-copy leaves the pre-existing media intact (#786).
    */
   async copyTileFiles(poolId: string, files: { from: string; to: string }[]): Promise<void> {
     const mediaDir = path.join(this.mediaRoot, poolId);
     const staging = path.join(this.mediaRoot, `.staging-${poolId}`);
+    const movedAside = path.join(this.mediaRoot, `.old-${poolId}`);
+    // Clear any leftover staging/old dirs from a prior crash, then stage the
+    // replacement fully. A failure here leaves the live media dir untouched.
     await fs.promises.rm(staging, { recursive: true, force: true });
-    await fs.promises.rm(mediaDir, { recursive: true, force: true });
+    await fs.promises.rm(movedAside, { recursive: true, force: true });
     await fs.promises.mkdir(staging, { recursive: true });
     for (const file of files) {
       await fs.promises.copyFile(file.from, path.join(staging, file.to));
     }
+    // Swap with renames: move the live dir aside, bring staging in, then delete
+    // the moved-aside copy. A crash before the first rename leaves the old media
+    // in place (staging is orphaned); a crash after the second leaves the new
+    // media in place (the moved-aside copy is orphaned). Nothing lands half-copied.
+    let hadOld = false;
+    try {
+      await fs.promises.rename(mediaDir, movedAside);
+      hadOld = true;
+    } catch (err) {
+      // No existing media dir is the normal first-copy case, not a failure.
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+    }
     await fs.promises.rename(staging, mediaDir);
+    if (hadOld) await fs.promises.rm(movedAside, { recursive: true, force: true });
   }
 
   private bumpPin(sessionId: string, delta: number): void {
@@ -209,7 +253,11 @@ export class HighlightsPoolStore {
 
   private save(): Promise<void> {
     const index: PoolIndex = { version: INDEX_VERSION, entries: this.entries, collections: this.collections, sessionPins: this.sessionPins };
-    return writePrivateJson(this.indexPath, index).catch(() => undefined);
+    // A failed write rejects, so the caller surfaces it as a failed operation
+    // instead of a false success (#790). In-memory state is left ahead of disk
+    // on a failed save: the store's disk index is authoritative on next launch,
+    // and this failure is reported rather than silently pretending it saved.
+    return writePrivateJson(this.indexPath, index);
   }
 }
 

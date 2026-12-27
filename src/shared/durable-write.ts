@@ -44,9 +44,11 @@ interface Job {
    * A read-modify-write job (#775). At execution time (on the serial lane, so
    * every earlier job for the file has landed) it reads the file's current
    * on-disk bytes, applies the transform, and writes the result. Transform jobs
-   * are never coalesced and never superseded.
+   * are never coalesced and never superseded. A transform returning `null`
+   * skips the write entirely (a no-op): the job's waiters still resolve, but
+   * nothing lands on disk.
    */
-  transform?: (current: Buffer | null) => Buffer;
+  transform?: (current: Buffer | null) => Buffer | null;
   waiters: Waiter[];
 }
 
@@ -157,7 +159,7 @@ export function enqueueDurableWrite(
  */
 export function enqueueDurableTransform(
   file: string,
-  transform: (current: Buffer | null) => Buffer,
+  transform: (current: Buffer | null) => Buffer | null,
   options?: { missingDirectoryIsBenign?: boolean },
 ): Promise<void> {
   const missingDirectoryIsBenign = options?.missingDirectoryIsBenign === true;
@@ -234,9 +236,11 @@ async function execute(lane: Lane, job: Job): Promise<void> {
   if (job.transform) {
     // Read-modify-write: read the file's current bytes (a missing file reads
     // as null), apply the transform, and write the result. Never coalesced or
-    // superseded; the waiter resolves only after these bytes land.
+    // superseded; the waiter resolves only after these bytes land. A transform
+    // returning null skips the write (a no-op) and resolves without landing.
     const current = await readCurrentBytes(job.file);
     const data = job.transform(current);
+    if (data === null) return;
     await performer({ file: job.file, data, exclusive: job.exclusive });
     return;
   }

@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { enqueueDurableWrite, flushDurableWrites } from "../../shared/durable-write";
+import { enqueueDurableTransform, enqueueDurableWrite, flushDurableWrites } from "../../shared/durable-write";
 import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type CleanupDeleted, type CleanupEvent, type CleanupSkipped, type HighlightsRunView, type HighlightStepId, type JobManifest, type JobSource, type RunReport, type RunSource, type StepRecord } from "../../shared/highlights";
 import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
 import { primarySourceOf, runSourceLabel, sourceNamesOf, sourcePathOf } from "./source";
@@ -354,6 +354,11 @@ export class HighlightsJobStore {
     });
   }
 
+  /** Whether this run id has been discarded (tombstoned). The clips path consults this to stop writing a discarded run back into existence. */
+  isTombstoned(runId: string): boolean {
+    return this.tombstones.has(runId);
+  }
+
   /** Record a run as discarded. The write lands synchronously, before the directory delete. */
   tombstone(runId: string): void {
     this.tombstones.set(runId, this.now());
@@ -376,6 +381,32 @@ export class HighlightsJobStore {
     this.tombstone(runId);
     await flushDurableWrites();
     fs.rmSync(runDir(this.root, runId), { recursive: true, force: true });
+  }
+
+  /**
+   * Write `finished` to a run's manifest ONLY when the current on-disk manifest
+   * still matches the `snapshot`'s in-flight state (#789). The predicate runs
+   * inside the durable transform, re-reading the lane-current manifest, so a
+   * run that completed between the snapshot and the write-back is never
+   * clobbered back to interrupted/failed. Returns true when the write landed.
+   */
+  private writeIfUnchanged(snapshot: JobManifest, finished: JobManifest): Promise<boolean> {
+    const runId = snapshot.runId;
+    let landed = false;
+    return enqueueDurableTransform(
+      manifestPath(this.root, runId),
+      (current) => {
+        const currentManifest = current ? parseManifest(current.toString("utf8")) : null;
+        // A gone manifest means the run was removed; nothing to mark.
+        if (!currentManifest || !sameInFlightState(currentManifest, snapshot)) return null;
+        landed = true;
+        return Buffer.from(JSON.stringify({ ...finished, updatedAt: this.now() }));
+      },
+      { missingDirectoryIsBenign: true },
+    ).then(() => {
+      if (landed && finished.report) this.reclaimPrepWav(runId, finished.sources);
+      return landed;
+    });
   }
 
   private reclaimPrepWav(runId: string, sources: RunSource[]): void {
@@ -470,8 +501,7 @@ export class HighlightsJobStore {
             detail: "The app stopped while this step was running.",
           };
         }
-        await this.write({ ...manifest, steps });
-        reconciled += 1;
+        if (await this.writeIfUnchanged(manifest, { ...manifest, steps })) reconciled += 1;
         continue;
       }
       const report: RunReport = {
@@ -484,16 +514,31 @@ export class HighlightsJobStore {
         lastHeartbeat: manifest.heartbeat,
       };
       const finished: FinishedManifest = { ...manifest, report, steps: closeClipsForSources(manifest.sources, manifest.steps) };
-      // The index row goes out first, the way the runner sends it, so that a
-      // stop between the two writes leaves a run still marked running, which
-      // the next load marks interrupted again, and never a run that ended
-      // with no row (#485).
-      if (this.index) await this.index.record(runIndexRow(finished));
-      await this.write(finished);
-      reconciled += 1;
+      // The marking re-verifies at write time (#789): only a manifest still in
+      // the snapshot's in-flight state is written, so a run that completed while
+      // the runner was still going is never clobbered. The index row goes out
+      // only when the marking actually landed, so a completed run keeps its own
+      // row and never gains a stale "interrupted" one.
+      if (await this.writeIfUnchanged(manifest, finished)) {
+        if (this.index) await this.index.record(runIndexRow(finished));
+        reconciled += 1;
+      }
     }
     return reconciled;
   }
+}
+
+/**
+ * Whether the current manifest is still the in-flight state a reconcile
+ * snapshot saw (#789): the same heartbeat and the same report status. A run
+ * that completed between the snapshot and the write-back has a newer heartbeat
+ * or a report where the snapshot had none, so the predicate fails and the
+ * marking no-ops instead of clobbering the completion.
+ */
+function sameInFlightState(current: JobManifest, snapshot: JobManifest): boolean {
+  if (current.heartbeat !== snapshot.heartbeat) return false;
+  if ((current.report?.status ?? null) !== (snapshot.report?.status ?? null)) return false;
+  return true;
 }
 
 /** Read the discarded-run tombstones: `{ runId, at }` entries, absent/corrupt reads empty. */

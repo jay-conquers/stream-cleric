@@ -440,11 +440,20 @@ function parseSegmentMapFromBuffer(buffer: Buffer | null): SegmentMap {
  * not the file as it stood when `writeSegmentMap` was called. A detached
  * (late-completing) write from an aborted pass can therefore never regress a
  * clip id that a fresher, still-queued write has already persisted.
+ *
+ * `guard` (optional) is a tombstone check consulted inside the transform: when
+ * it returns true the write no-ops entirely, so a discarded run is never
+ * recreated by the clips path (#785).
  */
-export function writeSegmentMap(runDir: string, map: SegmentMap): Promise<void> {
+export function writeSegmentMap(runDir: string, map: SegmentMap, guard?: () => boolean): Promise<void> {
   return enqueueDurableTransform(
     path.join(runDir, CLIPS_MAP_FILE),
     (current) => {
+      // A discarded run must never be written back into existence (#785): the
+      // guard (the job store's tombstone set) is consulted at transform
+      // execution time, so a write that resumes after a discard no-ops instead
+      // of recreating the run directory tree.
+      if (guard?.()) return null;
       const persisted = parseSegmentMapFromBuffer(current);
       const merged = mergePersistedClipIds(persisted, map);
       const sanitized: SegmentMap = {
@@ -552,6 +561,7 @@ export async function downloadClipUrl(
   let currentUrl = initial.url;
   const throwIfInterrupted = (): void => {
     if (controls.signal.aborted) throw new ClipTransferAborted();
+    if (controls.isTombstoned?.()) throw new ClipTransferAborted();
     if (now() >= controls.deadlineMs) throw new ClipTransferTimedOut();
   };
   // Race one pending operation (a fetch, a body read) against the abort signal
@@ -635,6 +645,9 @@ export async function downloadClipUrl(
       if (!response.ok || !response.body) {
         return { ok: false, reason: `The clip download returned HTTP ${response.status}.`, permanent: false };
       }
+      // Recheck before creating the destination directory: a discard during the
+      // fetch must not let this transfer recreate the run directory tree (#785).
+      throwIfInterrupted();
       fs.mkdirSync(path.dirname(destFile), { recursive: true });
       await fs.promises.rm(partial, { force: true });
       const handle = await fs.promises.open(partial, "w");
@@ -687,6 +700,12 @@ export interface ClipDownloadControls {
   deadlineMs: number;
   /** Clock for deadline checks; defaults to `Date.now`. Tests inject a fake to match the runner's clock. */
   now?: () => number;
+  /**
+   * Tombstone guard (#785): when it returns true the transfer is cancelled and
+   * deletes its partial, so a download completing after a discard never lands a
+   * file (and recreates the run directory) inside a discarded run.
+   */
+  isTombstoned?: () => boolean;
 }
 
 class ClipTransferAborted extends Error {}
