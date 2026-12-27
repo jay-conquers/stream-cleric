@@ -252,7 +252,9 @@ describe("the compilation start door (#753 MS-6 §1)", () => {
     const videos = fakeVideos([archivedVod({ id: "same-vod" })]);
     const service = makeService(configDir, { media: fakeMedia({ writeOutputs: false }), whisper: noopWhisper(), videos });
     await service.archiveSession(signals(SESSION_START, [{ atMs: BASE + 10 * MIN, kind: "follow" }]), SESSION_END);
-    await service.archiveSession(signals(secondStart, [{ atMs: BASE + 11 * MIN, kind: "follow" }]), SESSION_END + MIN);
+    // The second session's event is the SAME absolute moment, so both sources
+    // map to the same VOD offset and the merged shortlist dedupes the pair.
+    await service.archiveSession(signals(secondStart, [{ atMs: BASE + 10 * MIN, kind: "follow" }]), SESSION_END + MIN);
 
     await expect(service.startCompilation({ sessions: [SESSION_ID, String(secondStart)] })).rejects.toThrow(/appears twice|twice/i);
     const run = await service.startCompilation({ sessions: [SESSION_ID, String(secondStart)], confirmDuplicateVod: true });

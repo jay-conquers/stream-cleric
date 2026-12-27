@@ -15,7 +15,7 @@
 import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
-import { enqueueDurableWrite } from "../../shared/durable-write";
+import { enqueueDurableTransform } from "../../shared/durable-write";
 import { redactText } from "../../shared/redact";
 import type { HighlightPick } from "../../shared/highlights-selection";
 import { canonicalSourceKey } from "../../shared/highlights-source-key";
@@ -42,16 +42,30 @@ export const CLIPS_MAP_FILE = "clips.json";
 export interface ClipsProvider {
   /** The signed-in Twitch account's user id, or null when no session is signed in. Never throws. */
   tokenUserId(): Promise<string | null>;
-  createClipFromVod(input: {
-    broadcasterId: string;
-    editorId: string;
-    vodId: string;
-    vodOffsetSec: number;
-    durationSec: number;
-    title: string;
-  }): Promise<{ id: string; editUrl: string }>;
-  getClipsById(ids: string[]): Promise<HelixClip[]>;
-  getClipDownloads(input: { editorId: string; broadcasterId: string; clipIds: string[] }): Promise<ClipDownload[]>;
+  /**
+   * Every network method takes an optional `signal` so a timed-out or cancelled
+   * step can abort the underlying request (#773). The runner forwards its step
+   * signal and rechecks `signal.aborted` after each await before mutating or
+   * writing the segment map.
+   */
+  createClipFromVod(
+    input: {
+      broadcasterId: string;
+      editorId: string;
+      vodId: string;
+      vodOffsetSec: number;
+      durationSec: number;
+      title: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ id: string; editUrl: string }>;
+  getClipsById(ids: string[], signal?: AbortSignal): Promise<HelixClip[]>;
+  getClipDownloads(input: { editorId: string; broadcasterId: string; clipIds: string[] }, signal?: AbortSignal): Promise<ClipDownload[]>;
+  /**
+   * The broadcaster's clips since a start time, for orphan reconciliation
+   * (#772). Backed by Helix `GET /clips?broadcaster_id=…&started_at=…`.
+   */
+  listClipsByBroadcaster(input: { broadcasterId: string; startedAt: string }, signal?: AbortSignal): Promise<HelixClip[]>;
 }
 
 /** One tile: a slice of a merged span that becomes one clip. */
@@ -79,6 +93,13 @@ export type SegmentState = "pending" | "created" | "confirmed" | "ready" | "fail
 export interface SegmentRecord {
   clipId?: string;
   state: SegmentState;
+  /**
+   * A persisted marker that a creation was attempted for this segment (#772).
+   * A record carrying it but no `clipId` is UNKNOWN: the clip may or may not
+   * exist on Twitch, and the next ensure must reconcile (adopt the orphan)
+   * before ever creating again.
+   */
+  createAttemptedAtMs?: number;
   /** The downloaded clip's path in the run dir, set once the clip is `ready`. */
   localFile?: string;
   /** The clip's ffprobe-measured duration in seconds, set when `ready`. */
@@ -184,6 +205,30 @@ export function planTiles(picks: readonly HighlightPick[], vodDurationSec: numbe
 /** Whether a measured clip duration is close enough to the requested one. */
 export function durationWithinTolerance(actualSec: number, expectedSec: number): boolean {
   return Math.abs(actualSec - expectedSec) <= Math.max(2, 0.1 * expectedSec);
+}
+
+/**
+ * The clock slack (ms) allowed when judging a clip's creation time against the
+ * attempt marker. Widened from 60 s to 300 s (matching the HL6 reconciliation
+ * slack): a local clock up to 5 min ahead of Twitch's must not make the true
+ * orphan fail the `created_at` predicate (or the `started_at` bound).
+ */
+export const RECONCILE_CLOCK_SLACK_MS = 300_000;
+
+/**
+ * Whether a broadcaster's clip is the orphan a tile's creation attempt left
+ * behind (#772). A match needs the same VOD, the same `vod_offset`, a duration
+ * within the existing tolerance, and a creation time at or after the attempt
+ * marker (allowing a small clock slack).
+ */
+export function clipMatchesTile(clip: HelixClip, vodId: string, tile: ClipTile, attemptedAtMs: number): boolean {
+  if (clip.vodId !== vodId) return false;
+  if (clip.vodOffsetSec === undefined || clip.vodOffsetSec === null || clip.vodOffsetSec !== tile.vodOffsetSec) return false;
+  if (clip.durationSec === null || !durationWithinTolerance(clip.durationSec, tile.durationSec)) return false;
+  if (!clip.createdAt) return false;
+  const createdMs = Date.parse(clip.createdAt);
+  if (!Number.isFinite(createdMs)) return false;
+  return createdMs >= attemptedAtMs - RECONCILE_CLOCK_SLACK_MS;
 }
 
 /** Per-pick clip-media state: ready when every covering clip is `ready`, muted when it overlaps a muted segment. */
@@ -337,7 +382,16 @@ export function clipReadinessRefusal(notReady: readonly { startSec: number; endS
 /** Read the segment map. A missing or broken file is an empty map, never a crash. */
 export function readSegmentMap(runDir: string): SegmentMap {
   try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(runDir, CLIPS_MAP_FILE), "utf8")) as {
+    return parseSegmentMapFromText(fs.readFileSync(path.join(runDir, CLIPS_MAP_FILE), "utf8"));
+  } catch {
+    return { version: 1, segments: {} };
+  }
+}
+
+/** Parse a segment map from its serialized text. A missing or broken file is an empty map, never a crash. */
+function parseSegmentMapFromText(text: string): SegmentMap {
+  try {
+    const parsed = JSON.parse(text) as {
       version?: number;
       segments?: unknown;
     };
@@ -355,23 +409,75 @@ export function readSegmentMap(runDir: string): SegmentMap {
   }
 }
 
+/** Parse a segment map from its on-disk bytes (null = the file does not exist). */
+function parseSegmentMapFromBuffer(buffer: Buffer | null): SegmentMap {
+  if (buffer === null) return { version: 1, segments: {} };
+  return parseSegmentMapFromText(buffer.toString("utf8"));
+}
+
 /**
- * Write the segment map through the durable-write pattern. Every `reason`
- * string is passed through the URL-in-text scrubber before it is serialized,
- * so a provider error echoing a signed download URL never persists it into
- * `clips.json` (defense in depth on top of the Helix layer's token redaction).
+ * Write the segment map through the durable-write pattern, as a lane transform
+ * (#773 Minor 3). Every `reason` string is passed through the URL-in-text
+ * scrubber before it is serialized, so a provider error echoing a signed
+ * download URL never persists it into `clips.json` (defense in depth on top of
+ * the Helix layer's token redaction).
+ *
+ * Merge-on-write: the merge runs INSIDE the lane, at execution time, so it
+ * reads the lane-current bytes (every earlier job for the file has landed) —
+ * not the file as it stood when `writeSegmentMap` was called. A detached
+ * (late-completing) write from an aborted pass can therefore never regress a
+ * clip id that a fresher, still-queued write has already persisted.
  */
 export function writeSegmentMap(runDir: string, map: SegmentMap): Promise<void> {
-  const sanitized: SegmentMap = {
-    version: 1,
-    segments: Object.fromEntries(
-      Object.entries(map.segments).map(([id, record]) => [
-        id,
-        record.reason === undefined ? record : { ...record, reason: redactText(record.reason) },
-      ]),
-    ),
-  };
-  return enqueueDurableWrite(path.join(runDir, CLIPS_MAP_FILE), Buffer.from(JSON.stringify(sanitized)));
+  return enqueueDurableTransform(
+    path.join(runDir, CLIPS_MAP_FILE),
+    (current) => {
+      const persisted = parseSegmentMapFromBuffer(current);
+      const merged = mergePersistedClipIds(persisted, map);
+      const sanitized: SegmentMap = {
+        version: 1,
+        segments: Object.fromEntries(
+          Object.entries(merged.segments).map(([id, record]) => [
+            id,
+            record.reason === undefined ? record : { ...record, reason: redactText(record.reason) },
+          ]),
+        ),
+      };
+      return Buffer.from(JSON.stringify(sanitized));
+    },
+    { missingDirectoryIsBenign: true },
+  );
+}
+
+/**
+ * Fold the lane-current map into an outgoing snapshot, preserving any persisted
+ * `clipId` the snapshot lacks. Pure over the two maps, so a stale snapshot
+ * cannot drop a durable clip id:
+ *
+ * - A segment present in both maps keeps the current record when the current
+ *   record has a `clipId` the outgoing snapshot lacks (the existing rule).
+ * - A segment present only in the current map is preserved when it carries a
+ *   `clipId` (a stale snapshot must not drop a durable clip id by omission);
+ *   a current-map segment without a `clipId` keeps today's whole-snapshot
+ *   semantics (the outgoing snapshot is the whole map, so it is dropped).
+ */
+function mergePersistedClipIds(persisted: SegmentMap, map: SegmentMap): SegmentMap {
+  const segments = { ...map.segments };
+  let changed = false;
+  for (const [id, outgoing] of Object.entries(segments)) {
+    const persistedRecord = persisted.segments[id];
+    if (persistedRecord?.clipId !== undefined && outgoing.clipId === undefined) {
+      segments[id] = persistedRecord;
+      changed = true;
+    }
+  }
+  for (const [id, persistedRecord] of Object.entries(persisted.segments)) {
+    if (segments[id] === undefined && persistedRecord.clipId !== undefined) {
+      segments[id] = persistedRecord;
+      changed = true;
+    }
+  }
+  return changed ? { version: 1, segments } : map;
 }
 
 function parseSegment(value: unknown): SegmentRecord | null {
@@ -381,6 +487,7 @@ function parseSegment(value: unknown): SegmentRecord | null {
   if (state !== "pending" && state !== "created" && state !== "confirmed" && state !== "ready" && state !== "failed") return null;
   const record: SegmentRecord = { state };
   if (typeof row.clipId === "string") record.clipId = row.clipId;
+  if (typeof row.createAttemptedAtMs === "number" && Number.isFinite(row.createAttemptedAtMs)) record.createAttemptedAtMs = row.createAttemptedAtMs;
   if (typeof row.localFile === "string") record.localFile = row.localFile;
   if (typeof row.durationSec === "number" && Number.isFinite(row.durationSec)) record.durationSec = row.durationSec;
   if (typeof row.width === "number" && Number.isFinite(row.width)) record.width = row.width;

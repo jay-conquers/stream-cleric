@@ -903,18 +903,22 @@ describe("helix clips and VODs", () => {
             {
               id: "typed",
               video_id: "vod-1",
+              vod_offset: 40,
               duration: 30,
               url: "https://clips.twitch.tv/typed",
               created_at: "2026-12-01T18:00:00Z",
+              title: "My Clip",
               view_count: 12,
               language: "en",
             },
             {
               id: "wrong-typed",
               video_id: 7,
+              vod_offset: "40",
               duration: "30",
               url: 5,
               created_at: 1,
+              title: 9,
               view_count: "12",
               language: false,
             },
@@ -926,9 +930,11 @@ describe("helix clips and VODs", () => {
     expect(clips[0]).toEqual({
       id: "only-id",
       vodId: null,
+      vodOffsetSec: null,
       durationSec: null,
       url: null,
       createdAt: null,
+      title: null,
       viewCount: null,
       language: null,
       state: null,
@@ -936,9 +942,11 @@ describe("helix clips and VODs", () => {
     expect(clips[1]).toEqual({
       id: "typed",
       vodId: "vod-1",
+      vodOffsetSec: 40,
       durationSec: 30,
       url: "https://clips.twitch.tv/typed",
       createdAt: "2026-12-01T18:00:00Z",
+      title: "My Clip",
       viewCount: 12,
       language: "en",
       state: null,
@@ -946,13 +954,96 @@ describe("helix clips and VODs", () => {
     expect(clips[2]).toEqual({
       id: "wrong-typed",
       vodId: null,
+      vodOffsetSec: null,
       durationSec: null,
       url: null,
       createdAt: null,
+      title: null,
       viewCount: null,
       language: null,
       state: null,
     });
+  });
+
+  it("listClipsByBroadcaster follows the pagination cursor and returns clips from later pages", async () => {
+    const calls: URLSearchParams[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const params = new URL(String(input)).searchParams;
+      calls.push(params);
+      if (params.get("after") === null) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: "clip-0", video_id: "vod-1", vod_offset: 40, duration: 40, created_at: "2026-12-01T18:00:00Z" },
+            ],
+            pagination: { cursor: "cursor-1" },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            { id: "clip-1", video_id: "vod-1", vod_offset: 80, duration: 40, created_at: "2026-12-01T18:00:00Z" },
+          ],
+        }),
+        { status: 200 },
+      );
+    };
+    const helix = helixWith(fetchImpl);
+    const clips = await helix.listClipsByBroadcaster({ broadcasterId: "42", startedAt: "2026-12-01T00:00:00Z" });
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.get("after")).toBeNull();
+    expect(calls[0]?.get("broadcaster_id")).toBe("42");
+    expect(calls[0]?.get("first")).toBe("100");
+    expect(calls[0]?.get("started_at")).toBe("2026-12-01T00:00:00Z");
+    expect(calls[1]?.get("after")).toBe("cursor-1");
+    expect(clips.map((clip) => clip.id)).toEqual(["clip-0", "clip-1"]);
+  });
+
+  it("listClipsByBroadcaster dedupes a clip repeated across pages", async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      const params = new URL(String(input)).searchParams;
+      if (params.get("after") === null) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: "clip-0", video_id: "vod-1", vod_offset: 40, duration: 40, created_at: "2026-12-01T18:00:00Z" },
+            ],
+            pagination: { cursor: "cursor-1" },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            { id: "clip-0", video_id: "vod-1", vod_offset: 40, duration: 40, created_at: "2026-12-01T18:00:00Z" },
+            { id: "clip-1", video_id: "vod-1", vod_offset: 80, duration: 40, created_at: "2026-12-01T18:00:00Z" },
+          ],
+        }),
+        { status: 200 },
+      );
+    };
+    const helix = helixWith(fetchImpl);
+    const clips = await helix.listClipsByBroadcaster({ broadcasterId: "42", startedAt: "2026-12-01T00:00:00Z" });
+    expect(clips.map((clip) => clip.id)).toEqual(["clip-0", "clip-1"]);
+  });
+
+  it("listClipsByBroadcaster stops after 20 pages even when the cursor never ends", async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({ data: [{ id: `clip-${calls}` }], pagination: { cursor: `cursor-${calls}` } }),
+        { status: 200 },
+      );
+    };
+    const helix = helixWith(fetchImpl);
+    const clips = await helix.listClipsByBroadcaster({ broadcasterId: "42", startedAt: "2026-12-01T00:00:00Z" });
+    expect(calls).toBe(20);
+    expect(clips).toHaveLength(20);
   });
 
   it("dedupes input ids before chunking in both clip lookups", async () => {

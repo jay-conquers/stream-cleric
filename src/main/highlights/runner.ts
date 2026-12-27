@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildShortlist } from "../../shared/highlights-shortlist";
 import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence, ShortlistCandidate } from "../../shared/highlights-shortlist";
-import { mapSignalsToRecording, parseHighlightSignals, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
+import { mapSignalsToRecording, parseHighlightSignals, SIGNALS_BUCKET_MS, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
 import type { HighlightsSettings, JobManifest, JobSource, RunReport, RunSource } from "../../shared/highlights";
 import { concatList, intermediateArgs, normalizedIntermediateArgs, type RenderSpec } from "../../shared/highlights-render";
 import { snapPickRange } from "../../shared/highlights-snap";
@@ -29,6 +29,7 @@ import {
   CLIPS_CONFIRM_BUDGET_MS,
   CLIPS_DOWNLOAD_WINDOW_MS,
   CLIPS_POLL_INTERVAL_MS,
+  clipMatchesTile,
   clipReadinessRefusal,
   downloadClipUrl,
   durationWithinTolerance,
@@ -36,6 +37,7 @@ import {
   planPickMedia,
   planTiles,
   readSegmentMap,
+  RECONCILE_CLOCK_SLACK_MS,
   resolveClipEditor,
   writeSegmentMap,
   type ClipsProvider,
@@ -43,6 +45,7 @@ import {
   type MediaRange,
   type PickMediaPlan,
   type SegmentMap,
+  type SegmentRecord,
 } from "./clips";
 import { ensureRenderSpec } from "./render-spec";
 import type { WhisperCode, WhisperHelper, WhisperProgress } from "./whisper-helper";
@@ -848,16 +851,29 @@ export class HighlightsRunner {
   }
 
   /**
-   * A twitch-vod run's signals, mapped onto the VOD timeline with the session
-   * start as the source zero — the CP-2 mapper, exactly as a file run maps its
-   * sidecar. The session id is the session's `startedAtMs` as a string.
+   * A twitch-vod run's signals, mapped onto the VOD timeline with the VOD's
+   * `vodCreatedAtMs` as the source zero (#771). Candidates, tiles, muted
+   * segments, and tile transcripts are all expressed in VOD seconds (zero =
+   * `vodCreatedAtMs`), so a session that started before the VOD
+   * (record-before-live) or after it (mid-stream restart) still yields picks at
+   * the true VOD offset. The session id is the session's `startedAtMs` as a
+   * string.
+   *
+   * Signals outside `[0, durationSec]` are dropped here so a seed cannot produce
+   * a candidate outside the VOD window: `buildShortlist` snaps a stray
+   * negative or over-duration event to a clamped 10-second window at the edge,
+   * and a chat bucket beyond the VOD's length seeds beyond its end.
    */
   private mappedSessionSignals(source: Extract<JobSource, { kind: "twitch-vod" }>, durationSec: number): { buckets: number[]; events: { atSec: number; kind: string; magnitude?: number }[] } | undefined {
     const signals = this.sessionSignals?.(String(source.sessionStartedAtMs));
     if (!signals) return undefined;
-    const sourceStartMs = sourceStartMsOf(source);
-    if (!signalsOverlapRecording(signals, sourceStartMs, durationSec)) return undefined;
-    return mapSignalsToRecording(signals, sourceStartMs);
+    const vodStartMs = source.vodCreatedAtMs;
+    if (!signalsOverlapRecording(signals, vodStartMs, durationSec)) return undefined;
+    const mapped = mapSignalsToRecording(signals, vodStartMs);
+    const events = mapped.events.filter((event) => event.atSec >= 0 && event.atSec <= durationSec);
+    const bucketCount = Math.ceil(durationSec / (SIGNALS_BUCKET_MS / 1000));
+    const buckets = mapped.buckets.slice(0, bucketCount);
+    return { buckets, events };
   }
 
   private async transcribeStep(sourcePath: string, runId: string, dir: string, signal: AbortSignal): Promise<string> {
@@ -1464,11 +1480,16 @@ export class HighlightsRunner {
     signal: AbortSignal,
     resetFailedTiles: ReadonlySet<string>,
   ): Promise<void> {
-    // Create: every segment without a clip id. A create that fails before an
-    // id exists is a `failed` segment with no id and is retried on a later
-    // ensure; a segment with an id is never re-created. A segment reset to
-    // `failed` from an untrusted persisted `ready` (see performClipsStep) is
-    // skipped this ensure: its failure is the outcome, not a silent re-create.
+    // Create: every segment without a clip id. A segment with an id is never
+    // re-created. A segment reset to `failed` from an untrusted persisted
+    // `ready` (see performClipsStep) is skipped this ensure: its failure is the
+    // outcome, not a silent re-create.
+    //
+    // Durable intent (#772): a create is never attempted before the attempt
+    // marker is persisted. A crash or write failure in the window after Twitch
+    // creates a clip but before its id is written leaves the marker with no id;
+    // the next ensure reconciles against the broadcaster's clips and adopts
+    // the orphan instead of creating a duplicate.
     let index = 0;
     for (const tile of tiles) {
       if (signal.aborted) return;
@@ -1476,6 +1497,29 @@ export class HighlightsRunner {
       if (record.clipId || resetFailedTiles.has(tile.id)) continue;
       index += 1;
       await this.noteProgress(runId, "clips", `Creating clip ${index}…`);
+
+      // Reconciliation: a marker with no clip id means the clip may exist.
+      if (record.createAttemptedAtMs !== undefined) {
+        const resolved = await this.reconcileClip(provider, source, tile, record, map, dir, signal);
+        if (signal.aborted) return;
+        if (resolved) continue; // adopted, or failed on ambiguity — never create here.
+        // Zero matches: the create never landed. Clear the marker and create fresh.
+        delete record.createAttemptedAtMs;
+      }
+
+      // Persist the intent marker BEFORE asking Twitch, so a create is never
+      // un-recorded. If the write fails, do not create: fail the segment honestly.
+      record.createAttemptedAtMs = this.now();
+      try {
+        await writeSegmentMap(dir, map);
+      } catch {
+        if (signal.aborted) return;
+        record.state = "failed";
+        record.reason = "The clip could not be created — the attempt could not be recorded.";
+        continue;
+      }
+      if (signal.aborted) return;
+
       try {
         const created = await provider.createClipFromVod({
           broadcasterId: source.broadcasterId,
@@ -1484,19 +1528,82 @@ export class HighlightsRunner {
           vodOffsetSec: tile.vodOffsetSec,
           durationSec: tile.durationSec,
           title: tile.title,
-        });
+        }, signal);
+        // The clip exists on Twitch; recheck the step before recording it. An
+        // aborted create's outcome is unknown and is left for reconciliation.
+        if (signal.aborted) return;
         record.clipId = created.id;
         record.state = "created";
         delete record.reason;
+        delete record.createAttemptedAtMs;
       } catch (err) {
+        if (signal.aborted) return;
         record.state = "failed";
         record.reason = err instanceof Error ? err.message : "The clip could not be created.";
+        // Keep the marker: the clip may still exist (a 202 with no parseable id
+        // throws after the clip exists); reconciliation adopts it next ensure.
       }
       await writeSegmentMap(dir, map);
     }
 
     await this.confirmClips(provider, tiles, map, dir, runId, signal);
     await this.downloadClips(provider, editorId, source, tiles, map, dir, runId, signal);
+  }
+
+  /**
+   * Reconcile a segment that carries an attempt marker but no clip id against
+   * the broadcaster's clips (#772). Returns true when the segment was resolved
+   * (an orphan was adopted, or the segment was failed on ambiguity) and the
+   * caller must NOT create; false when no clip matched (the create never
+   * landed) and the caller may create fresh. Never guesses and never creates on
+   * top of an unknown state.
+   */
+  private async reconcileClip(
+    provider: ClipsProvider,
+    source: Extract<JobSource, { kind: "twitch-vod" }>,
+    tile: ClipTile,
+    record: SegmentRecord,
+    map: SegmentMap,
+    dir: string,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const attemptedAtMs = record.createAttemptedAtMs as number;
+    let clips: HelixClip[];
+    try {
+      clips = await provider.listClipsByBroadcaster({
+        broadcasterId: source.broadcasterId,
+        startedAt: new Date(attemptedAtMs - RECONCILE_CLOCK_SLACK_MS).toISOString(),
+      }, signal);
+    } catch {
+      if (signal.aborted) return false;
+      // Cannot reconcile; fail honestly rather than guess. The marker stays so a
+      // later ensure can try again.
+      record.state = "failed";
+      record.reason = "The clip could not be matched to an existing clip — Twitch returned an error.";
+      await writeSegmentMap(dir, map);
+      return true;
+    }
+    // Recheck the step after the listing resolves: an abort that raced the
+    // provider's response must not mutate or write on the adopt/ambiguity paths
+    // (#773). The marker on disk already carries the unknown state.
+    if (signal.aborted) return false;
+    const matches = clips.filter((clip) => clipMatchesTile(clip, source.vodId, tile, attemptedAtMs));
+    if (matches.length === 1) {
+      const adopted = matches[0] as HelixClip;
+      record.clipId = adopted.id;
+      record.state = "created";
+      delete record.reason;
+      delete record.createAttemptedAtMs;
+      await writeSegmentMap(dir, map);
+      return true;
+    }
+    if (matches.length > 1) {
+      record.state = "failed";
+      record.reason = "Several clips match this moment and could not be told apart; none was used.";
+      await writeSegmentMap(dir, map);
+      return true;
+    }
+    return false;
   }
 
   /** Poll `getClipsById` (batched) until each clip leaves processing or the budget expires. */
@@ -1522,13 +1629,15 @@ export class HighlightsRunner {
       await this.noteProgress(runId, "clips", `Confirming ${remaining.length} clip(s)…`);
       let clips: HelixClip[];
       try {
-        clips = await provider.getClipsById(remaining.map((entry) => entry.record.clipId as string));
+        clips = await provider.getClipsById(remaining.map((entry) => entry.record.clipId as string), signal);
       } catch {
         // A poll error marks the affected segments failed and the step completes
         // with the partial state recorded — never a whole-step failure. On an
         // aborted step the segments stay untouched, like the loop-exit stamp.
         if (!signal.aborted) {
           for (const entry of remaining) {
+            // Recheck per iteration: an abort during the stamp must stop the loop.
+            if (signal.aborted) break;
             entry.record.state = "failed";
             entry.record.reason = "The clip could not be confirmed — Twitch returned an error.";
             await writeSegmentMap(dir, map);
@@ -1536,9 +1645,13 @@ export class HighlightsRunner {
         }
         return;
       }
+      // Recheck the step before mutating or writing: an abort during the poll
+      // leaves the segments at their prior state.
+      if (signal.aborted) return;
       const byId = new Map(clips.map((clip) => [clip.id, clip]));
       const next: typeof remaining = [];
       for (const entry of remaining) {
+        if (signal.aborted) break;
         const clip = byId.get(entry.record.clipId as string);
         if (clip && clip.state === "ready") {
           entry.record.state = "confirmed";
@@ -1547,6 +1660,7 @@ export class HighlightsRunner {
           next.push(entry);
         }
       }
+      if (signal.aborted) return;
       if (next.length === remaining.length) await this.delayMs(CLIPS_POLL_INTERVAL_MS, signal);
       remaining = next;
     }
@@ -1554,6 +1668,8 @@ export class HighlightsRunner {
     // leaves segments the loop never resolved at their prior state.
     if (!signal.aborted) {
       for (const entry of remaining) {
+        // Recheck per iteration: an abort during the stamp must stop the loop.
+        if (signal.aborted) break;
         entry.record.state = "failed";
         entry.record.reason = "The clip is still processing.";
         await writeSegmentMap(dir, map);
@@ -1591,13 +1707,15 @@ export class HighlightsRunner {
           editorId,
           broadcasterId: source.broadcasterId,
           clipIds: remaining.map((entry) => entry.record.clipId as string),
-        });
+        }, signal);
       } catch {
         // A poll error marks the affected segments failed and the step completes
         // with the partial state recorded — never a whole-step failure. On an
         // aborted step the segments stay untouched, like the loop-exit stamp.
         if (!signal.aborted) {
           for (const entry of remaining) {
+            // Recheck per iteration: an abort during the stamp must stop the loop.
+            if (signal.aborted) break;
             entry.record.state = "failed";
             entry.record.reason = "The clip could not be downloaded — Twitch returned an error.";
             await writeSegmentMap(dir, map);

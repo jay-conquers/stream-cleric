@@ -113,6 +113,7 @@ function fakeClips(options: FakeClipsOptions = {}): { provider: ClipsProvider; c
       },
       getClipsById: async (ids) => ids.map((id) => clipRow(id, (options.clipState ?? (() => "ready"))(id))),
       getClipDownloads: async ({ clipIds }) => clipIds.map((clipId) => downloadRow(clipId, (options.landscapeUrl ?? (() => "https://downloads.twitch.tv/clip.mp4"))(clipId))),
+      listClipsByBroadcaster: async () => [],
     },
   };
 }
