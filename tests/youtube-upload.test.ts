@@ -216,6 +216,31 @@ describe("youtube upload client", () => {
     expect(result).toMatchObject({ ok: false, kind: "error" });
   });
 
+  it("reports the video id through onProgress before the result resolves (#774)", async () => {
+    const progress: { confirmedBytes: number; totalBytes: number; sessionUri: string; videoId?: string }[] = [];
+    let resolved = false;
+    const fetchImpl = fakeFetch(async (_url, init) => {
+      if (init?.method === "POST") return new Response("", { status: 200, headers: { Location: "https://upload.example/session" } });
+      return new Response(JSON.stringify({ id: "video-5" }), { status: 200 });
+    });
+    const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl });
+    const result = await client.uploadVideo({
+      metadata: { title: "T", description: "", tags: [], categoryId: "20" },
+      source: fixedSource(10),
+      onProgress: (report) => {
+        // The completion report must fire before the promise resolves, so a
+        // caller that persists on this callback never misses the id.
+        expect(resolved).toBe(false);
+        progress.push(report);
+      },
+    });
+    resolved = true;
+    expect(result).toEqual({ ok: true, videoId: "video-5" });
+    const last = progress[progress.length - 1];
+    expect(last?.videoId).toBe("video-5");
+    expect(last?.confirmedBytes).toBe(10);
+  });
+
   it("posts thumbnails.set with the video id and image bytes, charging 50 units", async () => {
     const meter = sharedQuotaMeter();
     meter.usedUnits = 0;

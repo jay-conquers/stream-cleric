@@ -6,7 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { enqueueDurableWrite } from "../../shared/durable-write";
+import { enqueueDurableTransform } from "../../shared/durable-write";
 import {
   defaultReview,
   HIGHLIGHTS_REVIEW_FILE,
@@ -28,10 +28,34 @@ export function readReview(runDir: string): HighlightsReview {
   }
 }
 
-export async function writeReview(runDir: string, review: HighlightsReview, now = Date.now()): Promise<HighlightsReview> {
-  const next: HighlightsReview = { ...review, updatedAt: now };
-  await enqueueDurableWrite(reviewPath(runDir), Buffer.from(JSON.stringify(next)));
+/**
+ * Serialized read-modify-write of `review.json` (#775). The mutator runs inside
+ * the durable-write lane's transform job, so it sees the file's lane-current
+ * state — never a snapshot a caller read earlier. Every caller's field changes
+ * are applied to the latest persisted review, the `updatedAt` stamp is applied,
+ * and the bytes land atomically before the returned promise resolves.
+ */
+export async function updateReview(
+  runDir: string,
+  mutator: (review: HighlightsReview) => HighlightsReview,
+  now = Date.now(),
+): Promise<HighlightsReview> {
+  let next: HighlightsReview = defaultReview();
+  await enqueueDurableTransform(reviewPath(runDir), (current) => {
+    next = { ...mutator(parseCurrentReview(current)), updatedAt: now };
+    return Buffer.from(JSON.stringify(next));
+  });
   return next;
+}
+
+/** The lane-current review bytes parsed as a review, falling back to a fresh draft. */
+function parseCurrentReview(current: Buffer | null): HighlightsReview {
+  if (!current) return defaultReview();
+  try {
+    return parseReview(JSON.parse(current.toString("utf8"))) ?? defaultReview();
+  } catch {
+    return defaultReview();
+  }
 }
 
 const MEDIA_MIME: Record<string, string> = {

@@ -53,6 +53,14 @@ export interface YoutubeUploadProgress {
   confirmedBytes: number;
   totalBytes: number;
   sessionUri: string;
+  /**
+   * The uploaded video id, present only on the completion report (the final
+   * chunk's 200/201 or a status query that finds the session already done).
+   * Persisting it in the same progress write as the confirmed bytes shrinks
+   * the window where the upload has completed at Google but the id is not yet
+   * recorded, so a crash in that window can still reconcile (#774).
+   */
+  videoId?: string;
 }
 
 export type YoutubeUploadResult =
@@ -97,7 +105,7 @@ export class YoutubeUploadClient {
       // and expiry (404/410).
       const status = await this.queryStatus(sessionUri, source.totalBytes);
       if (status.kind === "completed") {
-        onProgress?.({ confirmedBytes: source.totalBytes, totalBytes: source.totalBytes, sessionUri });
+        onProgress?.({ confirmedBytes: source.totalBytes, totalBytes: source.totalBytes, sessionUri, videoId: status.videoId });
         return { ok: true, videoId: status.videoId };
       }
       if (status.kind === "session-expired") {
@@ -116,7 +124,7 @@ export class YoutubeUploadClient {
       const end = confirmedBytes + chunk.length - 1;
       const result = await this.putChunk(sessionUri, chunk, confirmedBytes, end, source.totalBytes);
       if (result.status === "complete") {
-        onProgress?.({ confirmedBytes: source.totalBytes, totalBytes: source.totalBytes, sessionUri });
+        onProgress?.({ confirmedBytes: source.totalBytes, totalBytes: source.totalBytes, sessionUri, videoId: result.videoId });
         return { ok: true, videoId: result.videoId };
       }
       if (result.status === "interrupted") {
@@ -129,7 +137,7 @@ export class YoutubeUploadClient {
           return { ok: false, kind: "error", message: resumed.message };
         }
         if (resumed.kind === "completed") {
-          onProgress?.({ confirmedBytes: source.totalBytes, totalBytes: source.totalBytes, sessionUri });
+          onProgress?.({ confirmedBytes: source.totalBytes, totalBytes: source.totalBytes, sessionUri, videoId: resumed.videoId });
           return { ok: true, videoId: resumed.videoId };
         }
         const next = resumed.confirmedBytes;

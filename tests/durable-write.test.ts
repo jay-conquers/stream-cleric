@@ -4,6 +4,7 @@ import { tempDir as makeTemp } from "./helpers/tmp";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   blockReplaceUntil,
+  enqueueDurableTransform,
   enqueueDurableWrite,
   flushDurableWrites,
   setDurablePerformer,
@@ -95,6 +96,93 @@ describe("durable saves", () => {
     await Promise.all([first, second, third]);
     expect(seen).toEqual(["A", "C"]);
     expect(settled).toEqual(["A", "B", "C"]);
+  });
+
+  it("a transform job is never superseded by a later write, and resolves after its own bytes land", async () => {
+    const dir = tempDir();
+    const file = path.join(dir, "review.json");
+    fs.writeFileSync(file, "seed");
+
+    const seen: string[] = [];
+    const landed: string[] = [];
+    let started: () => void = () => undefined;
+    const startedSignal = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    setDurablePerformer(async (request) => {
+      seen.push(request.data.toString("utf8"));
+      if (seen.length === 1) {
+        // Park the transform's write in flight.
+        started();
+        await gate;
+      }
+      await writeAtomically(request.file, request.data);
+      landed.push(request.data.toString("utf8"));
+    });
+
+    const transformDone = enqueueDurableTransform(file, (current) => Buffer.from(`transform:${current?.toString("utf8") ?? "null"}`))
+      .then(() => landed.push("transform-waiter"));
+    await startedSignal;
+
+    // A later normal write must not supersede the in-flight transform.
+    const writeDone = enqueueDurableWrite(file, Buffer.from("later-write")).then(() => landed.push("write-waiter"));
+
+    release();
+    await Promise.all([transformDone, writeDone]);
+
+    // Both jobs executed, in order — the transform was not dropped.
+    expect(seen).toEqual(["transform:seed", "later-write"]);
+    // The transform waiter resolved only after its own bytes landed, before the later write.
+    expect(landed).toEqual(["transform:seed", "transform-waiter", "later-write", "write-waiter"]);
+  });
+
+  it("a normal write enqueued while a transform is still queued does not coalesce into it", async () => {
+    const dir = tempDir();
+    const file = path.join(dir, "review.json");
+    fs.writeFileSync(file, "seed");
+
+    const seen: string[] = [];
+    const landed: string[] = [];
+    let startedA: () => void = () => undefined;
+    const startedASignal = new Promise<void>((resolve) => {
+      startedA = resolve;
+    });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    setDurablePerformer(async (request) => {
+      seen.push(request.data.toString("utf8"));
+      if (seen.length === 1) {
+        // Park the first normal write in flight.
+        startedA();
+        await gate;
+      }
+      await writeAtomically(request.file, request.data);
+      landed.push(request.data.toString("utf8"));
+    });
+
+    // Write A goes in flight; the transform and write S queue behind it.
+    const aDone = enqueueDurableWrite(file, Buffer.from("A")).then(() => landed.push("A-waiter"));
+    await startedASignal;
+
+    const transformDone = enqueueDurableTransform(file, (current) => Buffer.from(`transform:${current?.toString("utf8") ?? "null"}`))
+      .then(() => landed.push("transform-waiter"));
+    // Enqueued while the transform is still QUEUED (A is in flight): S must not
+    // coalesce into the transform — both writes land, in order.
+    const writeDone = enqueueDurableWrite(file, Buffer.from("S")).then(() => landed.push("S-waiter"));
+
+    release();
+    await Promise.all([aDone, transformDone, writeDone]);
+
+    // Three separate jobs, in order: A, the transform (reading A's bytes), then S.
+    expect(seen).toEqual(["A", "transform:A", "S"]);
+    // Each waiter resolved only after its own bytes landed.
+    expect(landed).toEqual(["A", "A-waiter", "transform:A", "transform-waiter", "S", "S-waiter"]);
   });
 
   it("fsyncs a temp file before renaming it, and leaves the previous file when fsync fails", async () => {

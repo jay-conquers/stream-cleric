@@ -6,6 +6,7 @@ import {
   buildTags,
   buildUploadMetadata,
   YOUTUBE_DESCRIPTION_MAX,
+  type UploadedReelMatch,
   type UploadsProvider,
   type VodIdentification,
 } from "../src/main/highlights/upload";
@@ -226,6 +227,7 @@ function provider(overrides: Partial<UploadsProvider> = {}): UploadsProvider {
     uploadFile: async () => ({ ok: true, videoId: "video-1" }),
     setThumbnail: async () => undefined,
     identifyVod: async (): Promise<VodIdentification> => ({ kind: "not-identified", reason: "No upload matches this stream." }),
+    findUploadedReel: async (): Promise<UploadedReelMatch> => ({ kind: "none" }),
     ...overrides,
   };
 }

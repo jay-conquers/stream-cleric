@@ -279,6 +279,45 @@ export function identifyVod(input: {
   return { kind: "not-identified", reason: "Several uploads match this stream, so the VOD was not chosen for you." };
 }
 
+/**
+ * How far before the anchor an upload's publish time may fall and still count
+ * as the reel we already published (#774). The anchor is the persisted session
+ * record's pre-call `updatedAt`; a little slack absorbs clock skew between the
+ * app's clock and YouTube's.
+ */
+export const UPLOAD_RECONCILIATION_CLOCK_SLACK_MS = 5 * 60_000;
+
+/** The result of reconciling a session-expired resume against the channel's own uploads. */
+export type UploadedReelMatch =
+  | { kind: "found"; videoId: string }
+  | { kind: "none" }
+  | { kind: "ambiguous" };
+
+/**
+ * Reconcile a session-expired upload resume by finding the reel among the
+ * channel's own uploads (#774). A video matches when its title equals the
+ * upload metadata's title exactly, its duration is within the existing VOD
+ * duration tolerance of the reel's, and it was published at or after the anchor
+ * (minus a little clock slack). Exactly one match is adopted; zero means the
+ * earlier upload truly never completed; more than one is never a guess.
+ */
+export function findUploadedReel(input: {
+  videos: readonly YoutubeOwnVideo[];
+  title: string;
+  durationSec: number;
+  notBeforeMs: number;
+}): UploadedReelMatch {
+  const matches = input.videos.filter((video) => {
+    if (video.title !== input.title) return false;
+    if (Math.abs(video.durationSec - input.durationSec) > VOD_DURATION_TOLERANCE_SEC) return false;
+    if (video.publishedAtMs < input.notBeforeMs - UPLOAD_RECONCILIATION_CLOCK_SLACK_MS) return false;
+    return true;
+  });
+  if (matches.length === 1) return { kind: "found", videoId: matches[0].videoId };
+  if (matches.length === 0) return { kind: "none" };
+  return { kind: "ambiguous" };
+}
+
 /** The upload provider seam the service calls. Semantics fixed; shape wired by the runtime. */
 export interface UploadsProvider {
   /** Whether a sender is connected. */
@@ -296,6 +335,8 @@ export interface UploadsProvider {
   setThumbnail(input: { videoId: string; imagePath: string }): Promise<void>;
   /** Own-channel VOD identification: exactly one video id, or a human reason. */
   identifyVod(input: { startMs: number; durationSec: number }): Promise<VodIdentification>;
+  /** Reconcile a session-expired resume against the channel's own uploads (#774). */
+  findUploadedReel(input: { title: string; durationSec: number; notBeforeMs: number }): Promise<UploadedReelMatch>;
 }
 
 /** The desk/client pieces the runtime hands in; this factory adds the file I/O and the log. */
@@ -347,6 +388,10 @@ export function uploadsProvider(deps: UploadsProviderDeps): UploadsProvider {
       const videos = await deps.listVideos();
       return identifyVod({ videos, startMs, durationSec });
     },
+    findUploadedReel: async ({ title, durationSec, notBeforeMs }) => {
+      const videos = await deps.listVideos();
+      return findUploadedReel({ videos, title, durationSec, notBeforeMs });
+    },
   };
 }
 
@@ -356,6 +401,14 @@ export interface UploadSessionRecord {
   sessionUri: string;
   totalBytes: number;
   updatedAt: number;
+  /**
+   * The session's initiation time, captured once before the first upload and
+   * preserved through every write (SB1 F2). Reconciliation anchors on this, not
+   * the last-progress `updatedAt`.
+   */
+  createdAtMs?: number;
+  /** The upload metadata's title, persisted from the first write onward (SB1 Q2). */
+  title?: string;
   /** The uploaded video id, set the moment the upload completes (M1). */
   videoId?: string;
   /** The server-confirmed byte count, updated as chunks confirm (m3). */
@@ -368,6 +421,10 @@ export interface UploadSessionWrite {
   totalBytes: number;
   confirmedBytes?: number;
   videoId?: string;
+  /** Preserved initiation time, carried through every write (SB1 F2). */
+  createdAtMs?: number;
+  /** The upload metadata's title, carried through every write (SB1 Q2). */
+  title?: string;
 }
 
 /** Read a persisted upload session record, or null when the file is missing or broken. */
@@ -383,6 +440,8 @@ export function readUploadSessionRecord(runDir: string): UploadSessionRecord | n
       totalBytes: parsed.totalBytes,
       updatedAt: typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0,
     };
+    if (typeof parsed.createdAtMs === "number" && Number.isFinite(parsed.createdAtMs)) record.createdAtMs = parsed.createdAtMs;
+    if (typeof parsed.title === "string" && parsed.title) record.title = parsed.title;
     if (typeof parsed.videoId === "string" && parsed.videoId) record.videoId = parsed.videoId;
     if (typeof parsed.confirmedBytes === "number" && Number.isFinite(parsed.confirmedBytes)) record.confirmedBytes = parsed.confirmedBytes;
     return record;
@@ -404,6 +463,8 @@ export function writeUploadSession(runDir: string, session: UploadSessionWrite, 
     sessionUri: session.sessionUri,
     totalBytes: session.totalBytes,
     updatedAt: now,
+    ...(session.createdAtMs !== undefined ? { createdAtMs: session.createdAtMs } : {}),
+    ...(session.title !== undefined ? { title: session.title } : {}),
     ...(session.videoId ? { videoId: session.videoId } : {}),
     ...(session.confirmedBytes !== undefined ? { confirmedBytes: session.confirmedBytes } : {}),
   };
