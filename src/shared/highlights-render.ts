@@ -90,6 +90,13 @@ export interface RenderSpec {
   canvas: { width: number; height: number };
   fps: number;
   sources: Record<string, RenderSpecSource>;
+  /**
+   * The source keys whose per-source spec fell back to the default because
+   * their real media spec was unresolvable at compute time (#802). A source in
+   * this list is recomputed once its real spec becomes resolvable; sources
+   * with resolved real specs stay sticky exactly as before.
+   */
+  defaultedSources?: string[];
 }
 
 /** The canvas cap: full HD. A larger source is scaled to fit inside this. */

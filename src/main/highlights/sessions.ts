@@ -69,22 +69,29 @@ export type VodMatch =
   | { kind: "vod-missing"; reason: string }
   | { kind: "ambiguous"; candidates: VodCandidate[] };
 
-const TWO_MIN_MS = 2 * 60 * 1000;
-const FIVE_MIN_MS = 5 * 60 * 1000;
 const MIN_OVERLAP = 0.8;
 
 /**
  * Decide which archived VOD (if any) a session binds to. Pure and exported for
  * fixtures. Many-to-one is allowed: the matcher is per-session and never
  * consumes a VOD.
+ *
+ * A known `session.streamId` narrows the field two ways (#797): a VOD whose own
+ * `streamId` is a different, non-null id can never bind this session (excluded
+ * from the interval candidates), and an exact streamId match binds only when
+ * the VOD's window at least overlaps the session window — a streamId-equal VOD
+ * with zero overlap falls through to the interval path.
  */
 export function matchVod(session: SessionWindow, videos: ArchivedVideo[]): VodMatch {
   const candidates = videos.filter((vod) => vod.publishedAt !== null && vod.durationSec !== null);
   if (session.streamId) {
     const exact = candidates.filter((vod) => vod.streamId === session.streamId);
-    if (exact.length === 1) return bound(exact[0]);
+    const overlapping = exact.filter((vod) => overlapsWindow(session, vod));
+    if (overlapping.length === 1) return bound(overlapping[0]);
   }
-  const interval = candidates.filter((vod) => intervalMatches(session, vod));
+  const interval = candidates
+    .filter((vod) => session.streamId === undefined || session.streamId === null || vod.streamId === null || vod.streamId === session.streamId)
+    .filter((vod) => intervalMatches(session, vod));
   if (interval.length === 1) return bound(interval[0]);
   if (interval.length > 1) {
     return { kind: "ambiguous", candidates: interval.map(toCandidate) };
@@ -113,21 +120,77 @@ function toCandidate(vod: ArchivedVideo): VodCandidate {
 }
 
 /**
- * Whether the session window fits the VOD: the session start is no more than
- * 2 minutes before the VOD start, the session end no more than 5 minutes
- * after the VOD end, and the two overlap at least 80% of the session length.
+ * Whether a binding to `vodId` was made as an exact streamId match: the session
+ * carried a streamId and the listed VOD's own streamId equals it.
+ */
+export function isExactStreamIdMatch(window: SessionWindow, videos: ArchivedVideo[], vodId: string): boolean {
+  if (!window.streamId) return false;
+  return videos.some((vod) => vod.id === vodId && vod.streamId === window.streamId);
+}
+
+/** Whether the listed VOD `vodId` still interval-matches the session window (≥80% overlap). */
+export function vodStillIntervalMatches(window: SessionWindow, videos: ArchivedVideo[], vodId: string): boolean {
+  const vod = videos.find((candidate) => candidate.id === vodId);
+  return vod !== undefined && intervalMatches(window, vod);
+}
+
+/** The re-resolution decision for a bound row against a fresh match (#796). */
+export type RebindDecision =
+  | { action: "rebind"; binding: Extract<VodMatch, { kind: "bound" }> }
+  | { action: "clear"; surface: Extract<VodMatch, { kind: "ambiguous" }> }
+  | { action: "keep"; binding: Extract<SessionBinding, { kind: "bound" }> };
+
+/**
+ * Re-check a bound row against a fresh `matchVod` result (#796). A binding made
+ * early, against an incomplete VOD list, is no longer final:
+ *
+ * 1. Fresh `bound` to a different vodId that is an exact streamId match → rebind.
+ * 2. Fresh `bound` to a different vodId and the stored vodId no longer
+ *    interval-matches any listed VOD → rebind.
+ * 3. Fresh `ambiguous` and the stored binding was not an exact streamId binding
+ *    → clear (persist unbound) and surface the ambiguous result.
+ * 4. Anything else → keep the stored binding untouched.
+ */
+export function recheckBound(row: SessionRow, fresh: VodMatch, videos: ArchivedVideo[]): RebindDecision {
+  const stored = row.binding;
+  if (stored.kind !== "bound") throw new Error("recheckBound requires a bound row");
+  const window: SessionWindow = { startedAtMs: row.startedAtMs, endedAtMs: row.endedAtMs, streamId: row.streamId };
+  if (fresh.kind === "bound" && fresh.vodId !== stored.vodId) {
+    if (isExactStreamIdMatch(window, videos, fresh.vodId)) return { action: "rebind", binding: fresh };
+    if (!vodStillIntervalMatches(window, videos, stored.vodId)) return { action: "rebind", binding: fresh };
+    return { action: "keep", binding: stored };
+  }
+  if (fresh.kind === "ambiguous" && !isExactStreamIdMatch(window, videos, stored.vodId)) {
+    return { action: "clear", surface: fresh };
+  }
+  return { action: "keep", binding: stored };
+}
+
+/**
+ * Whether the session window fits the VOD. The ≥80% overlap test is the sole
+ * governing rule (#798): a session is a match when at least 80% of its length
+ * is contained in the VOD window. The former 2-minute-before and 5-minute-after
+ * edge gates were removed — they rejected a session before the overlap test
+ * could pass it, so a record-before-live session (several minutes of leading
+ * footage, then ≥80% contained) and its record-after-vod mirror both read
+ * vod-missing despite being almost fully inside the VOD.
  */
 function intervalMatches(session: SessionWindow, vod: ArchivedVideo): boolean {
   const vodStart = Date.parse(vod.createdAt);
   const vodEnd = vodStart + (vod.durationSec as number) * 1000;
   const sessionStart = session.startedAtMs;
   const sessionEnd = session.endedAtMs;
-  if (sessionStart < vodStart - TWO_MIN_MS) return false;
-  if (sessionEnd > vodEnd + FIVE_MIN_MS) return false;
   const overlap = Math.min(sessionEnd, vodEnd) - Math.max(sessionStart, vodStart);
   const sessionLength = sessionEnd - sessionStart;
   if (sessionLength <= 0) return false;
   return overlap >= MIN_OVERLAP * sessionLength;
+}
+
+/** Whether the session window and the VOD window share any moment at all (#797(c)). */
+function overlapsWindow(session: SessionWindow, vod: ArchivedVideo): boolean {
+  const vodStart = Date.parse(vod.createdAt);
+  const vodEnd = vodStart + (vod.durationSec as number) * 1000;
+  return session.endedAtMs > vodStart && session.startedAtMs < vodEnd;
 }
 
 const INDEX_VERSION = 1;
@@ -173,19 +236,32 @@ export class SessionStore {
   /** Write a finished session: its signals file, then its index row, then prune. */
   async writeSession(signals: HighlightSignals, endedAtMs: number, opts: { recovered?: boolean; streamId?: string | null } = {}): Promise<SessionRow> {
     const sessionId = String(signals.startedAtMs);
+    const existing = this.rows.find((row) => row.sessionId === sessionId);
+    // Re-archiving the same session (#799) must not drop what an earlier write
+    // earned: the bound binding, the run link(s), the streamId (unless this
+    // write supplies one), and the recovered flag all carry over. The new
+    // write's startedAtMs/endedAtMs and signals file win.
     const row: SessionRow = {
       sessionId,
       startedAtMs: signals.startedAtMs,
       endedAtMs,
-      binding: { kind: "unbound" },
+      binding: existing && existing.binding.kind === "bound" ? { ...existing.binding } : { kind: "unbound" },
     };
-    if (opts.recovered === true) row.recovered = true;
-    if (opts.streamId !== undefined && opts.streamId !== null) row.streamId = opts.streamId;
-    else if (opts.streamId === null) row.streamId = null;
+    if (opts.recovered === true || existing?.recovered === true) row.recovered = true;
+    // A null/undefined incoming streamId never overwrites a stored one (#799):
+    // preservation is the rule, and there is no legitimate "clear the stream
+    // id" write. An incoming non-null id still replaces the stored value.
+    if (opts.streamId !== undefined && opts.streamId !== null) {
+      row.streamId = opts.streamId;
+    } else if (existing?.streamId !== undefined) {
+      row.streamId = existing.streamId;
+    }
+    if (existing?.runId) row.runId = existing.runId;
+    if (existing?.runIds && existing.runIds.length > 0) row.runIds = [...existing.runIds];
 
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     await writePrivateJson(this.signalsFile(sessionId), signals);
-    this.rows = [row, ...this.rows.filter((existing) => existing.sessionId !== sessionId)];
+    this.rows = [row, ...this.rows.filter((existingRow) => existingRow.sessionId !== sessionId)];
     this.prune();
     await this.save();
     return { ...row, binding: { ...row.binding } };

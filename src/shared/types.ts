@@ -252,6 +252,8 @@ export interface StreamInfo {
   live: boolean;
   viewerCount: number | null;
   startedAt: string | null;
+  /** The live stream's Twitch stream id, or null when Get Streams has no row. */
+  streamId?: string | null;
 }
 
 export interface StreamUpdate {

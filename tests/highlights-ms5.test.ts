@@ -190,7 +190,7 @@ describe("§7.2 render-spec computation", () => {
     writeProbe(dir, "s1", { width: 1280, height: 720, fps: 30 });
     writeProbe(dir, "s2", { width: 1920, height: 1080, fps: 60 });
 
-    const first = ensureRenderSpec(manifest, dir);
+    const first = await ensureRenderSpec(manifest, dir);
     expect(first.canvas).toEqual({ width: 1920, height: 1080 });
     expect(first.fps).toBe(60);
     expect(fs.existsSync(path.join(dir, RENDER_SPEC_FILE))).toBe(true);
@@ -198,7 +198,7 @@ describe("§7.2 render-spec computation", () => {
     // Change the per-source inputs; the persisted spec must still win.
     writeProbe(dir, "s1", { width: 640, height: 360, fps: 24 });
     writeProbe(dir, "s2", { width: 640, height: 360, fps: 24 });
-    const second = ensureRenderSpec(manifest, dir);
+    const second = await ensureRenderSpec(manifest, dir);
     expect(second).toEqual(first);
     expect(readRenderSpec(dir)).toEqual(first);
   });

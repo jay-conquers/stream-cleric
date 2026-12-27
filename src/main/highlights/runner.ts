@@ -12,7 +12,7 @@ import { buildShortlist } from "../../shared/highlights-shortlist";
 import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence, ShortlistCandidate } from "../../shared/highlights-shortlist";
 import { mapSignalsToRecording, parseHighlightSignals, SIGNALS_BUCKET_MS, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
 import type { HighlightsSettings, JobManifest, JobSource, RunReport, RunSource } from "../../shared/highlights";
-import { concatList, intermediateArgs, normalizedIntermediateArgs, type RenderSpec } from "../../shared/highlights-render";
+import { concatList, intermediateArgs, normalizedIntermediateArgs, type RenderSpec, type RenderSpecSource } from "../../shared/highlights-render";
 import { snapPickRange } from "../../shared/highlights-snap";
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import { HEARTBEAT_MS, closeClipsForSources, type HighlightsJobStore } from "./job-store";
@@ -47,7 +47,7 @@ import {
   type SegmentMap,
   type SegmentRecord,
 } from "./clips";
-import { ensureRenderSpec } from "./render-spec";
+import { DEFAULT_RENDER_SOURCE, ensureRenderSpec } from "./render-spec";
 import type { WhisperCode, WhisperHelper, WhisperProgress } from "./whisper-helper";
 import type { WhisperModelName } from "../../shared/whisper-release";
 import type { ClipDownload, HelixClip } from "../twitch/helix";
@@ -96,6 +96,9 @@ const DEFAULT_STEP_TIMEOUT_MS = 30 * 60 * 1000;
 
 /** The transcribe step works in chunks of this many seconds of `audio.wav`. */
 export const TRANSCRIBE_CHUNK_SEC = 300;
+
+/** The per-source per-tile transcription cache file (#803). */
+const CLIP_TILES_TRANSCRIPT_FILE = "clip-tiles-transcript.json";
 
 type WorkStep = "source" | "transcribe" | "scan" | "shortlist" | "clips" | "review" | "render";
 
@@ -837,7 +840,7 @@ export class HighlightsRunner {
       if (sources[0].source.kind === "twitch-vod") return this.renderClipPreviews(sources[0].source, dir, signal);
       return this.renderPreviews(dir, sources, signal);
     }
-    return this.renderPreviewsCombined(manifest, dir, signal, ensureRenderSpec(manifest, dir));
+    return this.renderPreviewsCombined(manifest, dir, signal, await ensureRenderSpec(manifest, dir, (file) => this.probeSpec(file)));
   }
 
   /** The `render` step's dispatcher: single-source keeps today's paths; every multi-source run is normalized. */
@@ -847,7 +850,7 @@ export class HighlightsRunner {
       if (sources[0].source.kind === "twitch-vod") return this.renderClipFinal(sources[0].source, dir, signal);
       return this.renderFinalStep(dir, sources, signal);
     }
-    return this.renderFinalCombined(manifest, dir, signal, ensureRenderSpec(manifest, dir));
+    return this.renderFinalCombined(manifest, dir, signal, await ensureRenderSpec(manifest, dir, (file) => this.probeSpec(file)));
   }
 
   /**
@@ -1329,6 +1332,15 @@ export class HighlightsRunner {
       const source = runSource.source as Extract<JobSource, { kind: "twitch-vod" }>;
       const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
       const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
+      // The source's persisted transcript (the root `transcript.json` for a
+      // single-source run, the source's `clip-transcript.json` otherwise) and
+      // its prior segments, read once up front so the timeout branch below and
+      // the transcription-failure branch both keep it (#803).
+      const isSingle = manifest.sources.length <= 1;
+      const transcriptFile = isSingle
+        ? path.join(dir, "transcript.json")
+        : path.join(sourceDir, "clip-transcript.json");
+      const prior = readTranscriptFile(transcriptFile)?.segments ?? [];
 
       // Each source's clips work runs under its OWN timeout (a child controller
       // linked to the step signal), mirroring the prep loop. A source that
@@ -1348,8 +1360,15 @@ export class HighlightsRunner {
         if (signal.aborted) throw err;
         if (child.signal.aborted) {
           // A per-source timeout: record a detail naming the source and the
-          // timeout, leave its segments not-ready, and continue.
+          // timeout, leave its segments not-ready, and continue. Keep the
+          // prior transcript the same way the transcription-failure branch
+          // does, so a previously transcribed source's segments do not vanish
+          // from the merged root transcript (#803).
           detailParts.push(`Clip fetching timed out for ${sourceDisplayName(source)}.`);
+          if (prior.length > 0) {
+            if (!isSingle) allSegments.push(...prior);
+            degraded.delete(runSource.key);
+          }
           continue;
         }
         throw err;
@@ -1357,15 +1376,18 @@ export class HighlightsRunner {
         signal.removeEventListener("abort", forwardAbort);
       }
 
-      if (manifest.sources.length <= 1) {
-        // Single-source: the merged write IS today's root transcript.json write.
-        writeArtifact(path.join(dir, "transcript.json"), { segments: result.segments });
+      if (result.transcriptionFailed && prior.length > 0) {
+        // No clobber (#803): a failed re-ensure must not replace a non-empty
+        // persisted transcript with an empty one, and must not newly degrade a
+        // source that has a good transcript on disk. Keep the prior segments.
+        if (!isSingle) allSegments.push(...prior);
+        degraded.delete(runSource.key);
       } else {
-        writeArtifact(path.join(sourceDir, "clip-transcript.json"), { segments: result.segments });
-        allSegments.push(...result.segments);
+        writeArtifact(transcriptFile, { segments: result.segments });
+        if (!isSingle) allSegments.push(...result.segments);
+        if (result.transcriptionFailed) degraded.add(runSource.key);
+        else degraded.delete(runSource.key);
       }
-      if (result.transcriptionFailed) degraded.add(runSource.key);
-      else degraded.delete(runSource.key);
       if (result.detail) detailParts.push(result.detail);
     }
 
@@ -1374,9 +1396,9 @@ export class HighlightsRunner {
       writeArtifact(path.join(dir, "transcript.json"), { segments: allSegments });
       // The clips phase has now persisted the vod sources' ready media, so the
       // run-level render spec can be resolved before the first preview is cut.
-      // A source still missing media falls back; the resolver keeps whatever
-      // this writes sticky for the rest of the run.
-      ensureRenderSpec(manifest, dir);
+      // A source still missing media falls back; a defaulted source is
+      // recomputed later once its real spec resolves.
+      await ensureRenderSpec(manifest, dir, (file) => this.probeSpec(file));
     }
 
     const degradedKeys = sourcesOf(manifest).filter((runSource) => degraded.has(runSource.key)).map((runSource) => runSource.key);
@@ -1627,24 +1649,28 @@ export class HighlightsRunner {
     let remaining = needing;
     while (remaining.length > 0 && this.now() < deadline && !signal.aborted) {
       await this.noteProgress(runId, "clips", `Confirming ${remaining.length} clip(s)…`);
+      // Each poll is bounded in flight by the remaining confirm budget (#800):
+      // a hung `getClipsById` is cut at the deadline, not left to the 30-minute
+      // step timeout. A poll cut by the budget timer is budget expiry, never a
+      // Twitch error and never a step abort.
+      const poll = this.pollSignal(signal, deadline);
       let clips: HelixClip[];
       try {
-        clips = await provider.getClipsById(remaining.map((entry) => entry.record.clipId as string), signal);
+        clips = await provider.getClipsById(remaining.map((entry) => entry.record.clipId as string), poll.signal);
       } catch {
-        // A poll error marks the affected segments failed and the step completes
-        // with the partial state recorded — never a whole-step failure. On an
-        // aborted step the segments stay untouched, like the loop-exit stamp.
-        if (!signal.aborted) {
-          for (const entry of remaining) {
-            // Recheck per iteration: an abort during the stamp must stop the loop.
-            if (signal.aborted) break;
-            entry.record.state = "failed";
-            entry.record.reason = "The clip could not be confirmed — Twitch returned an error.";
-            await writeSegmentMap(dir, map);
-          }
+        poll.cleanup();
+        // Recheck per iteration: an abort during the poll must not mutate.
+        if (signal.aborted) return;
+        if (poll.signal.aborted) break; // budget expiry → the still-processing stamp below.
+        for (const entry of remaining) {
+          if (signal.aborted) break;
+          entry.record.state = "failed";
+          entry.record.reason = "The clip could not be confirmed — Twitch returned an error.";
+          await writeSegmentMap(dir, map);
         }
         return;
       }
+      poll.cleanup();
       // Recheck the step before mutating or writing: an abort during the poll
       // leaves the segments at their prior state.
       if (signal.aborted) return;
@@ -1677,6 +1703,33 @@ export class HighlightsRunner {
     }
   }
 
+  /**
+   * A per-call abort signal for a provider poll (#800): the step signal combined
+   * with a deadline, so a hung poll is cut in flight at the deadline instead of
+   * hanging until the 30-minute step timeout. Returns the combined signal and a
+   * cleanup that removes the listener and cancels the deadline timer.
+   */
+  private pollSignal(signal: AbortSignal, deadlineMs: number): { signal: AbortSignal; cleanup: () => void } {
+    const controller = new AbortController();
+    const forward = (): void => controller.abort();
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", forward, { once: true });
+    const remainingMs = deadlineMs - this.now();
+    let timer: () => void = () => undefined;
+    if (remainingMs <= 0) {
+      controller.abort();
+    } else {
+      timer = this.schedule(remainingMs, () => controller.abort());
+    }
+    return {
+      signal: controller.signal,
+      cleanup: () => {
+        signal.removeEventListener("abort", forward);
+        timer();
+      },
+    };
+  }
+
   /** Poll `getClipDownloads` (batched) and download each confirmed clip within its window. */
   private async downloadClips(
     provider: ClipsProvider,
@@ -1701,28 +1754,50 @@ export class HighlightsRunner {
     while (remaining.length > 0 && !signal.aborted) {
       const nowMs = this.now();
       await this.noteProgress(runId, "clips", `Downloading ${remaining.length} clip(s)…`);
+      // Bound the URL poll in flight by the earliest remaining window deadline
+      // (#800): a hung `getClipDownloads` is cut when the first tile's window
+      // expires, not left to the 30-minute step timeout. A cut is not an error
+      // and not an abort — the per-entry window check below fails the expired
+      // tiles.
+      let earliestDeadlineMs = Number.POSITIVE_INFINITY;
+      for (const entry of remaining) {
+        const startMs = windowStart.get(entry.tile.id) ?? nowMs;
+        earliestDeadlineMs = Math.min(earliestDeadlineMs, startMs + CLIPS_DOWNLOAD_WINDOW_MS);
+      }
+      const poll = this.pollSignal(signal, earliestDeadlineMs);
       let rows: ClipDownload[];
       try {
         rows = await provider.getClipDownloads({
           editorId,
           broadcasterId: source.broadcasterId,
           clipIds: remaining.map((entry) => entry.record.clipId as string),
-        }, signal);
+        }, poll.signal);
       } catch {
-        // A poll error marks the affected segments failed and the step completes
-        // with the partial state recorded — never a whole-step failure. On an
-        // aborted step the segments stay untouched, like the loop-exit stamp.
-        if (!signal.aborted) {
+        poll.cleanup();
+        if (signal.aborted) return;
+        if (poll.signal.aborted) {
+          // Cut by the window deadline: report no URLs this pass.
+          rows = [];
+        } else {
+          // A genuine poll error marks the affected segments failed and the
+          // step completes with the partial state recorded.
           for (const entry of remaining) {
-            // Recheck per iteration: an abort during the stamp must stop the loop.
             if (signal.aborted) break;
             entry.record.state = "failed";
             entry.record.reason = "The clip could not be downloaded — Twitch returned an error.";
             await writeSegmentMap(dir, map);
           }
+          return;
         }
-        return;
       }
+      poll.cleanup();
+      // Refresh the clock after the poll returns or is cut (#800): the
+      // per-entry window-expiry check below must see the time that elapsed
+      // during a hung poll, not the loop-top timestamp, or a budget-cut poll
+      // leaves expired entries alive for one wasted extra cycle. The window's
+      // first-seen anchor (`windowStart`) still uses the loop-top `nowMs`, so
+      // the window length itself is unchanged.
+      const nowAfterPoll = this.now();
       const byId = new Map(rows.map((row) => [row.clipId, row]));
       const next: typeof remaining = [];
       for (const entry of remaining) {
@@ -1730,7 +1805,7 @@ export class HighlightsRunner {
         if (!windowStart.has(entry.tile.id)) windowStart.set(entry.tile.id, nowMs);
         const startMs = windowStart.get(entry.tile.id) as number;
         const deadlineMs = startMs + CLIPS_DOWNLOAD_WINDOW_MS;
-        if (nowMs - startMs >= CLIPS_DOWNLOAD_WINDOW_MS) {
+        if (nowAfterPoll - startMs >= CLIPS_DOWNLOAD_WINDOW_MS) {
           entry.record.state = "failed";
           entry.record.reason = "The clip download did not finish in time.";
           await writeSegmentMap(dir, map);
@@ -1816,10 +1891,21 @@ export class HighlightsRunner {
     dir: string,
     signal: AbortSignal,
   ): Promise<ShortlistSegment[]> {
+    // Per-tile transcription cache (#803): a tile whose media is unchanged (same
+    // clipId) and whose transcription already succeeded is reused, never re-run
+    // through ffmpeg/whisper on a later ensure.
+    const cacheFile = path.join(dir, CLIP_TILES_TRANSCRIPT_FILE);
+    const cache = readTileTranscriptCache(dir);
     const segmentsByTile = new Map<string, ShortlistSegment[]>();
+    let cacheDirty = false;
     for (const tile of tiles) {
       const record = map.segments[tile.id];
       if (record.state !== "ready" || record.localFile === undefined) continue;
+      const cached = cache.get(tile.id);
+      if (cached && cached.clipId === record.clipId) {
+        segmentsByTile.set(tile.id, cached.segments);
+        continue;
+      }
       const wav = path.join(dir, "clips", `${tile.id}.wav`);
       const prep = await this.media.run("ffmpeg", transcriptionPrepArgs(record.localFile, wav), { signal });
       if (!prep.ok || prep.code !== 0) throw new StepError("A clip could not be prepared for transcription.");
@@ -1828,8 +1914,16 @@ export class HighlightsRunner {
         throw new StepError(transcribed.detail ? `${transcribed.message} ${transcribed.detail}` : transcribed.message, transcribed.code);
       }
       const clipStart = record.durationSec !== undefined ? tile.vodOffsetSec - record.durationSec : tile.vodOffsetSec - tile.durationSec;
-      segmentsByTile.set(tile.id, transcribed.segments.map((segment) => offsetSegment(segment, clipStart)));
+      const segments = transcribed.segments.map((segment) => offsetSegment(segment, clipStart));
+      segmentsByTile.set(tile.id, segments);
+      if (record.clipId) {
+        cache.set(tile.id, { clipId: record.clipId, segments });
+        cacheDirty = true;
+      }
     }
+    // The cache only records a fully successful pass; a throw above leaves the
+    // prior cache (and any prior transcript) untouched.
+    if (cacheDirty) writeTileTranscriptCache(cacheFile, cache);
     const all: ShortlistSegment[] = [];
     for (const tile of tiles) {
       const segments = segmentsByTile.get(tile.id);
@@ -1837,6 +1931,13 @@ export class HighlightsRunner {
     }
     all.sort((a, b) => a.start - b.start);
     return all;
+  }
+
+  /** Probe a ready tile's real dimensions for the render spec (#802). Null when unprobeable. */
+  private async probeSpec(file: string): Promise<RenderSpecSource | null> {
+    const result = await this.media.probe(file);
+    if (!result.ok || result.info.width === null || result.info.height === null) return null;
+    return { width: result.info.width, height: result.info.height, fps: result.info.fps ?? DEFAULT_RENDER_SOURCE.fps };
   }
 
   private withTimeout<T>(step: WorkStep, work: () => Promise<T>, controller: AbortController): Promise<T> {
@@ -1988,6 +2089,30 @@ function defaultDelay(ms: number, signal: AbortSignal): Promise<void> {
 function writeArtifact(file: string, value: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(value));
+}
+
+/** Read the per-tile transcription cache (#803); absent or malformed reads empty. */
+function readTileTranscriptCache(sourceDir: string): Map<string, { clipId: string; segments: ShortlistSegment[] }> {
+  const out = new Map<string, { clipId: string; segments: ShortlistSegment[] }>();
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(sourceDir, CLIP_TILES_TRANSCRIPT_FILE), "utf8")) as Record<string, unknown>;
+    for (const [id, value] of Object.entries(parsed)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const row = value as Record<string, unknown>;
+      if (typeof row.clipId !== "string" || !Array.isArray(row.segments)) continue;
+      out.set(id, { clipId: row.clipId, segments: row.segments as ShortlistSegment[] });
+    }
+  } catch {
+    // Absent or malformed cache reads as empty, never a crash.
+  }
+  return out;
+}
+
+/** Persist the per-tile transcription cache (#803). */
+function writeTileTranscriptCache(cacheFile: string, cache: Map<string, { clipId: string; segments: ShortlistSegment[] }>): void {
+  const obj: Record<string, { clipId: string; segments: ShortlistSegment[] }> = {};
+  for (const [id, entry] of cache) obj[id] = entry;
+  writeArtifact(cacheFile, obj);
 }
 
 let tempSequence = 0;

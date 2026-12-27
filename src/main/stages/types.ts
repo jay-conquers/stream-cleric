@@ -46,6 +46,8 @@ export interface AppContext {
   noteObsOutput?: (output: { streaming: boolean; recording: boolean } | null) => void;
   /** The shared highlights service, used by the recorder's stop edge for auto-prepare. */
   highlights?: () => HighlightsService;
+  /** The current live stream's Twitch stream id, or null. Used to stamp a session row at archive. */
+  streamId?: () => string | null;
   /** OBS stream-status counters for the health panel. Null when the socket is down. */
   noteObsStreamHealth?: (sample: import("../../shared/obs-connection").ObsStreamSample | null) => void;
   /** A fact the live snapshot can use. Ignored until the chat stage is listening. */

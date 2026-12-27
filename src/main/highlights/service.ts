@@ -101,7 +101,7 @@ import { WhisperHelper } from "./whisper-helper";
 import { WhisperRuntime } from "./whisper-runtime";
 import { fetchWhisperModel, type WhisperModelFetchRequest, type WhisperModelFetchResult } from "./whisper-fetch";
 import { readHfToken, writeHfToken } from "./whisper-keys";
-import { matchVod, SessionStore, type SessionRow } from "./sessions";
+import { matchVod, recheckBound, SessionStore, type SessionRow } from "./sessions";
 import type { HighlightSignals } from "../../shared/highlights-signals";
 import type { ArchivedVideo } from "../twitch/helix";
 import { clipPickStates, clipReadinessRefusal, pickOverlapsMuted, planPickMedia, planTiles, readSegmentMap, resolveClipEditor, type ClipTile, type ClipsProvider, type PickMediaPlan, type SegmentMap } from "./clips";
@@ -2740,14 +2740,29 @@ export class HighlightsService {
   /** The one binding-resolution pass both session reads use. */
   private async resolveSessions(): Promise<{ rows: SessionRow[]; providerOk: boolean }> {
     const rows = this.sessions.list();
-    const needing = rows.filter((row) => row.binding.kind !== "bound");
-    if (needing.length === 0) return { rows, providerOk: this.clipsScope() };
+    if (rows.length === 0) return { rows, providerOk: this.clipsScope() };
     const videos = await this.fetchArchivedVideos();
     if (videos === null) return { rows, providerOk: false };
-    for (const row of needing) {
-      const match = matchVod({ startedAtMs: row.startedAtMs, endedAtMs: row.endedAtMs, streamId: row.streamId }, videos);
-      row.binding = match;
-      if (match.kind === "bound") await this.sessions.updateBinding(row.sessionId, match);
+    for (const row of rows) {
+      const fresh = matchVod({ startedAtMs: row.startedAtMs, endedAtMs: row.endedAtMs, streamId: row.streamId }, videos);
+      if (row.binding.kind === "bound") {
+        // A binding persisted early is no longer final (#796): re-check it
+        // against the fresh VOD list under the rebind rules, so a session bound
+        // to an incomplete list's sole (wrong) VOD can re-resolve once the real
+        // VOD is published or finalized. Rebinding affects future starts only.
+        const decision = recheckBound(row, fresh, videos);
+        if (decision.action === "rebind") {
+          row.binding = decision.binding;
+          await this.sessions.updateBinding(row.sessionId, decision.binding);
+        } else if (decision.action === "clear") {
+          row.binding = decision.surface;
+          await this.sessions.updateBinding(row.sessionId, { kind: "unbound" });
+        }
+        // `keep`: leave the stored binding and do not rewrite the index.
+      } else {
+        row.binding = fresh;
+        if (fresh.kind === "bound") await this.sessions.updateBinding(row.sessionId, fresh);
+      }
     }
     return { rows, providerOk: true };
   }

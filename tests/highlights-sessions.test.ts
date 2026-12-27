@@ -130,8 +130,9 @@ describe("VOD matcher", () => {
 
   it("lets a streamId exact match win ahead of the interval test", () => {
     const v = [
-      // This one does NOT interval-match, but its streamId equals the session's.
-      vod({ id: "exact", streamId: "stream-a", createdAt: new Date(BASE + 24 * HOUR).toISOString() }),
+      // This one does NOT interval-match (only ~44% overlap), but its streamId
+      // equals the session's, and its window overlaps — an exact match binds.
+      vod({ id: "exact", streamId: "stream-a", createdAt: new Date(BASE + 30 * MIN).toISOString() }),
       // This one interval-matches but has a different streamId.
       vod({ id: "interval", streamId: "stream-b" }),
     ];
@@ -267,9 +268,9 @@ function fakeVideos(sequence: ArchivedVideo[][]): { provider: VideosProvider; ca
 }
 
 describe("service session resolver", () => {
-  it("does not refetch a bound row on a second listing", async () => {
+  it("rechecks a bound row on a second listing and keeps an unchanged binding", async () => {
     const dir = tempDir();
-    const v = fakeVideos([[vod({ id: "v1" })]]);
+    const v = fakeVideos([[vod({ id: "v1" })], [vod({ id: "v1" })]]);
     const service = makeService(dir, v.provider);
     await service.archiveSession(signals(BASE + 5 * MIN, [1]), BASE + 50 * MIN);
 
@@ -277,8 +278,9 @@ describe("service session resolver", () => {
     expect(first[0].binding.kind).toBe("bound");
 
     const second = await service.listSessions();
-    expect(second[0].binding.kind).toBe("bound");
-    expect(v.calls()).toBe(1);
+    expect(second[0].binding).toMatchObject({ kind: "bound", vodId: "v1" });
+    // A bound row is now re-checked against a fresh VOD list (#796).
+    expect(v.calls()).toBe(2);
   });
 
   it("rechecks a vod-missing row once the VOD appears", async () => {
