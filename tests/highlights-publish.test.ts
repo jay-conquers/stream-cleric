@@ -180,8 +180,17 @@ describe("HighlightsService.publishRun", () => {
     };
   }
 
+  // The session-expired branch probes the rendered reel through the media
+  // runner (BF2-SB1); a test that does not pass a media fake gets an instantly
+  // failing probe (duration 0, so reconciliation falls back to the pick-sum),
+  // never the real runner, whose tool provisioning can take seconds on a
+  // clean machine and blew the Windows CI test budget.
+  const noProbeMedia = {
+    probe: async () => ({ ok: false as const, error: "probe not available in tests" }),
+  } as unknown as MediaRunner;
+
   function makeService(configDir: string, uploads: UploadsProvider, media?: MediaRunner): HighlightsService {
-    return new HighlightsService({ configDir, settings: () => defaultHighlights(), uploads, ...(media ? { media } : {}) });
+    return new HighlightsService({ configDir, settings: () => defaultHighlights(), uploads, media: media ?? noProbeMedia });
   }
 
   it("refuses from every non-rendered state", async () => {
