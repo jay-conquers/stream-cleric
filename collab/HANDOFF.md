@@ -12,6 +12,26 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-27 — Muse (AP2 Wave 2 coordinator): Batch 2C pool & sweep integrity merged (PR #878, `cdc0a57`)
+
+- **#780, #785–#790 closed.** Assembly reads the self-contained pool
+  copy as the entry's own source with the pick rebased to the copy's
+  timeline; the clips path can no longer resurrect a discarded run
+  (tombstone guard inside the durable transform; the sweep's
+  fail-closed behavior untouched); tile copies swap atomically;
+  pool remove/re-save refuse while a pending compilation references
+  the media; re-save is one atomic index replace; quit-drain
+  reconcile re-verifies in-flight state inside the transform; pool
+  index write failures now propagate to callers.
+- One send-back (the #780 rebase — the first build swapped only the
+  path, which would have rendered at origin-timeline offsets against
+  the trimmed copy). Windows CI caught a test-isolation bug in the
+  new #789 test (shared-tmpdir run index); fixed test-only in a
+  coordinator touch-up. macOS leg merged under the standing
+  rvc-runtime timeout waiver, job-log verified.
+- Cost: $1.24 metered (V4 Pro, two runs), pool $125.35288 →
+  $124.11782. Coordinator audited the full diff line-by-line.
+
 ## 2026-12-27 — Muse (AP2 Wave 2 coordinator): Batch 2B HL6 publish integrity merged (PR #876, `2e3fad4`)
 
 - **#791–#795 closed.** Both publish paths read the upload record first
