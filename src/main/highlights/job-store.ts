@@ -82,7 +82,9 @@ export function parseManifest(text: string): JobManifest | null {
   if (typeof row.createdAt !== "number" || typeof row.updatedAt !== "number") return null;
   if (typeof row.step !== "string" || !(HIGHLIGHT_STEPS as readonly string[]).includes(row.step)) return null;
   if (typeof row.heartbeat !== "number") return null;
-  const steps = parseSteps(row.steps);
+  // A v1/v2 record predates the clips step, so its absence there is a known
+  // shape, not corruption. A v3 record must carry every step (#855).
+  const steps = parseSteps(row.steps, row.version < 3 ? LEGACY_STEPS_ADDED_LATER : undefined);
   if (!steps) return null;
   let report: RunReport | undefined;
   if (row.report !== undefined) {
@@ -124,22 +126,21 @@ export function parseManifest(text: string): JobManifest | null {
 
 /**
  * A v3 manifest's keyed sources, with the parser's usual strictness. Every
- * member must be an object with a non-empty string `key` and a `source` that
- * passes `parseSource`; duplicate keys and an empty array fail the whole
- * parse, so a bad v3 manifest reads as absent/corrupt, never as a half-run.
+ * member must be an object with a `key` and a `source` that passes
+ * `parseSource`; keys must be exactly `s1`, `s2`, … in order (#856), the
+ * invariant every producer writes and every consumer assumes. A bad v3
+ * manifest reads as absent/corrupt, never as a half-run.
  */
 function parseSources(value: unknown): RunSource[] | null {
   if (!Array.isArray(value) || value.length === 0) return null;
   const sources: RunSource[] = [];
-  const keys = new Set<string>();
-  for (const item of value) {
+  for (let index = 0; index < value.length; index += 1) {
+    const item = value[index];
     if (!item || typeof item !== "object" || Array.isArray(item)) return null;
     const row = item as Record<string, unknown>;
-    if (typeof row.key !== "string" || !row.key) return null;
-    if (keys.has(row.key)) return null;
+    if (row.key !== `s${index + 1}`) return null;
     const source = parseSource(row.source);
     if (!source) return null;
-    keys.add(row.key);
     sources.push({ key: row.key, source });
   }
   return sources;
@@ -217,13 +218,23 @@ function parseCleanup(value: unknown): CleanupEvent[] | null {
   return events;
 }
 
-function parseSteps(value: unknown): Record<HighlightStepId, StepRecord> | null {
+/** Steps a v1/v2 writer predates; an absent record for these is a known legacy shape (#855). */
+const LEGACY_STEPS_ADDED_LATER = new Set<HighlightStepId>(["clips"]);
+
+/**
+ * Parse the persisted step records. Every step in `HIGHLIGHT_STEPS` must be
+ * present in a current record: an absent step is a truncated manifest, so the
+ * whole record is malformed (#855) rather than presenting the run as freshly
+ * started. `allowMissing` names the steps a legacy writer predates.
+ */
+function parseSteps(value: unknown, allowMissing?: ReadonlySet<HighlightStepId>): Record<HighlightStepId, StepRecord> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
   const steps = {} as Record<HighlightStepId, StepRecord>;
   for (const step of HIGHLIGHT_STEPS) {
     const record = row[step];
     if (record === undefined) {
+      if (!allowMissing?.has(step)) return null;
       steps[step] = { status: "pending" };
       continue;
     }
@@ -376,11 +387,28 @@ export class HighlightsJobStore {
    * Remove a run's directory, manifest, and every artifact it holds. The
    * tombstone lands first so a late write for the id no-ops, then the durable
    * lane is flushed so no write is mid-rename when the directory is removed.
+   *
+   * A failed flush must not strand the tombstoned directory (#823): the removal
+   * is attempted anyway, and a flush failure is surfaced to the caller rather
+   * than swallowed. The directory is already tombstoned, so even a removal that
+   * also fails can never let a late write resurrect the run.
    */
   async discardRun(runId: string): Promise<void> {
     this.tombstone(runId);
-    await flushDurableWrites();
-    fs.rmSync(runDir(this.root, runId), { recursive: true, force: true });
+    let flushError: unknown;
+    try {
+      await flushDurableWrites();
+    } catch (error) {
+      flushError = error;
+      this.log(`could not finish saving before removing highlights run ${runId}`);
+    }
+    try {
+      fs.rmSync(runDir(this.root, runId), { recursive: true, force: true });
+    } catch (error) {
+      if (!flushError) throw error;
+      this.log(`could not remove the discarded highlights run ${runId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (flushError) throw flushError instanceof Error ? flushError : new Error("Could not finish saving before the run was removed.");
   }
 
   /**

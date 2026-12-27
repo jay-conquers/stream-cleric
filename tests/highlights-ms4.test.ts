@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { HighlightsJobStore } from "../src/main/highlights/job-store";
+import { HighlightsJobStore, emptySteps } from "../src/main/highlights/job-store";
 import { HighlightsRunner } from "../src/main/highlights/runner";
 import { HighlightsService, type ClipsProvider } from "../src/main/highlights/service";
 import { candidateIdFor } from "../src/main/highlights/candidate-id";
@@ -136,7 +136,7 @@ describe("§0(b) boundary key validation", () => {
       createdAt: 1_000,
       updatedAt: 2_000,
       step: "shortlist",
-      steps: {} as JobManifest["steps"],
+      steps: emptySteps() as JobManifest["steps"],
       heartbeat: 2_000,
       report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: 2_000 },
     };
@@ -339,7 +339,7 @@ describe("§4 approve gate across sources", () => {
       createdAt: 1_000,
       updatedAt: 2_000,
       step: "shortlist",
-      steps: {} as JobManifest["steps"],
+      steps: emptySteps() as JobManifest["steps"],
       heartbeat: 2_000,
       report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: 2_000 },
     };

@@ -8,7 +8,7 @@ import { assertAllowedExternal } from "./browser";
 import { flushDurableWrites } from "../shared/durable-write";
 import { bindQuitFlush } from "./quit-saves";
 import { createCloseGuard, type CloseGuard } from "./highlights/close-guard";
-import { readActiveJob, type ActiveJob } from "./highlights/job-state";
+import { readActiveJob, readActiveJobs, type ActiveJob } from "./highlights/job-state";
 import { highlightsRoot, runsRoot } from "./highlights/job-store";
 import { HighlightsRunIndex } from "./highlights/run-index";
 import { HIGHLIGHT_STEP_LABELS, type HighlightStepId } from "../shared/highlights";
@@ -172,8 +172,10 @@ async function boot(): Promise<void> {
   const settingsDir = path.dirname(runtime.settings.file);
   const closeGuard = createCloseGuard({
     // Read-only by construction: the index is built for this one read, and the
-    // run is answered from its manifest and the index, never from the service.
+    // runs are answered from their manifests and the index, never from the service.
     activeJob: () => readActiveJob(runsRoot(settingsDir), new HighlightsRunIndex({ dir: highlightsRoot(settingsDir) })),
+    // #824: every active run, so an older one still going at quit is marked too.
+    activeJobs: () => readActiveJobs(runsRoot(settingsDir), new HighlightsRunIndex({ dir: highlightsRoot(settingsDir) })),
     // Same marking the startup watchdog applies to a crash-orphaned run. The
     // service exists by the time a close can arrive: IPC registration built it.
     markInterrupted: () => runtime.highlights().reconcileInterruptedRuns().then(() => undefined),

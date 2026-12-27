@@ -21,6 +21,7 @@ import type { PoolCollection, PoolEntry } from "../../shared/highlights-pool";
 import { readJson, tightenFile, writePrivateJson } from "../../shared/private-file";
 import { jsonObject } from "../../shared/record";
 import { highlightsRoot } from "./job-store";
+import { canonicalRecordingPath } from "./source";
 
 const INDEX_VERSION = 1;
 
@@ -103,6 +104,30 @@ export class HighlightsPoolStore {
       this.removeMediaDir(entry.poolId);
     }
     await this.save();
+  }
+
+  /**
+   * Remove exactly the entries with these pool ids (#T4-S3 rollback). A save
+   * that was overtaken by a discard rolls back the entries it just added
+   * without touching entries saved before the discard.
+   */
+  async removeEntriesByIds(poolIds: readonly string[]): Promise<void> {
+    const ids = new Set(poolIds);
+    const removed = this.entries.filter((entry) => ids.has(entry.poolId));
+    if (removed.length === 0) return;
+    this.entries = this.entries.filter((entry) => !ids.has(entry.poolId));
+    for (const entry of removed) {
+      if (entry.origin.source.kind === "twitch-vod") {
+        this.bumpPin(String(entry.origin.source.sessionStartedAtMs), -1);
+      }
+      this.removeMediaDir(entry.poolId);
+    }
+    await this.save();
+  }
+
+  /** Delete copied media for pool ids whose entries never landed (a save rolled back before the index write). */
+  discardCopiedMedia(poolIds: readonly string[]): void {
+    for (const poolId of poolIds) this.removeMediaDir(poolId);
   }
 
   /**
@@ -192,12 +217,16 @@ export class HighlightsPoolStore {
     return (this.sessionPins[sessionId] ?? 0) > 0;
   }
 
-  /** The recording paths referenced by live file-source entries (used by §4's sweep protection). */
+  /** The recording paths referenced by live reference-style file entries (used by §4's sweep protection). */
   protectedRecordingPaths(): Set<string> {
     const paths = new Set<string>();
     for (const entry of this.entries) {
+      // A self-contained entry's media was copied into the pool, so its origin
+      // recording is free to be deleted (#821). Only an entry that still points
+      // at the recording protects it.
+      if (entry.mediaFile) continue;
       if (entry.origin.source.kind === "file" && entry.origin.source.path) {
-        paths.add(entry.origin.source.path);
+        paths.add(canonicalRecordingPath(entry.origin.source.path));
       }
     }
     return paths;
@@ -295,8 +324,12 @@ export function readProtectedRecordingPaths(indexPath: string): ProtectedRecordi
   for (const item of row.entries) {
     const entry = storedEntry(item);
     if (!entry) return { ok: false };
+    // A self-contained entry keeps its own copied media, so its origin
+    // recording is not protected (#821). Only a reference-style file entry
+    // points at the recording the sweep could delete.
+    if (entry.mediaFile) continue;
     if (entry.origin.source.kind === "file" && entry.origin.source.path) {
-      paths.add(entry.origin.source.path);
+      paths.add(canonicalRecordingPath(entry.origin.source.path));
     }
   }
   return { ok: true, paths };
@@ -316,6 +349,14 @@ function readIndex(input: unknown): PoolIndex {
       if (entry) entries.push(entry);
     }
   }
+  // Repair on load (#857): a poolId is the entry's identity and its media
+  // folder's name, so a duplicate left by a corrupt index is given a fresh id
+  // (the first occurrence keeps the one on disk).
+  const seenIds = new Set<string>();
+  for (const entry of entries) {
+    if (seenIds.has(entry.poolId)) entry.poolId = randomUUID();
+    seenIds.add(entry.poolId);
+  }
   const collections: PoolCollection[] = [];
   if (Array.isArray(row.collections)) {
     for (const item of row.collections) {
@@ -323,12 +364,14 @@ function readIndex(input: unknown): PoolIndex {
       if (collection) collections.push(collection);
     }
   }
+  // Repair on load (#857): pins are derived from the live entries, so a pin
+  // whose entry is gone (or whose count drifted) is re-established here rather
+  // than keeping a session alive forever.
   const sessionPins: Record<string, number> = {};
-  const pins = jsonObject(row.sessionPins);
-  if (pins) {
-    for (const [sessionId, value] of Object.entries(pins)) {
-      if (typeof value === "number" && Number.isFinite(value) && value > 0) sessionPins[sessionId] = value;
-    }
+  for (const entry of entries) {
+    if (entry.origin.source.kind !== "twitch-vod") continue;
+    const sessionId = String(entry.origin.source.sessionStartedAtMs);
+    sessionPins[sessionId] = (sessionPins[sessionId] ?? 0) + 1;
   }
   return { version: 1, entries, collections, sessionPins };
 }

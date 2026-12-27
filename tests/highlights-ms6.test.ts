@@ -384,8 +384,12 @@ describe("make self-contained (#753 MS-6 §3)", () => {
     await expect(service.makePoolEntrySelfContained(vodEntry.entry.poolId)).rejects.toThrow(/Twitch clip|tiles/i);
 
     const recording = path.join(tempDir(), "gone.mp4");
+    fs.writeFileSync(recording, "recording");
     writeRun(configDir, "origin-gone2", [{ key: "s1", source: fileSource(recording) }], [{ startSec: 10, endSec: 30 }]);
     await service.saveRunToPool("origin-gone2");
+    // The save refuses a born-dead entry (#822), so the recording is removed
+    // after the save to exercise make-self-contained's own missing check.
+    fs.rmSync(recording, { force: true });
     const fileEntry = (await service.listPoolMaterial()).entries.find((state) => state.entry.origin.runId === "origin-gone2");
     await expect(service.makePoolEntrySelfContained(fileEntry!.entry.poolId)).rejects.toThrow(/recording is missing/i);
   });

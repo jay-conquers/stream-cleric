@@ -1,15 +1,30 @@
 import type { WindowIpc } from "./types";
 import { handled } from "./guard";
+import { redactError } from "../../shared/redact";
 
 /** Automatic-highlights runs: source picker, start/list/read/cancel/retry, shortlist, and picks. */
 export function registerHighlightsIpc(deps: WindowIpc): void {
   const { ipc, dialog, shell, runtime } = deps;
   const service = runtime.highlights();
   // Watchdog: any run left running by a crash is reconciled to `interrupted` at
-  // app start, then the auto-delete sweep runs once (#444).
-  void service.reconcileAtStartup();
+  // app start, then the auto-delete sweep runs once (#444). The handlers below
+  // are gated on this promise (#862): a window action can be invoked the moment
+  // its channel exists, so none may race the reconcile/sweep. Registration
+  // itself stays synchronous, like every other channel group; the readiness
+  // gate lives in the handler wrapper.
+  const startupReady: Promise<void> = service.reconcileAtStartup().then(
+    () => undefined,
+    (error: unknown) => {
+      // A failed startup reconcile must not leave the handlers pending forever;
+      // it is reported the way the old fire-and-forget call's rejection was.
+      runtime.log.error("highlights startup reconcile failed", { message: redactError(error) });
+    },
+  );
 
-  const on = handled(ipc);
+  const handle = handled(ipc);
+  const on = (channel: string, fn: (...args: unknown[]) => unknown): void => {
+    handle(channel, (...args) => startupReady.then(() => fn(...args)));
+  };
   const runId = (value: unknown): string => {
     if (typeof value !== "string" || !value) throw new Error("That run could not be found.");
     return value;

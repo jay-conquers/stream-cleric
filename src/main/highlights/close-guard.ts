@@ -15,6 +15,8 @@ import type { ActiveJob } from "./job-state";
 export interface CloseGuardDeps {
   /** The newest run with no report, or null when nothing is running. Read-only. */
   activeJob(): ActiveJob | null;
+  /** Every run still in flight, newest first (#824). Optional for older callers. */
+  activeJobs?(): ActiveJob[];
   /** Ask whether to close anyway. True is the user's "Close anyway". */
   ask(job: ActiveJob): Promise<boolean>;
   /** Mark the in-flight run interrupted. Best effort: a failure never traps the quit. */
@@ -36,7 +38,18 @@ export interface CloseGuard {
 export function createCloseGuard(deps: CloseGuardDeps): CloseGuard {
   let shuttingDown = false;
   let marking: Promise<void> | null = null;
-  let approvedRunId: string | null = null;
+  let approvedRunIds: string[] = [];
+
+  /** Every active run, newest first; the single-run dependency is the fallback. */
+  const activeRuns = (): ActiveJob[] => {
+    try {
+      if (deps.activeJobs) return deps.activeJobs();
+      const job = deps.activeJob();
+      return job ? [job] : [];
+    } catch {
+      return [];
+    }
+  };
 
   /**
    * One marking per guard. A shutdown and a settle can both ask for it, and the
@@ -59,12 +72,11 @@ export function createCloseGuard(deps: CloseGuardDeps): CloseGuard {
         void beginMarking();
         return true;
       }
-      let job: ActiveJob | null;
-      try {
-        job = deps.activeJob();
-      } catch {
-        job = null;
-      }
+      // The newest run is the one the prompt names; every run active at this
+      // moment is approved for marking, so an older one is not skipped when the
+      // newest finishes before the quit drains (#824).
+      const running = activeRuns();
+      const job: ActiveJob | null = running[0] ?? null;
       if (!job) return fallback();
       let closeAnyway: boolean;
       try {
@@ -75,10 +87,10 @@ export function createCloseGuard(deps: CloseGuardDeps): CloseGuard {
         closeAnyway = true;
       }
       if (!closeAnyway) return false;
-      // The draft prompt is a different question and still applies. The run is
-      // only marked once the quit actually drains, and only if it is still the
-      // same run then: a "stay" answer here leaves the run alone.
-      approvedRunId = job.runId;
+      // The draft prompt is a different question and still applies. A run is
+      // only marked once the quit actually drains, and only if it is still
+      // going then: a "stay" answer here leaves the runs alone.
+      approvedRunIds = running.map((active) => active.runId);
       return fallback();
     },
 
@@ -88,14 +100,16 @@ export function createCloseGuard(deps: CloseGuardDeps): CloseGuard {
     },
 
     async settleOnQuit() {
-      const approved = approvedRunId;
-      approvedRunId = null;
+      const approved = approvedRunIds;
+      approvedRunIds = [];
       try {
         if (shuttingDown) {
           await beginMarking();
           return;
         }
-        if (approved && deps.activeJob()?.runId === approved) {
+        // Mark when ANY run approved at the close prompt is still in flight,
+        // not only when it is still the newest one.
+        if (approved.length > 0 && activeRuns().some((job) => approved.includes(job.runId))) {
           await beginMarking();
         }
       } catch {
