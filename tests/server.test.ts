@@ -4,6 +4,9 @@ import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 import type { ChatMessage } from "../src/shared/types";
 import { RawWs, clientFrame, rawExchange } from "./helpers/raw-ws";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 const sample: ChatMessage = {
   id: "m1",
@@ -21,7 +24,7 @@ const sample: ChatMessage = {
 
 describe("overlay server", () => {
   it("serves health, refuses recent chat without a guard, a stage route, and websocket events on loopback", async () => {
-    const server = new OverlayServer(() => [sample], new Logger(null));
+    const server = new OverlayServer(() => [sample], new Logger(null), { auth: testAuth() });
     server.registerRoute("GET", "/overlays/redeem", (_req, res) => {
       res.writeHead(200, { "Content-Type": "text/plain" });
       res.end("stage2");
@@ -39,7 +42,7 @@ describe("overlay server", () => {
     const slot = await fetch(`http://127.0.0.1:${port}/overlays/redeem`).then((res) => res.text());
     expect(slot).toBe("stage2");
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     const received: string[] = [];
     await new Promise<void>((resolve, reject) => {
       ws.addEventListener("message", (event) => {
@@ -56,11 +59,11 @@ describe("overlay server", () => {
   });
 
   it("delivers a fragmented message that stays under the size cap", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const texts: string[] = [];
     server.onClientText((text) => texts.push(text));
     const port = await server.start(0);
-    const ws = await RawWs.connect(port, "/ws");
+    const ws = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     ws.send(clientFrame(false, 0x1, Buffer.from("fra")));
     ws.send(clientFrame(false, 0x0, Buffer.from("gmen")));
     ws.send(clientFrame(true, 0x0, Buffer.from("ted")));
@@ -71,9 +74,9 @@ describe("overlay server", () => {
   });
 
   it("closes a client whose fragments pass the size cap and keeps serving", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const port = await server.start(0);
-    const ws = await RawWs.connect(port, "/ws");
+    const ws = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     // Twenty 60 KB fragments assemble to 1.2 MB. No single frame is too big,
     // so only the per-message cap can stop it.
     const fragment = Buffer.alloc(60_000, 0x61);
@@ -92,7 +95,7 @@ describe("overlay server", () => {
 
   it("destroys a malformed upgrade request and keeps serving", async () => {
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     const port = await server.start(0);
     const { data, closed } = await rawExchange(
       port,
@@ -111,7 +114,7 @@ describe("overlay server", () => {
   });
 
   it("stops promptly while a keep-alive client holds its socket open", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const port = await server.start(0);
     const agent = new http.Agent({ keepAlive: true });
     await new Promise<void>((resolve, reject) => {
@@ -130,7 +133,7 @@ describe("overlay server", () => {
   });
 
   it("stops promptly while a request is still waiting for its answer", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     let sawRequest: () => void = () => undefined;
     const requested = new Promise<void>((resolve) => {
       sawRequest = resolve;

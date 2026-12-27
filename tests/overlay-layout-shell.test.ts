@@ -26,9 +26,18 @@ import {
 } from "../src/shared/overlay-layout";
 import { normalizeBuiltinTts } from "../src/shared/tts-builtin";
 import { tempDir } from "./helpers/tmp";
+import { testAuth, testSigner, TEST_ROOT_SECRET, stripPageTickets } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 const VERSION = "0.18.0";
 const servedPage = (html: string): string => applyPageTickets(html, {});
+
+/** Fetch a document route keyed, and normalize its inline ticket set for structural comparison. */
+async function page(port: number, path: string): Promise<string> {
+  const res = await fetch(`http://127.0.0.1:${port}${path}${path.includes("?") ? "&" : "?"}key=${TEST_ROOT_SECRET}`);
+  return stripPageTickets(await res.text());
+}
 
 describe("adopted layout geometry", () => {
   it("places chat from the preset box, locks alerts to the canvas, and matches the speech card percents", () => {
@@ -100,7 +109,7 @@ describe("layout shell", () => {
 
   it("keeps the old combined page when overlay-layout.json is absent", async () => {
     const started = await start();
-    const vertical = await fetch(`http://127.0.0.1:${started.port}/overlay?preset=vertical`).then((res) => res.text());
+    const vertical = await page(started.port, "/overlay?preset=vertical");
     const legacy = servedPage(buildCombinedOverlay({
       alertsHtml: servedPage(buildAlertsPage(VERSION).html),
       chatHtml: servedPage(buildChatOverlayPage(VERSION).html),
@@ -109,9 +118,9 @@ describe("layout shell", () => {
     }));
     expect(vertical).toBe(legacy);
     expect(vertical).not.toContain("/ws/layout");
-    expect(await fetch(`http://127.0.0.1:${started.port}/overlay/chat`).then((res) => res.text())).toBe(servedPage(buildChatOverlayPage(VERSION).html));
-    expect(await fetch(`http://127.0.0.1:${started.port}/overlay?layer=chat`).then((res) => res.text())).toBe(servedPage(buildChatOverlayPage(VERSION).html));
-    expect(await fetch(`http://127.0.0.1:${started.port}/overlay?layer=alerts`).then((res) => res.text())).toBe(servedPage(buildAlertsPage(VERSION).html));
+    expect(await page(started.port, "/overlay/chat")).toBe(servedPage(buildChatOverlayPage(VERSION).html));
+    expect(await page(started.port, "/overlay?layer=chat")).toBe(servedPage(buildChatOverlayPage(VERSION).html));
+    expect(await page(started.port, "/overlay?layer=alerts")).toBe(servedPage(buildAlertsPage(VERSION).html));
     expect(fs.existsSync(path.join(started.dir, "overlay-layout.json"))).toBe(false);
   });
 
@@ -124,7 +133,7 @@ describe("layout shell", () => {
       x: 1632, y: 0, width: 288, height: 1080, rotation: 0,
     });
 
-    const shell = await fetch(`http://127.0.0.1:${port}/overlay?preset=vertical`).then((res) => res.text());
+    const shell = await page(port, "/overlay?preset=vertical");
     const legacy = buildCombinedOverlay({
       alertsHtml: servedPage(buildAlertsPage(VERSION).html),
       chatHtml: servedPage(buildChatOverlayPage(VERSION).html),
@@ -156,17 +165,17 @@ describe("layout shell", () => {
       expect(hosted).toContain('getElementById("sc-tts-faces")');
     }
 
-    expect(await fetch(`http://127.0.0.1:${port}/overlay/chat`).then((res) => res.text())).toBe(servedPage(buildChatOverlayPage(VERSION).html));
-    expect(await fetch(`http://127.0.0.1:${port}/overlay?layer=chat`).then((res) => res.text())).toBe(servedPage(buildChatOverlayPage(VERSION).html));
-    expect(await fetch(`http://127.0.0.1:${port}/overlay?layer=alerts`).then((res) => res.text())).toBe(servedPage(buildAlertsPage(VERSION).html));
-    expect(await fetch(`http://127.0.0.1:${port}/overlay?layer=tts`).then((res) => res.text())).toBe(servedPage(buildTtsOverlayPage("")));
+    expect(await page(port, "/overlay/chat")).toBe(servedPage(buildChatOverlayPage(VERSION).html));
+    expect(await page(port, "/overlay?layer=chat")).toBe(servedPage(buildChatOverlayPage(VERSION).html));
+    expect(await page(port, "/overlay?layer=alerts")).toBe(servedPage(buildAlertsPage(VERSION).html));
+    expect(await page(port, "/overlay?layer=tts")).toBe(servedPage(buildTtsOverlayPage("")));
     expect(servedPage(buildChatOverlayPage(VERSION).html)).toContain('get("fit") === "widget"');
     expect(servedPage(buildChatOverlayPage(VERSION).html)).toContain('log.style.left = rect.left + "px"');
 
     expect(await rawUpgrade(port, "/ws/nope")).toBe(404);
-    const layoutSocket = new WebSocket(`ws://127.0.0.1:${port}/ws/layout`);
+    const layoutSocket = new WebSocket(`ws://127.0.0.1:${port}/ws/layout?ticket=${authSigner.mintSocketTicket("layout")}`);
     const layoutFrames: { type?: string; layout?: { widgets?: { type?: string; transform?: { x?: number } }[] } }[] = [];
-    const ttsSocket = new WebSocket(`ws://127.0.0.1:${port}/ws/tts`);
+    const ttsSocket = new WebSocket(`ws://127.0.0.1:${port}/ws/tts?ticket=${authSigner.mintSocketTicket("tts")}`);
     const ttsFrames: { type?: string }[] = [];
     layoutSocket.addEventListener("message", (event) => {
       layoutFrames.push(JSON.parse(String(event.data)) as { type?: string });
@@ -247,7 +256,7 @@ describe("layout shell", () => {
     expect(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).toBe(beforeSecond);
 
     started.ctx.host.redeems = null;
-    const withoutAlerts = await fetch(`http://127.0.0.1:${port}/overlay`).then((res) => res.text());
+    const withoutAlerts = await page(port, "/overlay");
     expect(withoutAlerts).toBe(servedPage(buildChatOverlayPage(VERSION).html));
     expect(withoutAlerts).not.toContain("/ws/layout");
     layoutSocket.close();
@@ -257,14 +266,14 @@ describe("layout shell", () => {
   it("leaves a newer layout file untouched and keeps the old page", async () => {
     const started = await start();
     fs.writeFileSync(path.join(started.dir, "overlay-layout.json"), `${JSON.stringify({ version: 2, secret: "keep" }, null, 2)}\n`);
-    const page = await fetch(`http://127.0.0.1:${started.port}/overlay?preset=vertical`).then((res) => res.text());
-    expect(page).toBe(servedPage(buildCombinedOverlay({
+    const pageHtml = await page(started.port, "/overlay?preset=vertical");
+    expect(pageHtml).toBe(servedPage(buildCombinedOverlay({
       alertsHtml: servedPage(buildAlertsPage(VERSION).html),
       chatHtml: servedPage(buildChatOverlayPage(VERSION).html),
       layer: "both",
       preset: "vertical",
     })));
-    expect(page).not.toContain("/ws/layout");
+    expect(pageHtml).not.toContain("/ws/layout");
     await expect(started.engine.adoptOverlayLayout("default")).rejects.toThrow(/version 2/);
     expect(JSON.parse(fs.readFileSync(path.join(started.dir, "overlay-layout.json"), "utf8")).version).toBe(2);
   });
@@ -350,7 +359,7 @@ describe("layout shell", () => {
     const dir = existing ?? tempDir("cleric-layout-shell-");
     if (!existing) dirs.push(dir);
     const bus = new ChatBus();
-    const server = new OverlayServer(() => bus.messages, new Logger(null));
+    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: testAuth() });
     servers.push(server);
     const port = await server.start(0);
     const ctx = fakeContext(dir, bus, server);

@@ -11,6 +11,9 @@ import { redactChat } from "../src/shared/mcp-tools";
 import type { ChatMessage } from "../src/shared/types";
 import { RawWs } from "./helpers/raw-ws";
 import { tempDir } from "./helpers/tmp";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 const servers: OverlayServer[] = [];
 
@@ -64,7 +67,7 @@ async function recent(port: number, token?: string): Promise<{ status: number; t
 async function startWithService(messages: ChatMessage[]): Promise<{ service: McpService; port: number; dir: string }> {
   const dir = tempDir("cleric-mcp-chat-recent-");
   const log = new Logger(null);
-  const server = new OverlayServer(() => messages, log);
+  const server = new OverlayServer(() => messages, log, { auth: testAuth() });
   servers.push(server);
   const service = new McpService({
     dir,
@@ -79,7 +82,7 @@ async function startWithService(messages: ChatMessage[]): Promise<{ service: Mcp
 
 describe("GET /api/chat/recent token gate", () => {
   it("answers 401 on a bare OverlayServer with no guard set", async () => {
-    const server = new OverlayServer(() => [message(1)], new Logger(null));
+    const server = new OverlayServer(() => [message(1)], new Logger(null), { auth: testAuth() });
     servers.push(server);
     const port = await server.start(0);
     const res = await recent(port, "anything");
@@ -308,10 +311,10 @@ describe("WebSocket snapshot filter", () => {
       message(2, { deskOnly: true, plainText: "desk only line", segments: [{ type: "text", text: "desk only line" }] }),
       message(3, { deleted: true, plainText: "deleted line", segments: [{ type: "text", text: "deleted line" }] }),
     ];
-    const server = new OverlayServer(() => messages, new Logger(null));
+    const server = new OverlayServer(() => messages, new Logger(null), { auth: testAuth() });
     servers.push(server);
     const port = await server.start(0);
-    const ws = await RawWs.connect(port, "/ws");
+    const ws = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     try {
       const snapshotText = () =>
         ws.frames().find((frame) => frame.opcode === 0x1 && frame.payload.toString("utf8").includes("\"type\":\"snapshot\""))?.payload.toString("utf8") ?? "";

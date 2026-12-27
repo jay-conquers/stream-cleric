@@ -187,7 +187,7 @@ export function refusalPage(): string {
   </style>
 </head>
 <body>
-  <p>This overlay source needs the current overlay URL from Stream Cleric.</p>
+  <p>This overlay source needs the current overlay URL from Stream Cleric. Copy it in Stream Cleric under Settings → Integrations → Overlay key, and paste it into this source's URL.</p>
   <script>${refusalBubbleScript()}</script>
 </body>
 </html>`;

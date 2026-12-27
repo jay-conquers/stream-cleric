@@ -24,6 +24,9 @@ import {
   type RewardRow,
 } from "../src/shared/redeems";
 import type { WithoutSeq, AppEvent } from "../src/shared/types";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 const placement = { ...DEFAULT_VIDEO_PLACEMENT };
 
@@ -321,7 +324,7 @@ function play(engine: RedeemEngine, redemptionId: string, rewardId: string, titl
 }
 
 async function start(random: () => number, dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-sound-play-"))) {
-  const server = new OverlayServer(() => [], new Logger(null));
+  const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
   const port = await server.start(0);
   const events: WithoutSeq<AppEvent>[] = [];
   const ctx = {
@@ -360,7 +363,7 @@ async function start(random: () => number, dir = fs.mkdtempSync(path.join(os.tmp
 }
 
 async function connect(port: number): Promise<{ socket: WebSocket; next: () => Promise<string> }> {
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts`);
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts?ticket=${authSigner.mintSocketTicket("alerts")}`);
   const messages: string[] = [];
   let waiting: ((value: string) => void) | null = null;
   let hello: (() => void) | null = null;

@@ -37,6 +37,9 @@ import type { StreamEvent } from "../src/shared/stream-event";
 import { normalizeBuiltinTts } from "../src/shared/tts-builtin";
 import { expectPrivateMode } from "./expect-mode";
 import { tempDir } from "./helpers/tmp";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 const VERSION = "0.18.0";
 const box: WidgetTransform = { x: 940, y: 520, width: 40, height: 40, rotation: 0 };
@@ -286,7 +289,7 @@ describe("overlay library widgets", () => {
     const goal = screen.layout?.widgets.find((widget) => widget.type === "builtin.goal");
     if (!goal) throw new Error("missing goal");
     const chatBefore = fs.readFileSync(path.join(started.dir, "chat-overlay.json"), "utf8");
-    const socket = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout`);
+    const socket = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?ticket=${authSigner.mintSocketTicket("layout")}`);
     const frames: { type?: string; event?: { text?: string }; rows?: { id: string; current: number }[] }[] = [];
     socket.addEventListener("message", (event) => {
       frames.push(JSON.parse(String(event.data)) as { type?: string });
@@ -302,7 +305,7 @@ describe("overlay library widgets", () => {
     expect(frames.find((frame) => frame.type === "goals")?.rows).toEqual([{ id: goal.id, current: 1 }]);
     expect(fs.readFileSync(path.join(started.dir, "chat-overlay.json"), "utf8")).toBe(chatBefore);
     expect(fs.readFileSync(path.join(started.dir, "overlay-layout.json"), "utf8")).not.toContain("secret.example");
-    const again = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout`);
+    const again = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?ticket=${authSigner.mintSocketTicket("layout")}`);
     const recent: { type?: string; events?: unknown[] }[] = [];
     again.addEventListener("message", (message) => {
       recent.push(JSON.parse(String(message.data)) as { type?: string; events?: unknown[] });
@@ -434,7 +437,7 @@ async function start(): Promise<{ dir: string; port: number; engine: ChatOverlay
   const dir = tempDir("cleric-widget-engine-");
   heldDirs.push(dir);
   const bus = new ChatBus();
-  const server = new OverlayServer(() => bus.messages, new Logger(null));
+  const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: testAuth() });
   heldServers.push(server);
   const port = await server.start(0);
   const ctx = fakeContext(dir, bus, server);

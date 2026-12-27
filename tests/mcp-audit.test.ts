@@ -19,6 +19,7 @@ import { setDurablePerformer, writeAtomically } from "../src/shared/durable-writ
 import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX, MCP_RATE_LIMITS } from "../src/shared/mcp-policy";
 import { AUDITED_READ_TOOL_NAMES, READ_TOOL_NAMES, isAuditedReadTool } from "../src/shared/mcp-tools";
 import { redactText } from "../src/shared/redact";
+import { testAuth } from "./helpers/overlay-auth";
 
 const servers: OverlayServer[] = [];
 
@@ -613,7 +614,7 @@ async function start(options: {
   for (const label of options.labels ?? ["Cursor"]) tokens.push((await store.create(label)).secret);
   const audit = new McpAudit(dir);
   const log = new Logger(null);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   syncMcpRoute(server, true, createMcpRouteHandler({
     desk: options.read ?? desk(),
@@ -1310,7 +1311,7 @@ describe("mcp audit session ids", () => {
     await store.setGrants(created.state.tokens[0]?.id ?? "", { ask: true });
     const audit = new McpAudit(dir);
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     syncMcpRoute(server, true, createMcpRouteHandler({ desk: desk({ ttsSkip: async () => undefined }), tokens: () => store.records(), log, version: "0.37.4", audit }));
     const port = await server.start(0);
@@ -1479,7 +1480,7 @@ describe("mcp audit export channel", () => {
   it("saves the full audit where the person chose, and writes nothing when the save is cancelled", async () => {
     const dir = tempDir("cleric-mcp-audit-export-");
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     const service = new McpService({
       dir,

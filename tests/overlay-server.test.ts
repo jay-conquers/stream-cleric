@@ -3,10 +3,13 @@ import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 import { until } from "./helpers/fetch-router";
 import { RawWs, clientFrame, rawExchange } from "./helpers/raw-ws";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 describe("overlay server routes", () => {
   it("answers an unknown route with a 404 and a plain error body", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const port = await server.start(0);
     const res = await fetch(`http://127.0.0.1:${port}/no-such-page`);
     expect(res.status).toBe(404);
@@ -17,10 +20,10 @@ describe("overlay server routes", () => {
 
 describe("overlay server broadcasts", () => {
   it("delivers one broadcast to every connected client", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const port = await server.start(0);
-    const first = await RawWs.connect(port, "/ws");
-    const second = await RawWs.connect(port, "/ws");
+    const first = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
+    const second = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     expect(server.clientCount("/ws")).toBe(2);
     server.broadcast({ type: "roll-call", n: 1 });
     const heard = (ws: RawWs) =>
@@ -33,10 +36,10 @@ describe("overlay server broadcasts", () => {
   });
 
   it("keeps broadcasting to the survivors when one client dies mid-stream", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const port = await server.start(0);
-    const survivor = await RawWs.connect(port, "/ws");
-    const casualty = await RawWs.connect(port, "/ws");
+    const survivor = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
+    const casualty = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     expect(server.clientCount("/ws")).toBe(2);
     // No close frame, no warning: the socket just vanishes, like a killed OBS.
     casualty.destroy();
@@ -51,9 +54,9 @@ describe("overlay server broadcasts", () => {
   });
 
   it("forgets a client that half-closes its socket without a close frame", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const port = await server.start(0);
-    const ws = await RawWs.connect(port, "/ws");
+    const ws = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     expect(server.clientCount("/ws")).toBe(1);
     // A killed OBS can leave the TCP connection half-open: FIN arrives
     // ("end") but the socket never fully closes, so "close" never fires.
@@ -66,11 +69,11 @@ describe("overlay server broadcasts", () => {
 
 describe("overlay server frame handling", () => {
   it("ignores a frame with a reserved opcode and keeps the connection usable", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const texts: string[] = [];
     server.onClientText((text) => texts.push(text));
     const port = await server.start(0);
-    const ws = await RawWs.connect(port, "/ws");
+    const ws = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     ws.send(clientFrame(true, 0x3, Buffer.from("nonsense")));
     ws.sendText("still here");
     await until(() => texts.length > 0, "text after the bad frame");
@@ -80,9 +83,9 @@ describe("overlay server frame handling", () => {
   });
 
   it("closes a client that declares a frame over the size cap, with 1009", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const port = await server.start(0);
-    const ws = await RawWs.connect(port, "/ws");
+    const ws = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     // A 64-bit length header announcing 2 MB. The server must refuse on the
     // header alone, without waiting for the payload to arrive.
     const header = Buffer.alloc(14);
@@ -99,9 +102,9 @@ describe("overlay server frame handling", () => {
   });
 
   it("closes a client whose fragments assemble past the size cap, with 1009", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const port = await server.start(0);
-    const ws = await RawWs.connect(port, "/ws");
+    const ws = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     const fragment = Buffer.alloc(60_000, 0x62);
     for (let i = 0; i < 20; i++) {
       ws.send(clientFrame(i === 19, i === 0 ? 0x1 : 0x0, fragment));
@@ -120,11 +123,11 @@ describe("overlay server frame handling", () => {
 describe("overlay server speech socket", () => {
   it("answers a speech ping and logs speech overlay connect and disconnect with counts", async () => {
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     const texts: string[] = [];
     server.onClientText((text) => texts.push(text));
     const port = await server.start(0);
-    const ws = await RawWs.connect(port, "/ws/tts");
+    const ws = await RawWs.connect(port, `/ws/tts?ticket=${authSigner.mintSocketTicket("tts")}`);
     await until(() => log.lines.some((line) => line.includes("speech overlay connected") && line.includes("\"clients\":1")));
     ws.sendText(JSON.stringify({ type: "tts-ping" }));
     await ws.until((data) => data.toString("utf8").includes("\"type\":\"tts-pong\""));
@@ -138,7 +141,7 @@ describe("overlay server speech socket", () => {
 
 describe("overlay server lifecycle", () => {
   it("stops and restarts on the same port", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const port = await server.start(0);
     await server.stop();
     await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
@@ -146,24 +149,24 @@ describe("overlay server lifecycle", () => {
     expect(again).toBe(port);
     const health = await fetch(`http://127.0.0.1:${port}/health`).then((res) => res.status);
     expect(health).toBe(200);
-    const ws = await RawWs.connect(port, "/ws");
+    const ws = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     expect(server.clientCount("/ws")).toBe(1);
     ws.destroy();
     await server.stop();
   });
 
   it("refuses new upgrades once stop has begun", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const port = await server.start(0);
     const stopping = server.stop();
-    await expect(RawWs.connect(port, "/ws")).rejects.toThrow();
+    await expect(RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`)).rejects.toThrow();
     await stopping;
     expect(server.clientCount("/ws")).toBe(0);
   });
 
   it("destroys a malformed upgrade request and keeps serving", async () => {
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     const port = await server.start(0);
     const { data, closed } = await rawExchange(
       port,

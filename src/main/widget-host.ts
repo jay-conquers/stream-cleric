@@ -31,6 +31,16 @@ const ASSET_PATH = /^\/overlay\/widget\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 const AUDIO = /\.(mp3|ogg|wav)$/i;
 const MEDIA_ID = /^[a-f0-9]{16,64}$/;
 
+/**
+ * Frame-level rate budget per (clientId, instance id) over one 10 s `allow`
+ * window (#806). Dispatch's per-command budgets in the same window sum to
+ * 62 (ready 8 + log 20 + store 30 + audio 4); a legitimate widget never sends
+ * more than a handful of frames per window, so 200 is far above the busiest
+ * legitimate flow while still bounding the locate/registry work an attacker can
+ * force before any command is even parsed.
+ */
+export const FRAME_RATE_BUDGET = 200;
+
 export interface WidgetClient {
   editor: boolean;
   layoutId: string;
@@ -109,8 +119,8 @@ export class WidgetHost {
     live: (clientId: string) => Partial<Record<LiveValueKey, string>>;
     /** A package wrote a log line the editor can show. */
     onLog?: () => void;
-    /** Ticket mint/verify wiring (SA-2). Absent means the host was built without the binding. */
-    auth?: WidgetAuth;
+    /** Ticket mint/verify wiring (SA-2). Required (#884) — a host is never built without it. */
+    auth: WidgetAuth;
   }) {
     this.file = path.join(deps.dir, "widget-store.json");
     this.memory = readStore(readJson(this.file));
@@ -176,11 +186,9 @@ export class WidgetHost {
    * always lands inside that ≤120 s window and still gets a fresh ticket.
    */
   mintTicketsFor(clientId: string): void {
-    const auth = this.deps.auth;
-    if (!auth) return;
+    const signer = this.deps.auth.signer();
     const instances = this.packageInstances(clientId);
     if (instances.length === 0) return;
-    const signer = auth.signer();
     const nowSeconds = signer.nowSeconds();
     const tickets: { instanceId: string; ticket: string; exp: number; doc: string }[] = [];
     for (const instanceId of instances) {
@@ -216,12 +224,10 @@ export class WidgetHost {
    * instance, `conn` == this connection — and not expired. Any failure → drop.
    */
   private verifyStamp(clientId: string, id: string, ticket: unknown, inst: unknown): boolean {
-    const auth = this.deps.auth;
-    if (!auth) return true;
     if (typeof ticket !== "string") return false;
     const held = this.delivered.get(sessionKey(clientId, id));
     if (!held || held !== ticket) return false;
-    const claims = auth.signer().verify(ticket);
+    const claims = this.deps.auth.signer().verify(ticket);
     if (!claims || claims.scp !== "widget" || claims.inst !== id || claims.conn !== clientId) return false;
     return inst === id;
   }
@@ -234,7 +240,6 @@ export class WidgetHost {
    * a stamped-but-invalid frame is never a bootstrap (SA-2F F3).
    */
   private bootstrapReady(clientId: string, id: string, ticket: unknown, message: unknown): boolean {
-    if (!this.deps.auth) return false;
     if (typeof ticket === "string") return false;
     const command = parseWidgetCommand(message);
     if (!command || command.type !== "ready") return false;
@@ -246,14 +251,11 @@ export class WidgetHost {
   /**
    * No-data verification (SA-2 deliverable 5): a package document is served only
    * with a valid `doc` ticket bound to exactly that widget's document. A widget
-   * ticket is a frame stamp and never authorizes a document. A host with no auth
-   * wiring bypasses the check and serves as before.
+   * ticket is a frame stamp and never authorizes a document.
    */
   private documentAuthorized(instanceId: string, credential: string | undefined): boolean {
-    const auth = this.deps.auth;
-    if (!auth) return true;
     if (typeof credential !== "string") return false;
-    const claims = auth.signer().verify(credential);
+    const claims = this.deps.auth.signer().verify(credential);
     if (!claims) return false;
     // A `doc` credential is presentation-only: it must be bound to exactly this
     // widget's document, and it can never authorize a different instance (SA-3,
@@ -275,6 +277,11 @@ export class WidgetHost {
     if (!parsed || typeof parsed !== "object") return;
     const row = parsed as { type?: unknown; id?: unknown; message?: unknown; ticket?: unknown; inst?: unknown; refresh?: unknown };
     if (row.type !== "widget-up" || typeof row.id !== "string") return;
+    // Frame-level rate gate (#806): consulted before any verifyStamp/locate/dispatch
+    // work, right after the cheap shape checks. A flood of frames past the budget
+    // is dropped silently, like every other refusal in this handler, so it cannot
+    // force registry/manifest work per frame.
+    if (!this.allow(`frame:${clientId}:${row.id}`, FRAME_RATE_BUDGET)) return;
     if (!this.verifyStamp(clientId, row.id, row.ticket, row.inst)) {
       if (!this.bootstrapReady(clientId, row.id, row.ticket, row.message)) return;
     }
@@ -380,9 +387,8 @@ export class WidgetHost {
       // Refresh-ready (design §6 / SA-2 deliverable 3): a synthetic `ready` from
       // the shell re-mints the ticket without the session/payload side effects —
       // unless no session exists for (connection, instance), in which case it is
-      // a real ready. Gated on the auth wiring so a host with no binding (tests
-      // that predate it) treats a `refresh:true` ready as a plain ready (F8).
-      if (this.deps.auth && refresh && this.sessions.has(sessionKey(clientId, located.id))) {
+      // a real ready.
+      if (refresh && this.sessions.has(sessionKey(clientId, located.id))) {
         this.mintTicketsFor(clientId);
         return;
       }

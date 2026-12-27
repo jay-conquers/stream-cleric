@@ -27,6 +27,7 @@ import {
   visibleToolNames,
 } from "../src/shared/mcp-policy";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 /**
  * #626: ask_test runs one Ask profile's whole answer pipeline, the memory
@@ -187,7 +188,7 @@ async function start(options: {
   if (options.optOut) await store.setOptOut(id, options.optOut);
   const audit = new McpAudit(dir);
   const log = new Logger(null);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   const testAskText = vi.fn(async () => ANSWER);
   syncMcpRoute(server, true, createMcpRouteHandler({

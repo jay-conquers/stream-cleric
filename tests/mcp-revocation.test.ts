@@ -11,6 +11,7 @@ import { defaultMcpGrants, MCP_CATEGORIES, type McpGrants } from "../src/shared/
 import { MCP_RESOURCES, READ_TOOL_NAMES } from "../src/shared/mcp-tools";
 import { toolCategory } from "../src/shared/mcp-policy";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 /**
  * G1 revocation propagation: a token's live state follows its stored state.
@@ -206,7 +207,7 @@ async function start(options: {
   const log = new Logger(null);
   const board = new AskBoard();
   const admitted: string[] = [];
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   const handler = createMcpRouteHandler({
     desk: options.read ?? desk(),
@@ -679,7 +680,7 @@ describe("#608 a held Ask session follows its token", () => {
   it("closes the held stream when the switch is turned off through McpService", async () => {
     const dir = tempDir("cleric-mcp-revocation-service-");
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     const board = new AskBoard();
     const service = new McpService({ dir, log, server, version: "0.40.1", desk: () => desk(), board });

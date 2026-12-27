@@ -13,6 +13,7 @@ import { confirmSentence, planMcpCall, rateBucket, toolClass, toolGranted, type 
 import { LIVE_TOOL_NAMES } from "../src/shared/mcp-tools";
 import { tempDir } from "./helpers/tmp";
 import { createBot, startHttp, type BotFixture } from "./helpers/bot";
+import { testAuth } from "./helpers/overlay-auth";
 
 /**
  * bot_command_invoke on the MCP side (#580): the planner's screens, the
@@ -109,7 +110,7 @@ async function start(options: { read?: McpReadDesk; confirm?: McpConfirmer; conf
   if (options.optOut) await store.setOptOut(store.state().tokens[0]?.id ?? "", { actWithoutAsking: true });
   const audit = new McpAudit(dir);
   const log = new Logger(null);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   syncMcpRoute(server, true, createMcpRouteHandler({
     desk: options.read ?? desk(),
@@ -442,7 +443,7 @@ describe("bot_command_invoke", () => {
     const read = desk({ invokeBotCommand });
     const dir = tempDir("cleric-mcp-command-invoke-service-");
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     const service = new McpService({ dir, log, server, version: "0.39.0", desk: () => read, confirm: async () => "allow" });
     await service.setEnabled(true);

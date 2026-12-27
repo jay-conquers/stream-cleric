@@ -5,6 +5,9 @@ import { Logger } from "../src/shared/logger";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { OverlayServer } from "../src/main/server";
 import { buildChimeWav } from "../src/shared/chat-alert";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 describe("overlay action sound", () => {
   it("ignores an unknown alert message and leaves redeem playback alone", () => {
@@ -29,7 +32,7 @@ describe("overlay action sound", () => {
   });
 
   it("serves only a held clip on loopback and sends no file path", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const clips = new ActionClips();
     clips.register(server);
     const port = await server.start(0);
@@ -41,7 +44,7 @@ describe("overlay action sound", () => {
     expect(JSON.stringify(frame)).not.toContain(secretPath);
     expect(JSON.stringify(frame)).not.toContain("file");
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts?ticket=${authSigner.mintSocketTicket("alerts")}`);
     const received: string[] = [];
     await new Promise<void>((resolve, reject) => {
       ws.addEventListener("message", (event) => {

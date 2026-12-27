@@ -22,6 +22,7 @@ import { WIDGET_UNPACKED_BYTES, WIDGET_ZIP_BYTES, checkPackageFiles } from "../s
 import { OverlayPackageConfirm } from "../src/renderer/components/OverlayPackageConfirm";
 import { expectPrivateMode } from "./expect-mode";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 const VERSION = "0.18.0";
 const PNG = Buffer.from(
@@ -488,7 +489,7 @@ describe("layout package canvas", () => {
 async function start(): Promise<{ dir: string; engine: ChatOverlayEngine }> {
   const dir = freshDir();
   const bus = new ChatBus();
-  const server = new OverlayServer(() => bus.messages, new Logger(null));
+  const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: testAuth() });
   servers.push(server);
   await server.start(0);
   const ctx: AppContext = {

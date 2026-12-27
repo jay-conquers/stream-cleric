@@ -25,6 +25,9 @@ import {
 } from "../src/shared/chat-overlay";
 import type { ChatMessage } from "../src/shared/types";
 import type { AppContext } from "../src/main/stages/types";
+import { testAuth, testSigner, TEST_ROOT_SECRET } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 const now = 1_700_000_000_000;
 
@@ -287,14 +290,14 @@ describe("chat overlay socket", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-chat-"));
     dirs.push(dir);
     const bus = new ChatBus();
-    const server = new OverlayServer(() => bus.messages, new Logger(null));
+    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: testAuth() });
     servers.push(server);
     const port = await server.start(0);
     const engine = new ChatOverlayEngine(fakeContext(dir, bus, server));
     engines.push(engine);
     await engine.start();
 
-    const page = await fetch(`http://127.0.0.1:${port}/overlay/chat`);
+    const page = await fetch(`http://127.0.0.1:${port}/overlay/chat?key=${TEST_ROOT_SECRET}`);
     expect(page.headers.get("cache-control")).toBe("no-store");
     const html = await page.text();
     expect(html).toContain(engine.overlayHash);
@@ -303,7 +306,7 @@ describe("chat overlay socket", () => {
     bus.push(message({ id: "bot", username: "nightbot", displayName: "Nightbot", plainText: "nope", timestamp: Date.now() }));
     bus.delete("live");
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/overlay-chat?preset=vertical`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/overlay-chat?preset=vertical&ticket=${authSigner.mintSocketTicket("chat", { preset: "vertical" })}`);
     const frames: { type?: string; overlayHash?: string; lines?: { id: string }[]; style?: { id: string } }[] = [];
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("overlay socket timed out")), 4000);
@@ -325,7 +328,7 @@ describe("chat overlay socket", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-hide-"));
     dirs.push(dir);
     const bus = new ChatBus();
-    const server = new OverlayServer(() => bus.messages, new Logger(null));
+    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: testAuth() });
     servers.push(server);
     const port = await server.start(0);
     const ctx = fakeContext(dir, bus, server);
@@ -397,7 +400,7 @@ describe("chat overlay socket", () => {
       timestamp: Date.now(),
     }));
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/overlay-chat?preset=default`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/overlay-chat?preset=default&ticket=${authSigner.mintSocketTicket("chat", { preset: "default" })}`);
     const frames: { type?: string; lines?: { id: string }[] }[] = [];
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("overlay socket timed out")), 4000);
@@ -422,7 +425,7 @@ describe("chat overlay socket", () => {
     const png = path.join(dir, "card.png");
     fs.writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
     const bus = new ChatBus();
-    const server = new OverlayServer(() => bus.messages, new Logger(null));
+    const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: testAuth() });
     servers.push(server);
     const port = await server.start(0);
     const engine = new ChatOverlayEngine(fakeContext(dir, bus, server));
@@ -432,7 +435,7 @@ describe("chat overlay socket", () => {
     const missing = await fetch(`http://127.0.0.1:${port}/overlay/tts-card`);
     expect(missing.status).toBe(404);
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/tts`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/tts?ticket=${authSigner.mintSocketTicket("tts")}`);
     const frames: { type?: string; legacy?: boolean; image?: boolean; volume?: number; plate?: boolean; show?: boolean; badge?: boolean; progress?: boolean; plateFill?: string; motion?: boolean }[] = [];
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("speech socket timed out")), 4000);

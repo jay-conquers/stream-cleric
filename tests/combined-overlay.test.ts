@@ -5,6 +5,9 @@ import { buildCombinedOverlay } from "../src/main/redeems/combined-overlay";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { OverlayServer } from "../src/main/server";
 import { overlayLinks } from "../src/shared/overlay-address";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 describe("combined overlay", () => {
   const alerts = buildAlertsPage("0.15.0");
@@ -41,9 +44,9 @@ describe("combined overlay", () => {
   });
 
   it("counts an alerts socket only while it is open", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const port = await server.start(0);
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts?ticket=${authSigner.mintSocketTicket("alerts")}`);
     await new Promise<void>((resolve, reject) => {
       ws.addEventListener("open", () => resolve());
       ws.addEventListener("error", () => reject(new Error("alerts socket failed")));

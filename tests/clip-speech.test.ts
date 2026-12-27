@@ -10,6 +10,9 @@ import { ShoutoutClips } from "../src/main/shoutout-clips";
 import { defaultAlertsFile, sampleAlertEvent } from "../src/shared/alerts";
 import { PresentationLock } from "../src/shared/presentation-lock";
 import type { ChatMessage } from "../src/shared/types";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 const servers: OverlayServer[] = [];
 const dirs: string[] = [];
@@ -216,7 +219,7 @@ describe("shoutout clip done-signal pin", () => {
     for (const body of [{}, { id: "" }, { id: "0".repeat(32) }]) {
       const res = await fetch(`http://127.0.0.1:${harness.port}/overlay/shoutout-clip/done`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-overlay-ticket": authSigner.mintSocketTicket("alerts") },
         body: JSON.stringify(body),
       });
       expect(res.status).toBe(204);
@@ -229,7 +232,7 @@ describe("shoutout clip done-signal pin", () => {
 
     const done = await fetch(`http://127.0.0.1:${harness.port}/overlay/shoutout-clip/done`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-overlay-ticket": authSigner.mintSocketTicket("alerts") },
       body: JSON.stringify({ id }),
     });
     expect(done.status).toBe(204);
@@ -359,7 +362,7 @@ async function openHarness(): Promise<{
 }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sc-clip-speech-"));
   dirs.push(dir);
-  const server = new OverlayServer(() => [], new Logger(null));
+  const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
   servers.push(server);
   const lock = new PresentationLock();
   const logs: Array<{ message: string; extra?: Record<string, unknown> }> = [];
@@ -397,7 +400,7 @@ async function openHarness(): Promise<{
   });
   const port = await server.start(0);
   const plays: Array<Record<string, unknown>> = [];
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts`);
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts?ticket=${authSigner.mintSocketTicket("alerts")}`);
   await new Promise<void>((resolve, reject) => {
     socket.addEventListener("open", () => resolve());
     socket.addEventListener("error", () => reject(new Error("overlay socket failed")));

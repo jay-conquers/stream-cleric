@@ -24,6 +24,9 @@ import {
 } from "../src/shared/overlay-preview";
 import { OverlayCanvas } from "../src/renderer/components/OverlayCanvas";
 import { tempDir } from "./helpers/tmp";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 const VERSION = "0.18.0";
 
@@ -92,12 +95,12 @@ describe("preview test delivery", () => {
     await started.engine.saveOverlayWidgetSettings(goal.id, { current: 4 });
     const before = fs.readFileSync(path.join(started.dir, "overlay-layout.json"), "utf8");
 
-    const editor = collect(`ws://127.0.0.1:${started.port}/ws/layout?editor=1`);
-    const stream = collect(`ws://127.0.0.1:${started.port}/ws/layout`);
-    const alerts = collect(`ws://127.0.0.1:${started.port}/ws/alerts`);
-    const speech = collect(`ws://127.0.0.1:${started.port}/ws/tts`);
-    const chatEditor = collect(`ws://127.0.0.1:${started.port}/ws/overlay-chat?preset=default&editor=1`);
-    const chatLive = collect(`ws://127.0.0.1:${started.port}/ws/overlay-chat?preset=default`);
+    const editor = collect(`ws://127.0.0.1:${started.port}/ws/layout?editor=1&ticket=${authSigner.mintSocketTicket("layout", { ed: 1 })}`);
+    const stream = collect(`ws://127.0.0.1:${started.port}/ws/layout?ticket=${authSigner.mintSocketTicket("layout")}`);
+    const alerts = collect(`ws://127.0.0.1:${started.port}/ws/alerts?ticket=${authSigner.mintSocketTicket("alerts")}`);
+    const speech = collect(`ws://127.0.0.1:${started.port}/ws/tts?ticket=${authSigner.mintSocketTicket("tts")}`);
+    const chatEditor = collect(`ws://127.0.0.1:${started.port}/ws/overlay-chat?preset=default&editor=1&ticket=${authSigner.mintSocketTicket("chat", { preset: "default", ed: 1 })}`);
+    const chatLive = collect(`ws://127.0.0.1:${started.port}/ws/overlay-chat?preset=default&ticket=${authSigner.mintSocketTicket("chat", { preset: "default" })}`);
     await Promise.all([editor.open, stream.open, alerts.open, speech.open, chatEditor.open, chatLive.open]);
     await waitFor(() => editor.frames.some((frame) => frame.type === "layout") && stream.frames.some((frame) => frame.type === "layout"));
 
@@ -132,7 +135,7 @@ describe("preview test delivery", () => {
     expect(fs.readFileSync(path.join(started.dir, "overlay-layout.json"), "utf8")).toBe(before);
     expect(editor.frames.some((frame) => frame.type === "audio-owner" && frame.owner === true)).toBe(false);
 
-    const late = collect(`ws://127.0.0.1:${started.port}/ws/layout`);
+    const late = collect(`ws://127.0.0.1:${started.port}/ws/layout?ticket=${authSigner.mintSocketTicket("layout")}`);
     await late.open;
     await waitFor(() => late.frames.some((frame) => frame.type === "layout"));
     expect(late.frames.some((frame) => frame.type === "stream-event" || frame.type === "event-recent" || frame.type === "preview-speech")).toBe(false);
@@ -216,7 +219,7 @@ async function start(
   const dir = tempDir("cleric-preview-");
   dirs.push(dir);
   const bus = new ChatBus();
-  const server = new OverlayServer(() => bus.messages, new Logger(null));
+  const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: testAuth() });
   servers.push(server);
   const port = await server.start(0);
   const ctx = fakeContext(dir, bus, server);

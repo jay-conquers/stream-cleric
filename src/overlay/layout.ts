@@ -868,7 +868,7 @@ window.__layoutSpeechFrame = true;
       return;
     }
     if (plan.action === "bubble") {
-      try { if (framed) window.parent.postMessage({ type: "sc-auth-failed" }, "*"); } catch {}
+      try { if (framed) window.parent.postMessage({ type: "sc-auth-failed" }, window.location.origin); } catch {}
       return;
     }
     scheduleLayoutReconnect();

@@ -3,10 +3,11 @@ import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { buildChatOverlayPage } from "../src/main/chat/page";
 import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
+import { testAuth } from "./helpers/overlay-auth";
 
 describe("overlay urls", () => {
   it("still serves /overlay/alerts and /overlay/chat", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const alerts = buildAlertsPage("0.5.0");
     const chat = buildChatOverlayPage("0.5.0");
     server.registerRoute("GET", "/overlay/alerts", (_req, res) => {

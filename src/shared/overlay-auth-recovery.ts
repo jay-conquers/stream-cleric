@@ -41,3 +41,14 @@ export function socketFailureAction(input: {
 export function authReloadAllowed(now: number, lastReloadAt: number): boolean {
   return now - lastReloadAt >= AUTH_RELOAD_MIN_MS;
 }
+
+/**
+ * The trust decision for an `sc-auth-failed` message (#805): a message is acted
+ * on only when it came from this app's own origin. Every legitimate poster is
+ * this app's own framed sub-document, served from the same loopback origin, so
+ * an installed widget (or any other same-window page) posting the message from
+ * a different origin must not be able to force a reload.
+ */
+export function authFailedMessageTrusted(origin: string, ownOrigin: string): boolean {
+  return origin === ownOrigin;
+}

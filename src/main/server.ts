@@ -31,6 +31,14 @@ const MAX_MESSAGE_BYTES = 1_000_000;
 const MAX_SOCKET_BUFFER_BYTES = 4_000_000;
 /** Protocol ping interval. A client that has not answered the previous ping is closed on the next tick. */
 const LIVENESS_PING_MS = 30_000;
+/**
+ * `/overlay/socket-status` probe budget (#848): at most this many probes per
+ * path per window. Legitimate pages probe at most once per failure cycle
+ * (reloads are already rate-limited to 1/10 s), so 30/min is far above real use
+ * while still closing the bulk-validity/cap oracle.
+ */
+const SOCKET_STATUS_PROBE_LIMIT = 30;
+const SOCKET_STATUS_PROBE_WINDOW_MS = 60_000;
 
 export type RouteHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean | void> | boolean | void;
 
@@ -51,18 +59,17 @@ export interface SocketOpenInfo {
 }
 
 /**
- * Ticket auth wiring passed by the runtime (design §5). A server constructed
- * with it authenticates every socket, document, and side-door request; a server
- * constructed without it (tests that predate the auth work) admits as before.
- * RuntimeCore always wires it, so in the app enforcement always applies.
+ * Ticket auth wiring passed by the runtime (design §5). A server always carries
+ * it — the constructor no longer admits an unwired state (#884) — so every
+ * socket, document, and side-door request is authenticated.
  */
 export interface OverlayServerAuth {
   /** The current ticket signer, rotation-aware. */
   signer: () => TicketSigner;
   /**
    * Constant-time check of a document fetch's `?key=`. The document routes
-   * (design §4) use it; socket upgrades never do. Optional so older test
-   * wiring keeps compiling, but a wired server without it refuses key fetches.
+   * (design §4) use it; socket upgrades never do. Optional, so a wired server
+   * without it refuses key fetches.
    */
   verifyRootKey?: (presented: string) => boolean;
 }
@@ -91,20 +98,18 @@ export class OverlayServer {
   private livenessTimer: ReturnType<typeof setInterval> | null = null;
   private readonly livenessMs: number;
   private readonly nowMs: () => number;
-  private readonly auth: OverlayServerAuth | undefined;
+  private readonly auth: OverlayServerAuth;
+  /** Probe timestamps per path, for the `/overlay/socket-status` budget (#848). */
+  private readonly probeHits = new Map<string, number[]>();
 
   constructor(
     private readonly recent: () => ChatMessage[],
     private readonly log: Logger,
-    options: { livenessMs?: number; nowMs?: () => number; auth?: OverlayServerAuth } = {},
+    options: { livenessMs?: number; nowMs?: () => number; auth: OverlayServerAuth },
   ) {
     this.livenessMs = options.livenessMs ?? LIVENESS_PING_MS;
     this.nowMs = options.nowMs ?? (() => Date.now());
     this.auth = options.auth;
-  }
-
-  private get wired(): boolean {
-    return this.auth !== undefined;
   }
 
   registerRoute(method: string, pathname: string, handler: RouteHandler): void {
@@ -152,7 +157,7 @@ export class OverlayServer {
   }
 
   /** The ticket auth wiring the runtime passed in, for stages that mint or verify tickets (SA-2). */
-  get overlayAuth(): OverlayServerAuth | undefined {
+  get overlayAuth(): OverlayServerAuth {
     return this.auth;
   }
 
@@ -245,17 +250,13 @@ export class OverlayServer {
 
   /**
    * Side-door admission (design §8): the `x-overlay-ticket` header must carry a
-   * valid ticket whose scope is exactly `scope`. A server with no auth wiring
-   * (tests that predate the auth work) has no tickets to check, so it admits.
-   * The header value is never logged.
+   * valid ticket whose scope is exactly `scope`. The header value is never logged.
    */
   checkSideDoor(req: IncomingMessage, scope: Scope): boolean {
-    const auth = this.auth;
-    if (!auth) return true;
     const header = req.headers["x-overlay-ticket"];
     const token = typeof header === "string" ? header : Array.isArray(header) ? header[0] : undefined;
     if (!token) return false;
-    const claims = auth.signer().verify(token);
+    const claims = this.auth.signer().verify(token);
     return !!claims && claims.scp === scope;
   }
 
@@ -292,8 +293,6 @@ export class OverlayServer {
    * refreshed here (SA-2 / §4).
    */
   private pushRefresh(): void {
-    const auth = this.auth;
-    if (!auth) return;
     const nowSec = Math.floor(this.nowMs() / 1000);
     for (const client of this.clients) {
       if (!client.claims || !client.scope) continue;
@@ -318,12 +317,12 @@ export class OverlayServer {
       // first mint rather than re-anchoring to each refreshed `exp`.
       const orig = client.claims.orig ?? client.claims.exp - SOCKET_TICKET_TTL_S;
       if (nowSec - orig >= SOCKET_SESSION_CAP_S) continue;
-      const fresh = auth.signer().mintSocketTicket(client.scope, {
+      const fresh = this.auth.signer().mintSocketTicket(client.scope, {
         preset: client.claims.preset,
         layout: client.claims.layout,
         ed: client.claims.ed,
       }, orig);
-      const verified = auth.signer().verify(fresh);
+      const verified = this.auth.signer().verify(fresh);
       if (!verified) continue;
       client.send(JSON.stringify({ type: "ticket-refresh", scope: client.scope, ticket: fresh, exp: verified.exp }));
       client.ticketExp = verified.exp;
@@ -362,16 +361,30 @@ export class OverlayServer {
    * probe performs the same whitelist/ticket/cap checks and returns the same
    * status, without a 101 and without logging. 503 means pool backoff; 401
    * means the page reloads (design §4).
+   *
+   * #848: the unknown-path 404 and the invalid-ticket 401 collapse to one 401,
+   * and a per-path probe budget (30/60 s) bounds how many times a prober can
+   * turn a candidate ticket into a status. Past the budget the answer is 401 —
+   * the same as an invalid ticket — so the limiter itself leaks nothing.
    */
   private handleSocketStatus(url: URL, res: ServerResponse): void {
     const pathname = url.searchParams.get("path") ?? "";
     const scope = PATH_SCOPE.get(pathname) ?? null;
+    // #848: an unknown path and an invalid/wrong-scope ticket collapse to the
+    // same 401 — the path set is public in the page JS, so the 404/401
+    // distinction only served a prober.
     if (!scope) {
-      sendEmptyStatus(res, 404);
+      sendEmptyStatus(res, 401);
       return;
     }
     const claims = this.readTicket(url, scope);
     if (!claims) {
+      sendEmptyStatus(res, 401);
+      return;
+    }
+    // Per-path probe budget: at most 30 probes per 60 s. Past the budget, answer
+    // 401 — the same as an invalid ticket — so the limiter itself leaks nothing.
+    if (!this.allowProbe(pathname)) {
       sendEmptyStatus(res, 401);
       return;
     }
@@ -380,6 +393,19 @@ export class OverlayServer {
       return;
     }
     sendEmptyStatus(res, 204);
+  }
+
+  /** Budget a `/overlay/socket-status` probe, keyed per path (WidgetHost.allow shape). */
+  private allowProbe(pathname: string): boolean {
+    const now = this.nowMs();
+    const rows = (this.probeHits.get(pathname) ?? []).filter((at) => now - at < SOCKET_STATUS_PROBE_WINDOW_MS);
+    if (rows.length >= SOCKET_STATUS_PROBE_LIMIT) {
+      this.probeHits.set(pathname, rows);
+      return false;
+    }
+    rows.push(now);
+    this.probeHits.set(pathname, rows);
+    return true;
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -482,7 +508,7 @@ export class OverlayServer {
   private readTicket(url: URL, scope: Scope | null): TicketClaims | null {
     const token = url.searchParams.get("ticket");
     if (!token) return null;
-    const claims = this.auth?.signer().verify(token) ?? null;
+    const claims = this.auth.signer().verify(token);
     if (!claims || claims.scp !== scope) return null;
     return claims;
   }
@@ -515,22 +541,19 @@ export class OverlayServer {
       socket.destroy();
       return;
     }
-    let claims: TicketClaims | null = null;
-    if (this.wired) {
-      claims = this.readTicket(url, scope);
-      if (!claims) {
-        // Identical empty 401 for missing/malformed/bad-signature/expired/
-        // wrong-scope. No WWW-Authenticate (a challenge would make CEF prompt
-        // instead of rendering), and no per-attempt log line.
-        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-        socket.destroy();
-        return;
-      }
-      if (this.scopeCount(scope) >= SCOPE_CAP[scope]) {
-        socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-        socket.destroy();
-        return;
-      }
+    const claims = this.readTicket(url, scope);
+    if (!claims) {
+      // Identical empty 401 for missing/malformed/bad-signature/expired/
+      // wrong-scope. No WWW-Authenticate (a challenge would make CEF prompt
+      // instead of rendering), and no per-attempt log line.
+      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    if (this.scopeCount(scope) >= SCOPE_CAP[scope]) {
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      socket.destroy();
+      return;
     }
     if (this.clients.size >= MAX_CLIENTS) {
       socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
@@ -561,29 +584,21 @@ export class OverlayServer {
       }
       // Path gate (design §5/F5): a leaked ticket admits only its own scope, so
       // these text commands are delivered only from the socket that owns them.
-      if (claims) {
-        const type = frameType(text);
-        if (type === "tts-done" && url.pathname !== "/ws/tts") return;
-        if (type === "overlay-hello" && url.pathname !== "/ws/alerts") return;
-      }
+      const type = frameType(text);
+      if (type === "tts-done" && url.pathname !== "/ws/tts") return;
+      if (type === "overlay-hello" && url.pathname !== "/ws/alerts") return;
       for (const listener of this.textListeners) listener(text);
     });
     client.id = crypto.randomUUID();
     client.path = url.pathname;
     client.scope = scope;
     client.claims = claims;
-    client.ticketExp = claims?.exp ?? 0;
+    client.ticketExp = claims.exp;
     client.refreshSentForExp = 0;
-    if (claims) {
-      // Identity comes from the verified claims; the query params are not read.
-      client.preset = claims.preset ?? "";
-      client.editor = claims.ed === 1;
-      client.layoutId = (claims.layout ?? "").trim();
-    } else {
-      client.preset = url.searchParams.get("preset") ?? "";
-      client.editor = url.searchParams.get("editor") === "1";
-      client.layoutId = (url.searchParams.get("layout") ?? "").trim();
-    }
+    // Identity comes from the verified claims; the query params are not read.
+    client.preset = claims.preset ?? "";
+    client.editor = claims.ed === 1;
+    client.layoutId = (claims.layout ?? "").trim();
     client.openedAt = this.nowMs();
     this.clients.add(client);
     if (url.pathname === "/ws/alerts") {

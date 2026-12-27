@@ -21,6 +21,7 @@ import type { ShortlistCandidate } from "../src/shared/highlights-shortlist";
 import { redactHighlightsReview } from "../src/shared/mcp-tools";
 import { planMcpCall } from "../src/shared/mcp-policy";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 /**
  * MS-8 (#753): the MCP surface reaches parity with the compilation work the
@@ -91,7 +92,7 @@ async function start(desk: McpReadDesk, confirm: McpConfirmer = async () => "all
   const id = store.state().tokens[0]?.id ?? "";
   await store.setGrants(id, grants);
   const audit = new McpAudit(dir);
-  const server = new OverlayServer(() => [], new Logger(null));
+  const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
   servers.push(server);
   syncMcpRoute(server, true, createMcpRouteHandler({ desk, tokens: () => store.records(), log: new Logger(null), version: "0.45.0", confirm, audit }));
   return { port: await server.start(0), token: created.secret, audit };

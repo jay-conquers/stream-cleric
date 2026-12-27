@@ -14,6 +14,7 @@ import { voiceFileUrl } from "../src/shared/piper-voices";
 import { CHARACTER_PREVIEW_LINE } from "../src/shared/character-voice";
 import { ASK_CHARACTER_PLAIN } from "../src/shared/ask-ai";
 import type { AppContext } from "../src/main/stages/types";
+import { testAuth } from "./helpers/overlay-auth";
 
 const VOICE_ID = "test-voice";
 const MODEL_NAME = "test.onnx";
@@ -147,7 +148,7 @@ async function setup(): Promise<{ engine: ChatOverlayEngine; modelPath: string }
   const host: PathHost = { platform: process.platform, homedir: dir, env: {} };
   usePathHost(host);
   const bus = new ChatBus();
-  const server = new OverlayServer(() => bus.messages, new Logger(null));
+  const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: testAuth() });
   servers.push(server);
   const engine = new ChatOverlayEngine(fakeContext(dir, bus, server), fakeFetch());
   engines.push(engine);

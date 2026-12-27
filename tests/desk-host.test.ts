@@ -8,6 +8,7 @@ import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 import { ConfigGuard } from "../src/shared/config-guard";
 import { buildChimeWav } from "../src/shared/chat-alert";
+import { testAuth } from "./helpers/overlay-auth";
 
 describe("one desk does not share another desk's memory", () => {
   it("keeps file notices on the guard that read the file", () => {
@@ -22,7 +23,7 @@ describe("one desk does not share another desk's memory", () => {
   });
 
   it("serves a clip only from the desk that held it", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const left = new DeskHost();
     const right = new DeskHost();
     left.clips.register(server);

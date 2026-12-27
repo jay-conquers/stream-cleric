@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import path from "node:path";
-import { ensurePrivateDir, readJson, writePrivateJson } from "../shared/private-file";
+import { ensurePrivateDir, readJson, tightenFile, writePrivateJson } from "../shared/private-file";
 import { createTicketSigner, type TicketSigner } from "./overlay-tickets";
 
 /**
@@ -51,6 +51,13 @@ export class OverlayAuthStore {
     this.key = deriveKey(this.secret);
     this.currentSigner = createTicketSigner(this.key);
     this.persisted = !generated;
+    if (!generated) {
+      // #847: re-apply owner-only permissions to a secret file that already
+      // exists, so a copied-in or chmod-loosened root does not sit world-readable.
+      // Best-effort — tightenFile swallows its own errors and never adds a
+      // failure path to construction.
+      tightenFile(this.file);
+    }
     if (generated) {
       // The first persist is a queued unit like any other. If it fails, the store
       // still runs on the generated secret in memory and the next rotate() first

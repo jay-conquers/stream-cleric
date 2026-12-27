@@ -19,6 +19,7 @@ import { layoutFrame, normalizeOverlayLayout } from "../src/shared/overlay-layou
 import type { AppContext } from "../src/main/stages/types";
 import { RawWs } from "./helpers/raw-ws";
 import { until } from "./helpers/fetch-router";
+import { testAuth } from "./helpers/overlay-auth";
 
 const KEY = Buffer.from("sa2-test-signing-key-0123456789abcdef", "utf8");
 const VERSION = "0.18.0";
@@ -111,7 +112,7 @@ interface Sent {
 }
 
 /** A WidgetHost whose `send` records (clientId, event) pairs. */
-function makeHost(dir: string, auth?: OverlayServerAuth, client?: (id: string) => { editor: boolean; layoutId: string } | null): { host: WidgetHost; sent: Sent[] } {
+function makeHost(dir: string, auth: OverlayServerAuth = testAuth(), client?: (id: string) => { editor: boolean; layoutId: string } | null): { host: WidgetHost; sent: Sent[] } {
   const sent: Sent[] = [];
   const widgetHost = new WidgetHost({
     dir,
@@ -296,13 +297,13 @@ describe("SA-2 serve no-data verification", () => {
     expect(wrong.status).toBe(401);
   });
 
-  it("bypasses the check when the host has no auth wiring", async () => {
+  it("always enforces: a document without a credential is refused (no unwired bypass)", async () => {
     const dir = tmpdir();
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const { host } = makeHost(dir);
     const granted = await host.serve(`/overlay/widget/${WIDGET_ID}`);
-    expect(granted.status).toBe(200);
+    expect(granted.status).toBe(401);
   });
 });
 
@@ -334,16 +335,16 @@ describe("SA-2 shell ticket hold", () => {
   });
 });
 
-describe("SA-2 host with no auth wiring", () => {
-  it("dispatches a ticketless ready when the host was built without auth, as before the binding", async () => {
+describe("SA-2 host is always wired", () => {
+  it("bootstraps a ticketless ready for a bound instance: mints tickets and loads", async () => {
     const dir = tmpdir();
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const { host, sent } = makeHost(dir);
     host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }));
     expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
-    // No widget-tickets frame is minted without the auth wiring.
-    expect(sent.some((row) => row.event.type === "widget-tickets")).toBe(false);
+    // The lapse bootstrap mints fresh tickets for the connection.
+    expect(sent.some((row) => row.event.type === "widget-tickets")).toBe(true);
   });
 });
 
@@ -611,18 +612,18 @@ describe("SA-2F document seam credential cases (F5)", () => {
   });
 });
 
-describe("SA-2F refresh-ready gate with no auth wiring (F8)", () => {
-  it("a refresh:true ready on an unwired host re-loads exactly as before the binding", async () => {
+describe("SA-2F refresh-ready gate (wired, F8)", () => {
+  it("a refresh:true ready on a wired host re-mints without a duplicate load", async () => {
     const dir = tmpdir();
     writePackage(dir);
     await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
     const { host, sent } = makeHost(dir);
     host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }));
     expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
-    // A refresh:true ready with an existing session must still re-load when the
-    // host carries no binding to refresh.
+    // A refresh:true ready with an existing session re-mints the ticket instead
+    // of loading again.
     host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, undefined, undefined, true));
-    expect(widgetDownEvents(sent, "widget-load").length).toBe(2);
+    expect(widgetDownEvents(sent, "widget-load").length).toBe(1);
   });
 });
 
