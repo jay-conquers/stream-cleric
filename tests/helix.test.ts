@@ -776,6 +776,39 @@ describe("helix clips and VODs", () => {
     expect(videos[0]?.durationSec).toBeNull();
   });
 
+  it("follows the archive cursor past the first 100 videos to find an older VOD (#837)", async () => {
+    const urls: string[] = [];
+    const firstPage = Array.from({ length: 100 }, (_, index) => ({
+      id: `new-${index}`,
+      title: `New ${index}`,
+      created_at: new Date(Date.parse("2026-12-25T00:00:00Z") - index * 60_000).toISOString(),
+      published_at: "2026-12-25T01:00:00Z",
+      duration: "1h0m0s",
+      muted_segments: null,
+    }));
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      urls.push(url);
+      const after = new URL(url).searchParams.get("after");
+      const data = after === "page-2"
+        ? [{
+          id: "older-match",
+          title: "The older stream",
+          created_at: "2026-11-01T00:00:00Z",
+          published_at: "2026-11-01T01:00:00Z",
+          duration: "2h0m0s",
+          muted_segments: null,
+        }]
+        : firstPage;
+      return new Response(JSON.stringify({ data, ...(after ? {} : { pagination: { cursor: "page-2" } }) }), { status: 200 });
+    };
+    const videos = await helixWith(fetchImpl).getArchivedVideos("42", 100);
+    expect(urls).toHaveLength(2);
+    expect(urls[1]).toContain("after=page-2");
+    expect(videos).toHaveLength(101);
+    expect(videos.at(-1)?.id).toBe("older-match");
+  });
+
   it("falls back to 20 when the archived-video page size is not finite", async () => {
     const urls: string[] = [];
     const fetchImpl: typeof fetch = async (input) => {

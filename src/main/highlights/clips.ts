@@ -110,6 +110,8 @@ export interface SegmentRecord {
   height?: number | null;
   /** The clip's ffprobe-measured frame rate, set when `ready` (MS-5; feeds the render spec). */
   fps?: number | null;
+  /** Whether the downloaded clip has an audio stream (MS-6/#844; a VOD tile may not). */
+  hasAudio?: boolean;
   /** Why a `failed` segment failed. */
   reason?: string;
 }
@@ -155,8 +157,9 @@ export function clipTitle(name: string, dateYmd: string, rangeStartSec: number, 
  * - Overlapping or adjacent padded spans merge.
  * - Each merged span tiles into tiles of at most `CLIP_TILE_MAX_SEC` of unique
  *   coverage, with `CLIP_TILE_OVERLAP_SEC` of overlap between adjacent tiles.
- * - One clip per tile: `vod_offset` is the tile's end plus the pad, and the
- *   requested duration is `min(CLIP_MAX_SEC, tile length + 2·PAD)`.
+ * - One clip per tile: `vod_offset` is the requested end inside the VOD, and
+ *   the requested duration is `min(CLIP_MAX_SEC, tile length + 2·PAD)`, with
+ *   both ends clipped to `[0, vodDurationSec]` (#834).
  *
  * INVARIANT: every pick is fully covered by the union of its tiles' clips;
  * slop lands only in the pads at the span extremes, never inside a pick. A
@@ -164,7 +167,8 @@ export function clipTitle(name: string, dateYmd: string, rangeStartSec: number, 
  * always covered by the previous tile's trailing pad (the 2s overlap plus 5s
  * of pad), and the first tile's dropped leading pad is exactly the span's
  * leading pad. The last (partial) tile is always fully covered by its own
- * clip because a short tile's duration is `length + 2·PAD ≤ 60`.
+ * clip because a short tile's duration is `length + 2·PAD ≤ 60`. A pick at a
+ * VOD boundary gets its pad clipped rather than a request outside the VOD.
  */
 export function planTiles(picks: readonly HighlightPick[], vodDurationSec: number, name: string, dateYmd: string): ClipTile[] {
   const spans: { start: number; end: number; pick: number }[] = [];
@@ -191,8 +195,12 @@ export function planTiles(picks: readonly HighlightPick[], vodDurationSec: numbe
     let cursor = span.start;
     while (cursor < span.end) {
       const end = Math.min(cursor + CLIP_TILE_MAX_SEC, span.end);
-      const durationSec = Math.min(CLIP_MAX_SEC, end - cursor + 2 * CLIP_PAD_SEC);
-      const vodOffsetSec = Math.round(end + CLIP_PAD_SEC);
+      // The padded request is clipped to the VOD, never before 0 or past its
+      // duration (#834). The tile's own coverage (startSec/endSec) is the
+      // already-clamped span the pick geometry uses.
+      const requestStart = Math.max(0, Math.round(cursor - CLIP_PAD_SEC));
+      const vodOffsetSec = Math.min(vodDurationSec, Math.round(end + CLIP_PAD_SEC));
+      const durationSec = Math.min(CLIP_MAX_SEC, Math.max(0, vodOffsetSec - requestStart));
       // The clip's actual VOD extent, for deciding which picks it covers.
       const clipStart = vodOffsetSec - durationSec;
       const tilePicks = span.picks.filter((pickIndex) => {
@@ -205,7 +213,7 @@ export function planTiles(picks: readonly HighlightPick[], vodDurationSec: numbe
         endSec: end,
         vodOffsetSec,
         durationSec,
-        title: clipTitle(name, dateYmd, cursor - CLIP_PAD_SEC, end + CLIP_PAD_SEC),
+        title: clipTitle(name, dateYmd, requestStart, vodOffsetSec),
         picks: tilePicks,
       });
       if (end >= span.end) break;
@@ -297,6 +305,8 @@ export interface MediaRange {
   inSec: number;
   /** End offset inside the file, in seconds. */
   outSec: number;
+  /** Whether the segment's file has audio. Absent means the pre-#844 shape (audio assumed). */
+  hasAudio?: boolean;
 }
 
 /** The media plan for one pick: the disjoint slices of tile files that cover it. */
@@ -349,7 +359,13 @@ export function planPickMedia(
       const end = Math.min(pick.endSec, clipEnd);
       if (end <= start + epsilon) continue;
       const file = record?.localFile ?? null;
-      ranges.push({ segmentId: tile.id, file, inSec: start - clipStart, outSec: end - clipStart });
+      ranges.push({
+        segmentId: tile.id,
+        file,
+        inSec: start - clipStart,
+        outSec: end - clipStart,
+        ...(record?.hasAudio === false ? { hasAudio: false } : {}),
+      });
       if (start > next + epsilon && !reason) reason = "The clip media does not cover this moment.";
       next = end;
       const rangeReason = segmentMediaReason(record, file, filePresent);
@@ -386,9 +402,22 @@ function segmentMediaReason(
   return "";
 }
 
-/** The readiness refusal every render path uses, so review and render speak with one voice. */
-export function clipReadinessRefusal(notReady: readonly { startSec: number; endSec: number }[]): string {
-  const named = notReady.map((pick) => `${formatClipClock(pick.startSec)}–${formatClipClock(pick.endSec)}`).join(", ");
+/**
+ * The readiness refusal every render path uses, so review and render speak
+ * with one voice. Each moment names its source (#839): a multi-source
+ * compilation must say which stream's media is missing. The optional resolver
+ * returns the source's display name from its key; without one the sentence
+ * keeps the pre-#839 range-only shape for compatibility.
+ */
+export function clipReadinessRefusal(
+  notReady: readonly { startSec: number; endSec: number; sourceKey?: string }[],
+  sourceNameFor?: (sourceKey: string | undefined) => string | undefined,
+): string {
+  const named = notReady.map((pick) => {
+    const range = `${formatClipClock(pick.startSec)}–${formatClipClock(pick.endSec)}`;
+    const source = sourceNameFor?.(pick.sourceKey);
+    return source ? `${source} · ${range}` : range;
+  }).join(", ");
   return `These moments have no clip media yet: ${named}. Review the run again so its clips finish.`;
 }
 
@@ -515,6 +544,7 @@ function parseSegment(value: unknown): SegmentRecord | null {
   if (typeof row.width === "number" && Number.isFinite(row.width)) record.width = row.width;
   if (typeof row.height === "number" && Number.isFinite(row.height)) record.height = row.height;
   if (typeof row.fps === "number" && Number.isFinite(row.fps)) record.fps = row.fps;
+  if (typeof row.hasAudio === "boolean") record.hasAudio = row.hasAudio;
   if (typeof row.reason === "string") record.reason = row.reason;
   return record;
 }

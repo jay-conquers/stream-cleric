@@ -262,9 +262,35 @@ export class SessionStore {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     await writePrivateJson(this.signalsFile(sessionId), signals);
     this.rows = [row, ...this.rows.filter((existingRow) => existingRow.sessionId !== sessionId)];
-    this.prune();
-    await this.save();
+    const removed = this.prune();
+    // #836(b): the index save lands first. Only a successful save lets the
+    // pruned rows' signals files go; a failed save leaves them in place, so
+    // the on-disk index never points at a deleted signal.
+    const saved = await this.save();
+    if (saved) for (const sessionId of removed) this.removeSignalsFile(sessionId);
     return { ...row, binding: { ...row.binding } };
+  }
+
+  /**
+   * Release every session link to a finished run (#836c). A discarded run's
+   * rows become prunable under the normal count/window rules, exactly as if
+   * the run had never been recorded.
+   */
+  async releaseRun(runId: string): Promise<void> {
+    let changed = false;
+    this.rows = this.rows.map((row) => {
+      if (row.runId !== runId && !(row.runIds ?? []).includes(runId)) return row;
+      changed = true;
+      const next: SessionRow = { ...row };
+      if (next.runId === runId) delete next.runId;
+      if (next.runIds) {
+        const runIds = next.runIds.filter((id) => id !== runId);
+        if (runIds.length > 0) next.runIds = runIds;
+        else delete next.runIds;
+      }
+      return next;
+    });
+    if (changed) await this.save();
   }
 
   /** Replace a row's binding (the only negative-free field the service persists). */
@@ -300,8 +326,13 @@ export class SessionStore {
     return path.join(this.dir, `${sessionId}.signals.json`);
   }
 
-  /** Drop the oldest sessions past the count, and anything older than the window. A runId or pinned row never goes. */
-  private prune(): void {
+  /**
+   * Drop the oldest sessions past the count, and anything older than the
+   * window. A runId or pinned row never goes. Returns the removed session ids
+   * so their signals files are deleted only after the index save lands
+   * (#836b).
+   */
+  private prune(): string[] {
     const now = this.clock();
     const pinned = this.rows.filter((row) => row.runId !== undefined || this.isPinned(row.sessionId));
     const rest = this.rows
@@ -310,11 +341,9 @@ export class SessionStore {
       .sort((a, b) => b.startedAtMs - a.startedAtMs)
       .slice(0, SESSION_RETENTION_COUNT);
     const kept = new Set([...pinned, ...rest].map((row) => row.sessionId));
-    for (const row of this.rows) {
-      if (kept.has(row.sessionId)) continue;
-      this.removeSignalsFile(row.sessionId);
-    }
+    const removed = this.rows.filter((row) => !kept.has(row.sessionId)).map((row) => row.sessionId);
     this.rows = [...pinned, ...rest].sort((a, b) => b.startedAtMs - a.startedAtMs);
+    return removed;
   }
 
   private removeSignalsFile(sessionId: string): void {
@@ -325,8 +354,14 @@ export class SessionStore {
     }
   }
 
-  private save(): Promise<void> {
-    return writePrivateJson(this.indexFile, { version: INDEX_VERSION, rows: this.rows }).catch(() => undefined);
+  /** Persist the index; true only when the write actually landed (#836b). */
+  private async save(): Promise<boolean> {
+    try {
+      await writePrivateJson(this.indexFile, { version: INDEX_VERSION, rows: this.rows });
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 

@@ -7,6 +7,7 @@ import {
   formatCandidateRange,
   formatClock,
   formatDuration,
+  candidateRejectionKey,
   type HighlightsCandidateGroup,
   type HighlightsCandidateView,
   type HighlightsCandidatesView,
@@ -622,6 +623,7 @@ function CandidateGroupSection({
   group,
   picks,
   rejected,
+  multiSource,
   expanded,
   onToggleExpand,
   onPick,
@@ -630,13 +632,14 @@ function CandidateGroupSection({
   group: HighlightsCandidateGroup;
   picks: readonly HighlightPick[];
   rejected: readonly string[];
+  multiSource: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
   onPick: (candidate: HighlightsCandidateView) => void;
   onReject: (candidate: HighlightsCandidateView) => void;
 }) {
   const visible = group.candidates
-    .filter((candidate) => !rejected.includes(`${candidate.startSec}-${candidate.endSec}`))
+    .filter((candidate) => !rejected.includes(candidateRejectionKey(candidate, multiSource)))
     .map((candidate) => ({ candidate, picked: pickIndexForCandidate(candidate, picks) >= 0 }));
   const shown = expanded ? visible : visible.filter((item, index) => item.picked || index < 3);
   const hidden = visible.length - shown.length;
@@ -2397,7 +2400,8 @@ export function HighlightsView({
   const rejected = selectedRunId ? rejectedByRun[selectedRunId] ?? [] : [];
   const picks = activeSelection?.picks ?? [];
   const durationSec = activeCandidates?.durationSec ?? 0;
-  const visibleCandidates = activeCandidates?.candidates.filter((candidate) => !rejected.includes(`${candidate.startSec}-${candidate.endSec}`)) ?? [];
+  const multiSource = (activeCandidates?.groups?.length ?? 0) > 1;
+  const visibleCandidates = activeCandidates?.candidates.filter((candidate) => !rejected.includes(candidateRejectionKey(candidate, multiSource))) ?? [];
   const selectionTarget = resolveModelTarget(connections ?? [], highlights.selectionModel);
   const titlingTarget = resolveModelTarget(connections ?? [], highlights.titlingModel);
   const brains = {
@@ -2436,7 +2440,10 @@ export function HighlightsView({
   function rejectCandidate(candidate: HighlightsCandidateView): void {
     if (!selectedRunId) return;
     const runId = selectedRunId;
-    setRejectedByRun((current) => ({ ...current, [runId]: [...(current[runId] ?? []), `${candidate.startSec}-${candidate.endSec}`] }));
+    setRejectedByRun((current) => ({
+      ...current,
+      [runId]: [...(current[runId] ?? []), candidateRejectionKey(candidate, multiSource)],
+    }));
     const at = pickIndexForCandidate(candidate, picks);
     if (at >= 0) savePicks(runId, picks.filter((_, index) => index !== at));
   }
@@ -3024,6 +3031,7 @@ export function HighlightsView({
                   group={group}
                   picks={picks}
                   rejected={rejected}
+                  multiSource={multiSource}
                   expanded={expandedGroups[group.key] === true}
                   onToggleExpand={() => setExpandedGroups((current) => ({ ...current, [group.key]: !current[group.key] }))}
                   onPick={pickCandidate}
@@ -3044,7 +3052,7 @@ export function HighlightsView({
               </ul>
             )}
             {activeCandidates?.groups && activeCandidates.groups.length > 1
-              ? !activeCandidates.groups.some((group) => group.candidates.some((candidate) => !rejected.includes(`${candidate.startSec}-${candidate.endSec}`)))
+              ? !activeCandidates.groups.some((group) => group.candidates.some((candidate) => !rejected.includes(candidateRejectionKey(candidate, multiSource))))
                 ? (
                   <div className="alerts-empty" data-testid="highlights-all-rejected">
                     <p className="form-note">Every card was rejected.</p>

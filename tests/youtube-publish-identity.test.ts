@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { YoutubeDesk } from "../src/main/youtube/desk";
+import { flushDurableWrites } from "../src/shared/durable-write";
 import { BotStore, type YoutubeBotTokens } from "../packages/bot/src/store";
 import { YOUTUBE_OAUTH_SCOPE, YOUTUBE_UPLOAD_SCOPE } from "../src/shared/platform/youtube-scope";
 import type { YoutubeUploadSource } from "../src/shared/platform/youtube-upload";
@@ -21,9 +22,11 @@ const BOT_CHANNEL = "UCbotchannel00000000003";
 const dirs: string[] = [];
 
 afterEach(async () => {
-  // Desk token saves are intentionally fire-and-forget; let them land before
-  // the temp directory is removed.
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  // Desk token saves are intentionally fire-and-forget; drain the durable
+  // lane so they have actually landed before the temp directory is removed.
+  // (A fixed sleep raced the fsync-heavy write on loaded CI runners: the
+  // teardown deleted the directory mid-save and the write failed ENOENT.)
+  await flushDurableWrites();
   for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
   dirs.length = 0;
 });

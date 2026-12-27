@@ -618,9 +618,10 @@ describe("highlights runner transcription assertions", () => {
     const final = await runner.startRun("/tmp/rec.mp4");
     expect(final.report?.status).toBe("failed");
     expect(final.report?.failedStep).toBe("transcribe");
-    expect(final.report?.reason).toBe(ENV_MESSAGE);
+    // #839: the per-source failure names its source.
+    expect(final.report?.reason).toBe(`rec.mp4: ${ENV_MESSAGE}`);
     expect(final.steps.transcribe.status).toBe("failed");
-    expect(final.steps.transcribe.detail).toBe(ENV_MESSAGE);
+    expect(final.steps.transcribe.detail).toBe(`rec.mp4: ${ENV_MESSAGE}`);
     expect(counts()).toEqual({ transcribed: 0, mediaRuns: 0 });
   });
 
@@ -629,8 +630,8 @@ describe("highlights runner transcription assertions", () => {
     const final = await runner.startRun("/tmp/rec.mp4");
     expect(final.report?.status).toBe("failed");
     expect(final.report?.failedStep).toBe("transcribe");
-    expect(final.report?.reason).toBe(MODEL_MESSAGE);
-    expect(final.steps.transcribe.detail).toBe(MODEL_MESSAGE);
+    expect(final.report?.reason).toBe(`rec.mp4: ${MODEL_MESSAGE}`);
+    expect(final.steps.transcribe.detail).toBe(`rec.mp4: ${MODEL_MESSAGE}`);
     expect(counts()).toEqual({ transcribed: 0, mediaRuns: 0 });
   });
 
@@ -778,17 +779,17 @@ describe("highlights run record across a restart", () => {
 
     const failed = await runner.startRun("/tmp/rec.mp4");
     expect(failed.report?.status).toBe("failed");
-    expect(failed.report?.reason).toBe("Transcription failed.");
+    expect(failed.report?.reason).toBe("rec.mp4: Transcription failed.");
 
     // A restart leaves the same files under the runs root and nothing else.
     const restarted = makeStore(root, 50_000);
     const read = restarted.read(failed.runId);
     expect(read?.step).toBe("transcribe");
     expect(read?.steps.transcribe.status).toBe("failed");
-    expect(read?.steps.transcribe.detail).toBe("Transcription failed.");
+    expect(read?.steps.transcribe.detail).toBe("rec.mp4: Transcription failed.");
     expect(read?.report?.status).toBe("failed");
     expect(read?.report?.failedStep).toBe("transcribe");
-    expect(read?.report?.reason).toBe("Transcription failed.");
+    expect(read?.report?.reason).toBe("rec.mp4: Transcription failed.");
     expect(read?.createdAt).toBeTypeOf("number");
     expect(read?.heartbeat).toBeTypeOf("number");
     expect(read?.steps.transcribe.startedAt).toBeTypeOf("number");
@@ -796,7 +797,7 @@ describe("highlights run record across a restart", () => {
     const endedAt = read?.steps.transcribe.endedAt ?? 0;
     expect(endedAt).toBeGreaterThan(startedAt);
     // The page reads the same detail from the same manifest.
-    expect(restarted.listRuns().runs[0]?.stepDetail).toBe("Transcription failed.");
+    expect(restarted.listRuns().runs[0]?.stepDetail).toBe("rec.mp4: Transcription failed.");
   });
 
   it("interrupts a run abandoned mid-transcribe at the next launch and retries from its persisted chunks", async () => {

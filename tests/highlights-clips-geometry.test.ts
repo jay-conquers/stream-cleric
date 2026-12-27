@@ -38,14 +38,20 @@ describe("clip segmentation geometry", () => {
     expect(result[0]?.vodOffsetSec).toBeGreaterThanOrEqual(30);
   });
 
-  it("clamps a pick at the VOD start to zero", () => {
+  it("clamps a pick at the VOD start to zero, clipping the leading pad", () => {
     const result = tiles([{ startSec: 0, endSec: 20 }]);
-    expect(result[0]).toMatchObject({ startSec: 0, endSec: 25, vodOffsetSec: 30, durationSec: 35 });
+    // The span is [0, 25]; the request's leading pad is clipped at 0, so the
+    // clip covers exactly [0, 30], never [-5, 30] (#834).
+    expect(result[0]).toMatchObject({ startSec: 0, endSec: 25, vodOffsetSec: 30, durationSec: 30 });
+    expect(result[0]!.vodOffsetSec - result[0]!.durationSec).toBe(0);
   });
 
-  it("clamps a pick at the VOD end to the duration", () => {
+  it("clamps a pick at the VOD end to the duration, clipping the trailing pad", () => {
     const result = tiles([{ startSec: 3580, endSec: 3600 }]);
-    expect(result[0]).toMatchObject({ startSec: 3575, endSec: 3600, vodOffsetSec: 3605, durationSec: 35 });
+    // The span is [3575, 3600]; the request's trailing pad is clipped at the
+    // VOD duration, so the clip ends at 3600, never 3605 (#834).
+    expect(result[0]).toMatchObject({ startSec: 3575, endSec: 3600, vodOffsetSec: 3600, durationSec: 30 });
+    expect(result[0]!.vodOffsetSec).toBeLessThanOrEqual(DURATION);
   });
 
   it("merges two adjacent padded spans into one clip covering both picks", () => {

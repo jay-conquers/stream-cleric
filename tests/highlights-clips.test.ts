@@ -10,6 +10,7 @@ import { HighlightsService, type ClipsProvider } from "../src/main/highlights/se
 import {
   CLIPS_DOWNLOAD_WINDOW_MS,
   CLIPS_MAP_FILE,
+  CLIPS_POLL_INTERVAL_MS,
   downloadClipUrl,
   readSegmentMap,
   planTiles,
@@ -410,7 +411,8 @@ describe("clips step service surface", () => {
     expect(reviewed.state).toBe("in-review");
     const review = readReview(path.join(root, manifest.runId));
     expect(review.clips?.picks).toEqual([{ startSec: 10, endSec: 30, ready: false, muted: false }]);
-    await expect(service.approve(manifest.runId)).rejects.toThrow(/no clip media/i);
+    // The refusal names the failing source, not just the range (#839).
+    await expect(service.approve(manifest.runId)).rejects.toThrow(/no clip media yet: Past Broadcast/i);
   });
 
   it("approves once every pick has ready media", async () => {
@@ -837,6 +839,78 @@ describe("clips step SB1 fixes", () => {
     expect(final.steps.clips.status).toBe("done");
     const map = readSegmentMap(store.dirOf(manifest.runId));
     expect(Object.values(map.segments)[0]).toMatchObject({ clipId: "clip-1", state: "failed", reason: "The clip could not be confirmed — Twitch returned an error." });
+  });
+
+  // #835: pacing is time-based, even across a poll that showed progress.
+  it("never polls the confirm endpoint closer than the interval, even when a poll shows progress", async () => {
+    const root = tempDir();
+    const twoPicks = [{ startSec: 10, endSec: 30 }, { startSec: 100, endSec: 120 }];
+    const { store, manifest } = await writeTwitchRun(root, VOD_SOURCE, twoPicks);
+    const clips = fakeClips();
+    let clock = BASE;
+    let polls = 0;
+    const pollTimes: number[] = [];
+    const provider: ClipsProvider = {
+      ...clips.provider,
+      getClipsById: async (ids) => {
+        polls += 1;
+        pollTimes.push(clock);
+        return ids.map((id) => clipRow(id, polls === 1 && id === "clip-2" ? "pending" : "ready"));
+      },
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => clock,
+      clips: provider,
+      fetchImpl: fakeFetch(),
+      delayMs: async (ms) => {
+        clock += ms;
+      },
+    });
+    const final = await runner.startReview(manifest.runId);
+    expect(final.steps.clips.status).toBe("done");
+    expect(pollTimes.length).toBeGreaterThanOrEqual(2);
+    // The first poll resolved one clip, yet the next still waits the interval.
+    expect((pollTimes[1] ?? 0) - (pollTimes[0] ?? 0)).toBeGreaterThanOrEqual(CLIPS_POLL_INTERVAL_MS);
+    const records = Object.values(readSegmentMap(store.dirOf(manifest.runId)).segments);
+    expect(records.every((record) => record.state === "ready")).toBe(true);
+  });
+
+  // #835: one failing segment in a batch poll must not fail the others.
+  it("retries a failed batch per segment, so one bad segment cannot fail another", async () => {
+    const root = tempDir();
+    const twoPicks = [{ startSec: 10, endSec: 30 }, { startSec: 100, endSec: 120 }];
+    const { store, manifest } = await writeTwitchRun(root, VOD_SOURCE, twoPicks);
+    const clips = fakeClips();
+    const provider: ClipsProvider = {
+      ...clips.provider,
+      getClipsById: async (ids) => {
+        if (ids.length > 1) throw new Error("batch poll failed");
+        return ids.map((id) => {
+          if (id === "clip-2") throw new Error("this one segment failed");
+          return clipRow(id, "ready");
+        });
+      },
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: provider,
+      fetchImpl: fakeFetch(),
+    });
+    const final = await runner.startReview(manifest.runId);
+    expect(final.steps.clips.status).toBe("done");
+    const records = Object.values(readSegmentMap(store.dirOf(manifest.runId)).segments);
+    const good = records.find((record) => record.clipId === "clip-1");
+    const bad = records.find((record) => record.clipId === "clip-2");
+    expect(good).toMatchObject({ state: "ready" });
+    expect(bad).toMatchObject({ state: "failed", reason: "The clip could not be confirmed — Twitch returned an error." });
   });
 
   it("marks segments failed when the download poll errors", async () => {

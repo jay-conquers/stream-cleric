@@ -45,7 +45,6 @@ export class HighlightsPoolStore {
   private readonly clock: () => number;
   private entries: PoolEntry[] = [];
   private collections: PoolCollection[] = [];
-  private sessionPins: Record<string, number> = {};
 
   constructor(options: HighlightsPoolStoreOptions) {
     this.indexPath = path.join(highlightsRoot(options.configDir), "pool", "pool.json");
@@ -54,7 +53,6 @@ export class HighlightsPoolStore {
     const loaded = readIndex(readJson(this.indexPath));
     this.entries = loaded.entries;
     this.collections = loaded.collections;
-    this.sessionPins = loaded.sessionPins;
     tightenFile(this.indexPath);
   }
 
@@ -73,22 +71,13 @@ export class HighlightsPoolStore {
 
   /** Add entries (their poolIds already set), pinning any Twitch VOD session. */
   async addEntries(entries: PoolEntry[]): Promise<void> {
-    for (const entry of entries) {
-      this.entries.push(cloneEntry(entry));
-      if (entry.origin.source.kind === "twitch-vod") {
-        this.bumpPin(String(entry.origin.source.sessionStartedAtMs), 1);
-      }
-    }
+    for (const entry of entries) this.entries.push(cloneEntry(entry));
     await this.save();
   }
 
-  /** Remove one entry: unpin its session and delete its copied media. */
+  /** Remove one entry and delete its copied media. */
   async removeEntry(poolId: string): Promise<void> {
-    const removed = this.entries.find((entry) => entry.poolId === poolId);
     this.entries = this.entries.filter((entry) => entry.poolId !== poolId);
-    if (removed?.origin.source.kind === "twitch-vod") {
-      this.bumpPin(String(removed.origin.source.sessionStartedAtMs), -1);
-    }
     this.removeMediaDir(poolId);
     await this.save();
   }
@@ -97,12 +86,7 @@ export class HighlightsPoolStore {
   async removeEntriesForRun(runId: string): Promise<void> {
     const removed = this.entries.filter((entry) => entry.origin.runId === runId);
     this.entries = this.entries.filter((entry) => entry.origin.runId !== runId);
-    for (const entry of removed) {
-      if (entry.origin.source.kind === "twitch-vod") {
-        this.bumpPin(String(entry.origin.source.sessionStartedAtMs), -1);
-      }
-      this.removeMediaDir(entry.poolId);
-    }
+    for (const entry of removed) this.removeMediaDir(entry.poolId);
     await this.save();
   }
 
@@ -116,12 +100,7 @@ export class HighlightsPoolStore {
     const removed = this.entries.filter((entry) => ids.has(entry.poolId));
     if (removed.length === 0) return;
     this.entries = this.entries.filter((entry) => !ids.has(entry.poolId));
-    for (const entry of removed) {
-      if (entry.origin.source.kind === "twitch-vod") {
-        this.bumpPin(String(entry.origin.source.sessionStartedAtMs), -1);
-      }
-      this.removeMediaDir(entry.poolId);
-    }
+    for (const entry of removed) this.removeMediaDir(entry.poolId);
     await this.save();
   }
 
@@ -141,17 +120,7 @@ export class HighlightsPoolStore {
   async replaceEntriesForRun(runId: string, entries: PoolEntry[]): Promise<void> {
     const replaced = this.entries.filter((entry) => entry.origin.runId === runId);
     this.entries = this.entries.filter((entry) => entry.origin.runId !== runId);
-    for (const entry of replaced) {
-      if (entry.origin.source.kind === "twitch-vod") {
-        this.bumpPin(String(entry.origin.source.sessionStartedAtMs), -1);
-      }
-    }
-    for (const entry of entries) {
-      this.entries.push(cloneEntry(entry));
-      if (entry.origin.source.kind === "twitch-vod") {
-        this.bumpPin(String(entry.origin.source.sessionStartedAtMs), 1);
-      }
-    }
+    for (const entry of entries) this.entries.push(cloneEntry(entry));
     await this.save();
     for (const entry of replaced) {
       this.removeMediaDir(entry.poolId);
@@ -212,9 +181,14 @@ export class HighlightsPoolStore {
     await this.save();
   }
 
-  /** Whether a session is pinned by any live pool entry. */
+  /**
+   * Whether a session is pinned by any live pool entry (#836a). Derived from
+   * the entries themselves, never from a trusted persisted counter, so a drift
+   * in the saved count cannot keep a session alive.
+   */
   isSessionPinned(sessionId: string): boolean {
-    return (this.sessionPins[sessionId] ?? 0) > 0;
+    return this.entries.some((entry) => entry.origin.source.kind === "twitch-vod"
+      && String(entry.origin.source.sessionStartedAtMs) === sessionId);
   }
 
   /** The recording paths referenced by live reference-style file entries (used by §4's sweep protection). */
@@ -266,12 +240,6 @@ export class HighlightsPoolStore {
     if (hadOld) await fs.promises.rm(movedAside, { recursive: true, force: true });
   }
 
-  private bumpPin(sessionId: string, delta: number): void {
-    const next = (this.sessionPins[sessionId] ?? 0) + delta;
-    if (next <= 0) delete this.sessionPins[sessionId];
-    else this.sessionPins[sessionId] = next;
-  }
-
   private removeMediaDir(poolId: string): void {
     try {
       fs.rmSync(path.join(this.mediaRoot, poolId), { recursive: true, force: true });
@@ -281,7 +249,10 @@ export class HighlightsPoolStore {
   }
 
   private save(): Promise<void> {
-    const index: PoolIndex = { version: INDEX_VERSION, entries: this.entries, collections: this.collections, sessionPins: this.sessionPins };
+    // The persisted pin map is a derived view of the live entries, recomputed
+    // on every write, so it can never drift from what actually references a
+    // session (#836a).
+    const index: PoolIndex = { version: INDEX_VERSION, entries: this.entries, collections: this.collections, sessionPins: deriveSessionPins(this.entries) };
     // A failed write rejects, so the caller surfaces it as a failed operation
     // instead of a false success (#790). In-memory state is left ahead of disk
     // on a failed save: the store's disk index is authoritative on next launch,
@@ -366,14 +337,20 @@ function readIndex(input: unknown): PoolIndex {
   }
   // Repair on load (#857): pins are derived from the live entries, so a pin
   // whose entry is gone (or whose count drifted) is re-established here rather
-  // than keeping a session alive forever.
+  // than keeping a session alive forever. The live store derives them on every
+  // read and write too (#836a).
+  return { version: 1, entries, collections, sessionPins: deriveSessionPins(entries) };
+}
+
+/** The one derivation of session pins: how many live entries reference each session. */
+function deriveSessionPins(entries: readonly PoolEntry[]): Record<string, number> {
   const sessionPins: Record<string, number> = {};
   for (const entry of entries) {
     if (entry.origin.source.kind !== "twitch-vod") continue;
     const sessionId = String(entry.origin.source.sessionStartedAtMs);
     sessionPins[sessionId] = (sessionPins[sessionId] ?? 0) + 1;
   }
-  return { version: 1, entries, collections, sessionPins };
+  return sessionPins;
 }
 
 function storedCollection(input: unknown): PoolCollection | null {

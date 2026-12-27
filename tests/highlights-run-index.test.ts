@@ -361,7 +361,8 @@ describe("highlights run index", () => {
       startedAt: 1_000,
       finishedAt: 1_000,
       failedStep: "source",
-      reason: "The recording has no audio track.",
+      // #839: the per-source failure names its source.
+      reason: "silent.mp4: The recording has no audio track.",
     }]);
     expect(saved(index).rows).toHaveLength(1);
   });
@@ -528,7 +529,7 @@ describe("highlights run index", () => {
     expect(index.rows()[0]).toMatchObject({
       status: "failed",
       failedStep: "source",
-      reason: "Authorization: Bearer [redacted] could not read the recording.",
+      reason: "rec.mp4: Authorization: Bearer [redacted] could not read the recording.",
     });
   });
 

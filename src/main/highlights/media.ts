@@ -72,8 +72,14 @@ export class MediaRunner {
     this.spawnImpl = options.spawnImpl ?? spawn;
   }
 
-  /** Download, verify, and extract the pinned build. Idempotent once installed. */
-  async ensureTools(): Promise<{ ok: true; tools: FfmpegTools } | MediaFailure> {
+  /**
+   * Download, verify, and extract the pinned build. Idempotent once installed.
+   * The per-source signal (#838) aborts the download, verify, and extract work
+   * promptly; each attempt stages in its own directory, so two overlapping
+   * calls never share a staging path.
+   */
+  async ensureTools(signal?: AbortSignal): Promise<{ ok: true; tools: FfmpegTools } | MediaFailure> {
+    if (signal?.aborted) return CANCELLED();
     const asset = ffmpegReleaseAsset(this.platform, this.arch);
     if (!asset) {
       return { ok: false, code: "unsupported", message: ffmpegUnsupportedReason(this.platform, this.arch) };
@@ -86,45 +92,51 @@ export class MediaRunner {
     const existing = this.findTools(this.root, asset);
     if (existing) return { ok: true, tools: existing };
 
-    const staging = `${this.root}.staging`;
-    fs.rmSync(staging, { recursive: true, force: true });
-    fs.mkdirSync(staging, { recursive: true });
-    for (const archive of asset.archives) {
-      const downloaded = await this.download(archive);
-      if (!downloaded.ok) {
-        fs.rmSync(staging, { recursive: true, force: true });
-        return downloaded;
-      }
-      const extracted = archive.kind === "zip"
-        ? this.extractZip(downloaded.bytes, staging)
-        : await this.extractTarXz(downloaded.file, staging);
-      if (!extracted.ok) {
-        fs.rmSync(staging, { recursive: true, force: true });
-        return extracted;
-      }
-    }
-
-    const tools = this.findTools(staging, asset);
-    if (!tools) {
+    const staging = uniqueStagingPath(this.root);
+    try {
       fs.rmSync(staging, { recursive: true, force: true });
-      return { ok: false, code: "extract", message: "The ffmpeg archive did not contain the program." };
+      fs.mkdirSync(staging, { recursive: true });
+      for (const archive of asset.archives) {
+        const downloaded = await this.download(archive, staging, signal);
+        if (!downloaded.ok) return downloaded;
+        if (signal?.aborted) return CANCELLED();
+        const extracted = archive.kind === "zip"
+          ? this.extractZip(downloaded.bytes, staging)
+          : await this.extractTarXz(downloaded.file, staging);
+        if (!extracted.ok) return extracted;
+        if (signal?.aborted) return CANCELLED();
+      }
+
+      const tools = this.findTools(staging, asset);
+      if (!tools) {
+        return { ok: false, code: "extract", message: "The ffmpeg archive did not contain the program." };
+      }
+      for (const binary of [tools.ffmpeg, tools.ffprobe]) {
+        if (this.platform !== "win32") fs.chmodSync(binary, 0o755);
+      }
+      // Another overlapping attempt may have installed the same build while
+      // this one was downloading. Prefer the landed install and discard this
+      // attempt's private staging tree.
+      const installed = this.findTools(this.root, asset);
+      if (installed) return { ok: true, tools: installed };
+      if (signal?.aborted) return CANCELLED();
+      fs.mkdirSync(path.dirname(this.root), { recursive: true });
+      fs.rmSync(this.root, { recursive: true, force: true });
+      fs.renameSync(staging, this.root);
+      fs.writeFileSync(path.join(this.root, "installed.json"), JSON.stringify({ archives: asset.archives.map((archive) => archive.archive) }));
+      const moved = this.findTools(this.root, asset);
+      return moved ? { ok: true, tools: moved } : { ok: false, code: "extract", message: "The ffmpeg archive did not contain the program." };
+    } finally {
+      fs.rmSync(staging, { recursive: true, force: true });
     }
-    for (const binary of [tools.ffmpeg, tools.ffprobe]) {
-      if (this.platform !== "win32") fs.chmodSync(binary, 0o755);
-    }
-    fs.mkdirSync(this.root, { recursive: true });
-    fs.rmSync(this.root, { recursive: true, force: true });
-    fs.renameSync(staging, this.root);
-    fs.writeFileSync(path.join(this.root, "installed.json"), JSON.stringify({ archives: asset.archives.map((archive) => archive.archive) }));
-    const moved = this.findTools(this.root, asset);
-    return moved ? { ok: true, tools: moved } : { ok: false, code: "extract", message: "The ffmpeg archive did not contain the program." };
   }
 
-  /** ffprobe stream info: duration, dimensions, fps, audio presence. */
-  async probe(file: string): Promise<{ ok: true; info: ProbeInfo } | MediaFailure> {
-    const tools = await this.ensureTools();
+  /** ffprobe stream info: duration, dimensions, fps, audio presence. The optional signal kills a wedged probe (#838). */
+  async probe(file: string, options: { signal?: AbortSignal } = {}): Promise<{ ok: true; info: ProbeInfo } | MediaFailure> {
+    const tools = await this.ensureTools(options.signal);
     if (!tools.ok) return tools;
-    const result = await this.runBinary(tools.tools.ffprobe, ["-v", "error", "-show_format", "-show_streams", "-of", "json", file], {});
+    if (options.signal?.aborted) return CANCELLED();
+    const result = await this.runBinary(tools.tools.ffprobe, ["-v", "error", "-show_format", "-show_streams", "-of", "json", file], { signal: options.signal });
     if (!result.ok) return result;
     if (result.code !== 0) {
       return { ok: false, code: "missing", message: "That recording could not be read." };
@@ -136,7 +148,7 @@ export class MediaRunner {
 
   /** Execute ffmpeg or ffprobe with an argument array (no shell), capturing stderr. */
   async run(binary: "ffmpeg" | "ffprobe", args: string[], options: { onStderr?: (line: string) => void; signal?: AbortSignal } = {}): Promise<MediaRunResult> {
-    const tools = await this.ensureTools();
+    const tools = await this.ensureTools(options.signal);
     if (!tools.ok) return tools;
     return this.runBinary(binary === "ffmpeg" ? tools.tools.ffmpeg : tools.tools.ffprobe, args, options);
   }
@@ -179,26 +191,34 @@ export class MediaRunner {
     return { ok: true, code, stdout, stderr };
   }
 
-  private async download(archive: FfmpegArchive): Promise<{ ok: true; bytes: Uint8Array; file: string } | MediaFailure> {
-    const dest = path.join(this.root, archive.archive);
+  private async download(archive: FfmpegArchive, staging: string, signal?: AbortSignal): Promise<{ ok: true; bytes: Uint8Array; file: string } | MediaFailure> {
+    const dest = path.join(staging, archive.archive);
     const partial = `${dest}.partial`;
-    fs.mkdirSync(this.root, { recursive: true });
+    fs.mkdirSync(staging, { recursive: true });
     await fs.promises.rm(partial, { force: true });
     let handle: fs.promises.FileHandle | null = null;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
-      const response = await this.fetchImpl(archive.url);
+      if (signal?.aborted) return CANCELLED();
+      // Race the fetch itself, not only its body read: a platform fetch that
+      // ignores the signal must not outlive the source's timeout (#838).
+      const response = await abortable(this.fetchImpl(archive.url, signal ? { signal } : undefined), signal);
       if (!response.ok || !response.body) return { ok: false, code: "offline", message: OFFLINE };
       const hash = createHash("sha256");
       handle = await fs.promises.open(partial, "w", 0o600);
-      const reader = response.body.getReader();
+      reader = response.body.getReader();
       for (;;) {
-        const step = await reader.read();
+        const step = await abortable(reader.read(), signal, () => {
+          void reader?.cancel().catch(() => undefined);
+        });
         if (step.done) break;
         hash.update(step.value);
         await handle.write(step.value);
       }
+      reader = null;
       await handle.close();
       handle = null;
+      if (signal?.aborted) return CANCELLED();
       if (hash.digest("hex") !== FFMPEG_SHA256[archive.archive]) {
         await fs.promises.rm(partial, { force: true });
         return { ok: false, code: "checksum", message: CHECKSUM };
@@ -206,9 +226,11 @@ export class MediaRunner {
       await fs.promises.rename(partial, dest);
       const bytes = await fs.promises.readFile(dest);
       return { ok: true, bytes, file: dest };
-    } catch {
+    } catch (err) {
       if (handle) await handle.close().catch(() => undefined);
+      if (reader) await reader.cancel().catch(() => undefined);
       await fs.promises.rm(partial, { force: true });
+      if (err instanceof MediaAborted || signal?.aborted) return CANCELLED();
       return { ok: false, code: "offline", message: OFFLINE };
     }
   }
@@ -244,6 +266,51 @@ export class MediaRunner {
     if (!ffmpeg || !ffprobe) return null;
     return { ffmpeg, ffprobe };
   }
+}
+
+function CANCELLED(): MediaFailure {
+  return { ok: false, code: "cancel", message: "The task was cancelled." };
+}
+
+class MediaAborted extends Error {}
+
+/**
+ * Race one pending operation (a fetch or a body read) against an abort signal
+ * so a wedged operation cannot outlive its source (#838). `onAbort` releases
+ * the underlying work (cancel the reader).
+ */
+function abortable<T>(operation: Promise<T>, signal?: AbortSignal, onAbort?: () => void): Promise<T> {
+  if (!signal) return operation;
+  if (signal.aborted) {
+    onAbort?.();
+    return Promise.reject(new MediaAborted());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onSignal = (): void => {
+      signal.removeEventListener("abort", onSignal);
+      onAbort?.();
+      reject(new MediaAborted());
+    };
+    signal.addEventListener("abort", onSignal, { once: true });
+    operation.then(
+      (value) => {
+        signal.removeEventListener("abort", onSignal);
+        resolve(value);
+      },
+      (err: unknown) => {
+        signal.removeEventListener("abort", onSignal);
+        reject(err);
+      },
+    );
+  });
+}
+
+let stagingSequence = 0;
+
+/** A per-attempt staging directory beside the tools root, never shared (#838). */
+function uniqueStagingPath(root: string): string {
+  stagingSequence += 1;
+  return path.join(path.dirname(root), `${path.basename(root)}.staging-${process.pid}-${stagingSequence}`);
 }
 
 /** ffmpeg args to extract a 16 kHz mono wav for transcription. */
