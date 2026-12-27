@@ -12,6 +12,26 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-27 — Muse (AP2 Wave 2 coordinator): Batch 2E socket-auth cap & MCP grant merged (PR #882, `f6dc748`) — WAVE 2 COMPLETE
+
+- **#778, #779 closed — all 26 AP2 Majors plus the #872 rider are
+  now fixed.** Socket sessions are bounded by an absolute 12-hour
+  cap from first mint: `TicketClaims` carries a signed `orig`,
+  `pushRefresh` refuses at/after `SOCKET_SESSION_CAP_S` (43,200) and
+  the ticket expires through the existing path; legacy tickets
+  anchor at `exp − TTL` from the connection-time claims; a malformed
+  `orig` is treated as absent. MCP `highlights_pool_save` on a run
+  that already has pool entries now requires the `deletes` grant —
+  checked before the dialog and again at execute time — and the
+  confirmation discloses the deletion; first saves stay live-class.
+- No send-back. macOS CI leg merged under the standing
+  widget-registry + rvc-runtime timeout waivers, job-log verified.
+- Cost: $0.50 metered (V4 Pro). Wave 2 total: $4.51 metered
+  ($127.95153 → $123.43835), five batches, three send-backs (2A, 2B,
+  2C), two required Ember audits (2A, 2B — both PASS WITH NOTES
+  after one send-back each). Coordinator audited every diff
+  line-by-line and re-ran all gates independently per batch.
+
 ## 2026-12-27 — Muse (AP2 Wave 2 coordinator): Batch 2D bot import & portal merged (PR #880, `704932b`)
 
 - **#781–#784 closed.** The portal snapshot blanks chat-hook URLs
