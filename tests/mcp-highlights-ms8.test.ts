@@ -710,14 +710,38 @@ describe("pool tools", () => {
     }
   });
 
-  it("saves under the live class with a confirmation", async () => {
+  it("saves a first save under the live class with a confirmation", async () => {
     const f = poolDesk();
     const confirm = vi.fn<McpConfirmer>(async () => "allow");
     const started = await start(f.desk, confirm);
-    const text = await call(started.port, started.token, "highlights_pool_save", { runId: "run-1", collectionIds: ["collection-1"] });
+    // run-2 has no pool entries, so this is a first save: live class, no deletes grant.
+    const text = await call(started.port, started.token, "highlights_pool_save", { runId: "run-2", collectionIds: ["collection-1"] });
     expect(text).toContain("\"ok\":true");
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(f.save).toHaveBeenCalledWith("run-1", ["collection-1"]);
+    expect(f.save).toHaveBeenCalledWith("run-2", ["collection-1"]);
+  });
+
+  it("refuses a replacing pool save without the deletes grant and replaces with it", async () => {
+    const f = poolDesk();
+    // run-1 already has pool entries, so saving it is a replace that deletes them.
+    const highlightsOnly = await start(f.desk, async () => "allow", { highlights: true });
+    const refused = await call(highlightsOnly.port, highlightsOnly.token, "highlights_pool_save", { runId: "run-1", collectionIds: [] });
+    expect(refused).toContain("deletes permission");
+    expect(f.save).not.toHaveBeenCalled();
+
+    const withDeletes = await start(f.desk, async () => "allow", { deletes: true });
+    const text = await call(withDeletes.port, withDeletes.token, "highlights_pool_save", { runId: "run-1", collectionIds: [] });
+    expect(text).toContain("\"ok\":true");
+    expect(f.save).toHaveBeenCalledWith("run-1", []);
+  });
+
+  it("names the deletion in the confirmation for a replacing save", async () => {
+    const f = poolDesk();
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm, { deletes: true });
+    await call(started.port, started.token, "highlights_pool_save", { runId: "run-1", collectionIds: [] });
+    const sentence = confirm.mock.calls[0]?.[0].sentence ?? "";
+    expect(sentence).toContain("replacing the run's previously saved moments and deleting their copied media");
   });
 
   it("refuses to remove without the deletes grant and works with it", async () => {

@@ -1146,6 +1146,12 @@ export interface McpConfirmDetail {
    * could not resolve a pick.
    */
   pickLabels?: string[];
+  /**
+   * For a pool save (#779): true when the run already has saved entries, so
+   * the save replaces them and deletes their copied media. The sentence then
+   * discloses the deletion.
+   */
+  replacingPoolEntries?: boolean;
 }
 
 /**
@@ -1586,7 +1592,13 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       const tags = call.collectionIds.length === 0
         ? ""
         : ` and tag them with ${call.collectionIds.length === 1 ? "1 collection" : `${call.collectionIds.length} collections`}`;
-      return `${who} wants to save the current picks of the highlights run "${run}" to the compilation pool${tags}.`;
+      // #779: a replacing save deletes the run's previously saved entries and
+      // their copied media, so the sentence discloses it. A first save stays as
+      // it was.
+      const replacing = detail?.replacingPoolEntries
+        ? ", replacing the run's previously saved moments and deleting their copied media"
+        : "";
+      return `${who} wants to save the current picks of the highlights run "${run}" to the compilation pool${tags}${replacing}.`;
     }
     case "highlights_pool_remove":
       return "poolId" in call

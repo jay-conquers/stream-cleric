@@ -557,7 +557,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   highlights_proposal_submit: "Submit picks or titles for a highlights run as the person's agent, for a step the run is parked waiting on. Pick moments by candidate id in play order; give titles and thumbnail lines as text, which is scrubbed and cut to the lengths the reel keeps. The same validation as a model draft applies, the proposal records the agent as its author, and the person still reviews and approves it in the app. Confirmed in the app unless this token opts out.",
   highlights_proposal_revise: "Replace the picks or titles submitted for a highlights run by the person's agent, while the review is still a draft and that step is still set to the agent. The same validation applies. It refuses over a model's draft or a reassigned step. Confirmed in the app unless this token opts out.",
   highlights_export: "Copy a rendered highlights run's bundle — its reel, the thumbnails that exist, and a title-options file — into the export folder saved in the app. The folder is never an argument and is not reported back. Confirmed in the app unless this token opts out.",
-  highlights_pool_save: "Save a highlights run's current picks to the compilation pool, tagged with the collection ids given. Re-saving replaces the run's earlier entries. Confirmed in the app unless this token opts out.",
+  highlights_pool_save: "Save a highlights run's current picks to the compilation pool, tagged with the collection ids given. Re-saving a run that already has saved moments replaces them and deletes their copied media, which needs the deletes permission. Confirmed in the app unless this token opts out.",
   highlights_pool_remove: "Remove one saved moment or one named collection from the compilation pool. Removing a moment deletes its copied media; removing a collection keeps the moments and makes them unsorted. This cannot be undone.",
   highlights_compilation_start: "Assemble a compilation from saved moments in the pool, by their entry ids. A moment whose media is unavailable refuses the whole assembly. Confirmed in the app unless this token opts out.",
   settings_set: "Change one allowlisted app setting. The value goes through the app's own settings save, so its validation and normalization are the app's. A file path is never accepted.",
@@ -2095,6 +2095,26 @@ async function readHighlightsPool(desk: McpReadDesk): Promise<HighlightPoolPrepa
   }
 }
 
+/** Whether a run already has pool entries, so a pool save replaces and deletes them (#779). */
+async function runHasPoolEntries(desk: McpReadDesk, runId: string): Promise<boolean> {
+  const prepared = await readHighlightsPool(desk);
+  return prepared.ok && prepared.pool.entries.some((entry) => entry.origin.runId === runId);
+}
+
+/**
+ * The #779 refusal for a pool save that would replace a run's existing entries:
+ * that replace deletes the prior entries and their copied media, which needs the
+ * `deletes` grant. null when the call is a first save or the token holds the
+ * grant. The check runs before the dialog and again at execute time, because
+ * entries can appear between the two.
+ */
+async function poolSaveDeletesRefusal(desk: McpReadDesk, call: McpCall, grants: McpGrants): Promise<string | null> {
+  if (call.tool !== "highlights_pool_save" || grants.deletes) return null;
+  return (await runHasPoolEntries(desk, call.runId))
+    ? "That run already has saved moments in the compilation pool. Saving again replaces them and deletes their copied media, which needs the deletes permission."
+    : null;
+}
+
 /** The saved picks, in the shape the desk's own save entry takes. */
 async function readHighlightPicks(desk: McpReadDesk, runId: string): Promise<HighlightPick[]> {
   const raw = jsonObject(await must(desk.highlightsSelection, "Highlights is still starting.")(runId));
@@ -2584,6 +2604,14 @@ async function runWriteInner(desk: McpReadDesk, ctx: McpRequestContext, call: Mc
     await ctx.audit?.record(writeRecord(ctx, call, highlightsRefusal, { result: "error", confirm: "none" }));
     return fail(highlightsRefusal);
   }
+  // #779: a pool save over a run that already has entries is a replace that
+  // deletes them, so it needs the deletes grant. Checked here (before the
+  // dialog) and again at execute time.
+  const poolSaveRefusal = await poolSaveDeletesRefusal(desk, call, (ctx.refreshToken() ?? ctx.token).grants);
+  if (poolSaveRefusal) {
+    await ctx.audit?.record(writeRecord(ctx, call, poolSaveRefusal, { result: "error", confirm: "none" }));
+    return fail(poolSaveRefusal);
+  }
   const kind = toolClass(call.tool);
   let held = false;
   if (kind === "guarded") {
@@ -2627,6 +2655,13 @@ async function runWriteInner(desk: McpReadDesk, ctx: McpRequestContext, call: Mc
     // dialog was open must not dispatch on Allow.
     const refusedAtDispatch = await grantRefusal(ctx, call, confirmField);
     if (refusedAtDispatch) return refusedAtDispatch;
+    // #779: re-check the deletes grant at execute time — entries may have
+    // appeared (or the grant been withdrawn) while the dialog was open.
+    const poolSaveDispatchRefusal = await poolSaveDeletesRefusal(desk, call, (ctx.refreshToken() ?? ctx.token).grants);
+    if (poolSaveDispatchRefusal) {
+      await ctx.audit?.record(writeRecord(ctx, call, poolSaveDispatchRefusal, { result: "error", confirm: confirmField }));
+      return fail(poolSaveDispatchRefusal);
+    }
     try {
       const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks(), soundAlertPrepared ?? undefined, askPrepared ?? undefined, boundPollId);
       await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, await resultingState(desk, call, value))));
@@ -2937,7 +2972,8 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
       }
       case "highlights_pool_save": {
         const prepared = await readHighlightRun(desk, call.runId);
-        return prepared.ok ? { name: prepared.run.sourceName } : {};
+        const replacing = await runHasPoolEntries(desk, call.runId);
+        return prepared.ok ? { name: prepared.run.sourceName, ...(replacing ? { replacingPoolEntries: true } : {}) } : {};
       }
       case "highlights_pool_remove": {
         const prepared = await readHighlightsPool(desk);
