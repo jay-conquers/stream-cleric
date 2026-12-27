@@ -314,6 +314,32 @@ describe("mod portal", () => {
     expect(redirected.headers.location).toBe(`http://localhost:${port}/portal/login?x=1`);
   });
 
+  it("keeps a chat hook's webhook URL off the portal snapshot but on the desk's", async () => {
+    const hooks = [
+      {
+        name: "reader",
+        trigger: "ask",
+        url: "https://hooks.example/in",
+        secret: "hook-SECRET",
+        enabled: true,
+        reply: "chat",
+        cooldownSec: 0,
+        userCooldownSec: 0,
+      },
+    ];
+    const { port, auth } = await serve({ config: { hooks } });
+    const session = { Cookie: await portalCookie(port) };
+    const portal = await call(port, { path: "/portal/api/state", headers: session });
+    expect(portal.status).toBe(200);
+    expect(portal.text).not.toContain("hooks.example/in");
+    expect(portal.json.hooks[0]).toMatchObject({ name: "reader", url: "", urlSet: true, secret: "", secretSet: true });
+    // The desk still receives the real URL so the owner can edit the hook.
+    const desk = await call(port, { path: "/api/state", headers: auth });
+    expect(desk.json.hooks[0]).toMatchObject({ name: "reader", url: "https://hooks.example/in", secret: "", secretSet: true });
+    expect(desk.json.hooks[0].urlSet).toBeUndefined();
+    expect(desk.text).not.toContain("hook-SECRET");
+  });
+
   it("logs a moderator in with PKCE, sets a session cookie, and limits the portal to its own routes", async () => {
     const { port, sent } = await serve();
     const login = await call(port, { path: "/portal/login" });

@@ -575,6 +575,21 @@ describe("import preview", () => {
     expect(saved.quotes).toHaveLength(2);
   });
 
+  it("imports a canonical command with an empty response, as the preview and format doc say", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-import-empty-"));
+    const service = new BotService(new BotStore(dir), { clientId: () => "client", log: () => undefined });
+    const preview = previewImport({
+      format: "stream-cleric-bot",
+      version: 1,
+      commands: [{ name: "quiet", response: "" }],
+    });
+    expect(preview.commands.map((command) => command.name)).toEqual(["quiet"]);
+    const result = await service.addImported({ commands: preview.commands, timers: [] });
+    expect(result.commandsAdded).toBe(1);
+    expect(result.skipped).toEqual([]);
+    expect(service.snapshot(0).commands.find((command) => command.name === "quiet")).toMatchObject({ name: "quiet", response: "" });
+  });
+
   it("replaces filters when present and leaves them alone when absent", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-import-filters-"));
     const service = new BotService(new BotStore(dir), { clientId: () => "client", log: () => undefined });

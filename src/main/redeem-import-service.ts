@@ -6,11 +6,20 @@
  */
 
 import type { BotImportAddResult, ImportApplyResult, ImportedQuote, ImportPreview, TwitchRewardDraft } from "../shared/import-preview";
+import type { BotFilters, FilterWord } from "../shared/bot-model";
 import { redactError } from "../shared/redact";
 import { jsonObject } from "../shared/record";
 import { clampVolume, normalizePlacement, type ImportedMapping, type RedeemCreateFields, type RedeemMapping, type RedeemSnapshot, type RedeemWriteFields, type TwitchRewardRef } from "../shared/redeems";
 import type { AuthState } from "../shared/types";
-import { fetchAccountImport, previewImport, previewTwitchLogin } from "./import-sources";
+import { previewTwitchRewards } from "../../packages/bot/src/index.ts";
+import {
+  deriveAccountImport,
+  fetchAccountImportSource,
+  fetchTwitchImport,
+  sanitizeAccountSource,
+  type AccountImportSource,
+} from "./import-sources";
+import { previewImport } from "./import-sources";
 import type { RedeemEngine } from "./redeems/engine";
 
 type RedeemDesk = Pick<
@@ -35,12 +44,30 @@ export interface RedeemImportDeps {
   listRewards: (userId: string) => Promise<readonly TwitchRewardDraft[]>;
   addImported: (payload: unknown) => Promise<BotImportAddResult>;
   /** The names already saved in the current bot file, for the collision annotation. */
-  botNames: () => Promise<{ commands: readonly string[]; timers: readonly string[]; regulars: readonly string[] }>;
+  botNames: () => Promise<{ commands: readonly string[]; timers: readonly string[]; regulars: readonly string[]; filters?: BotFilters }>;
+  /** Apply the imported filter set's blocked words to the shared store as a replace. */
+  replaceBlockedWords?: (before: readonly FilterWord[], after: readonly FilterWord[]) => Promise<void>;
+}
+
+/** The exact source Apply re-derives from. It is kept in the main process only. */
+type ImportSourcePayload =
+  | { kind: "pasted"; payload: unknown }
+  | { kind: "account"; source: AccountImportSource }
+  | { kind: "twitch"; rewards: readonly TwitchRewardDraft[] };
+
+/** ONE derivation: source payload -> the exact rows the preview shows and Apply installs. */
+function deriveImport(source: ImportSourcePayload): ImportPreview {
+  if (source.kind === "pasted") return previewImport(source.payload);
+  if (source.kind === "account") return deriveAccountImport(source.source);
+  return previewTwitchRewards(source.rewards);
 }
 
 const FILTERS_REPLACE_NOTE = "Applying this import replaces the current spam protection settings with the imported ones.";
 
 export class RedeemImportService {
+  private readonly sources = new Map<string, ImportSourcePayload>();
+  private nextSourceId = 0;
+
   constructor(private readonly deps: RedeemImportDeps) {}
 
   refresh(): Promise<RedeemSnapshot> {
@@ -87,22 +114,43 @@ export class RedeemImportService {
     return this.engine().setShoutoutVolume(volume);
   }
 
-  importTwitch(): Promise<ImportPreview> {
-    return previewTwitchLogin(this.deps.auth(), (userId) => this.deps.listRewards(userId));
+  async importTwitch(): Promise<ImportPreview> {
+    const { preview, rewards } = await fetchTwitchImport(this.deps.auth(), (userId) => this.deps.listRewards(userId));
+    if (rewards !== null) preview.importId = this.remember({ kind: "twitch", rewards });
+    return this.annotate(preview);
   }
 
   async previewPasted(payload: unknown): Promise<ImportPreview> {
-    return this.annotate(previewImport(payload));
+    return this.annotate(this.derive({ kind: "pasted", payload }));
   }
 
   async importAccount(secret: string): Promise<ImportPreview> {
-    return this.annotate(await fetchAccountImport(secret));
+    const source = sanitizeAccountSource(await fetchAccountImportSource(secret), secret.trim());
+    return this.annotate(this.derive({ kind: "account", source }));
+  }
+
+  private derive(source: ImportSourcePayload): ImportPreview {
+    const preview = deriveImport(source);
+    preview.importId = this.remember(source);
+    return preview;
+  }
+
+  /** Keep the source in the main process, bounded, so Apply can re-derive it. */
+  private remember(source: ImportSourcePayload): string {
+    const id = `import-${Date.now().toString(36)}-${(this.nextSourceId += 1).toString(36)}`;
+    this.sources.set(id, source);
+    while (this.sources.size > 8) {
+      const oldest = this.sources.keys().next().value;
+      if (oldest === undefined) break;
+      this.sources.delete(oldest);
+    }
+    return id;
   }
 
   /**
-   * Fill the preview's collision list from the current bot file, and note a
-   * filter replace. Apply re-derives existence when it runs, so a stale
-   * annotation can only mislabel, never corrupt.
+   * Fill the preview's collision list from the current bot file, and deepen the
+   * filter replace into plain consequences. Apply re-derives existence when it
+   * runs, so a stale annotation can only mislabel, never corrupt.
    */
   private async annotate(preview: ImportPreview): Promise<ImportPreview> {
     try {
@@ -115,8 +163,9 @@ export class RedeemImportService {
         timers: preview.timers.filter((timer) => haveTimers.has(timer.name.toLowerCase())).map((timer) => timer.name),
         regulars: preview.regulars.filter((login) => haveRegulars.has(login)),
       };
-      if (preview.filters !== null && !preview.notes.includes(FILTERS_REPLACE_NOTE)) {
-        preview.notes.push(FILTERS_REPLACE_NOTE);
+      if (preview.filters !== null) {
+        this.discloseFilters(preview, names.filters ?? null);
+        if (!preview.notes.includes(FILTERS_REPLACE_NOTE)) preview.notes.push(FILTERS_REPLACE_NOTE);
       }
     } catch {
       // The bot snapshot is not available; leave the collision list empty.
@@ -124,16 +173,41 @@ export class RedeemImportService {
     return preview;
   }
 
+  /** Name the concrete consequences of replacing the filters object, including the shared blocked-word list. */
+  private discloseFilters(preview: ImportPreview, current: BotFilters | null): void {
+    if (preview.filters === null) return;
+    const change = preview.filtersChange ?? {
+      replaces: true,
+      lines: ["Spam protection settings will be replaced with the imported ones."],
+      blockedWordsChanged: false,
+      blockedWordsAdded: [],
+      blockedWordsRemoved: [],
+    };
+    const currentWords = new Set((current?.blacklist ?? []).map((word) => word.word));
+    const importedWords = new Set(preview.filters.blacklist.map((word) => word.word));
+    const added = [...importedWords].filter((word) => !currentWords.has(word));
+    const removed = [...currentWords].filter((word) => !importedWords.has(word));
+    const lines = [...change.lines];
+    if (added.length > 0 || removed.length > 0) {
+      lines.push(`Blocked words: ${added.length} added, ${removed.length} removed.`);
+      lines.push("Blocked words are shared with Speech and Ask, so this change also affects their filtering.");
+      if (added.length > 0) lines.push(`Added blocked words: ${added.slice(0, 12).join(", ")}${added.length > 12 ? ", and more" : ""}.`);
+      if (removed.length > 0) lines.push(`Removed blocked words: ${removed.slice(0, 12).join(", ")}${removed.length > 12 ? ", and more" : ""}.`);
+    }
+    preview.filtersChange = {
+      replaces: true,
+      lines,
+      blockedWordsChanged: added.length > 0 || removed.length > 0,
+      blockedWordsAdded: added,
+      blockedWordsRemoved: removed,
+    };
+  }
+
   async apply(payload: unknown): Promise<ImportApplyResult> {
     const row = jsonObject(payload) ?? {};
+    const sourceId = typeof row.importId === "string" ? row.importId : "";
+    const source = sourceId ? this.sources.get(sourceId) : undefined;
     const overwrite = row.overwrite === true;
-    const commands = Array.isArray(row.commands) ? row.commands.slice(0, 200) : [];
-    const timers = Array.isArray(row.timers) ? row.timers.slice(0, 100) : [];
-    const regulars = cleanRegulars(row.regulars);
-    const quotes = cleanQuotes(row.quotes);
-    const filters = cleanFilters(row.filters);
-    const effects = cleanEffects(row.effects);
-    const twitch = cleanTwitchRewards(row.twitchRewards);
     const result: ImportApplyResult = {
       commandsAdded: 0,
       timersAdded: 0,
@@ -148,12 +222,34 @@ export class RedeemImportService {
       skipped: [],
       error: "",
     };
+    if (!source) {
+      result.error = "Preview the import again before applying it.";
+      return result;
+    }
+    // Apply RE-RUNS the derivation from the main-process source. Nothing the
+    // renderer sent in the preview object is installed.
+    const derived = deriveImport(source);
+    const commands = derived.commands.slice(0, 200);
+    const timers = derived.timers.slice(0, 100);
+    const regulars = cleanRegulars(derived.regulars);
+    const quotes = cleanQuotes(derived.quotes);
+    const filters = derived.filters;
+    const effects = cleanEffects(derived.effects);
+    const twitch = cleanTwitchRewards(derived.twitchRewards);
     const hasBot = commands.length > 0 || timers.length > 0 || regulars.length > 0 || quotes.length > 0 || filters !== null;
     if (!hasBot && effects.length === 0 && twitch.length === 0) {
       result.error = "Nothing to import.";
       return result;
     }
     if (hasBot) {
+      let before: BotFilters | null = null;
+      if (filters !== null) {
+        try {
+          before = (await this.deps.botNames()).filters ?? null;
+        } catch {
+          before = null;
+        }
+      }
       try {
         const added = await this.deps.addImported({ commands, timers, regulars, quotes, filters, overwrite });
         result.commandsAdded = added.commandsAdded;
@@ -164,6 +260,16 @@ export class RedeemImportService {
         result.quotesAdded = added.quotesAdded;
         result.filtersApplied = added.filtersApplied;
         result.skipped = added.skipped;
+        // #783: an import's filter replace is authoritative for the bot's
+        // blocked words, and the shared list must follow the same replace so a
+        // later union sync cannot resurrect a word the import removed.
+        if (added.filtersApplied && filters !== null && before !== null && this.deps.replaceBlockedWords) {
+          try {
+            await this.deps.replaceBlockedWords(before.blacklist, filters.blacklist);
+          } catch (err) {
+            result.error = [result.error, redactError(err)].filter(Boolean).join(" ");
+          }
+        }
       } catch (err) {
         result.error = redactError(err);
       }
@@ -230,10 +336,6 @@ function cleanQuotes(value: unknown): ImportedQuote[] {
     });
   }
   return out;
-}
-
-function cleanFilters(value: unknown): Record<string, unknown> | null {
-  return jsonObject(value);
 }
 
 function cleanTwitchRewards(value: unknown): TwitchRewardRef[] {

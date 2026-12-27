@@ -1,5 +1,5 @@
 import { brand } from "../../../src/shared/brand.ts";
-import type { ImportedQuote, ImportPreview, ImportSource, TwitchRewardDraft } from "../../../src/shared/import-preview.ts";
+import { filterReplaceDisclosure, type ImportedQuote, type ImportPreview, type ImportSource, type TwitchRewardDraft } from "../../../src/shared/import-preview.ts";
 import { normalizeCommand, normalizeFilters, normalizeRegulars, normalizeTimer, type BotCommand, type BotTimer, type UserLevel } from "./model.ts";
 import { importStreamElements } from "./se.ts";
 import { explainFirebotImport } from "../../../src/shared/redeems.ts";
@@ -15,6 +15,7 @@ const EMPTY: ImportPreview = {
   effects: [],
   twitchRewards: [],
   filters: null,
+  filtersChange: null,
   regulars: [],
   quotes: [],
   collisions: { commands: [], timers: [], regulars: [] },
@@ -263,6 +264,7 @@ function previewValue(payload: unknown): ImportPreview {
     effects,
     twitchRewards,
     filters: null,
+    filtersChange: null,
     regulars: [],
     quotes: [],
     collisions: { commands: [], timers: [], regulars: [] },
@@ -301,6 +303,7 @@ function previewCanonical(root: Record<string, unknown>): ImportPreview {
     effects: [],
     twitchRewards: [],
     filters,
+    filtersChange: filterReplaceDisclosure("stream-cleric", filters),
     regulars,
     quotes,
     collisions: { commands: [], timers: [], regulars: [] },
@@ -625,7 +628,11 @@ function mapNightbotCommand(row: Record<string, unknown>, note: (text: string) =
 }
 
 function mapNightbotTimer(row: Record<string, unknown>, skipped: string[]): BotTimer | null {
-  const name = text(row.name).slice(0, 40) || "timer";
+  const rawName = text(row.name);
+  // A row whose name was all credential material is dropped by the account
+  // sanitizer; do not invent the fallback name for it.
+  if ("name" in row && !rawName) return null;
+  const name = rawName.slice(0, 40) || "timer";
   const message = text(row.message);
   if (!message) {
     pushSkip(skipped, `Timer ${name} has no message.`);

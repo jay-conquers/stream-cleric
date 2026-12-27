@@ -151,6 +151,8 @@ export interface ChatHook {
   secret: string;
   /** True in the settings view when a secret is stored. The secret itself is not sent to the window. */
   secretSet?: boolean;
+  /** True in the portal snapshot when a URL is stored. The URL itself is a credential and is not sent to the portal. */
+  urlSet?: boolean;
   timeoutMs: number;
   cooldownSec: number;
   userCooldownSec: number;

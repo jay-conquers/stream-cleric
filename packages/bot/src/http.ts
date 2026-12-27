@@ -79,6 +79,10 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
     const url = requestTarget(req, options.host);
     const method = (req.method ?? "GET").toUpperCase();
     const port = serverPort(server, options.port);
+    // The portal's copy blanks credentials (a chat-hook URL can post through
+    // the hook). The desk's /api copy keeps the real URL for hook editing.
+    const snapshotForRequest = (): ReturnType<BotService["snapshot"]> =>
+      url.pathname.startsWith("/portal/api/") ? service.portalSnapshot(port) : service.snapshot(port);
     if (tooMany(buckets, clientAddress(req), rateLimit, now())) {
       sendJson(res, 429, { error: "Too many requests." });
       return;
@@ -218,7 +222,7 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
     // The layer a write came through, for the change record. A /portal/api route is a browser session and an /api route is the bot key. Each edit below passes it to the service, which records the change.
     const via: BotChangeVia = url.pathname.startsWith("/portal/api/") ? "portal" : "api";
     if (method === "GET" && apiPath(url, "state")) {
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method !== "GET" && overLimit(req, bodyLimit)) {
@@ -240,59 +244,59 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
     if (method === "POST" && apiPath(url, "login")) {
       if (ownerOnly()) return;
       await service.startLogin();
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && url.pathname === "/api/logout") {
       service.logout();
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && apiPath(url, "commands")) {
       if (authorOnly()) return;
       await service.saveCommand(body, via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && apiPath(url, "commands/delete")) {
       if (authorOnly()) return;
       await service.deleteCommand(text(body.id), via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && apiPath(url, "timers")) {
       if (authorOnly()) return;
       await service.saveTimer(body, Date.now(), via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && apiPath(url, "timers/delete")) {
       if (authorOnly()) return;
       await service.deleteTimer(text(body.id), via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && apiPath(url, "filters")) {
       if (authorOnly()) return;
       await service.saveFilters(body, via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && apiPath(url, "regulars")) {
       if (authorOnly()) return;
       await service.saveRegulars(body, via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/streamelements") {
       // The JWT is used for this read only. It is not written to bot-secrets.json.
       await service.importSe(text(body.jwt).trim(), via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/json") {
       await service.importJson(body, via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/add") {
@@ -311,38 +315,38 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
     }
     if (method === "POST" && url.pathname === "/api/import/config") {
       await service.importConfig(body, via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/tokens") {
       await service.importTokens(body, via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/youtube-tokens") {
       await service.importYoutubeTokens(body, via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && url.pathname === "/api/youtube/login") {
       await service.startYoutubeLogin();
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && url.pathname === "/api/youtube/logout") {
       service.logoutYoutube();
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && url.pathname === "/api/youtube/cancel") {
       service.cancelYoutubeLogin();
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && apiPath(url, "extras")) {
       if (authorOnly()) return;
       await service.saveExtras(body, via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && apiPath(url, "sessions/revoke-all")) {
@@ -353,19 +357,19 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       // runbook); this is the eviction that matches it.
       sessions.clear();
       await sessions.whenSaved();
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && apiPath(url, "hooks")) {
       if (ownerOnly()) return;
       await service.saveHook(body, via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && apiPath(url, "hooks/delete")) {
       if (ownerOnly()) return;
       await service.deleteHook(typeof body.id === "string" ? body.id : "", via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && apiPath(url, "hooks/test")) {
@@ -375,18 +379,18 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
     }
     if (method === "POST" && url.pathname === "/api/accounts") {
       await service.setAccounts(body, via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && url.pathname === "/api/google-client") {
       await service.saveGoogleClient(body, via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && url.pathname === "/api/platforms") {
       const enabled = Array.isArray(body.enabled) ? body.enabled.filter((id): id is string => typeof id === "string") : [];
       await service.setEnabledPlatforms(enabled, via);
-      sendJson(res, 200, service.snapshot(port));
+      sendJson(res, 200, snapshotForRequest());
       return;
     }
     if (method === "POST" && url.pathname === "/api/action-say") {

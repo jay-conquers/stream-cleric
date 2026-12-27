@@ -1,6 +1,6 @@
 import { channelIdFromJwt, defaultFilters, normalizeRegulars, previewImport, previewTwitchRewards } from "../../packages/bot/src/index.ts";
 import type { BotFilters, FilterWord } from "../../packages/bot/src/index.ts";
-import type { ImportPreview, ImportSource, TwitchRewardDraft } from "../shared/import-preview.ts";
+import { filterReplaceDisclosure, type ImportPreview, type ImportSource, type TwitchRewardDraft } from "../shared/import-preview.ts";
 
 export { previewImport };
 import { redact } from "../shared/redact.ts";
@@ -29,31 +29,74 @@ export function credentialKind(value: string): AccountCredential {
 }
 
 /**
+ * The source an account fetch produced. It holds the API bodies, never the
+ * token, so the same derivation can run again when the user applies the
+ * import without keeping the one-time credential.
+ */
+export interface AccountImportSource {
+  kind: "nightbot" | "streamelements";
+  commands: unknown;
+  timers: unknown;
+  timersOk: boolean;
+  timersStatus: number;
+  regulars?: unknown;
+  regularsOk?: boolean;
+  regularsStatus?: number;
+  spam?: unknown;
+  spamOk?: boolean;
+  spamStatus?: number;
+  filters?: unknown;
+  filtersOk?: boolean;
+  filtersStatus?: number;
+}
+
+/**
  * Read commands, timers, regulars, and spam protection once. The token is not
  * returned and the caller must not store it. Response bodies are not copied
  * into errors.
  */
-export async function fetchAccountImport(secret: string, fetchImpl: typeof fetch = fetch): Promise<ImportPreview> {
+export async function fetchAccountImportSource(secret: string, fetchImpl: typeof fetch = fetch): Promise<AccountImportSource> {
   const kind = credentialKind(secret);
   const token = secret.trim();
-  if (kind === "jwt") return stripSecret(await fetchStreamElements(token, fetchImpl), token);
-  if (kind === "token") return stripSecret(await fetchNightbot(token, fetchImpl), token);
+  if (kind === "jwt") return fetchStreamElementsSource(token, fetchImpl);
+  if (kind === "token") return fetchNightbotSource(token, fetchImpl);
   throw new Error("Paste a StreamElements JWT or a Nightbot token. It is not saved.");
+}
+
+/** The one derivation from an account source to what the preview shows and Apply installs. */
+export function deriveAccountImport(source: AccountImportSource): ImportPreview {
+  return source.kind === "nightbot" ? deriveNightbot(source) : deriveStreamElements(source);
+}
+
+export async function fetchAccountImport(secret: string, fetchImpl: typeof fetch = fetch): Promise<ImportPreview> {
+  const source = sanitizeAccountSource(await fetchAccountImportSource(secret, fetchImpl), secret.trim());
+  return deriveAccountImport(source);
 }
 
 export async function previewTwitchLogin(
   auth: { loggedIn: boolean; userId: string | null; missingScopes: readonly string[] },
   list: (userId: string) => Promise<readonly TwitchRewardDraft[]>,
 ): Promise<ImportPreview> {
+  return (await fetchTwitchImport(auth, list)).preview;
+}
+
+/** The Twitch reward list, kept so Apply can re-derive instead of trusting the renderer. */
+export async function fetchTwitchImport(
+  auth: { loggedIn: boolean; userId: string | null; missingScopes: readonly string[] },
+  list: (userId: string) => Promise<readonly TwitchRewardDraft[]>,
+): Promise<{ preview: ImportPreview; rewards: readonly TwitchRewardDraft[] | null }> {
   if (!auth.loggedIn || !auth.userId) {
-    return emptyPreview("none", ["Log in with Twitch to read channel point rewards."]);
+    return { preview: emptyPreview("none", ["Log in with Twitch to read channel point rewards."]), rewards: null };
   }
   const missingRead = auth.missingScopes.includes("channel:read:redemptions");
   const missingManage = auth.missingScopes.includes("channel:manage:redemptions");
   if (missingRead && missingManage) {
     return {
-      ...emptyPreview("none", ["Reconnect Twitch to read channel point rewards. Chat and moderation keep working until you do."]),
-      needsReconnect: true,
+      preview: {
+        ...emptyPreview("none", ["Reconnect Twitch to read channel point rewards. Chat and moderation keep working until you do."]),
+        needsReconnect: true,
+      },
+      rewards: null,
     };
   }
   try {
@@ -62,17 +105,20 @@ export async function previewTwitchLogin(
     if (missingRead) {
       preview.notes.push("This login can list rewards, but channel:read:redemptions is missing, so redeems are not heard until you reconnect Twitch.");
     }
-    return preview;
+    return { preview, rewards };
   } catch (err) {
     const message = redact(err instanceof Error ? err.message : "Twitch did not return channel point rewards.");
     if (/403|partner|affiliate/i.test(message)) {
-      return emptyPreview("none", ["Twitch only lists channel point rewards for affiliate and partner channels. The login was left as it is."]);
+      return { preview: emptyPreview("none", ["Twitch only lists channel point rewards for affiliate and partner channels. The login was left as it is."]), rewards: null };
     }
-    return emptyPreview("none", [message.slice(0, 240) || "Twitch did not return channel point rewards. The login was left as it is."]);
+    return {
+      preview: emptyPreview("none", [message.slice(0, 240) || "Twitch did not return channel point rewards. The login was left as it is."]),
+      rewards: null,
+    };
   }
 }
 
-async function fetchStreamElements(jwt: string, fetchImpl: typeof fetch): Promise<ImportPreview> {
+async function fetchStreamElementsSource(jwt: string, fetchImpl: typeof fetch): Promise<AccountImportSource> {
   let channel = channelIdFromJwt(jwt);
   if (!channel) {
     const me = await readJson(SE_ME, jwt, fetchImpl);
@@ -85,21 +131,19 @@ async function fetchStreamElements(jwt: string, fetchImpl: typeof fetch): Promis
   if (!commands.ok) throw new Error("StreamElements did not return commands. The JWT was not saved.");
   const timers = await readJson(`${SE_TIMERS}${channel}`, jwt, fetchImpl);
   const filters = await readJson(`${SE_FILTERS}${channel}`, jwt, fetchImpl);
-  const preview = previewAccount(commands.body, timers.ok ? timers.body : []);
-  if (preview.source === "none") preview.source = "streamelements";
-  if (!timers.ok) preview.notes.push("StreamElements did not return timers. Commands can still be saved.");
-  if (filters.ok) {
-    const mapped = mapStreamElementsFilters(filters.body);
-    preview.filters = mapped.filters;
-    preview.skipped.push(...mapped.unmapped);
-  } else {
-    preview.notes.push("StreamElements did not return filters. Commands and timers can still be saved.");
-  }
-  preview.notes.push("The StreamElements JWT was not saved.");
-  return preview;
+  return {
+    kind: "streamelements",
+    commands: commands.body,
+    timers: timers.body,
+    timersOk: timers.ok,
+    timersStatus: timers.status,
+    filters: filters.body,
+    filtersOk: filters.ok,
+    filtersStatus: filters.status,
+  };
 }
 
-async function fetchNightbot(token: string, fetchImpl: typeof fetch): Promise<ImportPreview> {
+async function fetchNightbotSource(token: string, fetchImpl: typeof fetch): Promise<AccountImportSource> {
   const commands = await readJson(NIGHTBOT_COMMANDS, token, fetchImpl);
   if (commands.status === 401 || commands.status === 403) {
     throw new Error("Nightbot rejected that token. It was not saved. The token needs the commands scope.");
@@ -108,25 +152,58 @@ async function fetchNightbot(token: string, fetchImpl: typeof fetch): Promise<Im
   const timers = await readJson(NIGHTBOT_TIMERS, token, fetchImpl);
   const regulars = await readJson(NIGHTBOT_REGULARS, token, fetchImpl);
   const spam = await readJson(NIGHTBOT_SPAM, token, fetchImpl);
-  const preview = previewAccount(commands.body, timers.ok ? timers.body : []);
+  return {
+    kind: "nightbot",
+    commands: commands.body,
+    timers: timers.body,
+    timersOk: timers.ok,
+    timersStatus: timers.status,
+    regulars: regulars.body,
+    regularsOk: regulars.ok,
+    regularsStatus: regulars.status,
+    spam: spam.body,
+    spamOk: spam.ok,
+    spamStatus: spam.status,
+  };
+}
+
+function deriveStreamElements(source: AccountImportSource): ImportPreview {
+  const preview = previewAccount(source.commands, source.timersOk ? source.timers : []);
+  if (preview.source === "none") preview.source = "streamelements";
+  if (!source.timersOk) preview.notes.push("StreamElements did not return timers. Commands can still be saved.");
+  if (source.filtersOk) {
+    const mapped = mapStreamElementsFilters(source.filters);
+    preview.filters = mapped.filters;
+    preview.filtersChange = filterReplaceDisclosure("streamelements", mapped.filters);
+    preview.skipped.push(...mapped.unmapped);
+  } else {
+    preview.notes.push("StreamElements did not return filters. Commands and timers can still be saved.");
+  }
+  preview.notes.push("The StreamElements JWT was not saved.");
+  return preview;
+}
+
+function deriveNightbot(source: AccountImportSource): ImportPreview {
+  const preview = previewAccount(source.commands, source.timersOk ? source.timers : []);
   if (preview.source === "none") preview.source = "nightbot";
-  if (timers.status === 401 || timers.status === 403) {
+  if (source.timersStatus === 401 || source.timersStatus === 403) {
     preview.notes.push("Nightbot did not return timers. The token may be missing the timers scope. Commands can still be saved.");
-  } else if (!timers.ok) {
+  } else if (!source.timersOk) {
     preview.notes.push("Nightbot did not return timers. Commands can still be saved.");
   }
-  if (regulars.status === 401 || regulars.status === 403) {
+  if (source.regularsStatus === 401 || source.regularsStatus === 403) {
     preview.notes.push("Nightbot did not return regulars. The token may be missing the regulars scope. Commands and timers can still be saved.");
-  } else if (regulars.ok) {
-    preview.regulars = normalizeRegulars(regularLogins(regulars.body));
+  } else if (source.regularsOk) {
+    preview.regulars = normalizeRegulars(regularLogins(source.regulars));
   } else {
     preview.notes.push("Nightbot did not return regulars. Commands and timers can still be saved.");
   }
-  if (spam.status === 401 || spam.status === 403) {
+  if (source.spamStatus === 401 || source.spamStatus === 403) {
     preview.notes.push("Nightbot did not return spam protection. The token may be missing the spam_protection scope. Commands and timers can still be saved.");
-  } else if (spam.ok) {
-    const mapped = mapNightbotFilters(spam.body);
+  } else if (source.spamOk) {
+    const mapped = mapNightbotFilters(source.spam);
     preview.filters = mapped.filters;
+    preview.filtersChange = filterReplaceDisclosure("nightbot", mapped.filters);
     preview.skipped.push(...mapped.unmapped);
   } else {
     preview.notes.push("Nightbot did not return spam protection. Commands and timers can still be saved.");
@@ -134,6 +211,38 @@ async function fetchNightbot(token: string, fetchImpl: typeof fetch): Promise<Im
   preview.notes.push("Nightbot's built-in commands are not carried. Stream Cleric's built-ins live in Commands → Default with their own settings.");
   preview.notes.push("The Nightbot token was not saved.");
   return preview;
+}
+
+/**
+ * Remove the one-time credential wherever an upstream echoed it, before the
+ * fetched source is kept for Apply. The token itself is never stored.
+ */
+export function sanitizeAccountSource(source: AccountImportSource, secret: string): AccountImportSource {
+  if (!secret) return source;
+  const lowerSecret = secret.toLowerCase();
+  const clean = (value: unknown): unknown => {
+    if (typeof value === "string") {
+      if (value.includes(secret)) return value.split(secret).join("");
+      const lower = value.toLowerCase();
+      if (lower.length >= 20 && lowerSecret.includes(lower)) return "";
+      return value;
+    }
+    if (Array.isArray(value)) return value.map(clean);
+    if (value && typeof value === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) out[key] = clean(item);
+      return out;
+    }
+    return value;
+  };
+  return {
+    ...source,
+    commands: clean(source.commands),
+    timers: clean(source.timers),
+    regulars: clean(source.regulars),
+    spam: clean(source.spam),
+    filters: clean(source.filters),
+  };
 }
 
 /** Login names from Nightbot's regulars list, in document order. */
@@ -168,12 +277,14 @@ function mapNightbotFilters(body: unknown): { filters: BotFilters | null; unmapp
   let sawLinks = false;
   let sawCaps = false;
   let sawSymbols = false;
+  let sawBlacklist = false;
   for (const value of list) {
     const row = jsonObject(value);
     if (!row) continue;
     const type = text(row._type).toLowerCase();
     const name = text(row._name) || type || "filter";
     if (type === "blacklist") {
+      sawBlacklist = true;
       const timeout = positiveSeconds(row.length);
       const action = timeout > 0 ? "timeout" : "delete";
       for (const phrase of splitPhrases(row.blacklist)) {
@@ -193,7 +304,7 @@ function mapNightbotFilters(body: unknown): { filters: BotFilters | null; unmapp
       unmapped.push(`Nightbot spam protection ${name} has no Stream Cleric counterpart and was not imported.`);
     }
   }
-  if (blacklist.length === 0 && !sawLinks && !sawCaps && !sawSymbols) {
+  if (blacklist.length === 0 && !sawBlacklist && !sawLinks && !sawCaps && !sawSymbols) {
     return { filters: null, unmapped };
   }
   return { filters: { ...base, blacklist, links, caps, symbols }, unmapped };
@@ -274,6 +385,7 @@ function mapStreamElementsFilters(body: unknown): { filters: BotFilters | null; 
   let sawLinks = false;
   let sawCaps = false;
   let sawSymbols = false;
+  const sawBanphrases = groups.length > 0;
   for (const [key, value] of Object.entries(botFilters)) {
     const filter = jsonObject(value);
     if (!filter) continue;
@@ -303,7 +415,7 @@ function mapStreamElementsFilters(body: unknown): { filters: BotFilters | null; 
       if (parsed) blacklist.push(parsed);
     }
   }
-  if (blacklist.length === 0 && !sawLinks && !sawCaps && !sawSymbols) {
+  if (blacklist.length === 0 && !sawBanphrases && !sawLinks && !sawCaps && !sawSymbols) {
     return { filters: null, unmapped };
   }
   return { filters: { ...base, blacklist, links, caps, symbols }, unmapped };
@@ -408,6 +520,7 @@ function emptyPreview(source: ImportSource, notes: string[]): ImportPreview {
     effects: [],
     twitchRewards: [],
     filters: null,
+    filtersChange: null,
     regulars: [],
     quotes: [],
     collisions: { commands: [], timers: [], regulars: [] },
@@ -417,56 +530,3 @@ function emptyPreview(source: ImportSource, notes: string[]): ImportPreview {
   };
 }
 
-function stripSecret(preview: ImportPreview, secret: string): ImportPreview {
-  const hide = (value: string): string => (secret ? value.split(secret).join("[redacted]") : value);
-  // Regulars, blocked words, timer names, and command aliases/keywords are
-  // stored lowercased and/or truncated on the way in, so an echo that the
-  // case-sensitive exact match cannot see is still credential material when it
-  // is long enough to be distinctive and sits inside the lowercased secret.
-  const secretLower = secret.toLowerCase();
-  const isFragment = (value: string): boolean => {
-    const lower = value.toLowerCase();
-    return lower.length >= 20 && secretLower.includes(lower);
-  };
-  const filters = preview.filters
-    ? {
-        ...preview.filters,
-        blacklist: preview.filters.blacklist
-          .filter((word) => !word.word.includes(secret) && !isFragment(word.word))
-          .map((word) => ({ ...word, word: hide(word.word) })),
-        whitelist: preview.filters.whitelist.filter((word) => !word.includes(secret) && !isFragment(word)).map(hide),
-      }
-    : null;
-  return {
-    ...preview,
-    commands: preview.commands
-      .filter(
-        (command) =>
-          !command.response.includes(secret) &&
-          !command.name.includes(secret) &&
-          !command.id.includes(secret) &&
-          !command.aliases.some((alias) => alias.includes(secret)) &&
-          !(command.keywords ?? []).some((keyword) => keyword.includes(secret)),
-      )
-      .map((command) => ({
-        ...command,
-        response: hide(command.response),
-        aliases: command.aliases.filter((alias) => !isFragment(alias)),
-        keywords: command.keywords?.filter((keyword) => !isFragment(keyword)),
-      })),
-    timers: preview.timers
-      .filter(
-        (timer) =>
-          !timer.message.includes(secret) &&
-          !timer.messages.some((line) => line.includes(secret)) &&
-          !timer.name.includes(secret) &&
-          !timer.id.includes(secret) &&
-          !isFragment(timer.name),
-      )
-      .map((timer) => ({ ...timer, message: hide(timer.message), messages: timer.messages.map(hide) })),
-    regulars: preview.regulars.filter((login) => !login.includes(secret) && !isFragment(login)).map(hide),
-    filters,
-    skipped: preview.skipped.map(hide),
-    notes: preview.notes.map(hide),
-  };
-}
