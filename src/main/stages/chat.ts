@@ -889,8 +889,12 @@ export class ChatOverlayEngine {
     // Best-effort stream-id capture (#797): stamp the live stream's Twitch id on
     // the row so the matcher can exact-match later. A failure to learn the id
     // leaves it null and never blocks or fails archiving — interval binding is
-    // the fallback.
-    const streamId = this.ctx.streamId?.() ?? null;
+    // the fallback. A recovered session belongs to a stream that ended before
+    // this process started, so it is never stamped (a refreshed runtime cache
+    // may already hold a NEW stream's id, and a null stamp would wipe a
+    // previously captured id); the service preserves whatever the row already
+    // holds.
+    const streamId = opts.recovered ? undefined : this.ctx.streamId?.() ?? null;
     void this.ctx.highlights?.().archiveSession(signals, endedAtMs, { ...opts, streamId }).catch(() => undefined);
   }
 

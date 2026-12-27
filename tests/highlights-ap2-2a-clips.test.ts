@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CLIPS_CONFIRM_BUDGET_MS, CLIPS_MAP_FILE, clipTitle, CLIP_TITLE_MAX, readSegmentMap } from "../src/main/highlights/clips";
+import { CLIPS_CONFIRM_BUDGET_MS, CLIPS_DOWNLOAD_WINDOW_MS, CLIPS_MAP_FILE, clipTitle, CLIP_TITLE_MAX, readSegmentMap } from "../src/main/highlights/clips";
 import { matchVod, SessionStore } from "../src/main/highlights/sessions";
 import { HighlightsService, type VideosProvider } from "../src/main/highlights/service";
 import { HighlightsJobStore } from "../src/main/highlights/job-store";
@@ -154,7 +154,7 @@ async function writeTwitchRun(root: string): Promise<{ store: HighlightsJobStore
   return { store, manifest };
 }
 
-function runnerFor(store: HighlightsJobStore, clips: ClipsProvider, extra: { whisper?: WhisperHelper; now?: () => number; schedule?: (ms: number, fn: () => void) => () => void; delayMs?: (ms: number, signal: AbortSignal) => Promise<void> } = {}): HighlightsRunner {
+function runnerFor(store: HighlightsJobStore, clips: ClipsProvider, extra: { whisper?: WhisperHelper; now?: () => number; schedule?: (ms: number, fn: () => void) => () => void; delayMs?: (ms: number, signal: AbortSignal) => Promise<void>; stepTimeoutMs?: number } = {}): HighlightsRunner {
   return new HighlightsRunner({
     store,
     media: fakeMedia(),
@@ -165,6 +165,7 @@ function runnerFor(store: HighlightsJobStore, clips: ClipsProvider, extra: { whi
     fetchImpl: fakeFetch(),
     ...(extra.schedule ? { schedule: extra.schedule } : {}),
     ...(extra.delayMs ? { delayMs: extra.delayMs } : {}),
+    ...(extra.stepTimeoutMs !== undefined ? { stepTimeoutMs: extra.stepTimeoutMs } : {}),
   });
 }
 
@@ -241,6 +242,48 @@ describe("#796 bound session rows are re-resolved", () => {
     const second = await service.listSessions();
     expect(second[0]?.binding).toMatchObject({ kind: "bound", vodId: "only" });
   });
+
+  it("clears a stored binding that is not an exact streamId match when the fresh match is ambiguous", async () => {
+    const dir = tempDir();
+    // First listing: a single VOD interval-matches and is bound (no streamId).
+    const stored = vod({ id: "stored" });
+    // Second listing: two VODs interval-match → ambiguous.
+    const a = vod({ id: "a" });
+    const b = vod({ id: "b", createdAt: new Date(BASE + 5 * MIN).toISOString() });
+    const v = fakeVideos([[stored], [a, b]]);
+    const service = makeService(dir, v.provider);
+    await service.archiveSession(signals(BASE + 5 * MIN, [1]), BASE + 50 * MIN);
+
+    const first = await service.listSessions();
+    expect(first[0]?.binding).toMatchObject({ kind: "bound", vodId: "stored" });
+
+    const second = await service.listSessions();
+    // The row surfaces the ambiguous result and the index is rewritten unbound.
+    expect(second[0]?.binding.kind).toBe("ambiguous");
+    const index = new SessionStore({ configDir: dir, now: () => BASE });
+    expect(index.list()[0]?.binding).toMatchObject({ kind: "unbound" });
+  });
+
+  it("keeps a stored binding that is an exact streamId match under a fresh ambiguous", async () => {
+    const dir = tempDir();
+    // First listing: the VOD exact-matches by streamId and is bound.
+    const stored = vod({ id: "stored", streamId: "stream-a" });
+    // Second listing: the stored VOD moves out of the window (no longer overlaps)
+    // while two other VODs interval-match → ambiguous; the stored binding is
+    // still an exact streamId match, so it is kept.
+    const movedStored = vod({ id: "stored", streamId: "stream-a", createdAt: new Date(BASE - 24 * HOUR).toISOString() });
+    const a = vod({ id: "a" });
+    const b = vod({ id: "b", createdAt: new Date(BASE + 5 * MIN).toISOString() });
+    const v = fakeVideos([[stored], [movedStored, a, b]]);
+    const service = makeService(dir, v.provider);
+    await service.archiveSession(signals(BASE + 5 * MIN, [1]), BASE + 50 * MIN, { streamId: "stream-a" });
+
+    const first = await service.listSessions();
+    expect(first[0]?.binding).toMatchObject({ kind: "bound", vodId: "stored" });
+
+    const second = await service.listSessions();
+    expect(second[0]?.binding).toMatchObject({ kind: "bound", vodId: "stored" });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -301,11 +344,12 @@ describe("#797 stream-id capture", () => {
 // ---------------------------------------------------------------------------
 
 describe("#798 record-before-live", () => {
-  it("binds a session that starts several minutes before the VOD and is 97% contained", () => {
-    // Session is 60 minutes, starts 2 minutes before the VOD, ends 2 minutes
-    // before the VOD's end: 58 of 60 minutes (97%) are inside the VOD.
-    const sessionStart = BASE - 2 * MIN;
-    const sessionEnd = BASE + 58 * MIN;
+  it("binds a session that starts several minutes before the VOD and is 83% contained", () => {
+    // Session is 60 minutes, starts 10 minutes before the VOD, ends 50 minutes
+    // after the VOD start: 50 of 60 minutes (83%) are inside the VOD. The old
+    // 2-minute-before gate rejected a start this early, so this fails on base.
+    const sessionStart = BASE - 10 * MIN;
+    const sessionEnd = BASE + 50 * MIN;
     const match = matchVod({ startedAtMs: sessionStart, endedAtMs: sessionEnd }, [vod({ id: "v1" })]);
     expect(match).toMatchObject({ kind: "bound", vodId: "v1" });
   });
@@ -342,6 +386,14 @@ describe("#799 re-archive preservation", () => {
     await store.writeSession(signals(BASE, [1]), BASE + 100, { streamId: "stream-a" });
     const rearchived = await store.writeSession(signals(BASE, [2]), BASE + 200, { streamId: "stream-b" });
     expect(rearchived.streamId).toBe("stream-b");
+  });
+
+  it("re-archive with a null streamId keeps the stored id", async () => {
+    const dir = tempDir();
+    const store = new SessionStore({ configDir: dir, now: () => BASE });
+    await store.writeSession(signals(BASE, [1]), BASE + 100, { streamId: "stream-a" });
+    const rearchived = await store.writeSession(signals(BASE, [2]), BASE + 200, { streamId: null });
+    expect(rearchived.streamId).toBe("stream-a");
   });
 });
 
@@ -400,6 +452,69 @@ describe("#800 confirm poll in-flight deadline", () => {
     expect(observedSignal?.aborted).toBe(true);
     const map = readSegmentMap(store.dirOf(manifest.runId));
     expect(map.segments[TILE.id]).toMatchObject({ clipId: "clip-new", state: "failed", reason: "The clip is still processing." });
+  });
+
+  it("cuts a hung download poll at the window deadline and stamps window-expired, not a Twitch error", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+
+    let downloadCalls = 0;
+    let observedSignal: AbortSignal | undefined;
+    const clips = provider({
+      getClipDownloads: (_input, signal) => {
+        downloadCalls += 1;
+        observedSignal = signal;
+        if (downloadCalls === 1) {
+          // First poll reports no URL: the tile survives and its window opens.
+          return Promise.resolve([]);
+        }
+        // The second poll hangs until the window deadline cuts it in flight.
+        return new Promise<ClipDownload[]>((_resolve, reject) => {
+          if (signal?.aborted) reject(new Error("aborted"));
+          else signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      },
+    });
+
+    let clock = BASE;
+    const timers: { at: number; fn: () => void }[] = [];
+    const fireDue = () => {
+      const due = timers.filter((t) => t.at <= clock);
+      const future = timers.filter((t) => t.at > clock);
+      timers.length = 0;
+      timers.push(...future);
+      for (const t of due) t.fn();
+    };
+    const runner = runnerFor(store, clips, {
+      now: () => clock,
+      schedule: (ms, fn) => {
+        timers.push({ at: clock + ms, fn });
+        return () => undefined;
+      },
+      delayMs: async (ms) => {
+        clock += ms;
+        fireDue();
+      },
+    });
+
+    const pending = runner.startReview(manifest.runId);
+    await waitFor(() => downloadCalls === 2);
+    expect(observedSignal?.aborted).toBe(false);
+
+    // Advance past the download window: the deadline timer cuts the hung poll,
+    // and the refreshed loop clock must stamp the entry window-expired here —
+    // not survive another paced cycle, and not be stamped a Twitch error.
+    clock += CLIPS_DOWNLOAD_WINDOW_MS + 1000;
+    fireDue();
+
+    const final = await pending;
+    expect(final.steps.clips.status).toBe("done");
+    expect(observedSignal?.aborted).toBe(true);
+    // The refreshed loop clock stamps the entry on the very cycle that was cut;
+    // no extra paced cycle (a third poll) runs before the entry is failed.
+    expect(downloadCalls).toBe(2);
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    expect(map.segments[TILE.id]).toMatchObject({ clipId: "clip-new", state: "failed", reason: "The clip download did not finish in time." });
   });
 });
 
@@ -507,6 +622,82 @@ describe("#802 render-spec defaulted recompute", () => {
     expect(readRenderSpec(dir)).toEqual(first);
     expect(fs.existsSync(path.join(dir, RENDER_SPEC_FILE))).toBe(true);
   });
+
+  it("keeps scanning past a first ready record whose probe fails, resolving to a later record's dimensions", async () => {
+    const dir = tempDir();
+    const m = manifest([
+      { key: "s1", source: fileSource("a.mp4") },
+      { key: "s2", source: vodSource("vod-2") },
+    ]);
+    const s1Dir = path.join(dir, "sources", "s1");
+    fs.mkdirSync(s1Dir, { recursive: true });
+    fs.writeFileSync(path.join(s1Dir, "probe.json"), JSON.stringify({ durationMs: 60_000, width: 1280, height: 720, fps: 30, hasAudio: true, hasVideo: true }));
+
+    // First ready record carries no dimensions and its file is unprobeable; a
+    // later ready record persists real dimensions.
+    const s2Dir = path.join(dir, "sources", "s2");
+    fs.mkdirSync(s2Dir, { recursive: true });
+    fs.writeFileSync(path.join(s2Dir, CLIPS_MAP_FILE), JSON.stringify({
+      version: 1,
+      segments: {
+        first: { state: "ready", clipId: "c1", localFile: "/x/first.mp4" },
+        second: { state: "ready", clipId: "c2", localFile: "/x/second.mp4", width: 640, height: 360, fps: 24 },
+      },
+    }));
+
+    const probe = async (): Promise<null> => null;
+    const spec = await ensureRenderSpec(m, dir, probe);
+    expect(spec.sources.s2).toEqual({ width: 640, height: 360, fps: 24 });
+    expect(spec.defaultedSources ?? []).toEqual([]);
+  });
+
+  it("resolves via the probe when the only ready record has no dimensions", async () => {
+    const dir = tempDir();
+    const m = manifest([
+      { key: "s1", source: fileSource("a.mp4") },
+      { key: "s2", source: vodSource("vod-2") },
+    ]);
+    const s1Dir = path.join(dir, "sources", "s1");
+    fs.mkdirSync(s1Dir, { recursive: true });
+    fs.writeFileSync(path.join(s1Dir, "probe.json"), JSON.stringify({ durationMs: 60_000, width: 1280, height: 720, fps: 30, hasAudio: true, hasVideo: true }));
+
+    const s2Dir = path.join(dir, "sources", "s2");
+    fs.mkdirSync(s2Dir, { recursive: true });
+    fs.writeFileSync(path.join(s2Dir, CLIPS_MAP_FILE), JSON.stringify({
+      version: 1,
+      segments: { only: { state: "ready", clipId: "c1", localFile: "/x/clip.mp4" } },
+    }));
+
+    const probe = async (): Promise<{ width: number; height: number; fps: number }> => ({ width: 1280, height: 720, fps: 30 });
+    const spec = await ensureRenderSpec(m, dir, probe);
+    expect(spec.sources.s2).toEqual({ width: 1280, height: 720, fps: 30 });
+    expect(spec.defaultedSources ?? []).toEqual([]);
+  });
+
+  it("drops a persisted defaultedSources key that is not a manifest source instead of throwing", async () => {
+    const dir = tempDir();
+    const m = manifest([
+      { key: "s1", source: fileSource("a.mp4") },
+      { key: "s2", source: vodSource("vod-2") },
+    ]);
+    const s1Dir = path.join(dir, "sources", "s1");
+    fs.mkdirSync(s1Dir, { recursive: true });
+    fs.writeFileSync(path.join(s1Dir, "probe.json"), JSON.stringify({ durationMs: 60_000, width: 1280, height: 720, fps: 30, hasAudio: true, hasVideo: true }));
+
+    // A hand-edited render-spec.json lists a defaultedSources key ("bogus") that
+    // is not a manifest source. The recompute merge must drop it rather than
+    // dereferencing an undefined source in computeRenderSpec.
+    fs.writeFileSync(path.join(dir, RENDER_SPEC_FILE), JSON.stringify({
+      canvas: { width: 1920, height: 1080 },
+      fps: 30,
+      sources: { s1: { width: 1280, height: 720, fps: 30 }, s2: { width: 1920, height: 1080, fps: 30 } },
+      defaultedSources: ["s2", "bogus"],
+    }));
+
+    const spec = await ensureRenderSpec(m, dir);
+    expect(spec.sources.s1).toEqual({ width: 1280, height: 720, fps: 30 });
+    expect(spec.canvas).toEqual({ width: 1920, height: 1080 });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -585,6 +776,123 @@ describe("#803 transcription cache + no-clobber", () => {
     expect(final.noTranscript).toBe(true);
     const transcript = JSON.parse(fs.readFileSync(path.join(store.dirOf(manifest.runId), "transcript.json"), "utf8")) as { segments: unknown[] };
     expect(transcript.segments).toEqual([]);
+  });
+
+  it("leaves the prior cache file untouched when a later ensure's transcription throws mid-pass", async () => {
+    const root = tempDir();
+    const store = new HighlightsJobStore({ root, now: () => BASE });
+    const manifest = await store.createRun(VOD_SOURCE);
+    await store.write({ ...manifest, noTranscript: true, report: { status: "success", summary: "Prep done.", artifacts: {}, finishedAt: BASE } });
+    // Two picks far enough apart to plan two distinct tiles.
+    fs.writeFileSync(
+      path.join(store.dirOf(manifest.runId), HIGHLIGHTS_SELECTION_FILE),
+      JSON.stringify({ version: 1, picks: [{ startSec: 10, endSec: 30 }, { startSec: 100, endSec: 120 }], updatedAt: BASE }),
+    );
+
+    let whisperCalls = 0;
+    const goodWhisper: WhisperHelper = {
+      transcribe: async () => {
+        whisperCalls += 1;
+        return { ok: true as const, segments: [{ start: 0, end: 1, text: "hello", words: [] }] };
+      },
+    } as unknown as WhisperHelper;
+
+    const r1 = runnerFor(store, provider(), { whisper: goodWhisper });
+    await r1.startReview(manifest.runId);
+    expect(whisperCalls).toBe(2);
+    const cacheFile = path.join(store.dirOf(manifest.runId), "clip-tiles-transcript.json");
+    expect(fs.existsSync(cacheFile)).toBe(true);
+
+    // Drop the cache so the second ensure must re-transcribe, then fail on the
+    // second tile mid-pass.
+    fs.rmSync(cacheFile, { force: true });
+    let throwCalls = 0;
+    const partialWhisper: WhisperHelper = {
+      transcribe: async () => {
+        throwCalls += 1;
+        if (throwCalls === 2) throw new Error("whisper boom");
+        return { ok: true as const, segments: [{ start: 0, end: 1, text: "hello", words: [] }] };
+      },
+    } as unknown as WhisperHelper;
+    const r2 = runnerFor(store, provider(), { whisper: partialWhisper });
+    await r2.startReview(manifest.runId);
+
+    // The mid-pass throw must not write a partial cache with only the first tile.
+    expect(fs.existsSync(cacheFile)).toBe(false);
+  });
+
+  it("keeps a timed-out source's prior transcript in the merged root transcript", async () => {
+    const root = tempDir();
+    const store = new HighlightsJobStore({ root, now: () => BASE });
+    const s1 = { key: "s1", source: VOD_SOURCE };
+    const s2 = { key: "s2", source: { ...VOD_SOURCE, vodId: "vod-2" } };
+    const manifest = await store.createRun(VOD_SOURCE);
+    await store.write({
+      ...manifest,
+      sources: [s1, s2],
+      noTranscript: true,
+      noTranscriptSources: ["s2"],
+      report: { status: "success", summary: "Prep done.", artifacts: {}, finishedAt: BASE },
+    });
+    // Only s2 has a pick; s1 completes trivially with no tiles.
+    fs.writeFileSync(
+      path.join(store.dirOf(manifest.runId), HIGHLIGHTS_SELECTION_FILE),
+      JSON.stringify({ version: 1, picks: [{ startSec: 10, endSec: 30, sourceKey: "s2" }], updatedAt: BASE }),
+    );
+    // Pre-seed s2's persisted clip-transcript (a prior successful ensure).
+    const s2Dir = path.join(store.dirOf(manifest.runId), "sources", "s2");
+    fs.mkdirSync(s2Dir, { recursive: true });
+    fs.writeFileSync(path.join(s2Dir, "clip-transcript.json"), JSON.stringify({ segments: [{ start: 5, end: 6, text: "s2 prior", words: [] }] }));
+
+    let s2Hanging = false;
+    const clips = provider({
+      createClipFromVod: (input, signal) => {
+        if (input.vodId === "vod-2") {
+          s2Hanging = true;
+          return new Promise<{ id: string; editUrl: string }>((_resolve, reject) => {
+            if (signal?.aborted) reject(new Error("aborted"));
+            else signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          });
+        }
+        return Promise.resolve({ id: "clip-s1", editUrl: "https://clips.twitch.tv/edit/clip-s1" });
+      },
+    });
+
+    let clock = BASE;
+    const timers: { at: number; fn: () => void }[] = [];
+    const fireDue = () => {
+      const due = timers.filter((t) => t.at <= clock);
+      const future = timers.filter((t) => t.at > clock);
+      timers.length = 0;
+      timers.push(...future);
+      for (const t of due) t.fn();
+    };
+    const runner = runnerFor(store, clips, {
+      now: () => clock,
+      schedule: (ms, fn) => {
+        timers.push({ at: clock + ms, fn });
+        return () => undefined;
+      },
+      delayMs: async (ms) => {
+        clock += ms;
+        fireDue();
+      },
+      stepTimeoutMs: 5000,
+    });
+
+    const pending = runner.startReview(manifest.runId);
+    await waitFor(() => s2Hanging);
+
+    // The per-source timeout fires and aborts s2's child work.
+    clock += 10_000;
+    fireDue();
+
+    const final = await pending;
+    expect(final.steps.clips.status).toBe("done");
+    expect(final.noTranscriptSources ?? []).not.toContain("s2");
+
+    const rootTranscript = JSON.parse(fs.readFileSync(path.join(store.dirOf(manifest.runId), "transcript.json"), "utf8")) as { segments: { text: string }[] };
+    expect(rootTranscript.segments).toEqual([{ start: 5, end: 6, text: "s2 prior", words: [] }]);
   });
 });
 

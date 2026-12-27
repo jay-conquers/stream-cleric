@@ -117,7 +117,9 @@ function readProbeSpec(file: string): RenderSpecSource | null {
  * The spec of a vod source's ready media: every tile of one VOD shares it. A
  * ready record that persists dimensions answers directly; a ready record with
  * none (a pool-seeded segment, or an old map) is probed from its local file
- * when a probe is available (#802).
+ * when a probe is available (#802). When neither the record nor its probe
+ * yields dimensions, the scan continues to later ready records, since a later
+ * one may persist dimensions or probe successfully.
  */
 async function readSegmentSpec(sourceDir: string, probe?: RenderSpecProbe): Promise<RenderSpecSource | null> {
   const map = readSegmentMap(sourceDir);
@@ -132,7 +134,8 @@ async function readSegmentSpec(sourceDir: string, probe?: RenderSpecProbe): Prom
       const probed = await probe(record.localFile).catch(() => null);
       if (probed) return probed;
     }
-    break; // every tile of one VOD shares its spec; the first ready record decides.
+    // No dimensions here and the probe found nothing: keep scanning, a later
+    // ready record may still resolve the source's spec.
   }
   return null;
 }
@@ -195,7 +198,7 @@ export async function ensureRenderSpec(manifest: JobManifest, runDir: string, pr
     }
     return spec;
   }
-  const defaulted = existing.defaultedSources ?? [];
+  const defaulted = (existing.defaultedSources ?? []).filter((key) => manifest.sources.some((runSource) => runSource.key === key));
   const nowResolvable = defaulted.filter((key) => !resolved.defaulted.includes(key));
   if (nowResolvable.length === 0) return existing;
   const merged = { ...existing.sources };

@@ -1332,6 +1332,15 @@ export class HighlightsRunner {
       const source = runSource.source as Extract<JobSource, { kind: "twitch-vod" }>;
       const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
       const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
+      // The source's persisted transcript (the root `transcript.json` for a
+      // single-source run, the source's `clip-transcript.json` otherwise) and
+      // its prior segments, read once up front so the timeout branch below and
+      // the transcription-failure branch both keep it (#803).
+      const isSingle = manifest.sources.length <= 1;
+      const transcriptFile = isSingle
+        ? path.join(dir, "transcript.json")
+        : path.join(sourceDir, "clip-transcript.json");
+      const prior = readTranscriptFile(transcriptFile)?.segments ?? [];
 
       // Each source's clips work runs under its OWN timeout (a child controller
       // linked to the step signal), mirroring the prep loop. A source that
@@ -1351,8 +1360,15 @@ export class HighlightsRunner {
         if (signal.aborted) throw err;
         if (child.signal.aborted) {
           // A per-source timeout: record a detail naming the source and the
-          // timeout, leave its segments not-ready, and continue.
+          // timeout, leave its segments not-ready, and continue. Keep the
+          // prior transcript the same way the transcription-failure branch
+          // does, so a previously transcribed source's segments do not vanish
+          // from the merged root transcript (#803).
           detailParts.push(`Clip fetching timed out for ${sourceDisplayName(source)}.`);
+          if (prior.length > 0) {
+            if (!isSingle) allSegments.push(...prior);
+            degraded.delete(runSource.key);
+          }
           continue;
         }
         throw err;
@@ -1360,11 +1376,6 @@ export class HighlightsRunner {
         signal.removeEventListener("abort", forwardAbort);
       }
 
-      const isSingle = manifest.sources.length <= 1;
-      const transcriptFile = isSingle
-        ? path.join(dir, "transcript.json")
-        : path.join(sourceDir, "clip-transcript.json");
-      const prior = readTranscriptFile(transcriptFile)?.segments ?? [];
       if (result.transcriptionFailed && prior.length > 0) {
         // No clobber (#803): a failed re-ensure must not replace a non-empty
         // persisted transcript with an empty one, and must not newly degrade a
@@ -1780,6 +1791,13 @@ export class HighlightsRunner {
         }
       }
       poll.cleanup();
+      // Refresh the clock after the poll returns or is cut (#800): the
+      // per-entry window-expiry check below must see the time that elapsed
+      // during a hung poll, not the loop-top timestamp, or a budget-cut poll
+      // leaves expired entries alive for one wasted extra cycle. The window's
+      // first-seen anchor (`windowStart`) still uses the loop-top `nowMs`, so
+      // the window length itself is unchanged.
+      const nowAfterPoll = this.now();
       const byId = new Map(rows.map((row) => [row.clipId, row]));
       const next: typeof remaining = [];
       for (const entry of remaining) {
@@ -1787,7 +1805,7 @@ export class HighlightsRunner {
         if (!windowStart.has(entry.tile.id)) windowStart.set(entry.tile.id, nowMs);
         const startMs = windowStart.get(entry.tile.id) as number;
         const deadlineMs = startMs + CLIPS_DOWNLOAD_WINDOW_MS;
-        if (nowMs - startMs >= CLIPS_DOWNLOAD_WINDOW_MS) {
+        if (nowAfterPoll - startMs >= CLIPS_DOWNLOAD_WINDOW_MS) {
           entry.record.state = "failed";
           entry.record.reason = "The clip download did not finish in time.";
           await writeSegmentMap(dir, map);

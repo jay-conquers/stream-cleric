@@ -248,7 +248,10 @@ export class SessionStore {
       binding: existing && existing.binding.kind === "bound" ? { ...existing.binding } : { kind: "unbound" },
     };
     if (opts.recovered === true || existing?.recovered === true) row.recovered = true;
-    if (opts.streamId !== undefined) {
+    // A null/undefined incoming streamId never overwrites a stored one (#799):
+    // preservation is the rule, and there is no legitimate "clear the stream
+    // id" write. An incoming non-null id still replaces the stored value.
+    if (opts.streamId !== undefined && opts.streamId !== null) {
       row.streamId = opts.streamId;
     } else if (existing?.streamId !== undefined) {
       row.streamId = existing.streamId;
