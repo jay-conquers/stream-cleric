@@ -485,6 +485,28 @@ describe("MS-7 per-source publish", () => {
     expect(result.review.vodThumbnails?.[0]).toEqual({ sourceKey: "s1", outcome: "set", videoId: "video-Y", pick: "option-a" });
   });
 
+  it("excludes the recorded reel from every source's identification on resume (#791)", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      probes: { s1: 600, s2: 600 },
+      picks: [{ startSec: 10, endSec: 30 }],
+      review: review("rendered"),
+    });
+    fs.writeFileSync(
+      path.join(runDir, "upload.json"),
+      JSON.stringify({ version: 1, sessionUri: "https://upload.example/session", totalBytes: 4, updatedAt: 1, videoId: "video-1" }),
+    );
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "not-identified", reason: "No upload matches this stream." }));
+    const service = makeService(configDir, provider({ identifyVod }));
+    await service.publishRun(runId);
+    // The reel id threads through to each source's identification.
+    expect(identifyVod).toHaveBeenCalledWith({ startMs: 1_000, durationSec: 600, excludeVideoId: "video-1" });
+    expect(identifyVod).toHaveBeenCalledWith({ startMs: 2_000, durationSec: 600, excludeVideoId: "video-1" });
+  });
+
   it("does not let one source's missing file poison a shared target's second source", async () => {
     const { configDir, runId, runDir } = makeMultiRun({
       sources: [
