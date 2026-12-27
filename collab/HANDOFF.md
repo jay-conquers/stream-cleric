@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-27 — Muse — AP2 blocker fix wave BF3: #444 sweep fails closed (#776, #777)
+
+- **PR #867 merged 035dcd8 (squash).** Batch BF3 of the Adversarial Pass 2 blocker fix wave (issues #771–#777; verdict memo in the workspace, `adversarial-pass-2-verdict-2026-12-26.md`). Issues #776 and #777 CLOSED by the PR.
+- **#776:** `readProtectedRecordingPaths` (`pool.ts`) now returns a discriminated result. A missing index file is a known empty pool; an index that exists but is unreadable, corrupt, wrong-version, or holds any malformed entry row is an UNKNOWN pool state — the sweep then deletes **no** source recordings that sweep (intermediates cleanup still runs) and logs `The pool index could not be read, so no recordings were deleted.` Entry rows are validated with PoolStore's own `storedEntry` parser; `PoolStore` runtime loading is unchanged.
+- **#777:** `siblingBlockReason` (`auto-delete.ts`) now reads the sibling review as missing / present / malformed. A success **or partial** report with no `review.json` blocks deletion (`has not been reviewed yet`) — review.json is only written when review starts, so a prep-complete sibling still needs its recording. A malformed review blocks too (`unreadable review`). Cancelled stays terminal, published never blocks, failed/interrupted still block via their earlier branches. The pre-existing test that encoded the bug under a "failed run" title now uses a genuinely failed sibling.
+- **Coordinator send-back SB1:** the first build scoped the missing-review block to `success` only; `partial` (prep finished with degradation, still reviewable) had the identical fail-open hole one status over. Fixed in the same PR with its own regression, red on the pre-SB1 tree.
+- **Verification:** five new regressions red on base `686f915` and green after (corrupt index, wrong-version index, malformed entry row, success-no-review sibling, malformed-review sibling) plus the SB1 partial regression; targeted suites 55/55; coordinator gates on the final tree: typecheck ×2 clean, lint 0 errors / 134 warnings, suite 3,875 passed / 1 failed — the sole failure the standing waived macOS widget-registry browser timeout. PR #867 CI fully green on every job, no waivers needed.
+- **Costs:** DeepSeek V4 Flash via OpenCode (build + one send-back). The wave's metered total is recorded in the wave closeout entry when BF1/BF2 land.
+- **Next:** BF1 (clips #771–#773) and BF2 (HL6 #774–#775) of the same wave are in flight; remediation Wave 2 (Majors #778–#803) follows per the plan.
+
+---
 ## 2026-12-26 — Muse — v0.46.0 released (Highlights: multi-stream compilations)
 
 - **Bump e400e86 on main, tag v0.46.0 on the bump commit.** Same six-file bump shape as v0.45.1 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.46.0). Cut from main @ 72c12ef, the MS-8 bookkeeping tip. This release carries everything since v0.45.1.
