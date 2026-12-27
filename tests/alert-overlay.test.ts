@@ -18,6 +18,9 @@ import {
 } from "../src/overlay/alert-socket";
 import { ALERT_OVERLAY_OFFLINE, describeAlertOverlay } from "../src/shared/alert-overlay";
 import { PresentationLock } from "../src/shared/presentation-lock";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 const media: AlertMedia = {
   exists: () => false,
@@ -72,7 +75,7 @@ describe("test alert overlay", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-alert-overlay-"));
     dirs.push(dir);
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     registerAlertOverlayConnection(server, log);
     const port = await server.start(0);
@@ -99,7 +102,7 @@ describe("test alert overlay", () => {
     expect(lock.holder()).toBeNull();
     expect(log.lines.some((line) => line.includes("test alert skipped") && line.includes("Overlay isn't connected"))).toBe(true);
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts?ticket=${authSigner.mintSocketTicket("alerts")}`);
     const received: { type?: string }[] = [];
     ws.addEventListener("message", (event) => {
       received.push(JSON.parse(String(event.data)) as { type?: string });
@@ -119,7 +122,7 @@ describe("test alert overlay", () => {
 
     const posted = await fetch(`http://127.0.0.1:${port}/overlay/alerts/connection`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-overlay-ticket": authSigner.mintSocketTicket("alerts") },
       body: JSON.stringify({ event: "reconnect", attempt: 2, code: 1006, reason: "silence" }),
     });
     expect(posted.status).toBe(204);
@@ -127,14 +130,14 @@ describe("test alert overlay", () => {
     const before = log.lines.length;
     const ignored = await fetch(`http://127.0.0.1:${port}/overlay/alerts/connection`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-overlay-ticket": authSigner.mintSocketTicket("alerts") },
       body: JSON.stringify({ event: "inject", reason: "please log this secret" }),
     });
     expect(ignored.status).toBe(204);
     expect(log.lines.slice(before).join("\n")).not.toContain("inject");
     expect(log.lines.slice(before).join("\n")).not.toContain("secret");
 
-    const second = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts`);
+    const second = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts?ticket=${authSigner.mintSocketTicket("alerts")}`);
     await opened(second);
     await until(() => server.clientCount("/ws/alerts") === 2);
     expect(describeAlertOverlay(server.clientCount("/ws/alerts"))).toEqual({ connected: true, count: 2 });

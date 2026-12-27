@@ -27,6 +27,7 @@ import {
   type McpOptOut,
 } from "../src/shared/mcp";
 import { tempDir, writeJson } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 const SECRET_A = "secret-a-not-a-real-token-value";
 const SECRET_B = "secret-b-not-a-real-token-value";
@@ -769,7 +770,7 @@ describe("mcp route", () => {
   it("answers 404 when the switch is off and does not listen on a second port", async () => {
     const listen = vi.spyOn(http.Server.prototype, "listen");
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     const handler = createMcpRouteHandler({ desk: desk(), tokens: () => [], log, version: "0.19.1" });
     syncMcpRoute(server, false, handler);
@@ -800,7 +801,7 @@ describe("mcp route", () => {
     await store.setEnabled(true);
     const created = await store.create("Cursor");
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     syncMcpRoute(server, true, createMcpRouteHandler({
       desk: desk(),
@@ -841,7 +842,7 @@ describe("mcp route", () => {
     const id = created.state.tokens[0]?.id ?? "";
     const audit = new McpAudit(dir);
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     const used: { id: string; at: number }[] = [];
     syncMcpRoute(server, true, createMcpRouteHandler({
@@ -1060,7 +1061,7 @@ describe("mcp route", () => {
     if (enabled) await store.setEnabled(true);
     const created = await store.create("Cursor");
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     syncMcpRoute(server, enabled, createMcpRouteHandler({
       desk: read,

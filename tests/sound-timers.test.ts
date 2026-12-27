@@ -24,6 +24,9 @@ import {
   type SoundTimersSnapshot,
 } from "../src/shared/sound-timers";
 import type { WithoutSeq, AppEvent } from "../src/shared/types";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 const FIVE = 5 * 60_000;
 const ONE = 60_000;
@@ -217,7 +220,7 @@ describe("sound timer playback", () => {
     closers.push(started.close);
     const alerts = await listen(started.port, "/ws/alerts");
     const layoutMessages: string[] = [];
-    const layoutSocket = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout`);
+    const layoutSocket = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?ticket=${authSigner.mintSocketTicket("layout")}`);
     layoutSocket.addEventListener("message", (event) => layoutMessages.push(String(event.data)));
     await new Promise<void>((resolve, reject) => {
       layoutSocket.addEventListener("open", () => resolve());
@@ -263,7 +266,7 @@ describe("sound timer playback", () => {
     const started = await start(dir);
     closers.push(started.close);
     const layoutMessages: string[] = [];
-    const layoutSocket = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout`);
+    const layoutSocket = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?ticket=${authSigner.mintSocketTicket("layout")}`);
     layoutSocket.addEventListener("message", (event) => layoutMessages.push(String(event.data)));
     await new Promise<void>((resolve, reject) => {
       layoutSocket.addEventListener("open", () => resolve());
@@ -610,7 +613,7 @@ function sample(): SoundTimersSnapshot {
 
 async function start(dir: string, extra: { readFile?: (filePath: string) => Promise<{ mime: string; bytes: Buffer }> } = {}) {
   const log = new Logger(null);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   const port = await server.start(0);
   const events: WithoutSeq<AppEvent>[] = [];
   const engine = new SoundTimerEngine({
@@ -645,7 +648,7 @@ function listen(port: number, socketPath: string): Promise<{
   const stops: string[] = [];
   let waitingPlay: ((value: string) => void) | null = null;
   let waitingStop: ((value: string) => void) | null = null;
-  const socket = new WebSocket(`ws://127.0.0.1:${port}${socketPath}`);
+  const socket = new WebSocket(`ws://127.0.0.1:${port}${socketPath}?ticket=${authSigner.mintSocketTicket("alerts")}`);
   socket.addEventListener("message", (event) => {
     const body = String(event.data);
     if (body.includes('"sound-timer-play"')) {

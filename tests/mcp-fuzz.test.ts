@@ -17,6 +17,9 @@ import { GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, redactChat } fro
 import type { ChatMessage } from "../src/shared/types";
 import { RawWs } from "./helpers/raw-ws";
 import { tempDir } from "./helpers/tmp";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 /**
  * BRIEF-F4 (#474), Part 1: enumerating planner fuzz.
@@ -823,7 +826,7 @@ async function startRoute(options: {
   if (options.grants) await store.setGrants(id, options.grants);
   const audit = new McpAudit(dir);
   const log = new Logger(null);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   routeServers.push(server);
   syncMcpRoute(server, true, createMcpRouteHandler({
     desk: options.read ?? routeDesk(),
@@ -1126,7 +1129,7 @@ describe("gate checklist (light)", () => {
     // Surface 2: the token-gated HTTP route, on a service-backed server.
     const dir = tempDir("cleric-mcp-fuzz-chat-");
     const log = new Logger(null);
-    const server = new OverlayServer(() => messages, log);
+    const server = new OverlayServer(() => messages, log, { auth: testAuth() });
     routeServers.push(server);
     const service = new McpService({ dir, log, server, version: "0.37.4", desk: () => routeDesk() });
     const port = await server.start(0);
@@ -1142,7 +1145,7 @@ describe("gate checklist (light)", () => {
     expect((routeBody.messages ?? []).map((line) => line.id)).toEqual(["m1"]);
 
     // Surface 3: the /ws snapshot on the same server.
-    const ws = await RawWs.connect(port, "/ws");
+    const ws = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     try {
       const snapshotText = () =>
         ws.frames().find((frame) => frame.opcode === 0x1 && frame.payload.toString("utf8").includes("\"type\":\"snapshot\""))?.payload.toString("utf8") ?? "";

@@ -14,6 +14,7 @@ import { OverlayServer } from "../src/main/server";
 import { defaultHighlights } from "../src/shared/highlights";
 import { defaultReview, type ReviewState } from "../src/shared/highlights-review";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 const servers: OverlayServer[] = [];
 
@@ -151,7 +152,7 @@ async function start(read: McpReadDesk, confirm: McpConfirmer = async () => "all
   await store.setGrants(id, { highlights: true });
   const audit = new McpAudit(dir);
   const log = new Logger(null);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   syncMcpRoute(server, true, createMcpRouteHandler({
     desk: read,
@@ -297,7 +298,7 @@ describe("highlights_export", () => {
     const f = fake();
     const dir = tempDir("cleric-mcp-highlights-export-service-");
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     const service = new McpService({ dir, log, server, version: "0.38.0", desk: () => f.desk, confirm: async () => "allow" });
     await service.setEnabled(true);

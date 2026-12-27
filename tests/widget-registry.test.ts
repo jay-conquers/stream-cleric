@@ -22,6 +22,7 @@ import type { RegistryEntry } from "../src/shared/widget-registry";
 import { creditLine, OverlayCanvas } from "../src/renderer/components/OverlayCanvas";
 import { launchBrowser, prepareBrowserTest, skipBrowserTest } from "./helpers/browser";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 const VERSION = "0.18.0";
 const INDEX = "https://example.com/widgets.json";
@@ -648,7 +649,7 @@ async function start(editor: boolean): Promise<{ dir: string; engine: ChatOverla
     }));
   }
   const bus = new ChatBus();
-  const server = new OverlayServer(() => bus.messages, new Logger(null));
+  const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: testAuth() });
   servers.push(server);
   await server.start(0);
   const ctx: AppContext = {

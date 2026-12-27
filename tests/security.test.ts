@@ -24,6 +24,7 @@ import { YOUTUBE_WEB_API_KEY_FALLBACK } from "../src/shared/defaults";
 import { isTwitchEventSubUrl } from "../src/shared/eventsub-url";
 import { defaultFeed } from "../src/shared/feed-toggles";
 import type { ChatMessage } from "../src/shared/types";
+import { testAuth } from "./helpers/overlay-auth";
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -210,7 +211,7 @@ describe("overlay loopback guard", () => {
       timestamp: 1,
       kind: "chat",
     };
-    const server = new OverlayServer(() => [sample], new Logger(null));
+    const server = new OverlayServer(() => [sample], new Logger(null), { auth: testAuth() });
     const port = await server.start(0);
     try {
       const recent = await fetch(`http://127.0.0.1:${port}/api/chat/recent`);

@@ -28,12 +28,13 @@ import { chatBoxRect, defaultPreset } from "../src/shared/chat-overlay";
 import { keyedOverlayPages, overlayEndpoint, overlayLinks, overlayPageUrl } from "../src/shared/overlay-address";
 import { applyTicketRefresh, withSocketTicket } from "../src/shared/page-tickets";
 import { createWidgetTicketHold } from "../src/shared/widget-ticket-shell";
-import { socketFailureAction } from "../src/shared/overlay-auth-recovery";
+import { socketFailureAction, authFailedMessageTrusted } from "../src/shared/overlay-auth-recovery";
 import { flushDurableWrites } from "../src/shared/durable-write";
 import { Logger } from "../src/shared/logger";
 import type { AppEvent, WithoutSeq } from "../src/shared/types";
 import { RawWs } from "./helpers/raw-ws";
 import { until } from "./helpers/fetch-router";
+import { testAuth } from "./helpers/overlay-auth";
 
 const VERSION = "0.42.0";
 const KEY = Buffer.from("sa3-test-signing-key-0123456789abcdef", "utf8");
@@ -338,6 +339,7 @@ describe("SA-3 refusal recovery", () => {
   it("shows words in the refusal page and bubbles sc-auth-failed from a framed document", () => {
     const page = refusalPage();
     expect(page).toContain("This overlay source needs the current overlay URL from Stream Cleric.");
+    expect(page).toContain("Copy it in Stream Cleric under Settings → Integrations → Overlay key, and paste it into this source's URL.");
     const calls: unknown[] = [];
     const fakeWindow = {
       parent: {
@@ -356,6 +358,14 @@ describe("SA-3 refusal recovery", () => {
     expect(socketFailureAction({ framed: false, status: 401, now: now + 5_000, lastReloadAt: now })).toEqual({ action: "backoff" });
     expect(socketFailureAction({ framed: false, status: 401, now: now + 10_000, lastReloadAt: now }).action).toBe("reload");
     expect(socketFailureAction({ framed: true, status: 401, now, lastReloadAt: now }).action).toBe("bubble");
+  });
+
+  it("trusts an sc-auth-failed message only from the page's own origin (#805)", () => {
+    const own = "http://127.0.0.1:4777";
+    expect(authFailedMessageTrusted(own, own)).toBe(true);
+    expect(authFailedMessageTrusted("http://evil.example", own)).toBe(false);
+    expect(authFailedMessageTrusted("", own)).toBe(false);
+    expect(authFailedMessageTrusted("null", own)).toBe(false);
   });
 });
 
@@ -392,7 +402,7 @@ describe("SA-3 widget document route extraction", () => {
         return { status: 200, headers: { "Content-Type": "text/html" }, body: Buffer.from("ok") };
       },
     };
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     servers.push(server);
     server.registerPrefix("GET", "/overlay/widget/", async (req, res, url) => {
       await serveWidgetDocument(fake, req, res, url);

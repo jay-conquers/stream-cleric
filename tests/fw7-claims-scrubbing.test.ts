@@ -9,6 +9,7 @@ import { MCP_ACT_WARNING, MCP_CATEGORIES } from "../src/shared/mcp";
 import { scrubPublicText } from "../src/shared/event-frame";
 import { flushDurableWrites } from "../src/shared/durable-write";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 /**
  * FW-7 claims and scrubbing probes, re-materialized from the adversarial pass:
@@ -200,7 +201,7 @@ describe("#631 media ids are not a path-confirmation oracle", () => {
 
 describe("#632 desk health proof", () => {
   it("carries a fresh challenge and a proof the shim can check with its own token", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     servers.push(server);
     const proofServer = server as unknown as { setHealthProof?: (fn: (challenge: string) => string[]) => void };
     expect(proofServer.setHealthProof).toBeTypeOf("function");
@@ -236,7 +237,7 @@ async function start(over: Partial<McpReadDesk>): Promise<Started> {
   await store.setEnabled(true);
   const created = await store.create("Probe");
   const log = new Logger(null);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   const handler = createMcpRouteHandler({
     desk: over as McpReadDesk,

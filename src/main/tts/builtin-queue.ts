@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { AskCharacterSetting } from "../../shared/ask-ai";
 import { screenTtsLine, type BuiltinTtsSettings } from "../../shared/tts-builtin";
 import type { TtsItem, TtsState } from "../../shared/tts";
@@ -74,7 +75,6 @@ export class BuiltinQueue {
   private lastAcceptedAt = 0;
   private readonly lastUserAt = new Map<string, number>();
   private alertTimes: number[] = [];
-  private seq = 0;
   readonly stats = { accepted: 0, blocked: 0, cooldown: 0, played: 0, skipped: 0, expired: 0, failed: 0 };
   readonly recent: { t: string; result: string; platform: string; user: string; text: string; reason: string }[] = [];
 
@@ -107,7 +107,7 @@ export class BuiltinQueue {
       return screened;
     }
     const line: SpokenLine = {
-      id: `tts-${++this.seq}`,
+      id: `tts-${randomBytes(9).toString("base64url")}`,
       platform: input.platform,
       user: input.user,
       text: screened.text,
@@ -131,7 +131,7 @@ export class BuiltinQueue {
   /** Ask clips already passed the Ask filters. They do not take a chat-speech cooldown. */
   offerRaw(input: RawSpeechOffer, nowMs: number): string {
     const line: SpokenLine = {
-      id: `ask-${++this.seq}`,
+      id: `ask-${randomBytes(9).toString("base64url")}`,
       platform: input.platform,
       user: input.user,
       text: input.text,

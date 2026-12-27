@@ -28,6 +28,7 @@ import { defaultFeed } from "../src/shared/feed-toggles";
 import { defaultHighlights } from "../src/shared/highlights";
 import type { Settings } from "../src/shared/types";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 const servers: OverlayServer[] = [];
 
@@ -206,7 +207,7 @@ async function start(options: { read?: McpReadDesk; confirm?: McpConfirmer; now?
   const created = await store.create("Cursor");
   const audit = new McpAudit(dir);
   const log = new Logger(null);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   syncMcpRoute(server, true, createMcpRouteHandler({
     desk: options.read ?? desk(),

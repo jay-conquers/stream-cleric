@@ -219,7 +219,7 @@ const OVERLAY_HASH = "__HASH__";
       }
       if (plan.action === "bubble") {
         try {
-          if (framed) window.parent.postMessage({ type: "sc-auth-failed" }, "*");
+          if (framed) window.parent.postMessage({ type: "sc-auth-failed" }, window.location.origin);
         } catch {}
         return;
       }

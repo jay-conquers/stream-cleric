@@ -41,6 +41,7 @@ import { HighlightsService } from "../src/main/highlights/service";
 import { emptySteps } from "../src/main/highlights/job-store";
 import { Runtime } from "../src/main/runtime";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 /**
  * P2-11 (#539): Highlights agent mode. Every test here drives the real
@@ -288,7 +289,7 @@ async function start(desk: McpReadDesk, confirm: McpConfirmer = async () => "all
   await store.setGrants(id, { highlights: true });
   const audit = new McpAudit(dir);
   const log = new Logger(null);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   syncMcpRoute(server, true, createMcpRouteHandler({ desk, tokens: () => store.records(), log, version: "0.38.0", confirm, audit }));
   const port = await server.start(0);
@@ -1366,7 +1367,7 @@ describe("through the desk service", () => {
     const dir = tempDir("cleric-mcp-highlights-agent-service-");
     dirs.push(dir);
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     const service = new McpService({ dir, log, server, version: "0.38.0", desk: () => h.desk, confirm: async () => "allow" });
     await service.setEnabled(true);

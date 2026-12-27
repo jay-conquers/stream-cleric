@@ -16,6 +16,8 @@ import type { AppContext } from "../src/main/stages/types";
 import type { AppEvent, WithoutSeq } from "../src/shared/types";
 import { RawWs, clientFrame, rawExchange } from "./helpers/raw-ws";
 import { until } from "./helpers/fetch-router";
+import { expectPrivateMode } from "./expect-mode";
+import { testAuth } from "./helpers/overlay-auth";
 
 const KEY = Buffer.from("sa1-test-signing-key-0123456789abcdef", "utf8");
 const OTHER_KEY = Buffer.from("sa1-test-other-key-0123456789abcdef", "utf8");
@@ -112,7 +114,7 @@ describe("SA-1 ticket admission", () => {
       missing: "",
       malformed: "v1.not-base64!!",
       "bad-signature": signer(OTHER_KEY).mintSocketTicket("chat"),
-      expired: s.mint({ v: 1, scp: "chat", exp: now - 10 }),
+      expired: rawToken(JSON.stringify({ v: 1, scp: "chat", exp: now - 10 })),
       "wrong-scope": s.mint({ v: 1, scp: "doc", exp: now + 600, aud: "chat" }),
     };
     const seenBodies = new Set<string>();
@@ -281,6 +283,13 @@ describe("SA-1 push-refresh", () => {
 });
 
 describe("SA-1 session cap (#778)", () => {
+  it("pins the absolute session cap at 24 hours (Jay's ruling, not the old 12-hour bound)", () => {
+    // The ruled bound is encoded as a literal, not the code's constant, so the
+    // test fails against the pre-ruling 12-hour cap (43_200) and passes at 24 h.
+    expect(SOCKET_SESSION_CAP_S).toBe(24 * 60 * 60);
+    expect(SOCKET_SESSION_CAP_S).toBe(86_400);
+  });
+
   it("stamps a fresh socket mint with a session origin of now", () => {
     let nowSec = 1_000_000;
     const s = signer(KEY, () => nowSec);
@@ -508,14 +517,26 @@ describe("SA-1 log discipline", () => {
   });
 });
 
-describe("SA-1 no auth wiring", () => {
-  it("admits a ticketless upgrade when the server has no auth wiring", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+describe("SA-1 auth always wired (#884)", () => {
+  it("refuses a ticketless upgrade — there is no unwired server", async () => {
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     servers.push(server);
     const port = await server.start(0);
-    const ws = await RawWs.connect(port, "/ws/chat");
-    expect(server.clientCount("/ws/chat")).toBe(1);
-    ws.destroy();
+    const result = await upgrade(port, "/ws/chat");
+    expect(result.status).toBe(401);
+    expect(server.clientCount("/ws/chat")).toBe(0);
+  });
+});
+
+describe("SA-1 secret file permissions (#847)", () => {
+  it("tightens a loose overlay-auth.json to 0o600 on load and keeps its secret", () => {
+    const dir = tmpdir();
+    const secret = "A".repeat(43); // a valid 43-char base64url root secret
+    const file = path.join(dir, "overlay-auth.json");
+    fs.writeFileSync(file, JSON.stringify({ version: 1, secret }), { mode: 0o644 });
+    const store = new OverlayAuthStore(dir);
+    expectPrivateMode(file, 0o600);
+    expect(store.rootSecret()).toBe(secret);
   });
 });
 
@@ -646,6 +667,54 @@ describe("SA-1 claim validation", () => {
   });
 });
 
+describe("SA-1 socket-status probe oracle (#848)", () => {
+  async function probe(port: number, pathname: string, ticket?: string): Promise<number> {
+    const url = new URL(`http://127.0.0.1:${port}/overlay/socket-status`);
+    url.searchParams.set("path", pathname);
+    if (ticket) url.searchParams.set("ticket", ticket);
+    const res = await fetch(url.toString());
+    return res.status;
+  }
+
+  it("collapses an unknown path to 401, not 404", async () => {
+    const s = signer();
+    const server = enforcingServer({ signer: () => s });
+    const port = await server.start(0);
+    expect(await probe(port, "/ws/unknown")).toBe(401);
+    expect(await probe(port, "/ws/unknown", s.mintSocketTicket("chat"))).toBe(401);
+  });
+
+  it("returns 204 for a valid ticket and 401 for every failed shape", async () => {
+    const s = signer();
+    const server = enforcingServer({ signer: () => s });
+    const port = await server.start(0);
+    expect(await probe(port, "/ws/chat", s.mintSocketTicket("chat"))).toBe(204);
+    expect(await probe(port, "/ws/chat")).toBe(401);
+    expect(await probe(port, "/ws/chat", "garbage")).toBe(401);
+    expect(await probe(port, "/ws/chat", s.mintSocketTicket("alerts"))).toBe(401); // wrong scope
+  });
+
+  it("returns 401 for a valid-ticket probe past the per-path budget", async () => {
+    const s = signer();
+    const server = enforcingServer({ signer: () => s });
+    const port = await server.start(0);
+    for (let i = 0; i < 30; i += 1) {
+      expect(await probe(port, "/ws/chat", s.mintSocketTicket("chat"))).toBe(204);
+    }
+    expect(await probe(port, "/ws/chat", s.mintSocketTicket("chat"))).toBe(401);
+  });
+
+  it("still answers 503 for an at-cap scope within budget", async () => {
+    const s = signer();
+    const server = enforcingServer({ signer: () => s });
+    const port = await server.start(0);
+    const clients: RawWs[] = [];
+    for (let i = 0; i < 8; i += 1) clients.push(await RawWs.connect(port, `/ws/chat?ticket=${s.mintSocketTicket("chat")}`));
+    expect(await probe(port, "/ws/chat", s.mintSocketTicket("chat"))).toBe(503);
+    for (const client of clients) client.destroy();
+  });
+});
+
 describe("SA-1 side doors (scope matrix)", () => {
   it("401s all four side doors with wrong-scope, expired, and bad-signature tickets", async () => {
     const dir = tmpdir();
@@ -664,7 +733,7 @@ describe("SA-1 side doors (scope matrix)", () => {
     const now = Math.floor(Date.now() / 1000);
     const tickets = {
       "wrong-scope": s.mintSocketTicket("chat"),
-      expired: s.mint({ v: 1, scp: "alerts", exp: now - 10 }),
+      expired: rawToken(JSON.stringify({ v: 1, scp: "alerts", exp: now - 10 })),
       "bad-signature": signer(OTHER_KEY).mintSocketTicket("alerts"),
     };
 

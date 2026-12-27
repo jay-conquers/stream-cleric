@@ -96,7 +96,7 @@ export function mintLegacyChatDocumentTicket(signer: TicketSigner, preset: strin
 
 export interface DocumentAuthResult {
   ok: boolean;
-  /** The scope→ticket map substituted into the page. Empty for a server with no auth wiring. */
+  /** The scope→ticket map substituted into the page. */
   tickets: Record<string, string>;
   /** The identity the page build should use. */
   bindings: TicketBindings;
@@ -122,14 +122,13 @@ export function mintPageTickets(
  * bindings the page build should use, or `ok:false` for a refusal.
  */
 export function authenticateDocument(input: {
-  server: { overlayAuth?: OverlayServerAuth };
+  server: { overlayAuth: OverlayServerAuth };
   url: URL;
   page: LogicalOverlayPage;
   dir: string;
   guard?: ConfigGuard;
 }): DocumentAuthResult {
   const auth = input.server.overlayAuth;
-  if (!auth) return { ok: true, tickets: {}, bindings: {} };
 
   const key = input.url.searchParams.get("key");
   if (key !== null) {
@@ -187,7 +186,7 @@ export function refusalPage(): string {
   </style>
 </head>
 <body>
-  <p>This overlay source needs the current overlay URL from Stream Cleric.</p>
+  <p>This overlay source needs the current overlay URL from Stream Cleric. Copy it in Stream Cleric under Settings → Integrations → Overlay key, and paste it into this source's URL.</p>
   <script>${refusalBubbleScript()}</script>
 </body>
 </html>`;

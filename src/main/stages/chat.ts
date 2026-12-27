@@ -176,7 +176,12 @@ export class ChatOverlayEngine {
         }
       },
       playLocal: (deviceId, wav) => this.ctx.emit({ type: "tts-play-local", deviceId, wavBase64: wav.toString("base64") }),
-      audioPath: (id) => overlayAsset("", `/overlay/tts-audio/${id}`),
+      audioPath: (id) => {
+        // The audio route now requires a `tts` ticket (#804); mint a fresh one
+        // per URL so the clip stays behind the same auth as the socket upgrade.
+        const ticket = this.ctx.server.overlayAuth.signer().mintSocketTicket("tts");
+        return overlayAsset("", `/overlay/tts-audio/${id}?ticket=${encodeURIComponent(ticket)}`);
+      },
     }, () => Date.now(), ctx.log, undefined, this.presentation, {
       convert: (wav, request) => this.convertCharacter(wav, request),
       warm: (voiceId?: string) => {
@@ -301,6 +306,16 @@ export class ChatOverlayEngine {
       serveDocument(res, url, "tts", buildTtsOverlayPage(""));
     });
     server.registerPrefix("GET", "/overlay/tts-audio/", (_req, res, url) => {
+      // #804: the audio route serves only with a valid `tts` ticket, the same
+      // readTicket semantics the socket upgrade uses. Any failure is the same
+      // empty 401 the upgrade path returns, so a prober learns nothing.
+      const ticket = url.searchParams.get("ticket");
+      const claims = ticket ? this.ctx.server.overlayAuth.signer().verify(ticket) : null;
+      if (!claims || claims.scp !== "tts") {
+        res.writeHead(401, { "Content-Length": "0", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        res.end();
+        return;
+      }
       const id = decodeURIComponent(url.pathname.slice("/overlay/tts-audio/".length));
       const wav = this.clips.get(id);
       if (!wav) {
@@ -1104,9 +1119,8 @@ export class ChatOverlayEngine {
     const preset = bindings.preset ?? url.searchParams.get("preset") ?? "";
     const editor = bindings.ed === 1;
     const alertsHtml = this.ctx.host.redeems?.alertsPage() ?? "";
-    const auth = this.ctx.server.overlayAuth;
-    const signer = auth ? auth.signer() : null;
-    const legacyChatDoc = signer ? mintLegacyChatDocumentTicket(signer, preset, editor) : undefined;
+    const signer = this.ctx.server.overlayAuth.signer();
+    const legacyChatDoc = mintLegacyChatDocumentTicket(signer, preset, editor);
     const legacy = buildCombinedOverlay({
       alertsHtml,
       chatHtml: this.page.html,
@@ -1124,7 +1138,7 @@ export class ChatOverlayEngine {
       : loaded.file.activeId;
     const message = layoutMessage(loaded.file, layoutId, { installedPackageIds: readInstalledPackageIds(dir) });
     if (!message) return legacy;
-    const chatDoc = signer ? mintChatDocumentTicket(signer, message.layout, editor) : undefined;
+    const chatDoc = mintChatDocumentTicket(signer, message.layout, editor);
     return buildLayoutShell({ alertsHtml, message, editor, chatDocTicket: chatDoc });
   }
 

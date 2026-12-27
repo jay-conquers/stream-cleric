@@ -6,6 +6,7 @@ import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "../src/main/mcp-server";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 const servers: OverlayServer[] = [];
 
@@ -105,7 +106,7 @@ async function start(read: McpReadDesk, confirm: McpConfirmer = async () => "all
   await store.setGrants(id, { highlights: true });
   const log = new Logger(null);
   const audit = new McpAudit(dir);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   syncMcpRoute(server, true, createMcpRouteHandler({
     desk: read,

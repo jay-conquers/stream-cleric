@@ -6,6 +6,9 @@ import { OverlayServer } from "../src/main/server";
 import { alertEventFrame, streamEventFrame } from "../src/shared/event-frame";
 import type { StreamEvent } from "../src/shared/stream-event";
 import { normalizePlacement } from "../src/shared/redeems";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 function event(patch: Partial<StreamEvent> = {}): StreamEvent {
   return {
@@ -116,7 +119,7 @@ describe("redeem alert frame", () => {
 
 describe("events socket", () => {
   it("accepts loopback clients, ignores their text, and stays off the redeem socket", async () => {
-    const server = new OverlayServer(() => [], new Logger(null));
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
     const texts: string[] = [];
     server.onClientText((text) => texts.push(text));
     const port = await server.start(0);
@@ -130,8 +133,8 @@ describe("events socket", () => {
     });
     expect(refused.status).toBe(403);
 
-    const events = new WebSocket(`ws://127.0.0.1:${port}/ws/events`);
-    const alerts = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts`);
+    const events = new WebSocket(`ws://127.0.0.1:${port}/ws/events?ticket=${authSigner.mintSocketTicket("events")}`);
+    const alerts = new WebSocket(`ws://127.0.0.1:${port}/ws/alerts?ticket=${authSigner.mintSocketTicket("alerts")}`);
     const eventMessages: string[] = [];
     const alertMessages: string[] = [];
     events.addEventListener("message", (message) => eventMessages.push(String(message.data)));

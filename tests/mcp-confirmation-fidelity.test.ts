@@ -13,6 +13,7 @@ import { OverlayServer } from "../src/main/server";
 import { confirmSentence, planMcpCall, type McpCall } from "../src/shared/mcp-policy";
 import { planStreamEdits } from "../src/shared/stream-edit";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 /* ---- write-path harness (mirrors tests/mcp-settings-surface.test.ts) ---- */
 
@@ -106,7 +107,7 @@ async function start(options: { read?: McpReadDesk; confirm?: McpConfirmer; now?
   const created = await store.create("Cursor");
   const audit = new McpAudit(dir);
   const log = new Logger(null);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   syncMcpRoute(server, true, createMcpRouteHandler({
     desk: options.read ?? desk(),

@@ -14,6 +14,7 @@ import { flushDurableWrites, setDurablePerformer, writeAtomically, writeExclusiv
 import { Logger } from "../src/shared/logger";
 import { planMcpCall } from "../src/shared/mcp-policy";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 const START = Date.parse("2026-06-15T12:00:00.000Z");
 const SECRET = "xai-secret-value-should-not-leak";
@@ -692,7 +693,7 @@ describe("agent answerer through the assistant server", () => {
     const created = await store.create("Cursor");
     const audit = new McpAudit(dir);
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     const confirm = vi.fn<McpConfirmer>(async () => "allow");
     syncMcpRoute(server, true, createMcpRouteHandler({ desk, tokens: () => store.records(), log, version: "0.40.0", confirm, audit, board }));

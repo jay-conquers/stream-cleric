@@ -20,6 +20,7 @@ import { MCP_AUDIT_CAP, MCP_RATE_LIMITS } from "../src/shared/mcp-policy";
 import { AUDITED_READ_TOOL_NAMES } from "../src/shared/mcp-tools";
 import { redactText } from "../src/shared/redact";
 import type { ChatMessage } from "../src/shared/types";
+import { testAuth } from "./helpers/overlay-auth";
 
 const servers: OverlayServer[] = [];
 
@@ -107,7 +108,7 @@ async function start(options: {
   const audit = new McpAudit(dir);
   const log = new Logger(null);
   const board = options.board ?? new AskBoard();
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   syncMcpRoute(server, true, createMcpRouteHandler({
     desk: options.read ?? desk(),
@@ -145,7 +146,7 @@ describe("FW-5 #617: sensitive reads leave an audit record", () => {
     ] as unknown as ChatMessage[];
     const dir = tempDir("cleric-fw5-route-");
     const log = new Logger(null);
-    const server = new OverlayServer(() => lines, log);
+    const server = new OverlayServer(() => lines, log, { auth: testAuth() });
     servers.push(server);
     const service = new McpService({ dir, log, server, version: "0.37.4", desk: () => desk({ chat: async () => lines }) });
     const port = await server.start(0);
@@ -196,7 +197,7 @@ describe("FW-5 #617: sensitive reads leave an audit record", () => {
     const lines = [{ id: "msg-1", platform: "twitch", displayName: "Ace", plainText: "hello", timestamp: 1 }] as unknown as ChatMessage[];
     const dir = tempDir("cleric-fw5-limit-");
     const log = new Logger(null);
-    const server = new OverlayServer(() => lines, log);
+    const server = new OverlayServer(() => lines, log, { auth: testAuth() });
     servers.push(server);
     const service = new McpService({ dir, log, server, version: "0.37.4", desk: () => desk({ chat: async () => lines }) });
     await service.setEnabled(true);

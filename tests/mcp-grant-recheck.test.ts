@@ -8,6 +8,7 @@ import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import type { McpGrants } from "../src/shared/mcp";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 const servers: OverlayServer[] = [];
 
@@ -140,7 +141,7 @@ async function start(options: {
   if (options.grants) await store.setGrants(id, options.grants);
   const audit = new McpAudit(dir);
   const log = new Logger(null);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   syncMcpRoute(server, true, createMcpRouteHandler({
     desk: options.read ?? desk(),

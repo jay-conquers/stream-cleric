@@ -15,6 +15,7 @@ import { OverlayServer } from "../src/main/server";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
 import { ASK_ANSWER_CHARS_MAX } from "../src/shared/ask-ai";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 const servers: OverlayServer[] = [];
 
@@ -204,7 +205,7 @@ async function start(options: { read?: McpReadDesk; confirm?: McpConfirmer } = {
   const created = await store.create("Cursor");
   const audit = new McpAudit(dir);
   const log = new Logger(null);
-  const server = new OverlayServer(() => [], log);
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
   servers.push(server);
   const read = options.read ?? desk();
   syncMcpRoute(server, true, createMcpRouteHandler({

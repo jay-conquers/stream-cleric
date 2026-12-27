@@ -37,6 +37,9 @@ import { OverlayPackageSettings } from "../src/renderer/components/OverlayPackag
 import { expectPrivateMode } from "./expect-mode";
 import { launchBrowser, prepareBrowserTest, skipBrowserTest } from "./helpers/browser";
 import { tempDir } from "./helpers/tmp";
+import { testAuth, testSigner, TEST_ROOT_SECRET } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 import { flushDurableWrites } from "../src/shared/durable-write";
 
 const VERSION = "0.18.0";
@@ -142,7 +145,7 @@ describe("widget sandbox rules", () => {
 describe("sandboxed widget host", () => {
   it("serves one opaque document and answers only that widget", async () => {
     const started = await start();
-    const before = await raw(started.port, "/overlay");
+    const before = await raw(started.port, `/overlay?key=${TEST_ROOT_SECRET}`);
     expect(before.status).toBe(200);
     expect(before.body).not.toContain("/overlay/widget/");
     expect(before.body).not.toContain("allow-scripts");
@@ -156,14 +159,14 @@ describe("sandboxed widget host", () => {
     const left = ids[0] ?? "";
     const right = ids[1] ?? "";
     await started.engine.saveOverlayWidgetSettings(left, { title: "see http://127.0.0.1/secret" });
-    const page = await raw(started.port, "/overlay");
+    const page = await raw(started.port, `/overlay?key=${TEST_ROOT_SECRET}`);
     expect(page.body).toContain('setAttribute("sandbox", "allow-scripts")');
     expect(page.body).not.toContain("allow-same-origin");
     expect(page.body.match(/<iframe/g)).toHaveLength(1);
-    const legacy = await raw(started.port, "/overlay?layer=chat");
+    const legacy = await raw(started.port, `/overlay?layer=chat&key=${TEST_ROOT_SECRET}`);
     expect(legacy.body).not.toContain("/overlay/widget/");
 
-    const document = await raw(started.port, `/overlay/widget/${left}`, { Origin: "null" });
+    const document = await raw(started.port, `/overlay/widget/${left}?doc=${authSigner.mintWidgetDocTicket(left)}`, { Origin: "null" });
     expect(document.status).toBe(200);
     expect(document.headers["content-security-policy"]).toBe(WIDGET_CSP);
     expect(document.headers["x-content-type-options"]).toBe("nosniff");
@@ -172,7 +175,7 @@ describe("sandboxed widget host", () => {
     expect(document.body).toContain("package code ran");
     expect(document.body).not.toContain("<script src");
     expect(document.body).not.toContain("127.0.0.1");
-    const top = await raw(started.port, `/overlay/widget/${left}`, { Origin: "null", "Sec-Fetch-Dest": "document" });
+    const top = await raw(started.port, `/overlay/widget/${left}?doc=${authSigner.mintWidgetDocTicket(left)}`, { Origin: "null", "Sec-Fetch-Dest": "document" });
     expect(top.status).toBe(404);
     const recent = await raw(started.port, "/api/chat/recent", { Origin: "null" });
     expect(recent.status).toBe(403);
@@ -203,9 +206,9 @@ describe("sandboxed widget host", () => {
     const live = openSocket(started.port, "");
     const editor = openSocket(started.port, "?editor=1");
     await Promise.all([live.opened, editor.opened]);
-    send(live.socket, left, { v: 1, type: "ready" });
-    send(editor.socket, left, { v: 1, type: "ready" });
-    send(live.socket, right, { v: 1, type: "ready" });
+    send(live, left, { v: 1, type: "ready" });
+    send(editor, left, { v: 1, type: "ready" });
+    send(live, right, { v: 1, type: "ready" });
     await waitFor(() => messages(live.frames, left, "widget-load").length === 1 && messages(editor.frames, left, "widget-load").length === 1, "widget-load");
     const load = messages(live.frames, left, "widget-load")[0] ?? {};
     expect(JSON.stringify(load)).not.toContain("http");
@@ -235,7 +238,7 @@ describe("sandboxed widget host", () => {
     expect(messages(editor.frames, left, "stream-event")).toHaveLength(1);
     expect(JSON.stringify(messages(live.frames, left, "stream-event"))).not.toContain("http");
 
-    send(live.socket, left, { v: 1, type: "store-set", key: "real", value: "kept" });
+    send(live, left, { v: 1, type: "store-set", key: "real", value: "kept" });
     await waitFor(() => fs.existsSync(path.join(started.dir, "widget-store.json")), "store file");
     await waitFor(() => messages(editor.frames, left, "store").some((row) => row.key === "real"), "store echo");
     const saved = JSON.parse(fs.readFileSync(path.join(started.dir, "widget-store.json"), "utf8")) as { widgets: Record<string, { real?: string; spoof?: string }> };
@@ -243,17 +246,17 @@ describe("sandboxed widget host", () => {
     expect(saved.widgets[right]).toBeUndefined();
     expectPrivateMode(path.join(started.dir, "widget-store.json"), 0o600);
     expect(messages(live.frames, right, "store")).toHaveLength(0);
-    send(live.socket, randomUUID(), { v: 1, type: "store-set", key: "spoof", value: "nope" });
-    send(live.socket, left, { v: 2, type: "store-set", key: "spoof", value: "nope" });
-    send(live.socket, left, { v: 1, type: "store-set", key: "__proto__", value: { admin: true } });
-    send(live.socket, left, { v: 1, type: "mystery" });
+    send(live, randomUUID(), { v: 1, type: "store-set", key: "spoof", value: "nope" });
+    send(live, left, { v: 2, type: "store-set", key: "spoof", value: "nope" });
+    send(live, left, { v: 1, type: "store-set", key: "__proto__", value: { admin: true } });
+    send(live, left, { v: 1, type: "mystery" });
     await delay(80);
     const afterSpoof = JSON.parse(fs.readFileSync(path.join(started.dir, "widget-store.json"), "utf8")) as { widgets: Record<string, Record<string, unknown>> };
     expect(afterSpoof.widgets[left]).toEqual({ real: "kept" });
     expect(JSON.stringify(afterSpoof)).not.toContain("spoof");
 
-    send(live.socket, left, { v: 1, type: "play-sound", asset: "assets/beep.wav" });
-    send(live.socket, left, { v: 1, type: "play-sound", asset: "https://evil.example/a.mp3" });
+    send(live, left, { v: 1, type: "play-sound", asset: "assets/beep.wav" });
+    send(live, left, { v: 1, type: "play-sound", asset: "https://evil.example/a.mp3" });
     await waitFor(() => live.frames.some((frame) => (frame as { type?: string }).type === "widget-play"), "play");
     const play = live.frames.find((frame) => (frame as { type?: string }).type === "widget-play") as { url?: string; volume?: number };
     expect(play.url?.startsWith("/overlay/")).toBe(true);
@@ -270,18 +273,22 @@ describe("sandboxed widget host", () => {
     expect(messages(editor.frames, left, "widget-button")[0]).toMatchObject({ id: "ping" });
     expect(messages(live.frames, right, "widget-button")).toHaveLength(0);
 
-    for (let i = 0; i < 25; i += 1) send(live.socket, left, { v: 1, type: "log", level: "info", message: `n${i}${"x".repeat(250)}` });
+    for (let i = 0; i < 25; i += 1) send(live, left, { v: 1, type: "log", level: "info", message: `n${i}${"x".repeat(250)}` });
     await waitFor(() => started.engine.overlayWidgetLogs().length === 20, "log cap");
     const log = started.engine.overlayWidgetLogs()[0];
     expect(log?.message.length).toBeLessThanOrEqual(200);
     expect(JSON.stringify(live.frames)).not.toContain("\"type\":\"log\"");
-    const loggedPage = await raw(started.port, "/overlay");
-    expect(loggedPage.body).not.toContain("n0");
+    const loggedPage = await raw(started.port, `/overlay?key=${TEST_ROOT_SECRET}`);
+    // The needle is the evicted line's distinctive long form, not the bare
+    // "n0": the page embeds signed tickets whose base64url signatures can
+    // contain any short substring by chance (that collision made this
+    // assertion flaky), while a 60-x run cannot appear in ticket material.
+    expect(loggedPage.body).not.toContain(`n0${"x".repeat(60)}`);
 
     fs.rmSync(path.join(started.dir, "overlay-layout.json"));
-    const gone = await raw(started.port, "/overlay");
+    const gone = await raw(started.port, `/overlay?key=${TEST_ROOT_SECRET}`);
     expect(gone.body).not.toContain("/overlay/widget/");
-    const missing = await raw(started.port, `/overlay/widget/${left}`, { Origin: "null" });
+    const missing = await raw(started.port, `/overlay/widget/${left}?doc=${authSigner.mintWidgetDocTicket(left)}`, { Origin: "null" });
     expect(missing.status).toBe(404);
     live.socket.close();
     editor.socket.close();
@@ -310,13 +317,13 @@ describe("sandboxed widget host", () => {
       startedAt: "2026-01-01T00:00:00.000Z",
       followers: 3,
     });
-    const document = await raw(started.port, `/overlay/widget/${id}`, { Origin: "null" });
+    const document = await raw(started.port, `/overlay/widget/${id}?doc=${authSigner.mintWidgetDocTicket(id)}`, { Origin: "null" });
     expect(document.status).toBe(200);
     expect(document.headers["content-security-policy"]).toBe(WIDGET_CSP);
     expect(document.headers["content-security-policy"]).toContain("connect-src 'none'");
     const live = openSocket(started.port, "");
     await live.opened;
-    send(live.socket, id, { v: 1, type: "ready" });
+    send(live, id, { v: 1, type: "ready" });
     await waitFor(() => messages(live.frames, id, "live").length === 1, "live");
     const first = messages(live.frames, id, "live")[0];
     expect(first).toEqual({ v: 1, type: "live", data: { "twitch.game": "Science & Technology" } });
@@ -326,7 +333,7 @@ describe("sandboxed widget host", () => {
     expect(JSON.stringify(first)).not.toContain("12");
     expect(messages(live.frames, id, "widget-load")).toHaveLength(1);
     expect(messages(live.frames, id, "widget-load")[0]?.type).toBe("widget-load");
-    send(live.socket, id, { v: 1, type: "live-get", key: "twitch.viewers" });
+    send(live, id, { v: 1, type: "live-get", key: "twitch.viewers" });
     started.engine.ingestStreamEvent(streamEventFrame(sample("follow", "follow-live", "hello")));
     box.sink?.({
       type: "twitch-poll",
@@ -370,7 +377,7 @@ describe("sandboxed widget host", () => {
     const id = screen.layout?.widgets.find((widget) => widget.packageId)?.id ?? "";
     const live = openSocket(started.port, "");
     await live.opened;
-    send(live.socket, id, { v: 1, type: "ready" });
+    send(live, id, { v: 1, type: "ready" });
     await waitFor(() => messages(live.frames, id, "live").length === 1, "empty live");
     expect(messages(live.frames, id, "live")[0]).toEqual({ v: 1, type: "live", data: {} });
     box.sink?.({ type: "twitch-subs", count: 4 });
@@ -532,12 +539,12 @@ async function start(
   const dir = freshDir();
   const bus = new ChatBus();
   const store = options.keyed ? new OverlayAuthStore(dir) : null;
-  const server = new OverlayServer(() => bus.messages, new Logger(null), store ? {
-    auth: {
+  const server = new OverlayServer(() => bus.messages, new Logger(null), {
+    auth: store ? {
       signer: () => store.signer(),
       verifyRootKey: (key) => store.verifyRootKey(key),
-    },
-  } : undefined);
+    } : testAuth(),
+  });
   servers.push(server);
   const port = await server.start(0);
   const ctx: AppContext = {
@@ -670,21 +677,38 @@ function raw(port: number, urlPath: string, headers: Record<string, string> = {}
   });
 }
 
-function openSocket(port: number, query: string): { socket: WebSocket; frames: unknown[]; opened: Promise<void> } {
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/layout${query}`);
+function openSocket(port: number, query: string): { socket: WebSocket; frames: unknown[]; opened: Promise<void>; held: Map<string, string> } {
+  const sep = query.includes("?") ? "&" : "?";
+  const editor = query.includes("editor=1");
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/layout${query}${sep}ticket=${authSigner.mintSocketTicket("layout", editor ? { ed: 1 } : {})}`);
   const frames: unknown[] = [];
+  const held = new Map<string, string>();
   socket.addEventListener("message", (event) => {
-    try { frames.push(JSON.parse(String(event.data))); } catch { /* ignore a bad frame */ }
+    let parsed: unknown;
+    try { parsed = JSON.parse(String(event.data)); } catch { return; }
+    frames.push(parsed);
+    if (parsed && typeof parsed === "object") {
+      const row = parsed as { type?: string; tickets?: { instanceId: string; ticket: string }[] };
+      if (row.type === "widget-tickets" && Array.isArray(row.tickets)) {
+        for (const ticket of row.tickets) held.set(ticket.instanceId, ticket.ticket);
+      }
+    }
   });
   const opened = new Promise<void>((resolve, reject) => {
     socket.addEventListener("open", () => resolve());
     socket.addEventListener("error", () => reject(new Error("socket failed")));
   });
-  return { socket, frames, opened };
+  return { socket, frames, opened, held };
 }
 
-function send(socket: WebSocket, id: string, message: unknown): void {
-  socket.send(JSON.stringify({ type: "widget-up", id, message }));
+function send(conn: { socket: WebSocket; held: Map<string, string> }, id: string, message: unknown): void {
+  const ticket = conn.held.get(id);
+  const frame: Record<string, unknown> = { type: "widget-up", id, message };
+  if (ticket) {
+    frame.ticket = ticket;
+    frame.inst = id;
+  }
+  conn.socket.send(JSON.stringify(frame));
 }
 
 function messages(frames: unknown[], id: string, type: string): Record<string, unknown>[] {

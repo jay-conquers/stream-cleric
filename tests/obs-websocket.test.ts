@@ -44,6 +44,9 @@ import { OverlayScenePanel } from "../src/renderer/components/OverlayScenePanel"
 import { normalizeBuiltinTts } from "../src/shared/tts-builtin";
 import { expectPrivateMode } from "./expect-mode";
 import { tempDir } from "./helpers/tmp";
+import { testAuth, testSigner, TEST_ROOT_SECRET, stripPageTickets } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 const VERSION = "0.18.0";
 const LIVE = "11111111-1111-4111-8111-111111111111";
@@ -828,12 +831,12 @@ describe("pinned layout sources", () => {
     ])).toEqual(["older"]);
 
     const started = await start(dirs, servers, engines);
-    const absent = await fetch(`http://127.0.0.1:${started.port}/overlay`).then((res) => res.text());
-    expect(absent).toBe(applyPageTickets(buildCombinedOverlay({
+    const absent = await fetch(`http://127.0.0.1:${started.port}/overlay?key=${TEST_ROOT_SECRET}`).then((res) => res.text());
+    expect(stripPageTickets(absent)).toBe(applyPageTickets(buildCombinedOverlay({
       alertsHtml: buildAlertsPage(VERSION).html,
       chatHtml: buildChatOverlayPage(VERSION).html,
       layer: "both",
-      preset: "",
+      preset: "default",
     }), {}));
     expect(absent).not.toContain("/ws/layout");
 
@@ -853,9 +856,9 @@ describe("pinned layout sources", () => {
     const copied = await started.engine.copyOverlayLayout();
     const copyId = copied.layouts.find((layout) => layout.id !== "main")?.id ?? "";
     expect(copied.layout?.id).toBe("main");
-    const copyPage = await fetch(`http://127.0.0.1:${started.port}/overlay?layout=${copyId}`).then((res) => res.text());
-    const mainPage = await fetch(`http://127.0.0.1:${started.port}/overlay`).then((res) => res.text());
-    const unknownPage = await fetch(`http://127.0.0.1:${started.port}/overlay?layout=missing`).then((res) => res.text());
+    const copyPage = await fetch(`http://127.0.0.1:${started.port}/overlay?layout=${copyId}&key=${TEST_ROOT_SECRET}`).then((res) => res.text());
+    const mainPage = await fetch(`http://127.0.0.1:${started.port}/overlay?key=${TEST_ROOT_SECRET}`).then((res) => res.text());
+    const unknownPage = await fetch(`http://127.0.0.1:${started.port}/overlay?layout=missing&key=${TEST_ROOT_SECRET}`).then((res) => res.text());
     expect(copyPage).toContain(`"id":"${copyId}"`);
     expect(copyPage).not.toContain('"id":"main"');
     expect(mainPage).toContain('"id":"main"');
@@ -865,14 +868,14 @@ describe("pinned layout sources", () => {
     expect(mainPage).not.toContain("secret-obs");
     expect(fs.readFileSync(path.join(started.dir, "overlay-layout.json"), "utf8")).not.toContain("secret-obs");
 
-    const pinned = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?layout=${copyId}`);
+    const pinned = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?layout=${copyId}&ticket=${authSigner.mintSocketTicket("layout", { layout: copyId })}`);
     const pinnedFrames = collect(pinned);
     await opened(pinned);
     await waitFor(() => pinnedFrames.some((frame) => frame.type === "audio-owner" && frame.owner === true));
     expect(pinnedFrames.find((frame) => frame.type === "layout")).toMatchObject({ transition: "cut", layout: { id: copyId } });
     expect(pinnedFrames.find((frame) => frame.type === "layout")?.fadeMs).toBeUndefined();
 
-    const free = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout`);
+    const free = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?ticket=${authSigner.mintSocketTicket("layout")}`);
     const freeFrames = collect(free);
     await opened(free);
     await waitFor(() => freeFrames.some((frame) => frame.type === "audio-owner" && frame.owner === true));
@@ -882,13 +885,13 @@ describe("pinned layout sources", () => {
     free.close();
     await waitFor(() => pinnedFrames.filter((frame) => frame.type === "audio-owner" && frame.owner === true).length >= 2);
 
-    const editor = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?editor=1`);
+    const editor = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?editor=1&ticket=${authSigner.mintSocketTicket("layout", { ed: 1 })}`);
     const editorFrames = collect(editor);
     await opened(editor);
     await waitFor(() => editorFrames.some((frame) => frame.type === "layout"));
     expect(editorFrames.some((frame) => frame.owner === true)).toBe(false);
 
-    const missing = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?layout=missing`);
+    const missing = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?layout=missing&ticket=${authSigner.mintSocketTicket("layout", { layout: "missing" })}`);
     const missingFrames = collect(missing);
     await opened(missing);
     await waitFor(() => missingFrames.some((frame) => frame.type === "layout" && frame.layout?.id === "main"));
@@ -1161,7 +1164,7 @@ async function start(
   const dir = tempDir("cleric-obs-pin-");
   dirs.push(dir);
   const bus = new ChatBus();
-  const server = new OverlayServer(() => bus.messages, new Logger(null));
+  const server = new OverlayServer(() => bus.messages, new Logger(null), { auth: testAuth() });
   servers.push(server);
   const port = await server.start(0);
   const ctx: AppContext = {

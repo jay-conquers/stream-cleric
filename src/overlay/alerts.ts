@@ -11,7 +11,7 @@ import {
 import { scLoadFaces, scPaint } from "./fonts.ts";
 import { installShoutoutPlayer } from "./shoutout.ts";
 import { applyTicketRefresh, socketStatusProbePath, ticketFor, withSocketTicket } from "../shared/page-tickets.ts";
-import { socketFailureAction } from "../shared/overlay-auth-recovery.ts";
+import { socketFailureAction, authFailedMessageTrusted } from "../shared/overlay-auth-recovery.ts";
 
 declare const scTokenFontList: string;
 declare const scTokenFontPrefix: string;
@@ -560,7 +560,7 @@ window.addEventListener("pagehide", function () {
 
 function postAuthFailed(): void {
   try {
-    if (window.parent !== window) window.parent.postMessage({ type: "sc-auth-failed" }, "*");
+    if (window.parent !== window) window.parent.postMessage({ type: "sc-auth-failed" }, window.location.origin);
   } catch {}
 }
 
@@ -568,6 +568,10 @@ function postAuthFailed(): void {
 window.addEventListener("message", function (event) {
   var data = event.data;
   if (!data || data.type !== "sc-auth-failed") return;
+  // Only this app's own framed sub-documents may trigger a reload (#805). A
+  // widget or other same-window page posting the message from any other origin
+  // is ignored, before either the framed bubble-up or the top-level reload.
+  if (!authFailedMessageTrusted(event.origin, window.location.origin)) return;
   if (window.parent !== window) {
     postAuthFailed();
     return;

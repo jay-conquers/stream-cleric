@@ -11,6 +11,7 @@ import { ASK_QUESTION_CHARS_MAX } from "../src/shared/ask-ai";
 import { MCP_RESOURCES } from "../src/shared/mcp-tools";
 import { mcpGrantPatch } from "../src/shared/mcp";
 import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
 
 function desk(moderate?: () => void): McpReadDesk {
   return {
@@ -196,7 +197,7 @@ describe("ask tools", () => {
     let moderated = false;
     const board = new AskBoard();
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     syncMcpRoute(server, true, createMcpRouteHandler({
       desk: desk(() => { moderated = true; }),
@@ -305,7 +306,7 @@ describe("ask sessions at the route", () => {
     }
     const board = new AskBoard();
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     servers.push(server);
     const now = { value: 1_000_000 };
     syncMcpRoute(server, true, createMcpRouteHandler({
@@ -503,7 +504,7 @@ describe("ask card scrub", () => {
     await store.setGrants(asker.state.tokens[0]?.id ?? "", { ask: true });
     const board = new AskBoard();
     const log = new Logger(null);
-    const server = new OverlayServer(() => [], log);
+    const server = new OverlayServer(() => [], log, { auth: testAuth() });
     const servers: OverlayServer[] = [server];
     try {
       syncMcpRoute(server, true, createMcpRouteHandler({ desk: desk(), tokens: () => store.records(), log, version: "0.37.4", board }));

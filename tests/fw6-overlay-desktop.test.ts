@@ -14,6 +14,9 @@ import { PresentationLock } from "../src/shared/presentation-lock";
 import type { AppEvent, ChatMessage, Platform, WithoutSeq } from "../src/shared/types";
 import { RawWs, clientFrame } from "./helpers/raw-ws";
 import { flushDurableWrites } from "../src/shared/durable-write";
+import { testAuth, testSigner } from "./helpers/overlay-auth";
+
+const authSigner = testSigner();
 
 const servers: OverlayServer[] = [];
 const engines: RedeemEngine[] = [];
@@ -71,10 +74,10 @@ describe("#627 snapshot frame redaction", () => {
       chatMessage(999, { deskOnly: true, plainText: "desk only line" }),
       chatMessage(998, { deleted: true, plainText: "deleted line" }),
     ];
-    const server = new OverlayServer(() => messages, new Logger(null));
+    const server = new OverlayServer(() => messages, new Logger(null), { auth: testAuth() });
     servers.push(server);
     const port = await server.start(0);
-    const ws = await RawWs.connect(port, "/ws");
+    const ws = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     try {
       const snapshot = () => wire(ws).find((frame) => frame.type === "snapshot");
       await ws.until(() => snapshot() !== undefined, 4000);
@@ -267,7 +270,7 @@ async function openRedeemRig(): Promise<RedeemRig> {
       }],
     }),
   );
-  const server = new OverlayServer(() => [], new Logger(null));
+  const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
   servers.push(server);
   const events: WithoutSeq<AppEvent>[] = [];
   const ctx = {
@@ -301,7 +304,7 @@ async function openRedeemRig(): Promise<RedeemRig> {
 async function postDone(port: number, body: unknown): Promise<number> {
   const res = await fetch(`http://127.0.0.1:${port}/overlay/alerts/done`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-overlay-ticket": authSigner.mintSocketTicket("alerts") },
     body: JSON.stringify(body),
   });
   await res.arrayBuffer();
@@ -333,7 +336,7 @@ describe("#629 stale-overlay latch", () => {
     const { engine, port } = await openRedeemRig();
     const hash = engine.snapshot().overlayHash;
     expect(hash).not.toBe("");
-    const ws = await RawWs.connect(port, "/ws/alerts");
+    const ws = await RawWs.connect(port, `/ws/alerts?ticket=${authSigner.mintSocketTicket("alerts")}`);
     try {
       ws.sendText(JSON.stringify({ type: "overlay-hello", overlayHash: "stale-overlay-hash" }));
       await until(() => engine.snapshot().staleOverlay === true, 4000, "the stale latch to set");
@@ -346,26 +349,27 @@ describe("#629 stale-overlay latch", () => {
 });
 
 describe("#630 protocol liveness", () => {
-  it("reaps non-ponging clients, frees the cap, and lets a fresh client connect", async () => {
-    const server = new OverlayServer(() => [], new Logger(null), { livenessMs: 1000 });
+  it("reaps non-ponging clients, frees the scope cap, and lets a fresh client connect", async () => {
+    const server = new OverlayServer(() => [], new Logger(null), { livenessMs: 1000, auth: testAuth() });
     servers.push(server);
     const port = await server.start(0);
     const clients: RawWs[] = [];
-    for (let index = 0; index < 40; index += 1) clients.push(await RawWs.connect(port, "/ws"));
-    expect(server.clientCount("/ws")).toBe(40);
-    await expect(RawWs.connect(port, "/ws")).rejects.toThrow(/503/);
+    // The chat scope cap is 8; a 9th ticket-bearing client is refused with 503.
+    for (let index = 0; index < 8; index += 1) clients.push(await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`));
+    expect(server.clientCount("/ws")).toBe(8);
+    await expect(RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`)).rejects.toThrow(/503/);
     await until(() => server.clientCount("/ws") === 0, 6000, "the non-ponging clients to be reaped");
-    const fresh = await RawWs.connect(port, "/ws");
+    const fresh = await RawWs.connect(port, `/ws?ticket=${authSigner.mintSocketTicket("chat")}`);
     expect(server.clientCount("/ws")).toBe(1);
     fresh.destroy();
     for (const client of clients) client.destroy();
   });
 
   it("keeps a client that answers protocol pings", async () => {
-    const server = new OverlayServer(() => [], new Logger(null), { livenessMs: 60 });
+    const server = new OverlayServer(() => [], new Logger(null), { livenessMs: 60, auth: testAuth() });
     servers.push(server);
     const port = await server.start(0);
-    const ws = await RawWs.connect(port, "/ws/alerts");
+    const ws = await RawWs.connect(port, `/ws/alerts?ticket=${authSigner.mintSocketTicket("alerts")}`);
     let answered = 0;
     const timer = setInterval(() => {
       const pings = ws.frames().filter((frame) => frame.opcode === 0x9);

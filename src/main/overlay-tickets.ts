@@ -27,13 +27,19 @@ export const SOCKET_TICKET_TTL_S = 600;
 export const DOC_TICKET_TTL_S = 3600;
 export const WIDGET_TICKET_TTL_S = 3600;
 /**
+ * The longest any ticket class may live (#845): no doc/widget ticket outlives
+ * 3600 s, so a minted `exp` beyond now + this bound is a minter bug, not a
+ * credential.
+ */
+export const MAX_TICKET_TTL_S = 3600;
+/**
  * The absolute lifetime of one socket session (#778): a socket ticket may be
- * push-refreshed only within this many seconds of its first mint. 12 hours.
+ * push-refreshed only within this many seconds of its first mint. 24 hours.
  * A leaked ticket stops being refreshable at the cap even if its connection
  * (or a reconnect inside each 600 s window) keeps it alive; only rotating the
  * overlay key revives a session past it.
  */
-export const SOCKET_SESSION_CAP_S = 43_200;
+export const SOCKET_SESSION_CAP_S = 86_400;
 
 /** The scope enum, in one place (design §3). Unknown scopes are rejected before path dispatch. */
 export const SCOPES = ["chat", "alerts", "tts", "events", "polls", "layout", "doc", "widget"] as const;
@@ -142,6 +148,11 @@ export function createTicketSigner(signingKey: Buffer, options: { nowSeconds?: (
   const signer: TicketSigner = {
     nowSeconds,
     mint(claims: TicketClaims): string {
+      // #845/#849: a minter must not sign a ticket that is dead on arrival or
+      // outlives every bound. Validate against the same rules `verify` applies
+      // and throw a plain error naming the problem, so a bad mint is loud at the
+      // mint site instead of surfacing as a mysterious refusal downstream.
+      assertMintableClaims(claims, nowSeconds());
       const payload = Buffer.from(JSON.stringify(claims), "utf8").toString("base64url");
       const sig = createHmac("sha256", signingKey).update(`${VERSION}.${payload}`).digest("base64url");
       return `${VERSION}.${payload}.${sig}`;
@@ -207,6 +218,47 @@ function pickBindings(bindings: TicketBindings): Partial<TicketBindings> {
   return out;
 }
 
+/**
+ * Validate minted claims against the same rules `verify` applies (#845/#849),
+ * throwing a plain error naming the first problem. `verify` treats a malformed
+ * `orig` as absent (it only tightens the cap), but a minter that signs one is a
+ * bug, so `orig`, when present, is checked for the same sanity `verify` would
+ * need to honor it.
+ */
+function assertMintableClaims(claims: TicketClaims, nowSeconds: number): void {
+  const row = claims as unknown as Record<string, unknown>;
+  for (const key of Object.keys(row)) {
+    if (!ALLOWED_CLAIMS.has(key)) throw new Error(`Ticket claim "${key}" is not allowed.`);
+  }
+  if (claims.v !== 1) throw new Error('Ticket claim "v" must be 1.');
+  if (typeof claims.scp !== "string" || !SCOPES.includes(claims.scp)) {
+    throw new Error('Ticket claim "scp" must be a known scope.');
+  }
+  if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp)) {
+    throw new Error('Ticket claim "exp" must be a finite number.');
+  }
+  if (claims.exp <= nowSeconds) throw new Error('Ticket claim "exp" must be in the future.');
+  if (claims.exp > nowSeconds + MAX_TICKET_TTL_S) {
+    throw new Error(`Ticket claim "exp" must be at most ${MAX_TICKET_TTL_S} seconds from now.`);
+  }
+  for (const key of ["preset", "layout", "aud", "inst", "conn"] as const) {
+    if (!(key in row)) continue;
+    const value = row[key];
+    if (typeof value !== "string" || value.length > STRING_CLAIM_MAX) {
+      throw new Error(`Ticket claim "${key}" must be a string of at most ${STRING_CLAIM_MAX} characters.`);
+    }
+  }
+  if ("ed" in row && row.ed !== 0 && row.ed !== 1) {
+    throw new Error('Ticket claim "ed" must be 0 or 1.');
+  }
+  if ("orig" in row) {
+    const orig = row.orig;
+    if (typeof orig !== "number" || !Number.isFinite(orig) || orig < 0 || orig > nowSeconds + ORIG_FUTURE_SKEW_S) {
+      throw new Error('Ticket claim "orig" must be a finite, non-negative, non-future timestamp.');
+    }
+  }
+}
+
 /** Verify a token. Constant-time signature compare, then shape + expiry. Never throws. */
 function verifyToken(token: string, signingKey: Buffer, nowSeconds: number): TicketClaims | null {
   try {
@@ -222,6 +274,14 @@ function verifyToken(token: string, signingKey: Buffer, nowSeconds: number): Tic
     // so one credential does not have unboundedly many textual shapes.
     if (!PAYLOAD_SHAPE.test(payload)) return null;
     if (!SIGNATURE_SHAPE.test(presentedSig)) return null;
+
+    // #846: a ticket has one textual form. The signature's last base64url char
+    // carries 2 spare bits, so four different final chars decode to the same
+    // bytes; only the canonical re-encoding is accepted. Minted payloads are
+    // canonical by construction, so applying the same check to the payload
+    // segment changes nothing legitimate.
+    if (Buffer.from(payload, "base64url").toString("base64url") !== payload) return null;
+    if (Buffer.from(presentedSig, "base64url").toString("base64url") !== presentedSig) return null;
 
     let expectedSig: Buffer;
     let presented: Buffer;

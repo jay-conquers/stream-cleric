@@ -33,6 +33,7 @@ import {
 } from "../src/shared/character-voice";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
 import type { TtsPanel } from "../src/shared/tts";
+import { testAuth } from "./helpers/overlay-auth";
 
 const dirs: string[] = [];
 const engines: ChatOverlayEngine[] = [];
@@ -880,7 +881,7 @@ function fakeContext(dir: string): AppContext {
     settings: new SettingsStore(dir),
     tokens: {} as AppContext["tokens"],
     chat: new ChatBus(),
-    server: new OverlayServer(() => [], new Logger(null)),
+    server: new OverlayServer(() => [], new Logger(null), { auth: testAuth() }),
     helix: {} as AppContext["helix"],
     auth: {} as AppContext["auth"],
     emit: () => undefined,

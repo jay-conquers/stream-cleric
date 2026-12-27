@@ -17,6 +17,7 @@ import { LayoutFontExport } from "../src/renderer/components/LayoutFontExport";
 import { OverlayWidgetSettings } from "../src/renderer/components/OverlayWidgetSettings";
 import { defaultConfigGuard } from "../src/shared/config-guard";
 import { normalizeOverlayLayout, type ResolvedWidget } from "../src/shared/overlay-layout";
+import { testAuth } from "./helpers/overlay-auth";
 import { defaultChatOverlayFile } from "../src/shared/chat-overlay";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
 import { WIDGET_CSP } from "../src/shared/widget-sandbox";
@@ -196,6 +197,7 @@ describe("package fonts", () => {
       recents: () => [],
       lines: () => [],
       live: () => ({}),
+      auth: testAuth(),
     });
     granted.handleText("client", JSON.stringify({ type: "widget-up", id: widgetId, message: { v: 1, type: "ready" } }));
     const frame = sent.find((item) => {
@@ -408,6 +410,7 @@ function host(dir: string): WidgetHost {
     recents: () => [],
     lines: () => [],
     live: () => ({}),
+    auth: testAuth(),
   });
 }
 
