@@ -2709,3 +2709,29 @@ Two pre-existing defects in shipped Highlights code, surfaced by the multi-strea
 ### Provenance
 
 Production fix by DeepSeek V4 Flash (ollama-cloud/deepseek-v4.1-flash) via OpenCode under coordinator brief BRIEF-EXPORT-RACE.md; one run, no send-backs, $0.01398 at the binding meter ($135.3453 -> $135.33132). Regression tests and the two-line touch-up by the coordinator; the Ember audit is unmetered (Meta account). Coordinator audited the full diff line-by-line and re-ran all gates independently, including the red-on-base check.
+
+## AP2 Wave 2 Batch 2A — clip-pull & multi-source correctness (#796–#803, #872)
+
+Nine Adversarial Pass 2 Majors in the #443 clip-pull / multi-stream machinery, fixed on branch `fix/ap2-2a-clips`, PR #874 merged `89a4e00`. All nine issues closed.
+
+### What was wrong and what changed
+
+- **#796** — A session's stored VOD binding was never re-checked after first resolution. Bound rows are now re-resolved against a fresh VOD list on every listing (`recheckBound` in sessions.ts): rebind only on an exact streamId match to a different VOD, or when the stored VOD no longer interval-matches and exactly one other VOD does; fresh ambiguity over a non-exact stored binding clears it to unbound and surfaces `ambiguous`; an unchanged list leaves the stored binding untouched.
+- **#797** — Session rows almost never carried a streamId, so the matcher's exact-match path was dead code, and it never refused a different-stream candidate. `Helix.getStreamInfo` now surfaces `StreamInfo.streamId`; the chat stage stamps the live stream's id at archive (best-effort; never for recovered sessions); the matcher excludes interval candidates whose known streamId differs, and an exact match requires overlap > 0.
+- **#798** — Two hard edge gates made record-before-live sessions unbindable. Both removed; the ≥80% containment test is the sole criterion.
+- **#799** — Re-archiving a session dropped its binding, run link, and streamId. `writeSession` preserves them; a null incoming streamId never wipes a stored one.
+- **#800** — The clip-confirm and download URL polls checked their deadlines only between polls, so a hung provider call rode to the 30-minute step timeout. Both polls now run under a per-call signal combining the step signal with the remaining budget; a budget cut is neither a Twitch error nor a step abort.
+- **#801** — The selection proposal's persisted picks dropped `sourceKey`, so per-source publish reasons never matched in multi-source runs. `cleanSelection` preserves it (canonicalized); `samePicks` compares (sourceKey, start, end).
+- **#802** — The multi-source render spec froze a 1080p default for any source whose media was not ready at first compute. The spec now records `defaultedSources` and recomputes a defaulted source once resolvable (segment dimensions, or a probe of a ready tile via a new seam wired to `MediaRunner.probe`). `ensureRenderSpec` is async; its three callers were updated.
+- **#803** — Every clips re-ensure re-transcribed every ready tile, and a failed re-ensure could overwrite a good transcript with an empty one. A per-tile transcription cache (`clip-tiles-transcript.json`, keyed by tileId + clipId, written only after a fully successful pass) plus a no-clobber rule: a failed or timed-out re-ensure with a non-empty prior transcript keeps the prior segments and does not newly degrade the source.
+- **#872** — Clip titles could reach ~179 chars; capped at 100 (`CLIP_TITLE_MAX`), truncating only the name segment.
+
+### Evidence
+
+- New `tests/highlights-ap2-2a-clips.test.ts` (33 tests) + three intentional updates to existing tests whose assertions encoded pre-fix behavior. Coordinator red-on-base spot check: 14 fail / 10 pass on `71ea5fd` (passes are the unchanged-behavior pins); SB1 fixes separately verified red-on-base via stash.
+- Coordinator gates on the final tree: typecheck ×2 clean, lint 0 errors / 134 warnings, full suite 3,939 passed / 1 failed — the sole failure the waived widget-registry browser timeout. PR #874 CI: ubuntu + windows green; macOS failed only on the two standing waived timeout flakes (rvc-runtime + widget-registry, job-log verified, Chrome-install step skipped on the self-hosted runner) — merged under the disclosed waiver.
+- Ember audit (required pre-merge): **PASS WITH NOTES** — 0 Blockers, 2 Majors, 5 Minors, 5 Nits; verdict in `AUDIT-AP2-2A-VERDICT.md`. M1 (#803 timeout path dropped a good source's segments from the merged root transcript), M2 (test gaps, incl. the #798 headline test passing on base at exactly the old 2-minute gate), Minors m1/m2 and Nits n1/n3 were closed in one send-back; m3 (#796 absence semantics) accepted knowingly alongside #837; n2/n4/n5 accepted as documented trade-offs. One documented gap: a chat-level test for the #797 capture seam is not feasible in the existing chat test harness (stated plainly by the builder); store-level behavior is covered.
+
+### Provenance
+
+Built by DeepSeek V4 Pro (ollama-cloud/deepseek-v4-pro) via OpenCode under coordinator briefs BRIEF-AP2-2A.md + BRIEF-AP2-2A-SB1.md (routing: eight interlocking state-machine/persistence fixes across four modules on the blocker wave's fresh rewrites); two runs, one send-back, $1.71877 at the binding meter ($127.95153 → $126.23276). Ember audit unmetered (Meta account). Coordinator touch-up: the sticky-spec fast path in `ensureRenderSpec` + the WIP agent label. Coordinator audited the full diff line-by-line and re-ran all gates independently.
