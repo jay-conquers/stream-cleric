@@ -19,6 +19,8 @@ export const YOUTUBE_QUOTA_COSTS = {
   liveChatBansDelete: 200,
   /** videos.insert (resumable upload initiate). 1600 units. https://developers.google.com/youtube/v3/determine_quota_cost */
   videosInsert: 1600,
+  /** videos.update (applying rebuilt metadata to a resumed upload). 50 units. */
+  videosUpdate: 50,
   /** thumbnails.set. 50 units. https://developers.google.com/youtube/v3/determine_quota_cost */
   thumbnailsSet: 50,
 } as const;

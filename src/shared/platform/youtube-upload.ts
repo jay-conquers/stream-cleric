@@ -48,6 +48,26 @@ export interface YoutubeUploadSession {
   totalBytes: number;
 }
 
+/**
+ * The identity and scope grant a publish gate checked (#866). The upload
+ * client refuses a token whose resolved channel or upload scope no longer
+ * matches this snapshot, so a publish can never finish under a different
+ * grant than the one it checked.
+ */
+export interface YoutubeUploadIdentityGuard {
+  /** The channel id the gate saw for the desk (channel account) slot. */
+  channelId: string;
+  /** Whether that identity had the upload scope when the gate checked. */
+  canUpload: boolean;
+}
+
+/**
+ * How many consecutive no-progress resumes an upload attempt allows before it
+ * gives up (#830). A chunk failure falls back to the status query; a session
+ * the server never confirms past the same byte aborts within this budget.
+ */
+export const YOUTUBE_UPLOAD_MAX_STALLS = 3;
+
 /** Confirmed-byte progress, reported after each chunk the server acknowledges. */
 export interface YoutubeUploadProgress {
   confirmedBytes: number;
@@ -118,6 +138,11 @@ export class YoutubeUploadClient {
       onProgress?.({ confirmedBytes, totalBytes: source.totalBytes, sessionUri });
     }
 
+    // Consecutive resumes that did not move the server-confirmed byte cursor
+    // (#830). A chunk timeout/network throw now falls back to the status query
+    // like a 308 does; a session the server never confirms past the same byte
+    // aborts inside this budget instead of looping.
+    let stalls = 0;
     while (confirmedBytes < source.totalBytes) {
       const chunkLength = Math.min(YOUTUBE_UPLOAD_CHUNK_BYTES, source.totalBytes - confirmedBytes);
       const chunk = await source.readChunk(confirmedBytes, chunkLength);
@@ -127,32 +152,35 @@ export class YoutubeUploadClient {
         onProgress?.({ confirmedBytes: source.totalBytes, totalBytes: source.totalBytes, sessionUri, videoId: result.videoId });
         return { ok: true, videoId: result.videoId };
       }
-      if (result.status === "interrupted") {
-        // Query the session for how much the server already holds, then resume.
-        const resumed = await this.queryStatus(sessionUri, source.totalBytes);
-        if (resumed.kind === "session-expired") {
-          return { ok: false, kind: "session-expired", message: resumed.message };
-        }
-        if (resumed.kind === "error") {
-          return { ok: false, kind: "error", message: resumed.message };
-        }
-        if (resumed.kind === "completed") {
-          onProgress?.({ confirmedBytes: source.totalBytes, totalBytes: source.totalBytes, sessionUri, videoId: resumed.videoId });
-          return { ok: true, videoId: resumed.videoId };
-        }
-        const next = resumed.confirmedBytes;
-        if (next <= confirmedBytes) {
-          return { ok: false, kind: "error", message: "The upload made no progress. It may need to start over." };
-        }
-        confirmedBytes = next;
-        onProgress?.({ confirmedBytes, totalBytes: source.totalBytes, sessionUri });
-        continue;
-      }
       if (result.status === "session-expired") {
         return { ok: false, kind: "session-expired", message: result.message };
       }
-      // A generic error.
-      return { ok: false, kind: "error", message: result.message };
+      // Both a 308 and a thrown/failed chunk send go through the status query
+      // (#830): resume from what the server actually holds, never from byte 0
+      // and never by aborting the attempt on the first transport failure.
+      const resumed = await this.queryStatus(sessionUri, source.totalBytes);
+      if (resumed.kind === "session-expired") {
+        return { ok: false, kind: "session-expired", message: resumed.message };
+      }
+      if (resumed.kind === "error") {
+        return { ok: false, kind: "error", message: resumed.message };
+      }
+      if (resumed.kind === "completed") {
+        onProgress?.({ confirmedBytes: source.totalBytes, totalBytes: source.totalBytes, sessionUri, videoId: resumed.videoId });
+        return { ok: true, videoId: resumed.videoId };
+      }
+      const next = resumed.confirmedBytes;
+      if (next <= confirmedBytes) {
+        stalls += 1;
+        if (stalls >= YOUTUBE_UPLOAD_MAX_STALLS) {
+          return { ok: false, kind: "error", message: "The upload made no progress. It may need to start over." };
+        }
+        continue;
+      }
+      stalls = 0;
+      confirmedBytes = next;
+      onProgress?.({ confirmedBytes, totalBytes: source.totalBytes, sessionUri });
+      continue;
     }
 
     // The source reported a total but produced fewer bytes than expected.
@@ -310,9 +338,56 @@ export class YoutubeUploadClient {
       if (!videoId) return { kind: "error", message: "The upload finished but no video id could be read." };
       return { kind: "completed", videoId };
     }
+    // Only the protocol's own resume-incomplete response may move the cursor
+    // (#828). A 403/5xx from the status query is an attempt failure, never
+    // "0 bytes confirmed": treating it as zero would resend from byte 0 and
+    // can trip the no-progress abort on a healthy session.
+    if (response.status !== 308) {
+      return { kind: "error", message: `The upload session could not be resumed (HTTP ${response.status}).` };
+    }
     const range = response.headers.get("range");
-    const confirmedBytes = parseRangeEnd(range);
-    return { kind: "confirmed", confirmedBytes };
+    return { kind: "confirmed", confirmedBytes: parseRangeEnd(range) };
+  }
+
+  /**
+   * Apply rebuilt metadata to an already-created video (#827). A resumed
+   * resumable session cannot change the metadata its initiate request carried,
+   * so after the upload completes (or is adopted) the caller patches the
+   * snippet with `videos.update`. Uses the same token getter, including the
+   * publish identity guard (#866).
+   */
+  async updateVideoMetadata(input: { videoId: string; metadata: YoutubeUploadMetadata }): Promise<void> {
+    this.deps.meter?.add(YOUTUBE_QUOTA_COSTS.videosUpdate);
+    const token = await this.deps.token();
+    const url = new URL("https://www.googleapis.com/youtube/v3/videos");
+    url.searchParams.set("part", "snippet");
+    const body = {
+      id: input.videoId,
+      snippet: {
+        title: input.metadata.title,
+        description: input.metadata.description,
+        tags: input.metadata.tags,
+        categoryId: input.metadata.categoryId,
+      },
+    };
+    const fetchImpl = this.deps.fetchImpl ?? fetch;
+    let response: Response;
+    try {
+      response = await fetchImpl(url.toString(), {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch (err) {
+      throw new Error(`The updated video details could not be sent: ${redact(err instanceof Error ? err.message : "network")}`);
+    }
+    if (!response.ok) {
+      throw new Error(`YouTube refused the updated video details (HTTP ${response.status}).`);
+    }
   }
 
   private async readVideoId(response: Response): Promise<string> {

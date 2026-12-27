@@ -248,7 +248,8 @@ export class Runtime extends RuntimeBot {
         uploads: uploadsProvider({
           connected: () => this.youtubeSend.uploadsConnected(),
           canUpload: () => this.youtubeSend.uploadsCanUpload(),
-          client: () => this.youtubeSend.uploadsClient(),
+          publishGuard: () => this.youtubeSend.uploadsGuard(),
+          client: (guard) => this.youtubeSend.uploadsClient(guard),
           listVideos: () => this.youtubeSend.listMyVideos(),
           log: (message) => this.log.warn(message),
         }),

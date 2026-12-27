@@ -48,8 +48,11 @@ export const MAX_PROPOSED_PICKS = 10;
 export function proposalPickCap(sourceCount: number, targetMinutes: number, candidateCount: number): number {
   return sourceCount > 1 && targetMinutes > 0 ? candidateCount : MAX_PROPOSED_PICKS;
 }
-/** The longest title or thumbnail line the artifact keeps. A longer line is cut to this length. */
-export const TITLE_LINE_MAX = 120;
+/**
+ * The longest title or thumbnail line the artifact keeps. A longer line is cut
+ * to this length. 100 is YouTube's real title limit (#829), not 120.
+ */
+export const TITLE_LINE_MAX = 100;
 /** The timeout for one model call. Generous because titles can be long. */
 export const HIGHLIGHTS_LLM_TIMEOUT_MS = 180_000;
 
