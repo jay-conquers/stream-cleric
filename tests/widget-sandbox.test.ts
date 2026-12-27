@@ -279,7 +279,11 @@ describe("sandboxed widget host", () => {
     expect(log?.message.length).toBeLessThanOrEqual(200);
     expect(JSON.stringify(live.frames)).not.toContain("\"type\":\"log\"");
     const loggedPage = await raw(started.port, `/overlay?key=${TEST_ROOT_SECRET}`);
-    expect(loggedPage.body).not.toContain("n0");
+    // The needle is the evicted line's distinctive long form, not the bare
+    // "n0": the page embeds signed tickets whose base64url signatures can
+    // contain any short substring by chance (that collision made this
+    // assertion flaky), while a 60-x run cannot appear in ticket material.
+    expect(loggedPage.body).not.toContain(`n0${"x".repeat(60)}`);
 
     fs.rmSync(path.join(started.dir, "overlay-layout.json"));
     const gone = await raw(started.port, `/overlay?key=${TEST_ROOT_SECRET}`);
