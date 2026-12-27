@@ -902,6 +902,20 @@ describe("confirm sentences and audit rows", () => {
     expect(noneConfirm).not.toHaveBeenCalled();
   });
 
+  // #841: an audit row rebuild keeps the pick's source key, so an s2 pick
+  // resolves to the s2 candidate id rather than defaulting to s1.
+  it("records an s2 proposal pick as the s2 candidate id, not s1's", async () => {
+    const h = harness();
+    const s2: ShortlistCandidate = { ...candidate(0), sourceKey: "s2" };
+    h.writeShortlist([s2]);
+    const started = await start(h.desk);
+    expect(await call(started.port, started.token, "highlights_propose_selection", { runId: RUN })).toContain("\"ok\":true");
+    const row = started.audit.recent().find((entry) => entry.tool === "highlights_propose_selection");
+    const s2Id = candidateIdFor(RUN, s2);
+    expect(candidateIdFor(RUN, candidate(0))).not.toBe(s2Id);
+    expect(row?.after).toMatchObject({ runId: RUN, pickIds: [s2Id] });
+  });
+
   it("names the agent in the submit and revise sentences, and records the author and the content before and after", async () => {
     const h = harness({ settings: agentSettings() });
     await h.service.proposeSelection(RUN);

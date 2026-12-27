@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HighlightsJobStore } from "../src/main/highlights/job-store";
 import { HighlightsRunner } from "../src/main/highlights/runner";
 import type { MediaRunner } from "../src/main/highlights/media";
@@ -152,6 +152,71 @@ describe("multi-stream prep (MS-2)", () => {
     expect(retried.report?.status).toBe("success");
     const s2Calls = [...transcribed.entries()].filter(([audio]) => audio.includes(`${path.sep}sources${path.sep}s2${path.sep}`));
     expect(s2Calls.length).toBe(1);
+  });
+
+  it("passes each source's child signal into the probe, so a timeout stops the probe (#838)", async () => {
+    const root = tempDir();
+    const store = makeStore(root);
+    let s1Signal: AbortSignal | undefined;
+    let s1Aborted = false;
+    const media = fakeMedia();
+    (media as { probe: typeof media.probe }).probe = async (file: string, options?: { signal?: AbortSignal }) => {
+      if (file.endsWith("a.mp4")) {
+        s1Signal = options?.signal;
+        return new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () => {
+            s1Aborted = true;
+            reject(new Error("aborted"));
+          }, { once: true });
+        });
+      }
+      return { ok: true as const, info: { durationMs: 30_000, width: 1920, height: 1080, fps: 30, hasAudio: true, hasVideo: true } };
+    };
+    const runner = new HighlightsRunner({ store, media, whisper: fakeWhisper(), settings: () => defaultHighlights(), now: () => 1_000, stepTimeoutMs: 50 });
+    await runPrep(store, runner, [{ key: "s1", source: fileSource("a.mp4") }, { key: "s2", source: fileSource("b.mp4") }]);
+    expect(s1Signal).toBeDefined();
+    expect(s1Aborted).toBe(true);
+  });
+
+  it("names the failing source in a per-source prep failure (#839)", async () => {
+    const root = tempDir();
+    const store = makeStore(root);
+    const media = fakeMedia();
+    (media as { probe: typeof media.probe }).probe = async (file: string) => {
+      if (file.endsWith("b.mp4")) return { ok: false as const, code: "missing", message: "That recording could not be read." };
+      return { ok: true as const, info: { durationMs: 30_000, width: 1920, height: 1080, fps: 30, hasAudio: true, hasVideo: true } };
+    };
+    const runner = new HighlightsRunner({ store, media, whisper: fakeWhisper(), settings: () => defaultHighlights(), now: () => 1_000 });
+    const failed = await runPrep(store, runner, [{ key: "s1", source: fileSource("a.mp4") }, { key: "s2", source: fileSource("b.mp4") }]);
+    expect(failed.report?.status).toBe("failed");
+    expect(failed.report?.reason).toMatch(/b\.mp4/);
+  });
+
+  it("re-runs a source's shortlist when its candidates.json is truncated (#843)", async () => {
+    const root = tempDir();
+    const store = makeStore(root);
+    const a = fileSource("a.mp4");
+    const b = fileSource("b.mp4");
+    writeSignals(a.path, 21_000);
+    writeSignals(b.path, 21_000);
+    const runner = new HighlightsRunner({ store, media: fakeMedia(), whisper: fakeWhisper(), settings: () => defaultHighlights(), now: () => 1_000 });
+    const final = await runPrep(store, runner, [{ key: "s1", source: a }, { key: "s2", source: b }]);
+    const dir = store.dirOf(final.runId);
+    const s1File = path.join(dir, "sources", "s1", "candidates.json");
+    const s2File = path.join(dir, "sources", "s2", "candidates.json");
+    const s2Before = fs.readFileSync(s2File, "utf8");
+    fs.writeFileSync(s1File, "{\"candidates\":[{\"startSec\":10");
+    // Simulate a crash before the shortlist step was recorded done.
+    await store.write({ ...final, report: undefined, step: "shortlist", steps: { ...final.steps, shortlist: { status: "pending" } } });
+
+    const spy = vi.spyOn(runner as unknown as { buildSourceCandidates: (...args: unknown[]) => unknown }, "buildSourceCandidates");
+    const resumed = await runner.retryStep(final.runId);
+    expect(resumed.report?.status).toBe("success");
+    const reparsed = JSON.parse(fs.readFileSync(s1File, "utf8")) as { candidates: ShortlistCandidate[] };
+    expect(reparsed.candidates.length).toBeGreaterThan(0);
+    expect(fs.readFileSync(s2File, "utf8")).toBe(s2Before);
+    // Only the truncated source re-ran; the valid one was skipped.
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it("aborts a hung source's own signal before the next source's transcription begins", async () => {
@@ -397,6 +462,31 @@ describe("per-source clip transcripts (MS-2 §3)", () => {
     expect(final.noTranscript).toBeUndefined();
   });
 
+  it("records an audio-less VOD tile's hasAudio and synthesizes silence in the combined render (#844)", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeVodRun(root,
+      [{ key: "s1", source: VOD_A }, { key: "s2", source: VOD_B }],
+      [{ startSec: 10, endSec: 30 }, { startSec: 10, endSec: 30, sourceKey: "s2" }],
+    );
+    const calls: string[][] = [];
+    const media = fakeMedia();
+    (media as { probe: typeof media.probe }).probe = async () => ({
+      ok: true as const,
+      info: { durationMs: 40_000, width: 1920, height: 1080, fps: 30, hasAudio: false, hasVideo: true },
+    });
+    (media as { run: typeof media.run }).run = async (_binary: string, args: string[]) => {
+      calls.push(args);
+      return { ok: true as const, code: 0, stdout: "", stderr: "" };
+    };
+    const clips = fakeClips();
+    const runner = new HighlightsRunner({ store, media, whisper: fakeWhisper(), settings: () => defaultHighlights(), now: () => BASE, clips: clips.provider, fetchImpl: fakeFetch() });
+    const final = await runner.renderFinal(manifest.runId);
+    expect(final.report?.status).toBe("success");
+    const normalized = calls.find((args) => args.includes("anullsrc=channel_layout=stereo:sample_rate=48000"));
+    expect(normalized).toBeDefined();
+    expect(normalized).toContain("1:a:0");
+  });
+
   it("degrades only the source whose clip transcription fails", async () => {
     const root = tempDir();
     const { store, manifest } = await writeVodRun(root,
@@ -457,5 +547,65 @@ describe("renderRanges per source (MS-2 §4)", () => {
     expect(previews[0]?.[previews[0].indexOf("-ss") + 1]).toBe("0.000");
     // Pick 1 (source 2) does NOT snap to source 1's sentence; it stays near 3.
     expect(previews[1]?.[previews[1].indexOf("-ss") + 1]).toBe("2.750");
+  });
+
+  it("refuses a pick naming an unknown source at render, and renders a valid one unchanged (#840)", async () => {
+    const root = tempDir();
+    const store = makeStore(root);
+    const media = fakeMedia();
+    (media as { run: typeof media.run }).run = async (_binary: string, args: string[]) => ({
+      ok: true as const,
+      code: 0,
+      stdout: "",
+      stderr: args.some((arg) => arg.includes("print_format=json"))
+        ? JSON.stringify({ input_i: "-14.5", input_tp: "-1.2", input_lra: "10", input_thresh: "-24.5", target_offset: "0.1" })
+        : "",
+    });
+    const runner = new HighlightsRunner({ store, media, whisper: fakeWhisper(), settings: () => defaultHighlights(), now: () => 1_000 });
+    const final = await runner.startRun(fileSource("a.mp4").path);
+    const dir = store.dirOf(final.runId);
+    fs.writeFileSync(path.join(dir, HIGHLIGHTS_SELECTION_FILE), JSON.stringify({
+      version: 1,
+      picks: [{ startSec: 10, endSec: 30, sourceKey: "s9" }],
+      updatedAt: 1,
+    }));
+
+    const refused = await runner.renderFinal(final.runId);
+    expect(refused.steps.render.status).toBe("failed");
+    expect(refused.steps.render.detail).toMatch(/s9/);
+
+    // A fresh, valid selection renders normally (the refusal is only for the
+    // unknown key, not a change to the valid path).
+    const valid = await runner.startRun(fileSource("valid.mp4").path);
+    const validDir = store.dirOf(valid.runId);
+    fs.writeFileSync(path.join(validDir, HIGHLIGHTS_SELECTION_FILE), JSON.stringify({
+      version: 1,
+      picks: [{ startSec: 10, endSec: 30 }],
+      updatedAt: 1,
+    }));
+    const rendered = await runner.renderFinal(valid.runId);
+    expect(rendered.report?.status).toBe("success");
+    expect(rendered.steps.render.status).toBe("done");
+  });
+
+  it("names the source in the render timeout message (#839)", async () => {
+    const root = tempDir();
+    const store = makeStore(root);
+    const media = fakeMedia();
+    (media as { run: typeof media.run }).run = async (_binary: string, args: string[]) => {
+      if (args.includes("libx264")) return new Promise(() => undefined);
+      return { ok: true as const, code: 0, stdout: "", stderr: "" };
+    };
+    const runner = new HighlightsRunner({ store, media, whisper: fakeWhisper(), settings: () => defaultHighlights(), now: () => 1_000, stepTimeoutMs: 50 });
+    const final = await runner.startRun(fileSource("timeout-source.mp4").path);
+    const dir = store.dirOf(final.runId);
+    fs.writeFileSync(path.join(dir, HIGHLIGHTS_SELECTION_FILE), JSON.stringify({
+      version: 1,
+      picks: [{ startSec: 10, endSec: 30 }],
+      updatedAt: 1,
+    }));
+    const timedOut = await runner.renderFinal(final.runId);
+    expect(timedOut.steps.render.status).toBe("failed");
+    expect(timedOut.steps.render.detail).toMatch(/timeout-source\.mp4/);
   });
 });

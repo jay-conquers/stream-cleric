@@ -199,6 +199,28 @@ describe("session store", () => {
     expect(rows.some((row) => row.runId === "run-x")).toBe(true);
   });
 
+  it("saves the index before deleting a pruned session's signals file (#836b)", async () => {
+    const dir = tempDir();
+    const store = new SessionStore({ configDir: dir, now: () => 1_000_000 });
+    // A full retention window, so the next write prunes the oldest row.
+    for (let i = 0; i < SESSION_RETENTION_COUNT; i += 1) await store.writeSession(signals(i, [1]), i + 1);
+    const sessionsDir = path.join(dir, "highlights", "sessions");
+    const oldestSignals = path.join(sessionsDir, "0.signals.json");
+    expect(fs.existsSync(oldestSignals)).toBe(true);
+
+    // Make the index save fail without blocking the signals write: replace the
+    // index file with a directory, which the atomic rename cannot overwrite.
+    const indexFile = path.join(sessionsDir, "index.json");
+    fs.renameSync(indexFile, `${indexFile}.bak`);
+    fs.mkdirSync(indexFile);
+
+    await store.writeSession(signals(1_000_000, [1]), 1_000_001);
+
+    // A failed save leaves the old index pointing at the old row, so its
+    // signals file must still be there.
+    expect(fs.existsSync(oldestSignals)).toBe(true);
+  });
+
   it("survives a store re-open", async () => {
     const dir = tempDir();
     const store = new SessionStore({ configDir: dir, now: () => 1_000_000 });

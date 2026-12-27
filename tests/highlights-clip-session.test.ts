@@ -174,6 +174,27 @@ describe("startClipSession", () => {
     expect(videos.calls()).toBe(2);
   });
 
+  it("releases the session retention link when its run is discarded (#836c)", async () => {
+    const dir = tempDir();
+    const { service } = await archiveBoundSession(dir);
+
+    const run = await service.startClipSession(SESSION_ID);
+    expect((await service.listSessions()).find((row) => row.sessionId === SESSION_ID)?.runId).toBe(run.runId);
+
+    await service.discardRun(run.runId);
+    const released = (await service.listSessions()).find((row) => row.sessionId === SESSION_ID);
+    expect(released?.runId).toBeUndefined();
+    expect(released?.runIds).toBeUndefined();
+
+    // The released row now obeys the normal retention count: enough newer
+    // sessions push it (and its signals file) out.
+    for (let i = 0; i < 60; i += 1) {
+      await service.archiveSession(signals(SESSION_START + (i + 1) * 1_000, [1]), SESSION_START + (i + 1) * 1_000 + 500);
+    }
+    expect((await service.listSessions()).some((row) => row.sessionId === SESSION_ID)).toBe(false);
+    await expect(service.readSessionSignals(SESSION_ID)).resolves.toBeNull();
+  });
+
   it("starts fresh and overwrites the link when the recorded run is gone", async () => {
     const dir = tempDir();
     const { service } = await archiveBoundSession(dir);

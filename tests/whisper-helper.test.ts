@@ -340,6 +340,60 @@ describe("whisper helper", () => {
     expect(closed).toBe(true);
   });
 
+  // #859: a cold start cut by the source's abort releases the single request
+  // chain at once, so the next source's transcription does not queue behind it
+  // for up to WHISPER_START_MS.
+  it("aborts a cold-start ready wait promptly and lets the next acquire proceed", async () => {
+    let coldReadStarted = false;
+    let coldClosed = false;
+    let coldTimer: ReturnType<typeof setTimeout> | null = null;
+    let resolveCold: ((line: string | null) => void) | null = null;
+    const cold: WhisperSession = {
+      logs: [],
+      pid: null,
+      exited: false,
+      protocolError: null,
+      write() {},
+      read(timeoutMs: number) {
+        coldReadStarted = true;
+        return new Promise<string | null>((resolve) => {
+          resolveCold = resolve;
+          coldTimer = setTimeout(() => resolve(null), Math.max(1, timeoutMs));
+        });
+      },
+      close() {
+        coldClosed = true;
+        if (coldTimer) clearTimeout(coldTimer);
+        resolveCold?.(null);
+      },
+    };
+    let opened = 0;
+    const helper = new WhisperHelper({
+      command: "/fake/python",
+      startMs: 2_000,
+      open: () => {
+        opened += 1;
+        return opened === 1 ? cold : new Scripted("ok");
+      },
+    });
+    const controller = new AbortController();
+    const pending = helper.transcribe({ audio: "/tmp/a.wav", model: "small" }, undefined, controller.signal);
+    for (let i = 0; i < 100 && !coldReadStarted; i += 1) await new Promise((r) => setTimeout(r, 5));
+    expect(coldReadStarted).toBe(true);
+
+    const startedAt = Date.now();
+    controller.abort();
+    const aborted = await pending;
+    expect(Date.now() - startedAt).toBeLessThan(500);
+    expect(aborted).toMatchObject({ ok: false });
+    expect(coldClosed).toBe(true);
+
+    // The chain is free: the next request acquires a fresh ready session.
+    const next = await helper.transcribe({ audio: "/tmp/b.wav", model: "small" });
+    expect(next).toMatchObject({ ok: true });
+    helper.close();
+  });
+
   it("points at the packaged whisper helper and runs the python protocol tests", () => {
     expect(fs.existsSync(whisperHelperScript())).toBe(true);
     const protocol = spawnSync("python3", ["helper/whisper/tests/test_protocol.py"], { encoding: "utf8" });

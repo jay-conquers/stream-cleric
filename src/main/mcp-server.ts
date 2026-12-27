@@ -2355,7 +2355,10 @@ async function highlightsProposalAudit(desk: McpReadDesk, runId: string, step: H
       const pick = jsonObject(item);
       const startSec = typeof pick?.startSec === "number" ? pick.startSec : NaN;
       const endSec = typeof pick?.endSec === "number" ? pick.endSec : NaN;
-      if (Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec) picks.push({ startSec, endSec });
+      const sourceKey = typeof pick?.sourceKey === "string" && pick.sourceKey ? pick.sourceKey : undefined;
+      if (Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec) {
+        picks.push({ startSec, endSec, ...(sourceKey ? { sourceKey } : {}) });
+      }
     }
     const table = await readHighlightCandidates(desk, runId);
     return { runId, step, author: authorOf(view.selection), pickIds: table.ok ? pickIdsFor(picks, table.rows) : null, lines: null };
@@ -4170,7 +4173,10 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
         const pick = jsonObject(item);
         const startSec = typeof pick?.startSec === "number" ? pick.startSec : NaN;
         const endSec = typeof pick?.endSec === "number" ? pick.endSec : NaN;
-        if (Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec) picks.push({ startSec, endSec });
+        const sourceKey = typeof pick?.sourceKey === "string" && pick.sourceKey ? pick.sourceKey : undefined;
+        if (Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec) {
+          picks.push({ startSec, endSec, ...(sourceKey ? { sourceKey } : {}) });
+        }
       }
       const table = await readHighlightCandidates(desk, call.runId);
       return table.ok ? { runId: call.runId, pickIds: pickIdsFor(picks, table.rows) } : undefined;

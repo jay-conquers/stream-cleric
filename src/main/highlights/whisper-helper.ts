@@ -143,7 +143,7 @@ export class WhisperHelper {
 
   private async perform(input: { audio: string; model: string }, onProgress: ((progress: WhisperProgress) => void) | undefined, gen: number, signal: AbortSignal | undefined): Promise<WhisperTranscribed | WhisperFailure> {
     if (gen !== this.closeGen || signal?.aborted) return failure("internal");
-    const acquired = await this.acquire(gen);
+    const acquired = await this.acquire(gen, signal);
     if (!acquired.ok) return acquired.failure;
     let slot = acquired.session;
     if (signal?.aborted) {
@@ -178,7 +178,7 @@ export class WhisperHelper {
           : failure("internal", undefined, outcome.detail);
       }
       respawned = true;
-      const reacquired = await this.acquire(gen);
+      const reacquired = await this.acquire(gen, signal);
       if (!reacquired.ok) return reacquired.failure;
       slot = reacquired.session;
     }
@@ -220,15 +220,20 @@ export class WhisperHelper {
     }
   }
 
-  private async acquire(gen: number): Promise<{ ok: true; session: WhisperSession } | { ok: false; failure: WhisperFailure }> {
+  private async acquire(gen: number, signal?: AbortSignal): Promise<{ ok: true; session: WhisperSession } | { ok: false; failure: WhisperFailure }> {
     if (gen !== this.closeGen) return { ok: false, failure: failure("internal") };
+    if (signal?.aborted) return { ok: false, failure: failure("internal") };
     if (this.slot && !this.slot.exited) return { ok: true, session: this.slot };
     this.drop();
     const spawned = this.spawn();
     if (!spawned.ok) return spawned;
-    const ready = await waitReady(spawned.session, this.now, this.startMs);
+    const ready = await waitReady(spawned.session, this.now, this.startMs, signal);
     if (!ready) {
-      const detail = this.recordStderr(spawned.session, "did not become ready");
+      // A cold-start wait cut by the source's abort closes the helper at once
+      // (#859), so this acquire leaves the request chain promptly instead of
+      // holding the next source's transcription for WHISPER_START_MS.
+      const aborted = signal?.aborted === true;
+      const detail = aborted ? undefined : this.recordStderr(spawned.session, "did not become ready");
       spawned.session.close();
       return { ok: false, failure: failure("internal", undefined, detail) };
     }
@@ -492,15 +497,48 @@ export function openWhisperProcess(command: string, args: string[], env: NodeJS.
   };
 }
 
-function waitReady(session: WhisperSession, now: () => number, startMs: number): Promise<boolean> {
+/**
+ * Wait for a cold helper's ready line. The abort signal closes the session,
+ * which resolves the pending read, so an abandoned acquire releases its place
+ * in the single request chain immediately (#859). The in-flight attempt's own
+ * abort handling and the single-slot guarantee are unchanged.
+ */
+function waitReady(session: WhisperSession, now: () => number, startMs: number, signal?: AbortSignal): Promise<boolean> {
   const deadline = now() + startMs;
-  const step = async (): Promise<boolean> => {
-    const line = await session.read(Math.min(startMs, Math.max(1, deadline - now())));
-    if (line == null) return false;
-    if (isReady(line)) return true;
-    return now() < deadline ? step() : false;
-  };
-  return step();
+  return new Promise<boolean>((resolve) => {
+    let done = false;
+    const finish = (ready: boolean): void => {
+      if (done) return;
+      done = true;
+      signal?.removeEventListener("abort", onAbort);
+      resolve(ready);
+    };
+    const onAbort = (): void => {
+      session.close();
+      finish(false);
+    };
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const step = async (): Promise<void> => {
+      if (done) return;
+      const line = await session.read(Math.min(startMs, Math.max(1, deadline - now())));
+      if (done) return;
+      if (line == null) {
+        finish(false);
+        return;
+      }
+      if (isReady(line)) {
+        finish(true);
+        return;
+      }
+      if (now() < deadline) void step();
+      else finish(false);
+    };
+    void step();
+  });
 }
 
 function isReady(line: string): boolean {

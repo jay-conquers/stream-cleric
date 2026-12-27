@@ -390,6 +390,10 @@ export class HighlightsService {
       await this.runner.cancel(runId);
     }
     await this.store.discardRun(runId);
+    // #836(c): a discarded run releases every session link it holds, the same
+    // way the other run-end paths do. Otherwise the row's runId pins the
+    // session (and its signals file) forever.
+    await this.sessions.releaseRun(runId);
   }
 
   /**
@@ -1559,7 +1563,10 @@ export class HighlightsService {
     const states = this.clipMediaState(manifest);
     const notReady = states.filter((pick) => !pick.ready);
     if (notReady.length === 0) return;
-    throw new Error(clipReadinessRefusal(notReady));
+    throw new Error(clipReadinessRefusal(notReady, (key) => {
+      const runSource = sourceForKey(manifest.sources, normalizeSourceKey(key));
+      return runSource ? sourceDisplayName(runSource.source) : undefined;
+    }));
   }
 
   /** Compute the per-pick clip-media state (readiness + muted) across every vod source. */

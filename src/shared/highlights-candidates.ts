@@ -8,6 +8,7 @@
  */
 
 import type { ShortlistCandidate, ShortlistSegment } from "./highlights-shortlist";
+import { normalizeSourceKey } from "./highlights-source-key";
 
 /** One candidate card. `thumbnail` is null when extraction failed; decoration, never a blocker. */
 export interface HighlightsCandidateView extends ShortlistCandidate {
@@ -43,6 +44,20 @@ export interface HighlightsCandidateGroup {
   pickedCount: number;
   /** The picked time belonging to this source, in seconds. */
   pickedDurationSec: number;
+}
+
+/**
+ * The identity a rejected candidate card is remembered by (#842). A
+ * multi-source run includes the source key, so rejecting one source's card
+ * never hides the identical range on another. A single-source run keeps the
+ * historical range-only identity (its candidates carry no distinguishing key).
+ */
+export function candidateRejectionKey(
+  candidate: Pick<ShortlistCandidate, "startSec" | "endSec" | "sourceKey">,
+  multiSource: boolean,
+): string {
+  const range = `${candidate.startSec}-${candidate.endSec}`;
+  return multiSource ? `${normalizeSourceKey(candidate.sourceKey)}:${range}` : range;
 }
 
 export type CandidateBadgeId = "loudness" | "chat" | "events" | "keywords";

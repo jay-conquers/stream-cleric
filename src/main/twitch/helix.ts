@@ -46,6 +46,13 @@ interface HelixDeps {
  * Only `total` is kept. Follower rows (`user_id`, login, display name) are dropped.
  * A missing total is not zero.
  */
+/**
+ * The archived-VOD scan bound (#837): 10 pages of up to 100 archives, the
+ * same ceiling shape as the YouTube uploads scan (#826). A channel with more
+ * than 1,000 archives keeps today's bounded-read behavior.
+ */
+export const ARCHIVED_VIDEOS_MAX_PAGES = 10;
+
 export class HelixHttpError extends Error {
   constructor(
     message: string,
@@ -552,21 +559,41 @@ export class Helix {
   }
 
   /**
-   * Helix Get Videos filtered to archived broadcasts, newest first.
-   * `duration` arrives as a Twitch duration string and is parsed to seconds.
-   * A missing `stream_id` and a null `published_at` are preserved as null.
+   * Helix Get Videos filtered to archived broadcasts, newest first (#837).
+   * Follows the pagination cursor up to {@link ARCHIVED_VIDEOS_MAX_PAGES}
+   * pages, so the matcher can bind a VOD older than the newest page. A repeated
+   * cursor stops the walk, and rows are deduped by id in case the listing shifts
+   * between pages. `duration` arrives as a Twitch duration string and is parsed
+   * to seconds. A missing `stream_id` and a null `published_at` are preserved as
+   * null.
    */
   async getArchivedVideos(userId: string, first: number): Promise<ArchivedVideo[]> {
     if (!/^\d+$/.test(userId)) return [];
     const requested = Number.isFinite(first) ? Math.min(100, Math.max(1, Math.round(first))) : 20;
-    const query = new URLSearchParams({
-      user_id: userId,
-      type: "archive",
-      first: String(requested),
-    });
-    const json = await this.request("GET", `/videos?${query.toString()}`);
-    const rows = Array.isArray(json.data) ? json.data : [];
-    return rows.map(parseArchivedVideo).filter((video): video is ArchivedVideo => video !== null);
+    const out: ArchivedVideo[] = [];
+    const seen = new Set<string>();
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < ARCHIVED_VIDEOS_MAX_PAGES; page += 1) {
+      const query = new URLSearchParams({
+        user_id: userId,
+        type: "archive",
+        first: String(requested),
+      });
+      if (cursor) query.set("after", cursor);
+      const json = await this.request("GET", `/videos?${query.toString()}`);
+      const rows = Array.isArray(json.data) ? json.data : [];
+      for (const video of rows.map(parseArchivedVideo).filter((parsed): parsed is ArchivedVideo => parsed !== null)) {
+        if (seen.has(video.id)) continue;
+        seen.add(video.id);
+        out.push(video);
+      }
+      const next = str(asRecord(json.pagination)?.cursor);
+      if (!next || cursors.has(next)) break;
+      cursors.add(next);
+      cursor = next;
+    }
+    return out;
   }
 
   /**

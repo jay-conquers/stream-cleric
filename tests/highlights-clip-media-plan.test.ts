@@ -64,16 +64,29 @@ describe("clip media plan (#443 CP-6)", () => {
     expect(covered).toBeCloseTo(90, 6);
   });
 
-  it("maps a pick at the VOD start against the clip's actual zero", () => {
+  it("maps a pick at the VOD start against the clip's actual zero, with no pre-VOD pad", () => {
     const picks = [{ startSec: 0, endSec: 20 }];
     const tiles = planTiles(picks, DURATION, "", "");
-    // The padded clip starts 5s before the VOD, so VOD 0 is file second 5.
-    expect(tiles[0]?.vodOffsetSec - (tiles[0]?.durationSec ?? 0)).toBe(-5);
+    // The leading pad is clipped at 0, so VOD 0 is file second 0 (#834).
+    expect(tiles[0]?.vodOffsetSec - (tiles[0]?.durationSec ?? 0)).toBe(0);
     const [result] = plan(picks, readyMap(tiles));
     expect(result?.ready).toBe(true);
     expect(result?.ranges).toEqual([
-      { segmentId: segmentIdFor(0, 25), file: `/runs/x/clips/${segmentIdFor(0, 25)}.mp4`, inSec: 5, outSec: 25 },
+      { segmentId: segmentIdFor(0, 25), file: `/runs/x/clips/${segmentIdFor(0, 25)}.mp4`, inSec: 0, outSec: 20 },
     ]);
+  });
+
+  it("carries a segment's measured hasAudio into its media range (#844)", () => {
+    const picks = [{ startSec: 10, endSec: 30 }];
+    const tiles = planTiles(picks, DURATION, "", "");
+    const map = readyMap(tiles);
+    map.segments[segmentIdFor(5, 35)]!.hasAudio = false;
+    const [result] = plan(picks, map);
+    expect(result?.ranges[0]?.hasAudio).toBe(false);
+
+    const withAudio = readyMap(tiles);
+    withAudio.segments[segmentIdFor(5, 35)]!.hasAudio = true;
+    expect(plan(picks, withAudio)[0]?.ranges[0]?.hasAudio).toBeUndefined();
   });
 
   it("makes a pick unrenderable when one covering segment is not ready, naming the reason", () => {

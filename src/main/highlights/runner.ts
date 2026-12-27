@@ -418,7 +418,14 @@ export class HighlightsRunner {
       // render keep the single step-level budget.
       const outcome = step === "clips"
         ? await this.performStep(step, runId, stepController.signal)
-        : await this.withTimeout(step, () => this.performStep(step, runId, stepController.signal), stepController);
+        : await this.withTimeout(
+          step,
+          () => this.performStep(step, runId, stepController.signal),
+          stepController,
+          // #839: a render timeout names the source(s) whose media it was
+          // working on, so a multi-source failure is attributable without logs.
+          step === "render" ? this.runSourcesLabel(manifest) : undefined,
+        );
       // Quiesce the heartbeat before the terminal write: a tick that read the
       // still-running manifest must not queue behind this write and undo it.
       await stopHeartbeat();
@@ -455,6 +462,12 @@ export class HighlightsRunner {
       runSignal.removeEventListener("abort", forwardRunAbort);
       await stopHeartbeat?.();
     }
+  }
+
+  /** The display label for a run's sources, used by the render timeout (#839). */
+  private runSourcesLabel(manifest: JobManifest): string {
+    const names = sourcesOf(manifest).map((runSource) => sourceDisplayName(runSource.source));
+    return names.length === 0 ? "this run" : names.join(", ");
   }
 
   /** The render step's success report: the reel artifact. */
@@ -608,7 +621,7 @@ export class HighlightsRunner {
       if (stepSignal.aborted) child.abort();
       else stepSignal.addEventListener("abort", forwardAbort, { once: true });
       try {
-        const value = await this.withTimeout(step, () => work(runSource, sourceDir, child.signal), child);
+        const value = await this.withTimeout(step, () => work(runSource, sourceDir, child.signal), child, sourceDisplayName(runSource.source));
         results.push({ runSource, value });
       } catch (err) {
         if (stepSignal.aborted) throw err;
@@ -625,7 +638,7 @@ export class HighlightsRunner {
   private async performSourceStep(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<StepOutcome> {
     await this.forEachSource(manifest, "source", signal,
       (_runSource, sourceDir) => readDuration(path.join(sourceDir, "probe.json")) > 0,
-      (runSource, sourceDir) => this.performSourceWork(runSource, sourceDir),
+      (runSource, sourceDir, childSignal) => this.performSourceWork(runSource, sourceDir, childSignal),
     );
     return { artifact: path.join(sourceArtifactDir(dir, manifest.sources, manifest.sources[0].key), "probe.json"), artifacts: this.perSourceArtifacts(manifest, dir, "source", "probe.json") };
   }
@@ -640,27 +653,33 @@ export class HighlightsRunner {
     return artifacts;
   }
 
-  private async performSourceWork(runSource: RunSource, sourceDir: string): Promise<void> {
+  private async performSourceWork(runSource: RunSource, sourceDir: string, signal: AbortSignal): Promise<void> {
     const source = runSource.source;
-    if (source.kind === "twitch-vod") {
-      // A clip run has no local recording: duration is the VOD's, and there is
-      // nothing to ffprobe. The probe artifact still carries the duration the
-      // downstream steps read.
-      writeArtifact(path.join(sourceDir, "probe.json"), {
-        durationMs: source.vodDurationSec * 1000,
-        width: null,
-        height: null,
-        fps: null,
-        hasAudio: false,
-        hasVideo: true,
-      });
-      return;
+    try {
+      if (source.kind === "twitch-vod") {
+        // A clip run has no local recording: duration is the VOD's, and there is
+        // nothing to ffprobe. The probe artifact still carries the duration the
+        // downstream steps read.
+        writeArtifact(path.join(sourceDir, "probe.json"), {
+          durationMs: source.vodDurationSec * 1000,
+          width: null,
+          height: null,
+          fps: null,
+          hasAudio: false,
+          hasVideo: true,
+        });
+        return;
+      }
+      // The per-source signal reaches the probe too (#838): a timeout/cancel
+      // kills a wedged ffprobe instead of letting it outlive the source.
+      const probe = await this.media.probe(source.path, { signal });
+      if (!probe.ok) throw new StepError(probe.message);
+      if (probe.info.durationMs <= 0) throw new StepError("The recording has no duration.");
+      if (!probe.info.hasAudio) throw new StepError("The recording has no audio track.");
+      writeArtifact(path.join(sourceDir, "probe.json"), probe.info);
+    } catch (err) {
+      throw this.namedSourceFailure(runSource, err);
     }
-    const probe = await this.media.probe(source.path);
-    if (!probe.ok) throw new StepError(probe.message);
-    if (probe.info.durationMs <= 0) throw new StepError("The recording has no duration.");
-    if (!probe.info.hasAudio) throw new StepError("The recording has no audio track.");
-    writeArtifact(path.join(sourceDir, "probe.json"), probe.info);
   }
 
   private async performTranscribeStep(manifest: JobManifest, dir: string, runId: string, signal: AbortSignal): Promise<StepOutcome> {
@@ -714,7 +733,7 @@ export class HighlightsRunner {
           return;
         }
       }
-      throw err;
+      throw this.namedSourceFailure(runSource, err);
     }
   }
 
@@ -735,19 +754,40 @@ export class HighlightsRunner {
       return;
     }
     const wav = path.join(sourceDir, "audio.wav");
-    const scanned = await scanSignals(this.media, source.path, wav, signal);
-    if (!scanned.ok) throw new StepError(scanned.message);
-    writeArtifact(path.join(sourceDir, "scan.json"), scanned.result);
+    try {
+      const scanned = await scanSignals(this.media, source.path, wav, signal);
+      if (!scanned.ok) throw new StepError(scanned.message);
+      writeArtifact(path.join(sourceDir, "scan.json"), scanned.result);
+    } catch (err) {
+      throw this.namedSourceFailure(runSource, err);
+    }
     // The source's WAV is reclaimed as soon as its scan completes (design §4.4);
     // a later retry re-derives it through `scanSignals`' own ensure path.
     fs.rmSync(wav, { force: true });
   }
 
+  /**
+   * Attach the source's display name to a per-source prep failure (#839). The
+   * name is the one the rest of the UI uses; a message that already names it is
+   * left alone so an inner path's own label is never doubled.
+   */
+  private namedSourceFailure(runSource: RunSource, err: unknown): Error {
+    const message = err instanceof Error ? err.message : String(err);
+    const name = sourceDisplayName(runSource.source);
+    if (message.startsWith(`${name}:`)) return err instanceof Error ? err : new StepError(message);
+    return new StepError(`${name}: ${message}`, err instanceof StepError ? err.code : undefined);
+  }
+
   private async performShortlistStep(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<StepOutcome> {
     const multi = manifest.sources.length > 1;
     const results = await this.forEachSource(manifest, "shortlist", signal,
-      (_runSource, sourceDir) => multi && fs.existsSync(path.join(sourceDir, "candidates.json")),
-      (runSource, sourceDir) => Promise.resolve(this.buildSourceCandidates(runSource, sourceDir)),
+      // #843: a per-source candidates.json counts as done only when it parses
+      // and has the candidate array, like the sibling steps' artifacts. A
+      // truncated file is re-derived from the source's intact inputs on resume.
+      (_runSource, sourceDir) => multi && candidateFileIsValid(path.join(sourceDir, "candidates.json")),
+      (runSource, sourceDir) => Promise.resolve(this.buildSourceCandidates(runSource, sourceDir)).catch((err: unknown) => {
+        throw this.namedSourceFailure(runSource, err);
+      }),
     );
     const computed = new Map(results.map((result) => [result.runSource.key, result.value]));
     const candidates: ShortlistCandidate[] = [];
@@ -772,7 +812,9 @@ export class HighlightsRunner {
       // (design §5), which MS-6's assembly reuses; single-source keeps the
       // root-only shape.
       if (multi) {
-        writeArtifact(path.join(sourceDir, "candidates.json"), {
+        // #843: a crash mid-write must never leave a truncated list that the
+        // next resume mistakes for a completed (empty) shortlist.
+        writeArtifactAtomic(path.join(sourceDir, "candidates.json"), {
           candidates: tagged,
           quiet: tagged.length === 0,
         });
@@ -793,7 +835,7 @@ export class HighlightsRunner {
         candidates.push(...tagged);
       }
     }
-    writeArtifact(path.join(dir, "candidates.json"), {
+    writeArtifactAtomic(path.join(dir, "candidates.json"), {
       candidates,
       quiet: candidates.length === 0,
       ...(manifest.noTranscript ? { noTranscript: true } : {}),
@@ -839,6 +881,7 @@ export class HighlightsRunner {
   /** The `review` step's dispatcher: single-source keeps today's paths; every multi-source run is normalized. */
   private async renderPreviewsForRun(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<string> {
     const sources = manifest.sources;
+    this.assertKnownPickSources(dir, sources);
     if (sources.length === 1) {
       if (sources[0].source.kind === "twitch-vod") return this.renderClipPreviews(sources[0].source, dir, signal);
       return this.renderPreviews(dir, sources, signal);
@@ -849,6 +892,7 @@ export class HighlightsRunner {
   /** The `render` step's dispatcher: single-source keeps today's paths; every multi-source run is normalized. */
   private async renderFinalForRun(manifest: JobManifest, dir: string, signal: AbortSignal): Promise<string> {
     const sources = manifest.sources;
+    this.assertKnownPickSources(dir, sources);
     if (sources.length === 1) {
       if (sources[0].source.kind === "twitch-vod") return this.renderClipFinal(sources[0].source, dir, signal);
       return this.renderFinalStep(dir, sources, signal);
@@ -947,12 +991,28 @@ export class HighlightsRunner {
    * boundaries on ITS OWN source's transcript, silence, and duration (via the
    * resolver and the pick's normalized source key), preserving pick order.
    */
+  /** Refuse a corrupted selection that names a source outside the run (#840). */
+  private assertKnownPickSources(dir: string, sources: readonly RunSource[]): void {
+    const known = new Set(sources.map((runSource) => runSource.key));
+    for (const pick of readSelection(dir).picks) {
+      const key = normalizeSourceKey(pick.sourceKey);
+      if (!known.has(key)) throw new StepError(`The pick names a source that is not part of this run: ${key}.`);
+    }
+  }
+
   private renderRanges(dir: string, sources: RunSource[]): Array<{ sourcePath: string; startSec: number; endSec: number; hasAudio: boolean }> {
     const picks = readSelection(dir).picks;
     return picks.map((pick) => {
       const key = normalizeSourceKey(pick.sourceKey);
       const runSource = sourceForKey(sources, key);
-      const sourcePath = runSource?.source.kind === "file" ? runSource.source.path : "";
+      // #840: an unknown source key is a corrupted selection, never a range to
+      // skip. Refuse loudly, naming the key, so a reel is never silently short
+      // one pick (the save doors' validation is unchanged; this is the render
+      // and preview floor).
+      if (!runSource) {
+        throw new StepError(`The pick names a source that is not part of this run: ${key}.`);
+      }
+      const sourcePath = runSource.source.kind === "file" ? runSource.source.path : "";
       const sourceDir = sourceArtifactDir(dir, sources, key);
       const transcript = readSegments(path.join(sourceDir, "transcript.json"));
       const scan = readScan(path.join(sourceDir, "scan.json"));
@@ -1096,7 +1156,7 @@ export class HighlightsRunner {
     const picks = readSelection(dir).picks;
     const plans = this.clipPlansForRun(dir, manifest.sources);
     const notReady = plans.filter((plan) => !plan.ready);
-    if (notReady.length > 0) throw new StepError(clipReadinessRefusal(notReady));
+    if (notReady.length > 0) throw new StepError(clipReadinessRefusal(notReady, (key) => this.clipSourceName(manifest.sources, key)));
     const ranges = this.renderRanges(dir, manifest.sources);
     const planByIndex = new Map(plans.map((plan) => [plan.index, plan]));
     const reelDir = path.join(dir, "reel");
@@ -1138,6 +1198,12 @@ export class HighlightsRunner {
     } finally {
       removeQuietly(concatOut);
     }
+  }
+
+  /** The display name of a pick's source, for a readiness refusal (#839). */
+  private clipSourceName(sources: readonly RunSource[], sourceKey: string | undefined): string | undefined {
+    const runSource = sourceForKey(sources, normalizeSourceKey(sourceKey));
+    return runSource ? sourceDisplayName(runSource.source) : undefined;
   }
 
   /** A pick's display label for a multi-source cut failure: source name + range. */
@@ -1211,7 +1277,7 @@ export class HighlightsRunner {
   private async renderClipFinal(source: Extract<JobSource, { kind: "twitch-vod" }>, dir: string, signal: AbortSignal): Promise<string> {
     const plans = this.clipPlans(source, dir);
     const notReady = plans.filter((plan) => !plan.ready);
-    if (notReady.length > 0) throw new StepError(clipReadinessRefusal(notReady));
+    if (notReady.length > 0) throw new StepError(clipReadinessRefusal(notReady, () => sourceDisplayName(source)));
     const reelDir = path.join(dir, "reel");
     fs.mkdirSync(reelDir, { recursive: true });
     const partsDir = path.join(reelDir, "parts");
@@ -1259,7 +1325,7 @@ export class HighlightsRunner {
         const range = ranges[0];
         if (!range?.file) throw fail(failure);
         const args = normalized
-          ? normalizedIntermediateArgs(range.file, range.inSec, range.outSec, tempOut, normalized.spec)
+          ? normalizedIntermediateArgs(range.file, range.inSec, range.outSec, tempOut, normalized.spec, { hasAudio: range.hasAudio !== false })
           : intermediateArgs(range.file, range.inSec, range.outSec, tempOut);
         const result = await this.media.run("ffmpeg", args, { signal });
         if (!result.ok) throw fail(result.message);
@@ -1276,7 +1342,7 @@ export class HighlightsRunner {
         const tempPart = normalized ? atomicTempPath(part) : part;
         try {
           const args = normalized
-            ? normalizedIntermediateArgs(range.file, range.inSec, range.outSec, tempPart, normalized.spec)
+            ? normalizedIntermediateArgs(range.file, range.inSec, range.outSec, tempPart, normalized.spec, { hasAudio: range.hasAudio !== false })
             : intermediateArgs(range.file, range.inSec, range.outSec, tempPart);
           const result = await this.media.run("ffmpeg", args, { signal });
           if (!result.ok) throw fail(result.message);
@@ -1358,7 +1424,7 @@ export class HighlightsRunner {
 
       let result: { segments: ShortlistSegment[]; detail?: string; transcriptionFailed: boolean };
       try {
-        result = await this.withTimeout("clips", () => this.clipsForSource(source, sourceDir, sourcePicks, runId, child.signal), child);
+        result = await this.withTimeout("clips", () => this.clipsForSource(source, sourceDir, sourcePicks, runId, child.signal), child, sourceDisplayName(source));
       } catch (err) {
         if (signal.aborted) throw err;
         if (child.signal.aborted) {
@@ -1670,28 +1736,51 @@ export class HighlightsRunner {
     let remaining = needing;
     while (remaining.length > 0 && this.now() < deadline && !signal.aborted && !this.store.isTombstoned(runId)) {
       await this.noteProgress(runId, "clips", `Confirming ${remaining.length} clip(s)…`);
+      // Pacing is time-based (#835): every poll is separated by at least
+      // CLIPS_POLL_INTERVAL_MS measured from this poll's start, even when the
+      // poll saw progress. Progress-based pacing let a busy listing trigger a
+      // burst of requests and a 429.
+      const pollStartedAt = this.now();
       // Each poll is bounded in flight by the remaining confirm budget (#800):
       // a hung `getClipsById` is cut at the deadline, not left to the 30-minute
       // step timeout. A poll cut by the budget timer is budget expiry, never a
       // Twitch error and never a step abort.
       const poll = this.pollSignal(signal, deadline);
-      let clips: HelixClip[];
+      let clips: HelixClip[] = [];
+      // Segments whose individual retry after a batch error failed. Only these
+      // are stamped failed by this iteration; segments the poll did not reach
+      // stay in `next` and keep waiting within their budget (#835).
+      const failedThisPoll = new Set<(typeof remaining)[number]>();
       try {
         clips = await provider.getClipsById(remaining.map((entry) => entry.record.clipId as string), poll.signal);
       } catch {
-        poll.cleanup();
         // Recheck per iteration: an abort during the poll must not mutate.
         if (signal.aborted) return;
         if (poll.signal.aborted) break; // budget expiry → the still-processing stamp below.
+        // One transient batch error must not fail every outstanding segment.
+        // Retry each segment alone inside the confirm budget: a segment that
+        // succeeds is processed normally, and only the segment(s) whose own
+        // retry errors are stamped failed. A retry cut by the budget leaves its
+        // segment waiting for the still-processing stamp below.
         for (const entry of remaining) {
-          if (signal.aborted || this.store.isTombstoned(runId)) break;
-          entry.record.state = "failed";
-          entry.record.reason = "The clip could not be confirmed — Twitch returned an error.";
-          await this.writeMap(dir, map, runId);
+          if (signal.aborted || this.store.isTombstoned(runId)) return;
+          const one = this.pollSignal(signal, deadline);
+          try {
+            clips.push(...await provider.getClipsById([entry.record.clipId as string], one.signal));
+          } catch {
+            if (signal.aborted) return;
+            if (one.signal.aborted) continue; // budget expiry: leave it waiting
+            entry.record.state = "failed";
+            entry.record.reason = "The clip could not be confirmed — Twitch returned an error.";
+            await this.writeMap(dir, map, runId);
+            failedThisPoll.add(entry);
+          } finally {
+            one.cleanup();
+          }
         }
-        return;
+      } finally {
+        poll.cleanup();
       }
-      poll.cleanup();
       // Recheck the step before mutating or writing: an abort during the poll
       // leaves the segments at their prior state.
       if (signal.aborted) return;
@@ -1700,6 +1789,7 @@ export class HighlightsRunner {
       const next: typeof remaining = [];
       for (const entry of remaining) {
         if (signal.aborted || this.store.isTombstoned(runId)) break;
+        if (failedThisPoll.has(entry)) continue;
         const clip = byId.get(entry.record.clipId as string);
         if (clip && clip.state === "ready") {
           entry.record.state = "confirmed";
@@ -1709,7 +1799,12 @@ export class HighlightsRunner {
         }
       }
       if (signal.aborted) return;
-      if (next.length === remaining.length) await this.delayMs(CLIPS_POLL_INTERVAL_MS, signal);
+      // Wait the balance of the fixed interval, whether or not this poll made
+      // progress. A poll that itself took longer than the interval needs none.
+      if (next.length > 0) {
+        const elapsed = this.now() - pollStartedAt;
+        if (elapsed < CLIPS_POLL_INTERVAL_MS) await this.delayMs(CLIPS_POLL_INTERVAL_MS - elapsed, signal);
+      }
       remaining = next;
     }
     // Only a budget expiry stamps the still-processing reason. An aborted loop
@@ -1868,7 +1963,7 @@ export class HighlightsRunner {
           await this.writeMap(dir, map, runId);
           continue;
         }
-        const probe = await this.media.probe(destFile);
+        const probe = await this.media.probe(destFile, { signal });
         if (signal.aborted) break;
         if (this.store.isTombstoned(runId)) break;
         if (this.now() >= deadlineMs) {
@@ -1902,6 +1997,10 @@ export class HighlightsRunner {
         entry.record.width = probe.info.width;
         entry.record.height = probe.info.height;
         entry.record.fps = probe.info.fps;
+        // #844: a VOD tile may carry no audio stream. Record what the probe
+        // measured so normalization can synthesize silence for it, exactly as
+        // a file pick's own probe flag does.
+        entry.record.hasAudio = probe.info.hasAudio;
         await this.writeMap(dir, map, runId);
       }
       if (next.length > 0 && next.length === remaining.length) await this.delayMs(CLIPS_POLL_INTERVAL_MS, signal);
@@ -1965,7 +2064,7 @@ export class HighlightsRunner {
     return { width: result.info.width, height: result.info.height, fps: result.info.fps ?? DEFAULT_RENDER_SOURCE.fps };
   }
 
-  private withTimeout<T>(step: WorkStep, work: () => Promise<T>, controller: AbortController): Promise<T> {
+  private withTimeout<T>(step: WorkStep, work: () => Promise<T>, controller: AbortController, label?: string): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       if (controller.signal.aborted) {
         reject(new StepError("Cancelled by the user."));
@@ -1976,7 +2075,7 @@ export class HighlightsRunner {
       const timer = this.schedule(this.stepTimeoutMs, () => {
         // Reject first so the timeout reason wins, then abort the step's
         // controller so its child work (ffmpeg, whisper) is actually stopped.
-        reject(new StepError(`The ${step} step timed out.`));
+        reject(new StepError(label ? `The ${step} step timed out for ${label}.` : `The ${step} step timed out.`));
         controller.abort();
       });
       void work().then(
@@ -2114,6 +2213,28 @@ function defaultDelay(ms: number, signal: AbortSignal): Promise<void> {
 function writeArtifact(file: string, value: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(value));
+}
+
+/** Write an artifact through a temp file and rename, so a crash leaves the prior file intact (#843). */
+function writeArtifactAtomic(file: string, value: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.tmp-${process.pid}-${tempSequence++}`;
+  try {
+    fs.writeFileSync(temp, JSON.stringify(value));
+    fs.renameSync(temp, file);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
+/** Whether a per-source candidate artifact exists, parses, and carries its candidate array (#843). */
+function candidateFileIsValid(file: string): boolean {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { candidates?: unknown };
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray(parsed.candidates);
+  } catch {
+    return false;
+  }
 }
 
 /** Read the per-tile transcription cache (#803); absent or malformed reads empty. */

@@ -444,6 +444,32 @@ describe("session pin", () => {
     expect(fs.existsSync(path.join(signalsDir, `${unpinnedId}.signals.json`))).toBe(false);
   });
 
+  // #836(a): the pin answer and the persisted count are derived from entries,
+  // so a drifted in-memory counter cannot retain a session forever.
+  it("ignores a drifted pin counter and persists only the derived count", async () => {
+    const configDir = tempDir();
+    const entry: PoolEntry = {
+      poolId: "p1",
+      createdAt: 1,
+      origin: { runId: "r1", runLabel: "Past Broadcast", source: vodSource(), startSec: 10, endSec: 20 },
+      collectionIds: [],
+    };
+    writePoolIndexText(configDir, JSON.stringify({
+      version: 1,
+      entries: [entry],
+      collections: [],
+      sessionPins: { "111222333": 99 },
+    }));
+    const store = new HighlightsPoolStore({ configDir });
+    // Simulate drift in the trusted counter (the old shape trusted this).
+    (store as unknown as { sessionPins: Record<string, number> }).sessionPins = { "999": 5, "111222333": 42 };
+    expect(store.isSessionPinned("999")).toBe(false);
+    expect(store.isSessionPinned("111222333")).toBe(true);
+
+    await store.removeEntry("p1");
+    expect(poolIndex(configDir).sessionPins).toEqual({});
+  });
+
   it("the service wires the pool pin: a vod entry keeps its archived session through a prune", async () => {
     const configDir = tempDir();
     const runDir = writeRun(configDir, "run-1", [{ key: "s1", source: vodSource({ sessionStartedAtMs: 111_222_333 }) }]);
