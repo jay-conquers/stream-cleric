@@ -343,8 +343,6 @@ export interface StreamClericApi {
   botSaveHook(hook: unknown): Promise<BotSnapshot>;
   botDeleteHook(id: string): Promise<BotSnapshot>;
   botTestHook(id: string): Promise<{ ok: boolean; status: number; ms: number; detail: string }>;
-  botImportSe(jwt?: string): Promise<BotSnapshot>;
-  botImportJson(payload: unknown): Promise<BotSnapshot>;
   botLink(): Promise<{ mode: "embedded" | "server"; serverUrl: string; tokenSet: boolean }>;
   saveBotLink(patch: { mode: "embedded" | "server"; serverUrl: string; adminToken?: string }): Promise<{ mode: "embedded" | "server"; serverUrl: string; tokenSet: boolean }>;
   botExport(): Promise<unknown>;

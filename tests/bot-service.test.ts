@@ -118,6 +118,29 @@ describe("twitch chat through the bot", () => {
     expect(readJson(fixture.dir, "bot.json").commands[0].count).toBe(4);
   });
 
+  it("lands two concurrent counter adjustments as two consecutive values", async () => {
+    const fixture = bot({ config: { commands: [command({ name: "deaths", response: "{count} deaths", counter: true, count: 3 })] } });
+    const socket = await connectTwitch(fixture);
+    socket.receive(twitchChat({ ...coolmod, text: "!deaths +" }));
+    socket.receive(twitchChat({ ...coolmod, text: "!deaths +" }));
+    await until(() => fixture.twitchSays().length === 2, "both counter replies");
+    expect([...fixture.twitchSays()].sort()).toEqual(["4 deaths", "5 deaths"]);
+    await settle();
+    expect(readJson(fixture.dir, "bot.json").commands[0].count).toBe(5);
+  });
+
+  it("does not consume a counter adjustment when its reply fails to send", async () => {
+    const fixture = bot({
+      config: { commands: [command({ name: "deaths", response: "{count} deaths", counter: true, count: 3 })] },
+      extra: (request) => (request.where === "api.twitch.tv/helix/chat/messages" && request.method === "POST" ? json({}, 500) : undefined),
+    });
+    const socket = await connectTwitch(fixture);
+    socket.receive(twitchChat({ ...coolmod, text: "!deaths +" }));
+    await until(() => fixture.service.snapshot(0).log.some((entry) => entry.action === "error"), "send failure");
+    await settle();
+    expect(readJson(fixture.dir, "bot.json").commands[0].count).toBe(3);
+  });
+
   it("deletes a link and times the sender out", async () => {
     const fixture = bot({ config: { filters: { links: { enabled: true, action: "timeout", timeoutSec: 30 } } } });
     const socket = await connectTwitch(fixture);

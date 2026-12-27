@@ -17,6 +17,14 @@ import { HelixBot } from "./twitch.ts";
 import { BotChangeLog, VIA_DESK, type BotChange, type BotChangeVia } from "./change-log.ts";
 import { ModLog } from "./mod-log.ts";
 import type { ChannelTokenBridge } from "./service.ts";
+import { counterAdjustment } from "./engine.ts";
+
+/** A counter increment reserved on the durable lane (#815). */
+export interface CounterReservation {
+  id: string;
+  previous: number;
+  landed: number;
+}
 
 /** The saved slot a YouTube session was read from. A refresh writes back only there. */
 type YoutubeSessionSource = "channel" | "bot";
@@ -258,7 +266,48 @@ export class BotState {
 
 
   /**
-   * Remember a config in memory immediately and write it after any save already
+   * Reserve a counter adjustment on the config store's serial read-modify-write
+   * lane (#815). The value is computed from the config as it is on disk when
+   * the lane reaches this step, so two concurrent invocations land two
+   * consecutive values rather than both landing the same decide-time snapshot.
+   * A send that fails calls releaseCounter to put the value back.
+   */
+  protected async reserveCounter(id: string, args: string): Promise<CounterReservation | null> {
+    const outcome = await this.store.transformConfig((file) => {
+      const command = file.commands.find((item) => item.id === id);
+      if (!command) return null;
+      const landed = counterAdjustment(args, command.count);
+      if (landed === null) return null;
+      const reservation = { id, previous: command.count, landed };
+      command.count = landed;
+      return { next: file, result: reservation };
+    });
+    if (!outcome) return null;
+    const live = this.file.commands.find((item) => item.id === id);
+    if (live) live.count = outcome.result.landed;
+    const durable = this.durableFile.commands.find((item) => item.id === id);
+    if (durable) durable.count = outcome.result.landed;
+    this.noteSnapshot();
+    return outcome.result;
+  }
+
+  /** Put a reservation back after its reply failed to send. Another change to the same counter is left alone. */
+  protected async releaseCounter(reservation: CounterReservation): Promise<void> {
+    const outcome = await this.store.transformConfig((file) => {
+      const command = file.commands.find((item) => item.id === reservation.id);
+      if (!command || command.count !== reservation.landed) return null;
+      command.count = reservation.previous;
+      return { next: file, result: true };
+    });
+    if (!outcome) return;
+    const live = this.file.commands.find((item) => item.id === reservation.id);
+    if (live && live.count === reservation.landed) live.count = reservation.previous;
+    const durable = this.durableFile.commands.find((item) => item.id === reservation.id);
+    if (durable && durable.count === reservation.landed) durable.count = reservation.previous;
+    this.noteSnapshot();
+  }
+
+  /** Remember a config in memory immediately and write it after any save already
    * queued for the same file. A failed write restores the last durable config
    * when this one is still current.
    *

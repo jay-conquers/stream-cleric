@@ -991,6 +991,10 @@ img { max-width: 100%; }
   overflow-wrap: anywhere;
 }
 .form-error { color: var(--danger-ink); margin: 6px 0 0; font-size: 13px; }
+/* The raw config download carries hook secrets and full webhook URLs, next to
+   the canonical export's no-secrets promise. Its warning is deliberately a
+   different, louder treatment. */
+.bot-secret-warning { color: var(--danger-ink); font-weight: 600; }
 
 .stream-page {
   min-height: 0;

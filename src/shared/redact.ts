@@ -1,5 +1,5 @@
 const SECRET =
-  /(?:oauth:|bearer\s+|authorization:\s*oauth\s+)[a-z0-9._\-+/=]+|"?(?:access_token|refresh_token|device_code|client_secret|id_token)"?\s*[:=]\s*"?[^"&\s,}]+|ya29\.[a-z0-9_\-]+/gi;
+  /(?:oauth:|bearer\s+|authorization:\s*oauth\s+)[a-z0-9._\-+/=]+|(?<![A-Za-z0-9_])"?(?:access_token|refresh_token|device_code|client_secret|id_token|jwt|jwt_token|jwtToken|seJwt|token)"?\s*[:=]\s*"?[^"&\s,}]+|ya29\.[a-z0-9_\-]+/gi;
 
 /**
  * The credential pattern `redact()` removes. Exposed so the diagnostics proof
@@ -30,24 +30,25 @@ const CIRCULAR = "[circular]";
 /**
  * Keys whose value is a secret whatever it is. A key matches when it contains
  * one of these, ignoring case, so `clientSecret`, `client_secret`, and
- * `client-secret` all do.
+ * `client-secret` all do. JWT-shaped names (`jwt`, `seJwt`, `jwtToken`) are
+ * secrets too: a token named after its format is still a bearer credential.
  *
  * The list starts from the two places the app already names secrets:
  *  - the SECRET regex above, which pulls OAuth material out of free text by the
  *    argument names access_token, refresh_token, device_code, client_secret,
- *    and id_token, and by the `oauth:` and `bearer` prefixes;
+ *    id_token, and the jwt-shaped names, and by the `oauth:` and `bearer` prefixes;
  *  - the refused argument names in src/shared/mcp-policy.ts (REFUSED_KEYS),
  *    which refuse `secret`, `token`, and `authorization`.
  * `token`, `secret`, `device` + `code`, `oauth`, and `bearer` cover the first;
  * `token`, `secret`, and `authorization` cover the second. The rest are other
  * usual spellings of the same kinds of value, which a settings slice or a bot
  * record may use instead: password (the OBS one included), passwd, pwd,
- * API key, private key, cookie, credential, and session, since a session id
- * is itself a bearer secret. A plain `key` is left off: it names as many
- * harmless things as secrets.
+ * API key, private key, cookie, credential, session, and jwt, since a session
+ * id and a JWT are both bearer secrets. A plain `key` is left off: it names as
+ * many harmless things as secrets.
  */
 const SECRET_KEY =
-  /token|secret|oauth|bearer|device[-_ ]?code|authorization|pass(?:word|wd)|pwd|api[-_ ]?key|private[-_ ]?key|cookie|credential|session/i;
+  /token|secret|oauth|bearer|device[-_ ]?code|authorization|pass(?:word|wd)|pwd|api[-_ ]?key|private[-_ ]?key|cookie|credential|session|jwt/i;
 
 /**
  * A URL with only its host and path left. The userinfo (a name or password),
@@ -171,24 +172,40 @@ const ARRAY_MAX = 64;
  */
 export function redactDeep(value: unknown): unknown {
   try {
-    return copy(value, 0, new Set());
+    return copy(value, 0, new Set(), redactUrl);
   } catch {
     // A hostile object (a Proxy that throws on its own keys) is not plain data either.
     return REDACTED;
   }
 }
 
+/**
+ * A redacted copy of plain data that also scrubs secret-shaped VALUES inside
+ * prose. It has the same rules and bounds as redactDeep, except every string
+ * goes through redactText: a webhook URL pasted inside a sentence loses its
+ * query, fragment, and credential-shaped path segments, and jwt-shaped
+ * `key=value` carries are marked, rather than only a value that is itself a
+ * URL being shaped.
+ */
+export function redactTextDeep(value: unknown): unknown {
+  try {
+    return copy(value, 0, new Set(), redactText);
+  } catch {
+    return REDACTED;
+  }
+}
+
 /** The copy of one value. `ancestors` holds every container above it, which is how a cycle is told from a shared reference. */
-function copy(value: unknown, depth: number, ancestors: Set<object>): unknown {
+function copy(value: unknown, depth: number, ancestors: Set<object>, scrubString: (text: string) => string): unknown {
   if (value === null) return null;
-  if (typeof value === "string") return redactUrl(value);
+  if (typeof value === "string") return scrubString(value);
   if (typeof value === "number" || typeof value === "boolean") return value;
   if (typeof value !== "object") return REDACTED;
   if (ancestors.has(value)) return CIRCULAR;
   if (depth >= DEPTH_MAX) return REDACTED;
   ancestors.add(value);
   try {
-    if (Array.isArray(value)) return value.slice(0, ARRAY_MAX).map((item) => copy(item, depth + 1, ancestors));
+    if (Array.isArray(value)) return value.slice(0, ARRAY_MAX).map((item) => copy(item, depth + 1, ancestors, scrubString));
     if (!isPlainObject(value)) return REDACTED;
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value)) {
@@ -199,7 +216,7 @@ function copy(value: unknown, depth: number, ancestors: Set<object>): unknown {
         continue;
       }
       const own = Object.getOwnPropertyDescriptor(value, key);
-      out[key] = copy(own && "value" in own ? own.value : REDACTED, depth + 1, ancestors);
+      out[key] = copy(own && "value" in own ? own.value : REDACTED, depth + 1, ancestors, scrubString);
     }
     return out;
   } finally {

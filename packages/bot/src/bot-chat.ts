@@ -9,6 +9,7 @@ import { callChatHook } from "./chat-hook-send.ts";
 import { hookError, safeError } from "./errors.ts";
 import { flushGiftHold, planThankYou, thankKind } from "./thanks.ts";
 import { BotEditing } from "./bot-editing.ts";
+import type { CounterReservation } from "./bot-state.ts";
 
 const CHATTER_MS = 10 * 60_000;
 /** The most of a message a log entry keeps. No platform's chat line is longer. */
@@ -198,15 +199,8 @@ export class BotChat extends BotEditing {
       if (command) command.count += 1;
       await this.rememberConfig(this.file);
     }
-    // A moderator adjusted a counter: set it to the decided value and persist.
-    // The engine never sets both this and countCommandId; if it ever did, the
-    // explicit value wins.
-    if (decision.counterSet) {
-      const counterSet = decision.counterSet;
-      const command = this.file.commands.find((item) => item.id === counterSet.id);
-      if (command) command.count = counterSet.value;
-      await this.rememberConfig(this.file);
-    }
+    // A counter adjustment is reserved and landed by execute, only after the
+    // reply posts, so a failed send does not consume the increment (#815).
     // A moderation entry is written by execute, once its action has run. Any other entry changes nothing and is written now.
     if (decision.log && !moderates(decision)) row({ t: Date.now(), ...decision.log });
     // Written after the gate entry above so a shoutout reads gate, then lookup, then send.
@@ -261,6 +255,7 @@ export class BotChat extends BotEditing {
     // A moderation entry is written by this method once the action has run, so it can say what the action read and left.
     const log = decision.log;
     const moderation = log && moderates(decision) ? new ModerationEntry((entry) => this.pushLog(entry), { t: Date.now(), ...log }, decision, line) : null;
+    let counterReservation: CounterReservation | null = null;
     try {
       if (decision.deleteMessage) {
         if (platform.capabilities.deleteMessage) {
@@ -305,7 +300,18 @@ export class BotChat extends BotEditing {
         }
       }
       const shoutout = decision.lookup?.kind === "shoutout" ? decision.lookup.login : "";
-      for (const text of decision.say) {
+      let say = decision.say;
+      if (decision.counterAdjust && platform.capabilities.send) {
+        counterReservation = await this.reserveCounter(decision.counterAdjust.id, decision.counterAdjust.args);
+        // The engine rendered the decide-time snapshot. Replace that number
+        // with the value the serialized step actually landed (#815).
+        if (counterReservation && decision.counterSet && counterReservation.landed !== decision.counterSet.value) {
+          const was = String(decision.counterSet.value);
+          const now = String(counterReservation.landed);
+          say = say.map((text) => text.split(was).join(now));
+        }
+      }
+      for (const text of say) {
         if (!platform.capabilities.send) {
           if (shoutout) row({ t: Date.now(), action: "shoutout", user: shoutout, text: "send: failed — this platform cannot send chat", by: line.login });
           continue;
@@ -320,6 +326,9 @@ export class BotChat extends BotEditing {
         if (shoutout) row({ t: Date.now(), action: "shoutout", user: shoutout, text: "send: sent", by: line.login });
       }
     } catch (err) {
+      // A counter adjustment is only consumed when its reply posts. Put it
+      // back through the same lane, leaving a newer change alone (#815).
+      if (counterReservation) await this.releaseCounter(counterReservation).catch(() => undefined);
       // The entry comes before the error, as it did before the action carried it.
       moderation?.write();
       row({ t: Date.now(), action: "error", user: line.login, text: safeError(err), by: "bot" });

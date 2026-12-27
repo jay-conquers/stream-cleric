@@ -129,7 +129,11 @@ describe("token files", () => {
     const replaced = new BotStore(dir).loadSecrets();
     await flushDurableWrites();
     expect(replaced.apiKey).not.toBe("short");
-    expect(replaced).toMatchObject({ sessionSecret: "s".repeat(20), seJwt: "jwt" });
+    expect(replaced).toMatchObject({ sessionSecret: "s".repeat(20), seJwt: "" });
+    // The legacy key is gone from the file, not merely ignored (#820).
+    const rewritten = JSON.parse(fs.readFileSync(path.join(dir, "bot-secrets.json"), "utf8")) as Record<string, unknown>;
+    expect(rewritten).not.toHaveProperty("seJwt");
+    expect(rewritten.sessionSecret).toBe("s".repeat(20));
     const currentKey = `${brand.envPrefix}_BOT_API_KEY`;
     process.env[currentKey] = "";
     try {

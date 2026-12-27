@@ -38,10 +38,11 @@ await post("/api/import/config", {
 console.log("uploaded commands, timers, and filters");
 
 if (withSe) {
-  const secrets = readUpload(path.join(dir, "bot-secrets.json"));
-  if (typeof secrets.seJwt !== "string" || !secrets.seJwt) throw new Error("No StreamElements JWT in bot-secrets.json");
-  await post("/api/import/streamelements", { jwt: secrets.seJwt });
-  console.log("uploaded the StreamElements JWT");
+  // Older builds wrote the one-time StreamElements JWT to bot-secrets.json.
+  // The app no longer keeps it, and the one-time flow is the only supported
+  // path (#820), so this flag fails instead of reading a credential that
+  // should not be on disk.
+  throw new Error("--with-se no longer reads a StreamElements JWT from bot-secrets.json. Use the bot's preview/confirm import flow with a one-time token instead.");
 }
 
 if (withTokens) {

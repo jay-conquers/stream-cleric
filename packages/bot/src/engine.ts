@@ -264,6 +264,7 @@ export function decideChat(
       say: adjusted ? [adjusted.slice(0, 450)] : [],
       chatLine: true,
       counterSet: { id: command.id, value: counterValue },
+      counterAdjust: { id: command.id, args: counterArgs },
       log: { action: "command", user: line.login, text: `!${command.name}`, by: "bot" },
     });
   }
@@ -539,7 +540,7 @@ function commandArgs(text: string): string {
  * the text is not one. `+` and `-` move by one (a `-` never goes below 0);
  * `= N` sets the counter, clamped at 0 so a negative cannot be set.
  */
-function counterAdjustment(args: string, current: number): number | null {
+export function counterAdjustment(args: string, current: number): number | null {
   const trimmed = args.trim();
   if (trimmed === "+") return current + 1;
   if (trimmed === "-") return Math.max(0, current - 1);
@@ -584,5 +585,6 @@ export function emptyDecision(line: ChatLine): BotDecision {
     lookup: null,
     quotes: null,
     counterSet: null,
+    counterAdjust: null,
   };
 }

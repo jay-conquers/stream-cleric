@@ -53,8 +53,12 @@ export class Runtime extends RuntimeBot {
       const snapshot = await this.botState();
       return {
         commands: snapshot.commands.map((command) => command.name),
+        commandAliases: snapshot.commands.flatMap((command) => command.aliases ?? []),
+        commandIds: snapshot.commands.map((command) => command.id),
         timers: snapshot.timers.map((timer) => timer.name),
+        timerIds: snapshot.timers.map((timer) => timer.id),
         regulars: snapshot.regulars,
+        quoteTexts: snapshot.quotes.map((quote) => quote.text),
         filters: snapshot.filters,
       };
     },

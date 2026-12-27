@@ -226,6 +226,18 @@ describe("bot change record", () => {
     expect(replaced?.after).toMatchObject({ added: [expect.objectContaining({ id: 1, text: "only" })] });
   });
 
+  it("scrubs a secret-shaped value inside prose, and leaves ordinary prose alone (#816)", async () => {
+    const { service, dir } = bot();
+    const secret = "FAKEWEBHOOKTOKEN000000000000";
+    await service.saveCommand({ name: "hookline", response: `see https://discord.example/api/webhooks/000000000000000000/${secret} now` });
+    await service.saveCommand({ name: "plain", response: "Live: cooking stream" });
+    const text = await recordText(dir);
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain("000000000000000000");
+    expect(text).toContain("discord.example/api/webhooks/[redacted]/[redacted]");
+    expect(text).toContain("Live: cooking stream");
+  });
+
   it("records an import as one entry per area it carried, with counts, and never the content", async () => {
     const { service, dir } = bot();
     await service.importConfig({

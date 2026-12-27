@@ -1,4 +1,4 @@
-import { redactUrl } from "../../../src/shared/redact.ts";
+import { redactTextDeep, redactUrl } from "../../../src/shared/redact.ts";
 import type { BotCommand, BotTimer, ChatHook } from "./config.ts";
 import { RecordRing, plainState } from "./record-ring.ts";
 import type { BotStore } from "./store.ts";
@@ -92,7 +92,10 @@ const VIAS: readonly string[] = ["api", "portal", "desk", "import"];
  */
 export class BotChangeLog extends RecordRing<BotChangeEntry> {
   constructor(store: BotStore, onError: (err: unknown) => void) {
-    super(BOT_CHANGE_CAP, () => store.loadChangeLog(), (rows) => store.saveChangeLog(rows), onError);
+    // A change's values are prose as often as they are URLs. The value-shaped
+    // scrub removes a webhook URL pasted into a response text, not only a
+    // secret-shaped key (#816).
+    super(BOT_CHANGE_CAP, () => store.loadChangeLog(), (rows) => store.saveChangeLog(rows), onError, redactTextDeep);
   }
 }
 

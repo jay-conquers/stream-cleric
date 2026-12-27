@@ -11,7 +11,7 @@ import { redactError } from "../shared/redact";
 import { jsonObject } from "../shared/record";
 import { clampVolume, normalizePlacement, type ImportedMapping, type RedeemCreateFields, type RedeemMapping, type RedeemSnapshot, type RedeemWriteFields, type TwitchRewardRef } from "../shared/redeems";
 import type { AuthState } from "../shared/types";
-import { previewTwitchRewards } from "../../packages/bot/src/index.ts";
+import { previewTwitchRewards, assertImportSize } from "../../packages/bot/src/index.ts";
 import {
   deriveAccountImport,
   fetchAccountImportSource,
@@ -43,8 +43,21 @@ export interface RedeemImportDeps {
   auth: () => AuthState;
   listRewards: (userId: string) => Promise<readonly TwitchRewardDraft[]>;
   addImported: (payload: unknown) => Promise<BotImportAddResult>;
-  /** The names already saved in the current bot file, for the collision annotation. */
-  botNames: () => Promise<{ commands: readonly string[]; timers: readonly string[]; regulars: readonly string[]; filters?: BotFilters }>;
+  /**
+   * The identities already saved in the current bot file, for the collision
+   * annotation: a command/regular name, a command's aliases and slug id, and a
+   * timer's case-insensitive name and id (#819).
+   */
+  botNames: () => Promise<{
+    commands: readonly string[];
+    timers: readonly string[];
+    regulars: readonly string[];
+    filters?: BotFilters;
+    commandIds?: readonly string[];
+    commandAliases?: readonly string[];
+    timerIds?: readonly string[];
+    quoteTexts?: readonly string[];
+  }>;
   /** Apply the imported filter set's blocked words to the shared store as a replace. */
   replaceBlockedWords?: (before: readonly FilterWord[], after: readonly FilterWord[]) => Promise<void>;
 }
@@ -121,6 +134,9 @@ export class RedeemImportService {
   }
 
   async previewPasted(payload: unknown): Promise<ImportPreview> {
+    // The hosted path caps its body at 1 MiB; the desktop entry uses the same
+    // bound, before parsing (#818).
+    assertImportSize(payload);
     return this.annotate(this.derive({ kind: "pasted", payload }));
   }
 
@@ -155,14 +171,16 @@ export class RedeemImportService {
   private async annotate(preview: ImportPreview): Promise<ImportPreview> {
     try {
       const names = await this.deps.botNames();
-      const haveCommands = new Set(names.commands);
-      const haveTimers = new Set(names.timers.map((name) => name.toLowerCase()));
+      const collisions = collisionNames(preview, names);
+      preview.collisions = collisions;
+      // The merge appends regulars and quotes against the saved list and the
+      // 500 cap, so show only what Apply can actually land (#812).
+      const regularRoom = Math.max(0, 500 - names.regulars.length);
       const haveRegulars = new Set(names.regulars);
-      preview.collisions = {
-        commands: preview.commands.filter((command) => haveCommands.has(command.name)).map((command) => command.name),
-        timers: preview.timers.filter((timer) => haveTimers.has(timer.name.toLowerCase())).map((timer) => timer.name),
-        regulars: preview.regulars.filter((login) => haveRegulars.has(login)),
-      };
+      preview.regulars = preview.regulars.filter((login) => !haveRegulars.has(login)).slice(0, regularRoom);
+      const haveQuotes = new Set(names.quoteTexts ?? []);
+      const quoteRoom = Math.max(0, 500 - haveQuotes.size);
+      preview.quotes = preview.quotes.filter((quote) => !haveQuotes.has(quote.text)).slice(0, quoteRoom);
       if (preview.filters !== null) {
         this.discloseFilters(preview, names.filters ?? null);
         if (!preview.notes.includes(FILTERS_REPLACE_NOTE)) preview.notes.push(FILTERS_REPLACE_NOTE);
@@ -204,6 +222,7 @@ export class RedeemImportService {
   }
 
   async apply(payload: unknown): Promise<ImportApplyResult> {
+    assertImportSize(payload);
     const row = jsonObject(payload) ?? {};
     const sourceId = typeof row.importId === "string" ? row.importId : "";
     const source = sourceId ? this.sources.get(sourceId) : undefined;
@@ -350,4 +369,45 @@ function cleanTwitchRewards(value: unknown): TwitchRewardRef[] {
     out.push({ id, title });
   }
   return out;
+}
+
+/**
+ * The identities an imported command or timer can collide on, against the
+ * saved file and within the payload: a command's name, every alias, and its
+ * slug-derived id; a timer's case-insensitive name and id (#819). The names
+ * that collided are reported through the same collision shape a name
+ * collision has always used.
+ */
+function collisionNames(
+  preview: ImportPreview,
+  names: Awaited<ReturnType<RedeemImportDeps["botNames"]>>,
+): ImportPreview["collisions"] {
+  const key = (value: string): string => value.trim().toLowerCase();
+  const existingCommands = new Set(
+    [...names.commands, ...(names.commandIds ?? []), ...(names.commandAliases ?? [])].map(key).filter(Boolean),
+  );
+  const existingTimers = new Set([...names.timers, ...(names.timerIds ?? [])].map(key).filter(Boolean));
+  const haveRegulars = new Set(names.regulars);
+
+  const commandHits: string[] = [];
+  const seenCommands = new Set<string>();
+  for (const command of preview.commands) {
+    const identities = [...new Set([command.name, ...command.aliases, command.id].map(key).filter(Boolean))];
+    if (identities.some((identity) => existingCommands.has(identity) || seenCommands.has(identity))) commandHits.push(command.name);
+    for (const identity of identities) seenCommands.add(identity);
+  }
+
+  const timerHits: string[] = [];
+  const seenTimers = new Set<string>();
+  for (const timer of preview.timers) {
+    const identities = [...new Set([timer.name, timer.id].map(key).filter(Boolean))];
+    if (identities.some((identity) => existingTimers.has(identity) || seenTimers.has(identity))) timerHits.push(timer.name);
+    for (const identity of identities) seenTimers.add(identity);
+  }
+
+  return {
+    commands: [...new Set(commandHits)],
+    timers: [...new Set(timerHits)],
+    regulars: [...new Set(preview.regulars.filter((login) => haveRegulars.has(login)))],
+  };
 }

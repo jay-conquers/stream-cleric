@@ -478,12 +478,16 @@ describe("import preview", () => {
     expect(preview.skipped).toEqual([]);
   });
 
-  it("refuses a canonical export from a newer format version", () => {
+  it("refuses a canonical export from a newer format version, and accepts a missing one as v1", () => {
     const preview = previewImport({ format: "stream-cleric-bot", version: 2, commands: [] });
     expect(preview.commands).toEqual([]);
     expect(preview.notes.some((line) => line.includes("version 2"))).toBe(true);
     expect(preview.notes.some((line) => line.includes("Update"))).toBe(true);
-    expect(previewImport({ format: "stream-cleric-bot", commands: [] }).notes[0]).toMatch(/version/);
+    // The format doc says a missing version is v1 (#813a).
+    const unversioned = previewImport({ format: "stream-cleric-bot", commands: [{ name: "so", response: "hi" }] });
+    expect(unversioned.source).toBe("stream-cleric");
+    expect(unversioned.commands.map((command) => command.name)).toEqual(["so"]);
+    expect(unversioned.notes).toEqual([]);
   });
 
   it("names an unknown top-level section and unrecognized row fields", () => {

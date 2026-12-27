@@ -1,6 +1,7 @@
 import { brand } from "../../../src/shared/brand.ts";
 import { filterReplaceDisclosure, type ImportedQuote, type ImportPreview, type ImportSource, type TwitchRewardDraft } from "../../../src/shared/import-preview.ts";
 import { normalizeCommand, normalizeFilters, normalizeRegulars, normalizeTimer, type BotCommand, type BotTimer, type UserLevel } from "./model.ts";
+import { dedupeCommands, dedupeQuotes, dedupeTimers } from "./import-merge.ts";
 import { importStreamElements } from "./se.ts";
 import { explainFirebotImport } from "../../../src/shared/redeems.ts";
 import { jsonObject } from "../../../src/shared/record.ts";
@@ -86,6 +87,9 @@ function previewValue(payload: unknown): ImportPreview {
   if (root && root.format === "stream-cleric-bot") {
     return previewCanonical(root);
   }
+  if (root && isRawConfigExport(root)) {
+    return previewRawExport(root);
+  }
   if (
     root &&
     (typeof root.jwt === "string" ||
@@ -157,7 +161,7 @@ function previewValue(payload: unknown): ImportPreview {
       streamClericCommands += 1;
       continue;
     }
-    const aliased = aliasCommand(row);
+    const aliased = aliasCommand(row, skipped);
     if (aliased) {
       if (commands.length >= 200) {
         pushSkip(skipped, "Further items were skipped.");
@@ -205,7 +209,7 @@ function previewValue(payload: unknown): ImportPreview {
       streamClericTimers += 1;
       continue;
     }
-    const aliased = aliasTimer(row);
+    const aliased = aliasTimer(row, skipped);
     if (aliased) {
       if (timers.length >= 100) {
         pushSkip(skipped, "Further items were skipped.");
@@ -257,16 +261,19 @@ function previewValue(payload: unknown): ImportPreview {
   if (genericCommands > 0 || genericTimers > 0) kinds.add("generic");
   const source: ImportSource = kinds.size === 0 ? "none" : kinds.size === 1 ? [...kinds][0]! : "mixed";
   if (source === "none") note("That JSON did not contain commands, timers, or rewards.");
+  // A generic payload may still carry the bot's own regular and quote lists.
+  const genericRegulars = root && Array.isArray(root.regulars) ? normalizeRegulars(root.regulars) : [];
+  const genericQuotes = root && Array.isArray(root.quotes) ? canonicalQuotes(root.quotes, skipped, true) : [];
   return {
     source,
-    commands,
-    timers,
+    commands: dedupeCommands(commands),
+    timers: dedupeTimers(timers),
     effects,
     twitchRewards,
     filters: null,
     filtersChange: null,
-    regulars: [],
-    quotes: [],
+    regulars: genericRegulars,
+    quotes: genericQuotes,
     collisions: { commands: [], timers: [], regulars: [] },
     skipped,
     notes,
@@ -277,10 +284,12 @@ function previewValue(payload: unknown): ImportPreview {
 /** The canonical export (#713): a `format: "stream-cleric-bot"` object read at full fidelity. */
 function previewCanonical(root: Record<string, unknown>): ImportPreview {
   const version = root.version;
-  if (typeof version === "number" && version > 1) {
-    return noteOnly(`This export is bot format version ${version}, which is newer than this build reads. Update ${brand.displayName} to import it.`);
-  }
-  if (version !== 1) {
+  // The format doc says a missing version is v1. An explicitly newer or
+  // unreadable version still refuses (#813a).
+  if (version !== undefined && version !== 1) {
+    if (typeof version === "number" && version > 1) {
+      return noteOnly(`This export is bot format version ${version}, which is newer than this build reads. Update ${brand.displayName} to import it.`);
+    }
     return noteOnly(`This export has no version this build can read. Update ${brand.displayName}, or re-export from a current install.`);
   }
 
@@ -292,7 +301,7 @@ function previewCanonical(root: Record<string, unknown>): ImportPreview {
 
   const commands = canonicalCommands(root.commands, skipped);
   const timers = canonicalTimers(root.timers, skipped);
-  const filters = root.filters !== undefined ? normalizeFilters(root.filters) : null;
+  const filters = root.filters !== undefined ? canonicalFilters(root.filters, skipped) : null;
   const regulars = Array.isArray(root.regulars) ? normalizeRegulars(root.regulars) : [];
   const quotes = canonicalQuotes(root.quotes, skipped);
 
@@ -311,6 +320,112 @@ function previewCanonical(root: Record<string, unknown>): ImportPreview {
     notes: [],
     needsReconnect: false,
   };
+}
+
+/** The raw config export the desk downloads: every section the bot file holds, with its runtime state. */
+const RAW_EXPORT_SECTIONS = new Set([
+  "exportedAt",
+  "channelLogin",
+  "broadcasterId",
+  "youtubeChannelId",
+  "accounts",
+  "commands",
+  "timers",
+  "filters",
+  "quotes",
+  "thanks",
+  "shoutout",
+  "hooks",
+  "regulars",
+]);
+
+/** Why the raw export's non-portable sections are not applied. Naming them is the fix (#813c). */
+const RAW_EXPORT_NOT_IMPORTED: Record<string, string> = {
+  channelLogin: "the channel binding is set by the login, not by an import",
+  broadcasterId: "the channel binding is set by the login, not by an import",
+  youtubeChannelId: "the YouTube channel binding is set by the login, not by an import",
+  accounts: "which account posts is a local sign-in choice, not portable configuration",
+  thanks: "thank-you settings are not part of the portable import",
+  shoutout: "shoutout settings are not part of the portable import",
+  hooks: "chat hooks and their signing secrets are not part of the portable import",
+};
+
+function isRawConfigExport(root: Record<string, unknown>): boolean {
+  // The raw export is the only file the app writes with exportedAt and accounts.
+  return typeof root.exportedAt === "string" && root.accounts !== undefined && (Array.isArray(root.commands) || Array.isArray(root.timers));
+}
+
+/**
+ * The app's own raw config export. Commands, timers, filters, regulars, and
+ * quotes import at full fidelity; every other section the export carries is
+ * named in the report as not imported, with a reason, so a re-import never
+ * silently drops one (#813c).
+ */
+function previewRawExport(root: Record<string, unknown>): ImportPreview {
+  const skipped: string[] = [];
+  for (const key of Object.keys(root)) {
+    if (RAW_EXPORT_SECTIONS.has(key)) continue;
+    pushSkip(skipped, `Section ${key} was not imported: this build does not know it.`);
+  }
+  for (const [key, reason] of Object.entries(RAW_EXPORT_NOT_IMPORTED)) {
+    if (root[key] !== undefined) pushSkip(skipped, `Section ${key} was not imported: ${reason}.`);
+  }
+  const commands = canonicalCommands(root.commands, skipped);
+  const timers = canonicalTimers(root.timers, skipped, true);
+  const filters = root.filters !== undefined ? canonicalFilters(root.filters, skipped) : null;
+  const regulars = Array.isArray(root.regulars) ? normalizeRegulars(root.regulars) : [];
+  const quotes = canonicalQuotes(root.quotes, skipped, true);
+  return {
+    source: "stream-cleric",
+    commands,
+    timers,
+    effects: [],
+    twitchRewards: [],
+    filters,
+    filtersChange: filterReplaceDisclosure("stream-cleric", filters),
+    regulars,
+    quotes,
+    collisions: { commands: [], timers: [], regulars: [] },
+    skipped,
+    notes: [],
+    needsReconnect: false,
+  };
+}
+
+/** The fields normalizeFilters reads. Anything else a canonical export carries is dropped, so it is named (#813b). */
+const FILTER_KEYS = new Set([
+  "blacklist",
+  "whitelist",
+  "links",
+  "caps",
+  "symbols",
+  "permitSec",
+  "platforms",
+  "blacklistExemptRegulars",
+  "presetDecided",
+]);
+const LINK_RULE_KEYS = new Set(["enabled", "action", "timeoutSec", "exemptRegulars"]);
+const RATIO_RULE_KEYS = new Set(["enabled", "minLength", "maxPercent", "action", "timeoutSec", "exemptRegulars"]);
+
+function canonicalFilters(value: unknown, skipped: string[]): ReturnType<typeof normalizeFilters> {
+  const row = jsonObject(value);
+  if (row) {
+    const unknown: string[] = [];
+    for (const key of Object.keys(row)) if (!FILTER_KEYS.has(key)) unknown.push(key);
+    for (const [name, keys] of [
+      ["links", LINK_RULE_KEYS],
+      ["caps", RATIO_RULE_KEYS],
+      ["symbols", RATIO_RULE_KEYS],
+    ] as const) {
+      const rule = jsonObject(row[name]);
+      if (!rule) continue;
+      for (const key of Object.keys(rule)) if (!keys.has(key)) unknown.push(`${name}.${key}`);
+    }
+    if (unknown.length > 0) {
+      pushSkip(skipped, `Unrecognized spam protection fields were not imported: ${[...new Set(unknown)].join(", ")}.`);
+    }
+  }
+  return normalizeFilters(value);
 }
 
 const CANONICAL_COMMAND_KEYS = new Set([
@@ -341,6 +456,9 @@ const CANONICAL_TIMER_KEYS = new Set([
   "platforms",
 ]);
 
+/** Runtime state the raw config export carries. It is not configuration, so it is ignored rather than reported (#813c). */
+const TIMER_RUNTIME_KEYS = new Set(["messageIndex", "message", "linesSince", "lastFiredAt", "offlineLinesSince", "offlineLastFiredAt"]);
+
 function canonicalCommands(value: unknown, skipped: string[]): BotCommand[] {
   if (!Array.isArray(value)) return [];
   const out: BotCommand[] = [];
@@ -359,19 +477,15 @@ function canonicalCommands(value: unknown, skipped: string[]): BotCommand[] {
       pushSkip(skipped, `Command ${labelName(row)} has no name.`);
       continue;
     }
-    if (out.length >= 200) {
-      pushSkip(skipped, "Further items were skipped.");
-      continue;
-    }
     out.push(command);
   }
   if (unknownFields.length > 0) {
     pushSkip(skipped, `Unrecognized command fields were not imported: ${[...new Set(unknownFields)].join(", ")}.`);
   }
-  return out;
+  return dedupeCommands(out);
 }
 
-function canonicalTimers(value: unknown, skipped: string[]): BotTimer[] {
+function canonicalTimers(value: unknown, skipped: string[], allowRuntime = false): BotTimer[] {
   if (!Array.isArray(value)) return [];
   const out: BotTimer[] = [];
   const unknownFields: string[] = [];
@@ -382,7 +496,9 @@ function canonicalTimers(value: unknown, skipped: string[]): BotTimer[] {
       continue;
     }
     for (const key of Object.keys(row)) {
-      if (!CANONICAL_TIMER_KEYS.has(key)) unknownFields.push(key);
+      if (CANONICAL_TIMER_KEYS.has(key)) continue;
+      if (allowRuntime && TIMER_RUNTIME_KEYS.has(key)) continue;
+      unknownFields.push(key);
     }
     // Canonical rows omit runtime state, so normalizeTimer derives the next
     // message from messages[0]. A row with no message is not a timer.
@@ -391,24 +507,26 @@ function canonicalTimers(value: unknown, skipped: string[]): BotTimer[] {
       pushSkip(skipped, `Timer ${labelName(row)} has no message.`);
       continue;
     }
-    if (out.length >= 100) {
-      pushSkip(skipped, "Further items were skipped.");
-      continue;
-    }
     out.push(timer);
   }
   if (unknownFields.length > 0) {
     pushSkip(skipped, `Unrecognized timer fields were not imported: ${[...new Set(unknownFields)].join(", ")}.`);
   }
-  return out;
+  return dedupeTimers(out);
 }
 
-function canonicalQuotes(value: unknown, skipped: string[]): ImportedQuote[] {
+function canonicalQuotes(value: unknown, skipped: string[], allowId = false): ImportedQuote[] {
   if (!Array.isArray(value)) return [];
   const out: ImportedQuote[] = [];
+  const unknownFields: string[] = [];
   for (const item of value) {
     const row = jsonObject(item);
     if (!row) continue;
+    for (const key of Object.keys(row)) {
+      if (key === "text" || key === "by" || key === "at") continue;
+      if (allowId && key === "id") continue;
+      unknownFields.push(key);
+    }
     const text = typeof row.text === "string" ? row.text.trim() : "";
     if (!text) {
       pushSkip(skipped, "A quote had no text and was skipped.");
@@ -416,7 +534,12 @@ function canonicalQuotes(value: unknown, skipped: string[]): ImportedQuote[] {
     }
     let at = 0;
     if (row.at !== undefined) {
-      const parsed = typeof row.at === "string" ? Date.parse(row.at) : Number.NaN;
+      const parsed =
+        typeof row.at === "string"
+          ? Date.parse(row.at)
+          : typeof row.at === "number" && Number.isFinite(row.at)
+            ? row.at
+            : Number.NaN;
       if (!Number.isFinite(parsed)) {
         pushSkip(skipped, `Quote "${text.slice(0, 40)}" has an unreadable date and was skipped.`);
         continue;
@@ -429,7 +552,10 @@ function canonicalQuotes(value: unknown, skipped: string[]): ImportedQuote[] {
       at,
     });
   }
-  return out;
+  if (unknownFields.length > 0) {
+    pushSkip(skipped, `Unrecognized quote fields were not imported: ${[...new Set(unknownFields)].join(", ")}.`);
+  }
+  return dedupeQuotes(out);
 }
 
 /** The alias vocabulary from docs/bot-config-format.md, used to rescue foreign rows nothing else recognized. */
@@ -463,10 +589,15 @@ function seLevel(level: number): UserLevel {
   return "broadcaster";
 }
 
-function aliasCommand(row: Record<string, unknown>): BotCommand | null {
+const ALIAS_COMMAND_KEYS = new Set(["command", "trigger", "name", "message", "reply", "response", "permission", "level"]);
+const ALIAS_TIMER_KEYS = new Set(["name", "command", "trigger", "message", "reply", "response", "interval", "intervalMinutes", "chatLines", "lines", "enabled"]);
+
+function aliasCommand(row: Record<string, unknown>, skipped: string[]): BotCommand | null {
   const name = text(row.command) || text(row.trigger) || text(row.name);
   const response = text(row.message) || text(row.reply) || text(row.response);
   if (!name || !response) return null;
+  const unknown = Object.keys(row).filter((key) => !ALIAS_COMMAND_KEYS.has(key));
+  if (unknown.length > 0) pushSkip(skipped, `Unrecognized command fields were not imported: ${[...new Set(unknown)].join(", ")}.`);
   const level = "permission" in row ? aliasLevel(row.permission) : "level" in row ? aliasLevel(row.level) : null;
   return normalizeCommand({
     name,
@@ -475,11 +606,13 @@ function aliasCommand(row: Record<string, unknown>): BotCommand | null {
   });
 }
 
-function aliasTimer(row: Record<string, unknown>): BotTimer | null {
+function aliasTimer(row: Record<string, unknown>, skipped: string[]): BotTimer | null {
   const message = text(row.message) || text(row.reply) || text(row.response);
   if (!message) return null;
   const intervalSec = aliasInterval(row);
   if (intervalSec == null) return null;
+  const unknown = Object.keys(row).filter((key) => !ALIAS_TIMER_KEYS.has(key));
+  if (unknown.length > 0) pushSkip(skipped, `Unrecognized timer fields were not imported: ${[...new Set(unknown)].join(", ")}.`);
   const name = (text(row.name) || text(row.command) || text(row.trigger) || "timer").slice(0, 40);
   const input: Record<string, unknown> = {
     name,

@@ -11,6 +11,7 @@ export type { BotChangeArea, BotChangeEntry, BotChangeOp, BotChangeVia } from ".
 export { decideChat, expandTemplate, levelAllows, dueTimers, portalBase, validateBotServerUrl, defaultFilters, normalizeRegulars } from "./model.ts";
 export { importStreamElements, channelIdFromJwt } from "./se.ts";
 export { previewImport, previewTwitchRewards } from "./import-preview.ts";
+export { IMPORT_BODY_LIMIT, ImportTooLargeError, assertImportSize, importPayloadBytes } from "./import-limits.ts";
 export { parseChatFrame, chatSubscription } from "./twitch.ts";
 export { BotStore };
 export type { YoutubeBotTokens } from "./store.ts";

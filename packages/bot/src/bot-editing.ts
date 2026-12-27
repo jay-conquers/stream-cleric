@@ -3,6 +3,7 @@ import type { BotImportAddResult } from "../../../src/shared/import-preview.ts";
 import { commandRecord, hookRecord, listRecord, timerRecord, VIA_DESK, VIA_IMPORT, type BotChange, type BotChangeVia } from "./change-log.ts";
 import { COMMAND_CAP, normalizeCommand, normalizeFilters, normalizeRegulars, normalizeShoutout, normalizeTimer, type BotCommand, type BotFile, type BotTimer } from "./model.ts";
 import { importQuoteList, normalizeQuotes } from "./quotes.ts";
+import { dedupeCommands, dedupeTimers } from "./import-merge.ts";
 import { normalizeHook, normalizeHooks, redactHookUrl, sampleHookPayload } from "./chat-hook.ts";
 import { callChatHook } from "./chat-hook-send.ts";
 import { channelIdFromJwt, importStreamElements } from "./se.ts";
@@ -12,6 +13,9 @@ import { DomainError, hookError } from "./errors.ts";
 import { asRecord } from "./values.ts";
 import { BotState } from "./bot-state.ts";
 import type { ChannelTokenBridge } from "./service.ts";
+
+/** The shared import bound lives here too, so callers that import the editing layer get one definition (#818). */
+export { IMPORT_BODY_LIMIT, ImportTooLargeError, assertImportSize, importPayloadBytes } from "./import-limits.ts";
 
 export class BotEditing extends BotState {
   setChannelTokenBridge(bridge: ChannelTokenBridge | null): void {
@@ -411,10 +415,10 @@ export class BotEditing extends BotState {
     const row = asRecord(payload) ?? {};
     const overwrite = row.overwrite === true;
     const commands = Array.isArray(row.commands)
-      ? row.commands.map(normalizeCommand).filter((item): item is BotCommand => item !== null).slice(0, 200)
+      ? dedupeCommands(row.commands.map(normalizeCommand).filter((item): item is BotCommand => item !== null))
       : [];
     const timers = Array.isArray(row.timers)
-      ? row.timers.map(normalizeTimer).filter((item): item is BotTimer => item !== null).slice(0, 100)
+      ? dedupeTimers(row.timers.map(normalizeTimer).filter((item): item is BotTimer => item !== null))
       : [];
 
     const result: BotImportAddResult = {
@@ -432,6 +436,8 @@ export class BotEditing extends BotState {
     const next = { ...this.file };
 
     // Commands: a name collision is skipped, or replaces the saved row on overwrite.
+    // An import is also refused when an alias or slug-derived id would collide,
+    // because a later id-based edit or delete would hit the wrong row (#819).
     const commandNames = new Set(commands.map((command) => command.name));
     const keptCommands = this.file.commands.filter((command) => !commandNames.has(command.name));
     const addedCommands = commands.filter((command) => !this.file.commands.some((existing) => existing.name === command.name));
@@ -439,25 +445,40 @@ export class BotEditing extends BotState {
       result.commandsReplaced = this.file.commands.length - keptCommands.length;
       result.commandsAdded = addedCommands.length;
       if (commands.length > 0) {
-        next.commands = [...keptCommands, ...commands];
+        // Two rows in one payload that share an alias or id must not both land.
+        const seenIdentities = new Set<string>();
+        const uniqueIncoming: BotCommand[] = [];
+        for (const command of commands) {
+          const identities = commandIdentities(command);
+          if (identities.some((identity) => seenIdentities.has(identity))) {
+            result.skipped.push(`Command !${command.name} collides with another imported command.`);
+            continue;
+          }
+          for (const identity of identities) seenIdentities.add(identity);
+          uniqueIncoming.push(command);
+        }
+        next.commands = [...keptCommands, ...uniqueIncoming];
+        result.commandsAdded = uniqueIncoming.filter((command) => !this.file.commands.some((existing) => existing.name === command.name)).length;
         changes.push({
           area: "commands",
           op: "replace",
           name: "add",
           before: { count: this.file.commands.length },
-          after: { count: next.commands.length, imported: commands.length },
+          after: { count: next.commands.length, imported: uniqueIncoming.length },
           via,
         });
       }
     } else {
-      const have = new Set(this.file.commands.map((command) => command.name));
+      const have = new Set<string>();
+      for (const existing of this.file.commands) for (const identity of commandIdentities(existing)) have.add(identity);
       const addCommands: BotCommand[] = [];
       for (const command of commands) {
-        if (have.has(command.name)) {
+        const identities = commandIdentities(command);
+        if (identities.some((identity) => have.has(identity))) {
           result.skipped.push(`Command !${command.name} is already saved.`);
           continue;
         }
-        have.add(command.name);
+        for (const identity of identities) have.add(identity);
         addCommands.push(command);
       }
       result.commandsAdded = addCommands.length;
@@ -475,6 +496,7 @@ export class BotEditing extends BotState {
     }
 
     // Timers: names match case-insensitively, the way the desk's collision check does.
+    // A slug-derived id is part of a timer's identity too.
     const timerNames = new Set(timers.map((timer) => timer.name.toLowerCase()));
     const keptTimers = this.file.timers.filter((timer) => !timerNames.has(timer.name.toLowerCase()));
     const addedTimers = timers.filter((timer) => !this.file.timers.some((existing) => existing.name.toLowerCase() === timer.name.toLowerCase()));
@@ -482,25 +504,39 @@ export class BotEditing extends BotState {
       result.timersReplaced = this.file.timers.length - keptTimers.length;
       result.timersAdded = addedTimers.length;
       if (timers.length > 0) {
-        next.timers = [...keptTimers, ...timers];
+        const seenIdentities = new Set<string>();
+        const uniqueIncoming: BotTimer[] = [];
+        for (const timer of timers) {
+          const identities = timerIdentities(timer);
+          if (identities.some((identity) => seenIdentities.has(identity))) {
+            result.skipped.push(`Timer ${timer.name} collides with another imported timer.`);
+            continue;
+          }
+          for (const identity of identities) seenIdentities.add(identity);
+          uniqueIncoming.push(timer);
+        }
+        next.timers = [...keptTimers, ...uniqueIncoming];
+        result.timersAdded = uniqueIncoming.filter((timer) => !this.file.timers.some((existing) => existing.name.toLowerCase() === timer.name.toLowerCase())).length;
         changes.push({
           area: "timers",
           op: "replace",
           name: "add",
           before: { count: this.file.timers.length },
-          after: { count: next.timers.length, imported: timers.length },
+          after: { count: next.timers.length, imported: uniqueIncoming.length },
           via,
         });
       }
     } else {
-      const have = new Set(this.file.timers.map((timer) => timer.name.toLowerCase()));
+      const have = new Set<string>();
+      for (const existing of this.file.timers) for (const identity of timerIdentities(existing)) have.add(identity);
       const addTimers: BotTimer[] = [];
       for (const timer of timers) {
-        if (have.has(timer.name.toLowerCase())) {
+        const identities = timerIdentities(timer);
+        if (identities.some((identity) => have.has(identity))) {
           result.skipped.push(`Timer ${timer.name} is already saved.`);
           continue;
         }
-        have.add(timer.name.toLowerCase());
+        for (const identity of identities) have.add(identity);
         addTimers.push(timer);
       }
       result.timersAdded = addTimers.length;
@@ -586,32 +622,34 @@ export class BotEditing extends BotState {
    * rows. An area it carried nothing for is not recorded.
    */
   protected mergeImport(commands: BotCommand[], timers: BotTimer[], source: string, via: BotChangeVia): Promise<void> {
-    const names = new Set(commands.map((command) => command.name));
+    const uniqueCommands = dedupeCommands(commands);
+    const uniqueTimers = dedupeTimers(timers);
+    const names = new Set(uniqueCommands.map((command) => command.name));
     const kept = this.file.commands.filter((command) => !names.has(command.name));
-    const timerNames = new Set(timers.map((timer) => timer.name));
+    const timerNames = new Set(uniqueTimers.map((timer) => timer.name));
     const keptTimers = this.file.timers.filter((timer) => !timerNames.has(timer.name));
     const changes: BotChange[] = [];
-    if (commands.length > 0) {
+    if (uniqueCommands.length > 0) {
       changes.push({
         area: "commands",
         op: "replace",
         name: source,
         before: { count: this.file.commands.length },
-        after: { count: kept.length + commands.length, imported: commands.length },
+        after: { count: kept.length + uniqueCommands.length, imported: uniqueCommands.length },
         via,
       });
     }
-    if (timers.length > 0) {
+    if (uniqueTimers.length > 0) {
       changes.push({
         area: "timers",
         op: "replace",
         name: source,
         before: { count: this.file.timers.length },
-        after: { count: keptTimers.length + timers.length, imported: timers.length },
+        after: { count: keptTimers.length + uniqueTimers.length, imported: uniqueTimers.length },
         via,
       });
     }
-    return this.rememberConfig({ ...this.file, commands: [...kept, ...commands], timers: [...keptTimers, ...timers] }, changes);
+    return this.rememberConfig({ ...this.file, commands: [...kept, ...uniqueCommands], timers: [...keptTimers, ...uniqueTimers] }, changes);
   }
 
 }
@@ -687,4 +725,16 @@ function enabledThanks(thanks: BotFile["thanks"]): number {
 /** The groups that may use the shoutout. */
 function shoutoutAudience(shoutout: BotFile["shoutout"]): string[] {
   return Object.entries(shoutout.audience).filter(([, allowed]) => allowed).map(([group]) => group);
+}
+
+/** The identities a saved or imported command can be reached by: name, aliases, and slug id (#819). */
+function commandIdentities(command: BotCommand): string[] {
+  const key = (value: string): string => value.trim().toLowerCase();
+  return [...new Set([command.name, ...command.aliases, command.id].map(key).filter(Boolean))];
+}
+
+/** The identities a saved or imported timer can be reached by: case-insensitive name and slug id (#819). */
+function timerIdentities(timer: BotTimer): string[] {
+  const key = (value: string): string => value.trim().toLowerCase();
+  return [...new Set([timer.name, timer.id].map(key).filter(Boolean))];
 }

@@ -182,8 +182,6 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:bot-hook",
     "app:bot-hook-delete",
     "app:bot-hook-test",
-    "app:bot-import-se",
-    "app:bot-import-json",
     "app:bot-link",
     "app:bot-link-save",
     "app:bot-export",
@@ -315,7 +313,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(245);
+    expect(seen.size).toBe(243);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {
