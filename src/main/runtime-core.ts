@@ -1312,6 +1312,7 @@ export class RuntimeCore {
       noteLive: (fact: LiveFact) => this.pushLive(fact),
       setLiveSink: (sink: ((fact: LiveFact) => void) | null) => this.rememberLiveSink(sink),
       resyncNotices: () => this.notices.resync(),
+      streamId: () => this.stream?.streamId ?? null,
     };
   }
 

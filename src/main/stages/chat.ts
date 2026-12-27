@@ -886,7 +886,12 @@ export class ChatOverlayEngine {
 
   /** Hand a finished session to the highlights service; it never throws into chat. */
   private archiveSession(signals: HighlightSignals, endedAtMs: number, opts: { recovered?: boolean } = {}): void {
-    void this.ctx.highlights?.().archiveSession(signals, endedAtMs, opts).catch(() => undefined);
+    // Best-effort stream-id capture (#797): stamp the live stream's Twitch id on
+    // the row so the matcher can exact-match later. A failure to learn the id
+    // leaves it null and never blocks or fails archiving — interval binding is
+    // the fallback.
+    const streamId = this.ctx.streamId?.() ?? null;
+    void this.ctx.highlights?.().archiveSession(signals, endedAtMs, { ...opts, streamId }).catch(() => undefined);
   }
 
   /** Hand over a crash-leftover session once, at startup. */

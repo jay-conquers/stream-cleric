@@ -26,6 +26,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { enqueueDurableWrite } from "../../shared/durable-write";
 import type { HighlightPick } from "../../shared/highlights-selection";
+import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import {
   emptyProposal,
   HIGHLIGHTS_PROPOSAL_FILE,
@@ -146,11 +147,14 @@ async function writeProposalNow(runDir: string, proposal: HighlightsProposal): P
   return next;
 }
 
-/** Whether the picks are exactly the picks a selection proposal proposed, in the same order. The proposal's reasons play no part. */
+/** Whether the picks are exactly the picks a selection proposal proposed, in the same order. Compared by (sourceKey, range); the proposal's reasons play no part. */
 function samePicks(proposed: readonly ProposedPick[], picks: readonly HighlightPick[]): boolean {
   return proposed.length === picks.length && proposed.every((pick, at) => {
     const other = picks[at];
-    return other !== undefined && pick.startSec === other.startSec && pick.endSec === other.endSec;
+    return other !== undefined
+      && normalizeSourceKey(pick.sourceKey) === normalizeSourceKey(other.sourceKey)
+      && pick.startSec === other.startSec
+      && pick.endSec === other.endSec;
   });
 }
 
@@ -159,11 +163,15 @@ function cleanSelection(selection: SelectionProposal): SelectionProposal {
     connectionLabel: selection.connectionLabel,
     model: selection.model,
     createdAt: selection.createdAt,
-    picks: selection.picks.map((pick): ProposedPick => ({
-      startSec: pick.startSec,
-      endSec: pick.endSec,
-      reason: pick.reason,
-    })),
+    picks: selection.picks.map((pick): ProposedPick => {
+      const sourceKey = canonicalSourceKey(pick.sourceKey);
+      return {
+        startSec: pick.startSec,
+        endSec: pick.endSec,
+        reason: pick.reason,
+        ...(sourceKey ? { sourceKey } : {}),
+      };
+    }),
     ...(selection.agent === true ? { agent: true as const } : {}),
   };
 }

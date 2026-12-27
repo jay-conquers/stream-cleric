@@ -169,8 +169,9 @@ describe("startClipSession", () => {
     const first = await service.startClipSession(SESSION_ID);
     const second = await service.startClipSession(SESSION_ID);
     expect(second.runId).toBe(first.runId);
-    // The second start did not re-resolve the binding (it was already bound).
-    expect(videos.calls()).toBe(1);
+    // The second start re-resolves the binding against a fresh VOD list (#796),
+    // but the unchanged binding keeps the start idempotent.
+    expect(videos.calls()).toBe(2);
   });
 
   it("starts fresh and overwrites the link when the recorded run is gone", async () => {

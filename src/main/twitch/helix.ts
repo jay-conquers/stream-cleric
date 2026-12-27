@@ -112,6 +112,7 @@ export class Helix {
       live: Boolean(live),
       viewerCount: live && typeof live.viewer_count === "number" ? live.viewer_count : null,
       startedAt: live ? str(live.started_at) || null : null,
+      streamId: live ? str(live.id) || null : null,
     };
   }
 

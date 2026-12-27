@@ -130,9 +130,22 @@ export function formatClipClock(seconds: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
+/**
+ * Twitch's only documented clip-title cap (the web clip editor) is 100
+ * characters (#872). A VOD title can run to 140, so a composed title could
+ * reach ~179 and be rejected by Twitch. The cap is applied here by truncating
+ * only the `name` segment; the ` highlight · <date> · <range>` suffix is
+ * preserved whole, and a truncated name never collapses to an empty title.
+ */
+export const CLIP_TITLE_MAX = 100;
+
 /** The clip title (Jay's ruling): `<name> highlight · <date> · <range>`. */
 export function clipTitle(name: string, dateYmd: string, rangeStartSec: number, rangeEndSec: number): string {
-  return `${name} highlight · ${dateYmd} · ${formatClipClock(rangeStartSec)}–${formatClipClock(rangeEndSec)}`;
+  const suffix = ` highlight · ${dateYmd} · ${formatClipClock(rangeStartSec)}–${formatClipClock(rangeEndSec)}`;
+  const full = `${name}${suffix}`;
+  if (full.length <= CLIP_TITLE_MAX) return full;
+  const budget = Math.max(0, CLIP_TITLE_MAX - suffix.length);
+  return `${name.slice(0, budget).trimEnd()}${suffix}`;
 }
 
 /**
