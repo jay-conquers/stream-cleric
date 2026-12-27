@@ -15,7 +15,7 @@
 import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
-import { enqueueDurableWrite } from "../../shared/durable-write";
+import { enqueueDurableTransform } from "../../shared/durable-write";
 import { redactText } from "../../shared/redact";
 import type { HighlightPick } from "../../shared/highlights-selection";
 import { canonicalSourceKey } from "../../shared/highlights-source-key";
@@ -382,7 +382,16 @@ export function clipReadinessRefusal(notReady: readonly { startSec: number; endS
 /** Read the segment map. A missing or broken file is an empty map, never a crash. */
 export function readSegmentMap(runDir: string): SegmentMap {
   try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(runDir, CLIPS_MAP_FILE), "utf8")) as {
+    return parseSegmentMapFromText(fs.readFileSync(path.join(runDir, CLIPS_MAP_FILE), "utf8"));
+  } catch {
+    return { version: 1, segments: {} };
+  }
+}
+
+/** Parse a segment map from its serialized text. A missing or broken file is an empty map, never a crash. */
+function parseSegmentMapFromText(text: string): SegmentMap {
+  try {
+    const parsed = JSON.parse(text) as {
       version?: number;
       segments?: unknown;
     };
@@ -400,44 +409,70 @@ export function readSegmentMap(runDir: string): SegmentMap {
   }
 }
 
-/**
- * Write the segment map through the durable-write pattern. Every `reason`
- * string is passed through the URL-in-text scrubber before it is serialized,
- * so a provider error echoing a signed download URL never persists it into
- * `clips.json` (defense in depth on top of the Helix layer's token redaction).
- *
- * Merge-on-write (#773): the current map is re-read at write time and any
- * segment whose persisted record has a `clipId` this snapshot lacks keeps the
- * persisted record. A detached (late-completing) write from an aborted pass
- * must never regress a clip id the retry already persisted.
- */
-export function writeSegmentMap(runDir: string, map: SegmentMap): Promise<void> {
-  const merged = mergePersistedClipIds(runDir, map);
-  const sanitized: SegmentMap = {
-    version: 1,
-    segments: Object.fromEntries(
-      Object.entries(merged.segments).map(([id, record]) => [
-        id,
-        record.reason === undefined ? record : { ...record, reason: redactText(record.reason) },
-      ]),
-    ),
-  };
-  return enqueueDurableWrite(path.join(runDir, CLIPS_MAP_FILE), Buffer.from(JSON.stringify(sanitized)), { missingDirectoryIsBenign: true });
+/** Parse a segment map from its on-disk bytes (null = the file does not exist). */
+function parseSegmentMapFromBuffer(buffer: Buffer | null): SegmentMap {
+  if (buffer === null) return { version: 1, segments: {} };
+  return parseSegmentMapFromText(buffer.toString("utf8"));
 }
 
 /**
- * Fold the persisted map into an outgoing snapshot, preserving any persisted
- * `clipId` the snapshot lacks. Pure over the two maps (the persisted map is
- * read once by `writeSegmentMap`), so a stale snapshot cannot drop a durable
- * clip id.
+ * Write the segment map through the durable-write pattern, as a lane transform
+ * (#773 Minor 3). Every `reason` string is passed through the URL-in-text
+ * scrubber before it is serialized, so a provider error echoing a signed
+ * download URL never persists it into `clips.json` (defense in depth on top of
+ * the Helix layer's token redaction).
+ *
+ * Merge-on-write: the merge runs INSIDE the lane, at execution time, so it
+ * reads the lane-current bytes (every earlier job for the file has landed) —
+ * not the file as it stood when `writeSegmentMap` was called. A detached
+ * (late-completing) write from an aborted pass can therefore never regress a
+ * clip id that a fresher, still-queued write has already persisted.
  */
-function mergePersistedClipIds(runDir: string, map: SegmentMap): SegmentMap {
-  const persisted = readSegmentMap(runDir);
+export function writeSegmentMap(runDir: string, map: SegmentMap): Promise<void> {
+  return enqueueDurableTransform(
+    path.join(runDir, CLIPS_MAP_FILE),
+    (current) => {
+      const persisted = parseSegmentMapFromBuffer(current);
+      const merged = mergePersistedClipIds(persisted, map);
+      const sanitized: SegmentMap = {
+        version: 1,
+        segments: Object.fromEntries(
+          Object.entries(merged.segments).map(([id, record]) => [
+            id,
+            record.reason === undefined ? record : { ...record, reason: redactText(record.reason) },
+          ]),
+        ),
+      };
+      return Buffer.from(JSON.stringify(sanitized));
+    },
+    { missingDirectoryIsBenign: true },
+  );
+}
+
+/**
+ * Fold the lane-current map into an outgoing snapshot, preserving any persisted
+ * `clipId` the snapshot lacks. Pure over the two maps, so a stale snapshot
+ * cannot drop a durable clip id:
+ *
+ * - A segment present in both maps keeps the current record when the current
+ *   record has a `clipId` the outgoing snapshot lacks (the existing rule).
+ * - A segment present only in the current map is preserved when it carries a
+ *   `clipId` (a stale snapshot must not drop a durable clip id by omission);
+ *   a current-map segment without a `clipId` keeps today's whole-snapshot
+ *   semantics (the outgoing snapshot is the whole map, so it is dropped).
+ */
+function mergePersistedClipIds(persisted: SegmentMap, map: SegmentMap): SegmentMap {
   const segments = { ...map.segments };
   let changed = false;
   for (const [id, outgoing] of Object.entries(segments)) {
     const persistedRecord = persisted.segments[id];
     if (persistedRecord?.clipId !== undefined && outgoing.clipId === undefined) {
+      segments[id] = persistedRecord;
+      changed = true;
+    }
+  }
+  for (const [id, persistedRecord] of Object.entries(persisted.segments)) {
+    if (segments[id] === undefined && persistedRecord.clipId !== undefined) {
       segments[id] = persistedRecord;
       changed = true;
     }

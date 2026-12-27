@@ -245,3 +245,63 @@ No existing test pinned 60 s (grep-verified); the false-match cost stays bounded
 - `npm run lint` — 0 errors, 135 warnings (≤ 136).
 - `npm test` — 3,882 / 3,882 passed (five new tests over the 3,877 baseline;
   no flakes this run).
+
+---
+
+# SB2 addendum — close the merge-on-write read-timing residue (audit Minor 3) via the lane transform
+
+Appended 2026-12-27 (DeepSeek V4 Pro, per `BRIEF-BF1-SB2.md`). Fixes the last
+item of `AUDIT-BF1-VERDICT.md` (Minor 3); nothing else was refactored.
+
+## The change
+
+`writeSegmentMap` (`src/main/highlights/clips.ts`) no longer reads `clips.json`
+synchronously at call time. It now enqueues a TRANSFORM job
+(`enqueueDurableTransform`) whose transform receives the lane-current bytes at
+execution time — every earlier job for the file has landed by then — and returns
+the merged, sanitized bytes:
+
+- `readSegmentMap` was split: `parseSegmentMapFromText` (the strict/lenient
+  parse, tolerant of null/corrupt exactly as before) and
+  `parseSegmentMapFromBuffer` (null → empty map). `readSegmentMap` is unchanged
+  for its callers.
+- The merge (`mergePersistedClipIds`) now runs against the lane-current map,
+  pure over two maps:
+  - overlap: a segment whose current record has a `clipId` the outgoing
+    snapshot lacks keeps the current record (the existing rule);
+  - omission: a segment present in the current map but absent from the
+    outgoing snapshot is preserved when it carries a `clipId` (a stale snapshot
+    must not drop a durable clip id by omission); a current-map segment without
+    a `clipId` keeps today's whole-snapshot semantics.
+- The reason sanitization (URL-in-text scrub) is unchanged, applied to the
+  merged result inside the transform.
+- `missingDirectoryIsBenign: true` is kept on the job; `writeSegmentMap` keeps
+  its signature and returns the transform's promise (resolves only after the
+  merged bytes land).
+
+## New regression test
+
+`does not regress a fresh clipId that is still in the write lane` (in
+`tests/highlights-ap2-clips.test.ts`) drives the REAL lane: `setDurablePerformer`
+parks the fresh clipId write in flight (its rename has not landed), then a stale
+`writeSegmentMap` snapshot lacking the clipId is enqueued behind it, then the
+gate is released and the lane flushed.
+
+- **Red on the pre-SB2 tree** (source change stashed; new test kept): FAIL —
+  the stale merge read the pre-fresh file at call time, and the stale payload
+  landed after the fresh job, leaving `{ state: "pending" }` (clipId dropped).
+- **Green after the fix:** PASS — the transform reads the lane-current bytes
+  (clipId present) and preserves `clip-fresh`.
+
+The existing merge regression
+(`merge-on-write preserves a persisted clipId that a stale snapshot lacks`)
+stays green.
+
+## Gates (final tree, PATH from the brief)
+
+- `npm run typecheck` — clean.
+- `npm run typecheck:packages` — clean.
+- `npm run lint` — 0 errors, 135 warnings (≤ 136).
+- `npm test` — 3,906 / 3,906 passed (exactly one new regression test added by
+  SB2; the rest of the growth over the SB1 run's 3,882 is the rebase onto new
+  main — #775 and its companions. No flakes this run).

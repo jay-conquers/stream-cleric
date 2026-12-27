@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HighlightsJobStore } from "../src/main/highlights/job-store";
 import { HighlightsRunner } from "../src/main/highlights/runner";
 import { CLIPS_MAP_FILE, readSegmentMap, writeSegmentMap } from "../src/main/highlights/clips";
-import { setDurablePerformer, flushDurableWrites, writeAtomically } from "../src/shared/durable-write";
+import { setDurablePerformer, flushDurableWrites, writeAtomically, enqueueDurableWrite } from "../src/shared/durable-write";
 import type { MediaRunner } from "../src/main/highlights/media";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
 import { defaultHighlights, type JobManifest, type JobSource } from "../src/shared/highlights";
@@ -482,6 +482,47 @@ describe("#773 abort signal threading + stale-snapshot guard", () => {
     // A stale snapshot (a detached write) that lacks the persisted clipId.
     await writeSegmentMap(dir, { version: 1, segments: { [TILE.id]: { state: "pending" } } });
     expect(readSegmentMap(dir).segments[TILE.id]).toMatchObject({ clipId: "clip-retry" });
+  });
+
+  it("does not regress a fresh clipId that is still in the write lane (merge moved into the lane)", async () => {
+    const dir = tempDir();
+    const file = path.join(dir, CLIPS_MAP_FILE);
+
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started = 0;
+    setDurablePerformer(async (request) => {
+      started += 1;
+      if (started === 1) {
+        // Park the fresh clipId write in flight, before its rename lands.
+        await gate;
+      }
+      await writeAtomically(request.file, request.data);
+    });
+
+    // The fresher write persists the clipId as a normal durable write.
+    const fresh = enqueueDurableWrite(
+      file,
+      Buffer.from(JSON.stringify({ version: 1, segments: { [TILE.id]: { state: "created", clipId: "clip-fresh" } } })),
+    );
+
+    // Wait until the fresh write is in flight (its bytes have not landed yet).
+    await waitFor(() => started === 1);
+
+    // A stale snapshot lacking the clipId calls writeSegmentMap while the
+    // fresh write is still queued behind it in the lane. Pre-SB2 the merge
+    // reads the file synchronously here — before the fresh bytes land — and
+    // enqueues a stale payload that regresses the clipId after it lands.
+    const stale = writeSegmentMap(dir, { version: 1, segments: { [TILE.id]: { state: "pending" } } });
+
+    release();
+    await fresh;
+    await stale;
+    await flushDurableWrites();
+
+    expect(readSegmentMap(dir).segments[TILE.id]).toMatchObject({ clipId: "clip-fresh" });
   });
 
   it("does not adopt or write when a reconcile resolves after the step aborted", async () => {
