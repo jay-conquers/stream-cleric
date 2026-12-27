@@ -19,8 +19,9 @@
  * it with the exact reason `Saved for a future compilation.`, even after its
  * origin run was discarded. The pool check fails CLOSED too: when the index
  * exists but cannot be read, no source recording is deleted this sweep. A
- * success-report sibling whose review has not started (or whose review file is
- * malformed) also still needs its recording and blocks the delete.
+ * success- or partial-report sibling whose review has not started (or whose
+ * review file is malformed) also still needs its recording and blocks the
+ * delete.
  *
  * The sweep never throws. Every run is processed in its own try/catch, a
  * failed delete is recorded as a skipped entry with its reason, and any other
@@ -267,9 +268,11 @@ function siblingBlockReason(options: SweepAutoDeleteOptions, other: JobManifest)
     return `Another run for this recording has an unreadable review (${otherId}).`;
   }
   if (otherReview.kind === "missing") {
-    // A successful run whose review has not started still needs the recording:
-    // review.json is written only when review begins (#777).
-    if (other.report.status === "success") {
+    // A successful or partial run whose review has not started still needs the
+    // recording: review.json is written only when review begins (#777, BF3-SB1).
+    // `partial` is a report with degradation, not a terminal status: its review
+    // and render still read the file source's recording.
+    if (other.report.status === "success" || other.report.status === "partial") {
       return `Another run for this recording has not been reviewed yet (${otherId}).`;
     }
     return null;

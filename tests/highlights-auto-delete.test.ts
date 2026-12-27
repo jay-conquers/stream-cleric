@@ -389,6 +389,24 @@ describe("source cleanup — sibling review state (#777)", () => {
 
     expect(fs.existsSync(source)).toBe(false);
   });
+
+  it("blocks when a partial-report sibling has no review.json yet (BF3-SB1)", async () => {
+    const configDir = tempDir();
+    const source = path.join(tempDir(), "stream.mp4");
+    fs.writeFileSync(source, "x".repeat(30));
+    writeRun(configDir, "run-a", { sourcePath: source, exportedAt: 1_000 });
+    // Prep finished with degradation and produced a report, but review has not
+    // started, so there is no review.json. A partial run is reviewable and its
+    // review still needs the recording, exactly like a success run (#777).
+    const siblingDir = writeRun(configDir, "run-b", { sourcePath: source, reportStatus: "partial" });
+    fs.rmSync(path.join(siblingDir, HIGHLIGHTS_REVIEW_FILE));
+
+    await sweep(configDir, { ...defaultHighlights(), autoDeleteSource: true, autoDeleteSourceRetentionDays: 0 }, () => 5_000);
+
+    expect(fs.existsSync(source)).toBe(true);
+    const skipped = readManifest(configDir, "run-a").cleanup?.flatMap((event) => event.skipped) ?? [];
+    expect(skipped).toContainEqual({ path: source, reason: "Another run for this recording has not been reviewed yet (run-b)." });
+  });
 });
 
 describe("source cleanup — published siblings and VOD runs (regressions)", () => {
