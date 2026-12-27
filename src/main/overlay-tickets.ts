@@ -26,6 +26,14 @@ export const PAGE_TICKETS_SENTINEL = "__SC_TICKETS__";
 export const SOCKET_TICKET_TTL_S = 600;
 export const DOC_TICKET_TTL_S = 3600;
 export const WIDGET_TICKET_TTL_S = 3600;
+/**
+ * The absolute lifetime of one socket session (#778): a socket ticket may be
+ * push-refreshed only within this many seconds of its first mint. 12 hours.
+ * A leaked ticket stops being refreshable at the cap even if its connection
+ * (or a reconnect inside each 600 s window) keeps it alive; only rotating the
+ * overlay key revives a session past it.
+ */
+export const SOCKET_SESSION_CAP_S = 43_200;
 
 /** The scope enum, in one place (design §3). Unknown scopes are rejected before path dispatch. */
 export const SCOPES = ["chat", "alerts", "tts", "events", "polls", "layout", "doc", "widget"] as const;
@@ -54,6 +62,13 @@ export interface TicketClaims {
   scp: Scope;
   /** Unix seconds. */
   exp: number;
+  /**
+   * The session origin, unix seconds (#778): the time a socket ticket was
+   * FIRST minted. Signed, so it cannot be edited without the key. It bounds
+   * how long a socket ticket may keep being push-refreshed; a refresh carries
+   * it through unchanged. Absent on a ticket minted before this change.
+   */
+  orig?: number;
   preset?: string;
   layout?: string;
   ed?: 0 | 1;
@@ -79,7 +94,7 @@ export interface TicketSigner {
   /** Verify a token and return its claims, or null for any failure. Never throws. */
   verify(token: string): TicketClaims | null;
   /** A socket ticket for `scope` with the given bindings, expiring SOCKET_TICKET_TTL_S from now. */
-  mintSocketTicket(scope: Scope, bindings?: TicketBindings): string;
+  mintSocketTicket(scope: Scope, bindings?: TicketBindings, orig?: number): string;
   /** A doc ticket for `aud` with the given bindings, expiring DOC_TICKET_TTL_S from now. */
   mintDocTicket(aud: string, bindings?: TicketBindings): string;
   /** A widget instance ticket for `(inst, conn)`, expiring WIDGET_TICKET_TTL_S from now (design §6). */
@@ -99,7 +114,7 @@ const VERSION = "v1";
 const STRING_CLAIM_MAX = 128;
 
 /** The only claim keys a ticket may carry (design §3). Anything else is malformed. */
-const ALLOWED_CLAIMS = new Set(["v", "scp", "exp", "preset", "layout", "ed", "aud", "inst", "conn"]);
+const ALLOWED_CLAIMS = new Set(["v", "scp", "exp", "orig", "preset", "layout", "ed", "aud", "inst", "conn"]);
 
 /** A ticket is at most this long; anything longer is refused before any HMAC work. */
 const TOKEN_MAX_LENGTH = 1024;
@@ -109,6 +124,13 @@ const SIGNATURE_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 
 /** The payload segment: base64url, no padding, no whitespace. */
 const PAYLOAD_SHAPE = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * How far an `orig` claim may be in the future before it is treated as
+ * malformed (#778). The origin is a past timestamp; this small allowance
+ * covers the verifying clock running slightly behind the minter's.
+ */
+const ORIG_FUTURE_SKEW_S = 60;
 
 /**
  * Build a ticket signer for one signing key. `nowSeconds` is injectable so
@@ -129,11 +151,15 @@ export function createTicketSigner(signingKey: Buffer, options: { nowSeconds?: (
       return verifyToken(token, signingKey, nowSeconds());
     },
 
-    mintSocketTicket(scope: Scope, bindings: TicketBindings = {}): string {
+    mintSocketTicket(scope: Scope, bindings: TicketBindings = {}, orig?: number): string {
       return signer.mint({
         v: 1,
         scp: scope,
         exp: nowSeconds() + SOCKET_TICKET_TTL_S,
+        // #778: the session origin bounds how long this ticket may be
+        // push-refreshed. No `orig` supplied is a first mint, so it anchors to
+        // now; a refresh passes the existing origin through unchanged.
+        orig: orig ?? nowSeconds(),
         ...pickBindings(bindings),
       });
     },
@@ -252,6 +278,18 @@ function validateClaims(input: unknown, nowSeconds: number): TicketClaims | null
     const ed = row.ed;
     if (ed !== 0 && ed !== 1) return null;
     claims.ed = ed;
+  }
+
+  // `orig` is the optional session-origin claim (#778). A malformed value — not
+  // a finite number, negative, or in the future beyond a small clock-skew
+  // allowance — is treated as ABSENT rather than failing the ticket: the claim
+  // only tightens the refresh cap, so a dropped origin falls back to the legacy
+  // inference (exp − TTL) at refresh time without widening any hole.
+  if ("orig" in row) {
+    const orig = row.orig;
+    if (typeof orig === "number" && Number.isFinite(orig) && orig >= 0 && orig <= nowSeconds + ORIG_FUTURE_SKEW_S) {
+      claims.orig = orig;
+    }
   }
 
   return claims;

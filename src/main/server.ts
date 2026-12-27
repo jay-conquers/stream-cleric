@@ -10,7 +10,7 @@ import type { ChatMessage } from "../shared/types";
 import type { Logger } from "./logger";
 import { isAllowedOverlayOrigin, isLoopbackHost } from "./loopback-guard";
 import { widgetNavigationAllowed } from "../shared/widget-sandbox";
-import { PATH_SCOPE, type Scope, type TicketClaims, type TicketSigner } from "./overlay-tickets";
+import { PATH_SCOPE, SOCKET_SESSION_CAP_S, SOCKET_TICKET_TTL_S, type Scope, type TicketClaims, type TicketSigner } from "./overlay-tickets";
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_CLIENTS = 40;
@@ -306,11 +306,23 @@ export class OverlayServer {
       // guard above would block every subsequent refresh, leaving a live page
       // on a stale ticket — exactly what §4 exists to prevent.
       const forExp = client.ticketExp;
+      // #778: a socket session may be refreshed only within an absolute cap of
+      // SOCKET_SESSION_CAP_S from its first mint. The origin is signed (`orig`)
+      // and carried forward from the bootstrap mint; once the cap is reached the
+      // refresh is refused, so the ticket expires at its current `exp` and the
+      // connection drops through the existing expiry path — no new error
+      // surface. A ticket minted before this change carries no `orig`, so its
+      // origin is inferred as `exp - SOCKET_TICKET_TTL_S`, its first mint under
+      // the pre-cap model. `client.claims` is the connection-time claims and is
+      // never updated by a refresh, so the inferred origin stays anchored to the
+      // first mint rather than re-anchoring to each refreshed `exp`.
+      const orig = client.claims.orig ?? client.claims.exp - SOCKET_TICKET_TTL_S;
+      if (nowSec - orig >= SOCKET_SESSION_CAP_S) continue;
       const fresh = auth.signer().mintSocketTicket(client.scope, {
         preset: client.claims.preset,
         layout: client.claims.layout,
         ed: client.claims.ed,
-      });
+      }, orig);
       const verified = auth.signer().verify(fresh);
       if (!verified) continue;
       client.send(JSON.stringify({ type: "ticket-refresh", scope: client.scope, ticket: fresh, exp: verified.exp }));

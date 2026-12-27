@@ -7,7 +7,7 @@ import { DeskHost } from "../src/main/desk-host";
 import { RedeemEngine } from "../src/main/redeems/engine";
 import { OverlayServer, type OverlayServerAuth } from "../src/main/server";
 import { OverlayAuthStore } from "../src/main/overlay-auth";
-import { createTicketSigner, type TicketSigner } from "../src/main/overlay-tickets";
+import { createTicketSigner, SOCKET_SESSION_CAP_S, SOCKET_TICKET_TTL_S, type TicketSigner } from "../src/main/overlay-tickets";
 import { registerAlertOverlayConnection } from "../src/main/alert-overlay-log";
 import { ShoutoutClips } from "../src/main/shoutout-clips";
 import { setDurablePerformer, flushDurableWrites } from "../src/shared/durable-write";
@@ -280,9 +280,108 @@ describe("SA-1 push-refresh", () => {
   });
 });
 
+describe("SA-1 session cap (#778)", () => {
+  it("stamps a fresh socket mint with a session origin of now", () => {
+    let nowSec = 1_000_000;
+    const s = signer(KEY, () => nowSec);
+    const claims = s.verify(s.mintSocketTicket("chat"));
+    expect(claims?.orig).toBe(nowSec);
+  });
+
+  it("carries an existing origin through a refresh mint unchanged", () => {
+    let nowSec = 1_000_000;
+    const s = signer(KEY, () => nowSec);
+    const origin = s.verify(s.mintSocketTicket("chat"))?.orig;
+    expect(origin).toBe(1_000_000);
+    nowSec = 1_000_600; // a later refresh
+    const refreshed = s.verify(s.mintSocketTicket("chat", { preset: "p-1" }, origin));
+    expect(refreshed?.orig).toBe(1_000_000); // unchanged, not 1_000_600
+    expect(refreshed?.exp).toBe(1_001_200);
+  });
+
+  it("treats a malformed origin as absent rather than failing the ticket", () => {
+    const s = signer();
+    const now = Math.floor(Date.now() / 1000);
+    const malformed: Array<[string, unknown]> = [
+      ["a string", "123"],
+      ["negative", -5],
+      ["far future", now + 10_000],
+    ];
+    for (const [label, orig] of malformed) {
+      const token = rawToken(JSON.stringify({ v: 1, scp: "chat", exp: now + 600, orig }), KEY);
+      const claims = s.verify(token);
+      expect(claims, label).not.toBeNull();
+      expect(claims?.orig, label).toBeUndefined();
+    }
+    // A valid origin round-trips.
+    const ok = rawToken(JSON.stringify({ v: 1, scp: "chat", exp: now + 600, orig: now }), KEY);
+    expect(s.verify(ok)?.orig).toBe(now);
+  });
+
+  it("refuses to refresh a session at the absolute cap", async () => {
+    let nowSec = 9_000_000;
+    const s = signer(KEY, () => nowSec);
+    const server = enforcingServer({ signer: () => s }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
+    const port = await server.start(0);
+    // A ticket expiring within the refresh window, but whose signed origin is
+    // already exactly the cap ago: the refresh must be refused.
+    const origin = nowSec - SOCKET_SESSION_CAP_S;
+    const ticket = s.mint({ v: 1, scp: "chat", exp: nowSec + 5, orig: origin });
+    const ws = await RawWs.connect(port, `/ws/chat?ticket=${ticket}`);
+    const stopPings = answerPings(ws);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(textFrames(ws).filter((frame) => frame.type === "ticket-refresh")).toEqual([]);
+    } finally {
+      stopPings();
+      ws.destroy();
+    }
+  });
+
+  it("refreshes a session just before the cap and preserves its origin", async () => {
+    let nowSec = 9_000_000;
+    const s = signer(KEY, () => nowSec);
+    const server = enforcingServer({ signer: () => s }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
+    const port = await server.start(0);
+    const origin = nowSec - SOCKET_SESSION_CAP_S + 30;
+    const ticket = s.mint({ v: 1, scp: "chat", exp: nowSec + 5, orig: origin });
+    const ws = await RawWs.connect(port, `/ws/chat?ticket=${ticket}`);
+    const stopPings = answerPings(ws);
+    try {
+      await until(() => textFrames(ws).some((frame) => frame.type === "ticket-refresh"), "the pre-cap refresh");
+      const refresh = textFrames(ws).find((frame) => frame.type === "ticket-refresh");
+      const refreshed = typeof refresh?.ticket === "string" ? s.verify(refresh.ticket) : null;
+      expect(refreshed?.orig).toBe(origin);
+    } finally {
+      stopPings();
+      ws.destroy();
+    }
+  });
+
+  it("anchors a legacy ticket's origin at exp − TTL on refresh", async () => {
+    let nowSec = 7_000_000;
+    const s = signer(KEY, () => nowSec);
+    const server = enforcingServer({ signer: () => s }, { nowMs: () => nowSec * 1000, livenessMs: 40 });
+    const port = await server.start(0);
+    const mintAt = nowSec;
+    const legacy = s.mint({ v: 1, scp: "chat", exp: mintAt + SOCKET_TICKET_TTL_S }); // no `orig`
+    const ws = await RawWs.connect(port, `/ws/chat?ticket=${legacy}`);
+    const stopPings = answerPings(ws);
+    try {
+      nowSec = mintAt + SOCKET_TICKET_TTL_S - 30; // within the 60 s refresh window
+      await until(() => textFrames(ws).some((frame) => frame.type === "ticket-refresh"), "the refresh");
+      const refresh = textFrames(ws).find((frame) => frame.type === "ticket-refresh");
+      const refreshed = typeof refresh?.ticket === "string" ? s.verify(refresh.ticket) : null;
+      expect(refreshed?.orig).toBe(mintAt); // inferred first mint: exp − TTL
+    } finally {
+      stopPings();
+      ws.destroy();
+    }
+  });
+});
+
 describe("SA-1 side doors", () => {
-  it("401s the alerts done/log POSTs without a header and leaves state alone", async () => {
-    const dir = tmpdir();
+  it("401s the alerts done/log POSTs without a header and leaves state alone", async () => {    const dir = tmpdir();
     writeRedeemRig(dir);
     const s = signer();
     const server = enforcingServer({ signer: () => s });
