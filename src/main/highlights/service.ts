@@ -48,6 +48,7 @@ import {
   MAX_PROPOSED_PICKS,
   parseSelectionReply,
   parseTitlingReply,
+  proposalPickCap,
   proposalStamp,
   SELECTION_PAD_SEC,
   validateSelectionPicks,
@@ -1082,7 +1083,8 @@ export class HighlightsService {
    * here, and nothing else does. The edit is the person's own (an assistant
    * makes it only as the call the person confirmed), so it is not a proposal,
    * it is gated by neither brain nor park, and it is not judged by the
-   * proposal validators: a person may pick any range that can be cut.
+   * proposal validators: a person may pick any range that can be cut. The one
+   * count rule it shares with the proposal doors is the pick cap (#807).
    *
    * What it owes the artifact is honesty about authorship (#539). A landed
    * selection proposal records the picks its author proposed, and the page,
@@ -1106,10 +1108,20 @@ export class HighlightsService {
       throw new Error(`This cut is ${state}, so the picks can no longer be changed.`);
     }
     const next = parsePicks(picks);
+    const manifest = this.store.read(runId);
+    // The same pick cap the proposal doors apply (#807): a compilation with a
+    // soft target may hold its whole candidate list, every other run keeps the
+    // single-reel cap. This is the floor both the manual save and the MCP
+    // direct-save door stand on.
+    const cap = proposalPickCap(
+      manifest?.sources.length ?? 1,
+      this.effectiveTargetMinutes(readReview(dir)),
+      readCandidateList(dir).length,
+    );
+    if (next.length > cap) throw new Error(`A proposal keeps at most ${cap} picks.`);
     // Boundary validation (§5.1): a pick whose normalized source key is not one
     // of the run's source keys is a refused save, with a named reason, before
     // anything is written.
-    const manifest = this.store.read(runId);
     if (manifest) {
       const knownKeys = new Set(manifest.sources.map((runSource) => runSource.key));
       if (next.some((pick) => !knownKeys.has(normalizeSourceKey(pick.sourceKey)))) {
@@ -1282,8 +1294,7 @@ export class HighlightsService {
 
   /** The most picks a proposal may land: a compilation with a target uses its whole candidate list. */
   private proposalPickCap(manifest: JobManifest | null, dir: string, candidateCount: number): number {
-    if (!manifest || manifest.sources.length <= 1) return MAX_PROPOSED_PICKS;
-    return this.effectiveTargetMinutes(readReview(dir)) > 0 ? candidateCount : MAX_PROPOSED_PICKS;
+    return proposalPickCap(manifest?.sources.length ?? 1, this.effectiveTargetMinutes(readReview(dir)), candidateCount);
   }
 
   /**

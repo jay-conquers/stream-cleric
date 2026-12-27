@@ -294,7 +294,7 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   highlights_runs_read: "Every highlights run: id, status, source name, created time, the current step, and, for a run waiting on the user's agent, which steps it waits on and since when. No file path.",
   highlights_run_read: "One highlights run's full view: id, status, source name, created time, current step, heartbeat, the delivery report with every artifact reduced to a file name, and, for a run waiting on the user's agent, which steps it waits on and since when. No file path.",
   highlights_sources_read: "The recordings folder listing and the archived sessions. Each recording carries its id, file name, size, recorded time, whether session signals sit beside it, and its compilation availability. Each session carries its id, start and end, bound VOD title and id when known, every run it belongs to, and its compilation availability. The listing's cannot-read note is included when present. The folder itself and every path stay in the app.",
-  highlights_candidates_read: "One run's shortlist: candidate id, start, end, duration, score, signal reasons, seeds, a scrubbed transcript excerpt, whether a cached frame exists, and the candidate's source on a multi-source run. A multi-source run also groups the candidates by source, each group naming its own duration and degraded state. No frame bytes and no path.",
+  highlights_candidates_read: "One run's shortlist: candidate id, start, end, duration, score, signal reasons, seeds, a scrubbed transcript excerpt, whether a cached frame exists, and the candidate's source on a multi-source run. A multi-source run also summarizes each source in a group row — candidate count, duration, pick counts, and degraded state — never per-row pickable ids; the root candidate list is the only list selection picks resolve against. No frame bytes and no path.",
   highlights_selection_read: "One run's current ordered picks, by start and end with each duration. No path.",
   highlights_proposal_read: "The run's proposal: proposed picks with reasons, drafted titles and thumbnail lines, and the connection label and model recorded with each. A half the user's agent submitted names the agent instead. No endpoint and no key.",
   highlights_review_read: "One run's review view: state, the two title lines, previews and the final reel by file name, the two thumbnail options by option, and, for a run waiting on the user's agent, which steps it waits on and since when. No media bytes and no path.",
@@ -756,6 +756,7 @@ export type McpAuditBefore =
   | McpHighlightsReviewAudit
   | McpHighlightsExportAudit
   | McpHighlightsProposalAudit
+  | McpHighlightsPoolAudit
   | McpActionsEnabled
   | McpAuditBeforeUnavailable;
 
@@ -794,6 +795,7 @@ export type McpAuditAfter =
   | McpHighlightsReviewAudit
   | McpHighlightsExportAudit
   | McpHighlightsProposalAudit
+  | McpHighlightsPoolAudit
   | McpBotInvokeAudit;
 
 /**
@@ -2432,16 +2434,20 @@ export interface McpHighlightsCandidateRow {
   sourceKey?: string;
 }
 
-/** One source's candidates, for a multi-source run (#753 MS-8). */
+/**
+ * One source's summary on a multi-source run (#753 MS-8). Per T7-S1 (#890),
+ * a group row carries counts and status only: the pickable ids live in the
+ * root `candidates` list, which is the only list pick resolution honors.
+ */
 export interface McpHighlightsCandidateGroup {
   key: string;
   name: string;
   kind: "file" | "twitch-vod";
   durationSec: number;
   degraded: boolean;
+  candidateCount: number;
   pickedCount: number;
   pickedDurationSec: number;
-  candidates: McpHighlightsCandidateRow[];
 }
 
 export interface McpHighlightsCandidatesView {
@@ -2651,6 +2657,26 @@ export interface McpHighlightsRunAudit {
   runId: string;
   status: RunStatus;
   step: HighlightStepId;
+}
+
+/** One saved moment in a pool audit snapshot: the identity, range, and tags, never a path. */
+export interface McpHighlightsPoolAuditEntry {
+  poolId: string;
+  runId: string;
+  runLabel: string;
+  startSec: number;
+  endSec: number;
+  collectionIds: string[];
+}
+
+/**
+ * The audit's pool row (#809): the saved moments and named collections before
+ * and after a pool write. Paths, copied-media names, transcripts, and
+ * availability stay in the desk; the row carries what changed.
+ */
+export interface McpHighlightsPoolAudit {
+  entries: McpHighlightsPoolAuditEntry[];
+  collections: McpHighlightsPoolCollection[];
 }
 
 /** The audit's selection row: the ordered pick ids, null where a saved range names no candidate. */
@@ -2865,16 +2891,15 @@ export function redactHighlightsCandidates(input: unknown): McpHighlightsCandida
     const group = jsonObject(item);
     const key = typeof group?.key === "string" ? group.key.trim() : "";
     if (!key) continue;
-    const groupCandidates: McpHighlightsCandidateRow[] = arrayOf(group?.candidates).flatMap((candidate) => rowOrNull(candidateRow(candidate)));
     groups.push({
       key,
       name: fileName(group?.name),
       kind: group?.kind === "twitch-vod" ? "twitch-vod" : "file",
       durationSec: seconds(group?.durationSec),
       degraded: group?.degraded === true,
+      candidateCount: arrayOf(group?.candidates).length,
       pickedCount: wholeNumberOr(group?.pickedCount, 0),
       pickedDurationSec: seconds(group?.pickedDurationSec),
-      candidates: groupCandidates,
     });
   }
   return {
@@ -3181,6 +3206,21 @@ function brainOf(input: unknown): HighlightsBrain | undefined {
 export function highlightsRunAudit(input: unknown): McpHighlightsRunAudit | null {
   const row = runRow(input);
   return row ? { runId: row.runId, status: row.status, step: row.step } : null;
+}
+
+/** The audit's pool row (#809): the saved moments and collections a pool write changed. */
+export function highlightsPoolAudit(pool: McpHighlightsPoolRead): McpHighlightsPoolAudit {
+  return {
+    entries: pool.entries.map((entry) => ({
+      poolId: entry.poolId,
+      runId: entry.origin.runId,
+      runLabel: entry.origin.runLabel,
+      startSec: entry.origin.startSec,
+      endSec: entry.origin.endSec,
+      collectionIds: [...entry.collectionIds],
+    })),
+    collections: pool.collections.map((collection) => ({ ...collection })),
+  };
 }
 
 /** The audit's review row, or null. */

@@ -45,6 +45,7 @@ import {
   redactHighlightsSources,
   highlightsBundleName,
   highlightsExportAudit,
+  highlightsPoolAudit,
   highlightsReviewAudit,
   highlightsRunAudit,
   redactLayoutNames,
@@ -102,7 +103,6 @@ import {
   MCP_AUDIT_ERROR_MAX,
   MCP_CHAT_SUMMARY,
   MCP_CONFIRM_MS,
-  MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX,
   MCP_MEDIA_UNKNOWN,
   namedAssistant,
   planMcpCall,
@@ -145,6 +145,8 @@ import { mergeSendTargets } from "../shared/send-targets";
 import { AskBoard } from "./ask-board";
 import { localAlertMedia } from "./alert-media";
 import { candidateIdFor } from "./highlights/candidate-id";
+import { formatYmd } from "./highlights/source";
+import { proposalPickCap } from "../shared/highlights-proposal";
 import type { Logger } from "./logger";
 import { McpAudit, type McpAuditConfirm, type McpAuditDetail, type McpAuditRecord } from "./mcp-audit";
 import { AskSessions } from "./mcp-sessions";
@@ -1922,6 +1924,48 @@ async function readHighlightSession(desk: McpReadDesk, sessionId: string): Promi
   }
 }
 
+/** The human label for one session's bound VOD, exactly as `sourceDisplayName` derives it: title, else the VOD date. */
+function vodDisplayName(binding: Record<string, unknown>): string {
+  const title = typeof binding.title === "string" ? binding.title.trim() : "";
+  if (title) return title;
+  const created = typeof binding.vodCreatedAtMs === "number" && Number.isFinite(binding.vodCreatedAtMs)
+    ? binding.vodCreatedAtMs
+    : NaN;
+  return Number.isFinite(created) ? formatYmd(created) : "";
+}
+
+/**
+ * The display names of the VODs that appear more than once among a
+ * compilation's chosen sessions (#810), so the confirm sentence can disclose
+ * the duplicate by the name the desk uses. Empty when there is none.
+ */
+async function duplicateVodSourceNames(desk: McpReadDesk, refs: readonly string[]): Promise<string[]> {
+  const table = await readHighlightSources(desk);
+  const counts = new Map<string, { count: number; name: string }>();
+  for (const ref of refs) {
+    if (!isSessionReference(ref, table)) continue;
+    const session = await readHighlightSession(desk, ref);
+    if (!session) continue;
+    const binding = jsonObject(session.binding);
+    if (!binding || binding.kind !== "bound" || typeof binding.vodId !== "string" || !binding.vodId) continue;
+    const seen = counts.get(binding.vodId) ?? { count: 0, name: vodDisplayName(binding) };
+    seen.count += 1;
+    counts.set(binding.vodId, seen);
+  }
+  return [...counts.values()].filter((entry) => entry.count > 1).map((entry) => entry.name).filter((name) => name !== "");
+}
+
+/** One multi-source run's source keys and display names, as the candidates read's group rows show them. */
+async function readHighlightSourceNames(desk: McpReadDesk, runId: string): Promise<{ key: string; name: string }[]> {
+  if (!desk.highlightsCandidates) return [];
+  try {
+    const view = redactHighlightsCandidates(await must(desk.highlightsCandidates, "Highlights is still starting.")(runId));
+    return (view.groups ?? []).map((group) => ({ key: group.key, name: group.name }));
+  } catch {
+    return [];
+  }
+}
+
 /** The refusal a session start names, or null when the session is bound and can start. Mirrors the service's own refusals. */
 async function sessionStartRefusal(desk: McpReadDesk, sessionId: string): Promise<string | null> {
   try {
@@ -2270,11 +2314,13 @@ async function highlightsAgentPreflight(desk: McpReadDesk, call: AgentProposalCa
     }
     // The single-reel cap does not carry to a compilation with a soft target
     // (#753 MS-8, Q9): there the run's whole candidate list is the limit. With
-    // no target, the old cap stays.
+    // no target, the old cap stays. The same computation serves every door (#807).
     const run = await readHighlightRun(desk, call.runId);
-    const multi = run.ok && (run.run.sourceCount ?? 1) > 1;
-    const target = prepared.review.targetDurationMinutes ?? 0;
-    const maxPicks = multi && target > 0 ? table.rows.length : MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX;
+    const maxPicks = proposalPickCap(
+      run.ok ? (run.run.sourceCount ?? 1) : 1,
+      prepared.review.targetDurationMinutes ?? 0,
+      table.rows.length,
+    );
     if (call.candidateIds.length > maxPicks) return `A proposal keeps at most ${maxPicks} picks.`;
     return null;
   }
@@ -2393,9 +2439,18 @@ async function highlightsPreflight(desk: McpReadDesk, call: McpCall): Promise<st
       if (prepared.review.state !== "draft") return "The picks can only be changed before the review starts.";
       const table = await readHighlightCandidates(desk, call.runId);
       if (!table.ok) return table.message;
-      return call.candidateIds.every((id) => table.rows.some((row) => row.id === id))
-        ? null
-        : "One of those picks is not a candidate in this run.";
+      if (!call.candidateIds.every((id) => table.rows.some((row) => row.id === id))) {
+        return "One of those picks is not a candidate in this run.";
+      }
+      // #807: the direct save applies the proposal doors' pick cap, computed
+      // from the run's own source count and duration target.
+      const run = await readHighlightRun(desk, call.runId);
+      const cap = proposalPickCap(
+        run.ok ? (run.run.sourceCount ?? 1) : 1,
+        prepared.review.targetDurationMinutes ?? 0,
+        table.rows.length,
+      );
+      return call.candidateIds.length > cap ? `A proposal keeps at most ${cap} picks.` : null;
     }
     case "highlights_propose_selection": {
       const prepared = await readHighlightReview(desk, call.runId);
@@ -2434,6 +2489,16 @@ async function highlightsPreflight(desk: McpReadDesk, call: McpCall): Promise<st
             return "That stream's thumbnail options have not been generated, so its VOD pick cannot be saved.";
           }
           return null;
+        }
+        // #811: on a compilation the source must be named before the dialog,
+        // not refused only after the person approves an ambiguous sentence.
+        const run = await readHighlightRun(desk, call.runId);
+        if (run.ok && (run.run.sourceCount ?? 1) > 1) {
+          const groups = await readHighlightSourceNames(desk, call.runId);
+          const named = groups.length > 0
+            ? groups.map((group) => `"${scrubPublicText(group.name, 200)}"`).join(", ")
+            : "the run's streams";
+          return `This run has more than one stream, so choose target=vod with a sourceKey to pick one stream's VOD thumbnail. The streams are ${named}.`;
         }
         return prepared.review.thumbnails[call.option] ? null : "Generate the thumbnails first.";
       }
@@ -2632,6 +2697,10 @@ async function runWriteInner(desk: McpReadDesk, ctx: McpRequestContext, call: Mc
     // different poll (#615).
     const boundPollId = call.tool === "polls_end" || call.tool === "polls_cancel" ? await currentPollId(desk) : null;
     let confirmField: McpAuditConfirm = "none";
+    // #810: an approval of a sentence that named the duplicate VOD is the
+    // informed confirmation the service requires. A skipped dialog discloses
+    // nothing and must still refuse.
+    let duplicateVodDisclosed = false;
     if (kind === "live" || kind === "guarded") {
       // The skip decision reads the live token, not the arrival snapshot: an
       // act-without-asking opt-out or the chat_send_self allowance that was
@@ -2647,6 +2716,7 @@ async function runWriteInner(desk: McpReadDesk, ctx: McpRequestContext, call: Mc
           return fail(result);
         }
         confirmField = "allowed";
+        duplicateVodDisclosed = (detail?.duplicateVodSources?.length ?? 0) > 0;
       }
     }
     // Read what the call is about to change right before it runs, after any wait on the desk.
@@ -2663,7 +2733,7 @@ async function runWriteInner(desk: McpReadDesk, ctx: McpRequestContext, call: Mc
       return fail(poolSaveDispatchRefusal);
     }
     try {
-      const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks(), soundAlertPrepared ?? undefined, askPrepared ?? undefined, boundPollId);
+      const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks(), soundAlertPrepared ?? undefined, askPrepared ?? undefined, boundPollId, duplicateVodDisclosed);
       await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, await resultingState(desk, call, value))));
       return ok(publicResult(call, value));
     } catch (err) {
@@ -2960,7 +3030,11 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
       }
       case "highlights_run_start": {
         if ("sources" in call) {
-          return { compilation: await compilationScope(desk, call.sources) };
+          const duplicates = await duplicateVodSourceNames(desk, call.sources);
+          return {
+            compilation: await compilationScope(desk, call.sources),
+            ...(duplicates.length > 0 ? { duplicateVodSources: duplicates } : {}),
+          };
         }
         if ("sessionId" in call) {
           const session = await readHighlightSession(desk, call.sessionId);
@@ -2992,6 +3066,17 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
         const durationSec = entries.reduce((total, entry) => total + Math.max(0, entry.origin.endSec - entry.origin.startSec), 0);
         return { compilation: { sourceCount: entries.length, durationSec } };
       }
+      case "highlights_thumbnail_choose": {
+        const run = await readHighlightRun(desk, call.runId);
+        const detail: McpConfirmDetail = run.ok ? { name: run.run.sourceName } : {};
+        // #811: a VOD target on a multi-source run names the chosen source.
+        if (call.target === "vod" && call.sourceKey) {
+          const groups = await readHighlightSourceNames(desk, call.runId);
+          const group = groups.find((item) => item.key === call.sourceKey);
+          if (group) detail.sourceName = group.name;
+        }
+        return detail;
+      }
       case "highlights_run_cancel":
       case "highlights_run_retry":
       case "highlights_run_discard":
@@ -3000,7 +3085,6 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
       case "highlights_review_approve":
       case "highlights_review_reject":
       case "highlights_thumbnail_generate":
-      case "highlights_thumbnail_choose":
       case "highlights_export": {
         const prepared = await readHighlightRun(desk, call.runId);
         return prepared.ok ? { name: prepared.run.sourceName } : {};
@@ -3165,6 +3249,14 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
         return redactHighlightsPreferences(saved);
       }
       case "highlights_run_start":
+        return null;
+      case "highlights_pool_save":
+      case "highlights_pool_remove": {
+        const prepared = await readHighlightsPool(desk);
+        return prepared.ok ? highlightsPoolAudit(prepared.pool) : BEFORE_UNAVAILABLE;
+      }
+      case "highlights_compilation_start":
+        // Nothing the pool holds changes; the after row is the started run.
         return null;
       case "highlights_run_cancel":
       case "highlights_run_retry":
@@ -4048,6 +4140,11 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
       return highlightsRunAudit(redactHighlightsRun(value));
     case "highlights_run_discard":
       return null;
+    case "highlights_pool_save":
+    case "highlights_pool_remove": {
+      const prepared = await readHighlightsPool(desk);
+      return prepared.ok ? highlightsPoolAudit(prepared.pool) : null;
+    }
     case "highlights_review_start":
     case "highlights_review_render":
     case "highlights_review_approve":
@@ -4192,6 +4289,7 @@ async function dispatch(
   statePrepared?: SoundTimerPrepared | AlertPrepared,
   askPrepared?: AskProfilePrepared | null,
   boundPollId: string | null = null,
+  duplicateVodDisclosed = false,
 ): Promise<unknown> {
   // The highlights state machine, checked again immediately before dispatch:
   // a run may have changed state while the dialog was open, and the final
@@ -4567,7 +4665,7 @@ async function dispatch(
         }
         return must(desk.startHighlightCompilation, "Highlights is still starting.")({
           sources: list,
-          ...(call.confirmDuplicateVod === true ? { confirmDuplicateVod: true } : {}),
+          ...(call.confirmDuplicateVod === true || duplicateVodDisclosed ? { confirmDuplicateVod: true } : {}),
         });
       }
       if ("sessionId" in call) {
