@@ -554,7 +554,7 @@ describe("#789 — reconcile re-verifies before marking", () => {
 
   it("still records the index row for a run it marks", async () => {
     const root = tempDir();
-    const index = new HighlightsRunIndex({ dir: path.dirname(root) });
+    const index = new HighlightsRunIndex({ dir: tempDir() });
     const store = new HighlightsJobStore({ root, now: () => BASE, index });
     const manifest = await store.createRun({ kind: "file", path: "/tmp/stale.mp4", startMs: 0 });
     await store.write({ ...manifest, heartbeat: BASE - HEARTBEAT_STALE_MS - 1, step: "transcribe" });
