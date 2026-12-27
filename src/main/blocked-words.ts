@@ -12,6 +12,7 @@ import {
   parseBlockedWord,
   parseSharedBlockedWords,
   projectBlockedWords,
+  replaceBotBlockedWordsInShared,
   sameBlockedWords,
   sameFilterWords,
   sameWordList,
@@ -239,6 +240,22 @@ export async function syncBlockedWords(dir: string, apply: BlockedWordApply = {}
   if (botDirty) await writeBot(dir, projected.bot, apply);
   if (askDirty) await writeAsk(dir, projected.ask, askDisk, apply);
   return next;
+}
+
+/**
+ * An import replaced the bot's filter set. Replace the bot's contribution to
+ * the shared list, then write the result to every feature copy so the next
+ * union sync has nothing to resurrect.
+ */
+export async function replaceBotBlockedWords(
+  dir: string,
+  before: readonly FilterWord[],
+  after: readonly FilterWord[],
+  apply: BlockedWordApply = {},
+): Promise<SharedBlockedWords> {
+  const saved = exists(sharedPath(dir)) ? parseSharedBlockedWords(readJson(sharedPath(dir))) : null;
+  const next = replaceBotBlockedWordsInShared(saved, before, after);
+  return saveSharedBlockedWords(dir, next, apply);
 }
 
 /** Replace the shared list from the window, then update each feature. */

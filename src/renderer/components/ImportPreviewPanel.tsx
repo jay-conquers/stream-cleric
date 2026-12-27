@@ -39,7 +39,7 @@ export function ImportPreviewPanel({
   const { busy, error, setError, run } = useAsyncAction("Import failed.");
   const ready = previewHasWork(preview);
   const notes =
-    preview.filters != null && !preview.notes.includes(FILTERS_REPLACE_NOTE)
+    preview.filters != null && !preview.filtersChange && !preview.notes.includes(FILTERS_REPLACE_NOTE)
       ? [...preview.notes, FILTERS_REPLACE_NOTE]
       : preview.notes;
   const collisions = [
@@ -101,22 +101,18 @@ export function ImportPreviewPanel({
       {ready ? (
         <div data-testid="import-preview-add">
           <p className="count">Will be added</p>
-          <PreviewNames id="commands" names={addCommands.map((command) => `!${command.name}`)} />
+          <PreviewCommands commands={addCommands} />
           <PreviewNames id="timers" names={addTimers.map((timer) => timer.name)} />
           <PreviewNames id="regulars" names={addRegulars} />
           <PreviewNames id="quotes" names={preview.quotes.map((quote) => quote.text)} />
-          <PreviewNames id="effects" names={preview.effects.map((effect) => effect.title)} />
+          <PreviewEffects effects={preview.effects} />
           <PreviewNames
             id="rewards"
             names={preview.twitchRewards.map((reward) => `${reward.title}${reward.cost > 0 ? ` · ${reward.cost} pts` : ""}`)}
           />
-          {preview.filters != null ? (
-            <p className="count" data-testid="import-preview-filters">
-              Spam protection settings
-            </p>
-          ) : null}
         </div>
       ) : null}
+      {preview.filters != null ? <PreviewFilters preview={preview} /> : null}
       {collisions.length > 0 ? (
         <div data-testid="import-preview-collisions">
           <p className="count">Already saved</p>
@@ -155,6 +151,69 @@ export function ImportPreviewPanel({
       ) : null}
       {error ? <p className="form-error">{error}</p> : null}
       {result ? <p className="count" data-testid="import-result">{result}</p> : null}
+    </div>
+  );
+}
+
+/** The commands with the fields Apply will save: response, level, and cooldowns. */
+function PreviewCommands({ commands }: { commands: ImportPreview["commands"] }) {
+  if (commands.length === 0) return null;
+  const shown = commands.slice(0, 8);
+  return (
+    <div data-testid="import-preview-commands">
+      <p className="count">{plural(commands.length, "command")}</p>
+      <ul className="count">
+        {shown.map((command) => (
+          <li key={`command-${command.id}-${command.name}`}>
+            <strong>!{command.name}</strong>
+            <span>
+              {" · "}
+              {command.level} · {command.cooldownSec}s cooldown
+              {command.userCooldownSec > 0 ? ` · ${command.userCooldownSec}s per person` : ""}
+            </span>
+            <p>{command.response.trim() ? `Response: ${command.response}` : "No response yet."}</p>
+            {command.keywords && command.keywords.length > 0 ? <p>Keywords: {command.keywords.join(", ")}</p> : null}
+          </li>
+        ))}
+        {commands.length > shown.length ? <li>and {commands.length - shown.length} more</li> : null}
+      </ul>
+    </div>
+  );
+}
+
+/** Firebot effects with the local file Apply will copy. */
+function PreviewEffects({ effects }: { effects: ImportPreview["effects"] }) {
+  if (effects.length === 0) return null;
+  const shown = effects.slice(0, 8);
+  return (
+    <div data-testid="import-preview-effects">
+      <p className="count">{plural(effects.length, "effect")}</p>
+      <ul className="count">
+        {shown.map((effect) => (
+          <li key={`effect-${effect.twitchId}-${effect.title}`}>
+            <strong>{effect.title}</strong>
+            <p>{effect.filePath}</p>
+          </li>
+        ))}
+        {effects.length > shown.length ? <li>and {effects.length - shown.length} more</li> : null}
+      </ul>
+    </div>
+  );
+}
+
+/** The filter replace is its own section, naming the concrete consequences. */
+function PreviewFilters({ preview }: { preview: ImportPreview }) {
+  const lines =
+    preview.filtersChange?.lines ??
+    (preview.filters != null ? ["Spam protection settings will be replaced with the imported ones.", FILTERS_REPLACE_NOTE] : []);
+  return (
+    <div data-testid="import-preview-filters">
+      <p className="count">Spam protection settings will be replaced</p>
+      <ul className="count">
+        {lines.map((line, index) => (
+          <li key={`filters-${index}-${line}`}>{line}</li>
+        ))}
+      </ul>
     </div>
   );
 }

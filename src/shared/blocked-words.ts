@@ -159,6 +159,35 @@ export function migrateBlockedWords(saved: SharedBlockedWords | null, sources: B
   };
 }
 
+/**
+ * Apply an import's filter replace to the shared list. The bot's blocked words
+ * are replaced with `after`; a word the bot contributed before and no longer
+ * contributes now is removed from the shared list, while words outside the
+ * bot's old contribution stay. The caller then writes the result to the shared
+ * store and every feature copy, so a later union sync cannot resurrect one.
+ */
+export function replaceBotBlockedWordsInShared(
+  saved: SharedBlockedWords | null,
+  before: readonly FilterWord[],
+  after: readonly FilterWord[],
+): SharedBlockedWords {
+  const beforeWords = new Set(wordsFrom(before).map((word) => word.word));
+  const afterWords = wordsFrom(after);
+  const afterKeys = new Set(afterWords.map((word) => word.word));
+  // Drop the bot's old contribution and anything it now re-imports, then put
+  // the imported rows first so their action and timeout win over a stale copy.
+  const kept = saved ? saved.words.filter((word) => !beforeWords.has(word.word) && !afterKeys.has(word.word)) : [];
+  const words = wordsFrom([...afterWords, ...kept]);
+  const base: SharedBlockedWords = saved ?? {
+    words: [],
+    bot: true,
+    speech: true,
+    ask: true,
+    migrated: true,
+  };
+  return { ...base, words, migrated: true };
+}
+
 /** The list each feature should enforce. An off switch yields an empty list. */
 export function projectBlockedWords(shared: SharedBlockedWords): BlockedWordProjection {
   const speech = shared.speech ? shared.words.map((word) => word.word).slice(0, 100) : [];

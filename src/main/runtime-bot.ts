@@ -8,7 +8,8 @@ import type { BotInvokeInput, BotInvokeResult } from "../shared/bot-invoke.ts";
 import { sharedBlockedFromInput, type SharedBlockedWords } from "../shared/blocked-words.ts";
 import { redactError } from "../shared/redact.ts";
 import type { BotLinkView } from "./bot-link";
-import { saveSharedBlockedWords, syncBlockedWords } from "./blocked-words";
+import { saveSharedBlockedWords, syncBlockedWords, replaceBotBlockedWords } from "./blocked-words";
+import type { FilterWord } from "../shared/bot-model";
 import { AccountDeskService } from "./account-desk-service";
 import { stopEmbeddedBot, useEmbeddedBot } from "./stages/bot";
 import type { YoutubeDeskState } from "./youtube/desk";
@@ -202,6 +203,14 @@ export class RuntimeBot extends RuntimeChat {
       const next = sharedBlockedFromInput(input, current);
       return saveSharedBlockedWords(dir, next, apply);
     });
+  }
+
+  /** An import replaced the bot's filters: replace its contribution to the shared blocked-word list too. */
+  replaceImportedBlockedWords(before: readonly FilterWord[], after: readonly FilterWord[]): Promise<void> {
+    return this.withBlockedWords(async (dir, apply) => {
+      await replaceBotBlockedWords(dir, before, after, apply);
+      return syncBlockedWords(dir, apply);
+    }).then(() => undefined);
   }
 
   private async withBlockedWords(

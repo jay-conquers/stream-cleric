@@ -28,6 +28,7 @@ function preview(patch: Partial<ImportPreview> = {}): ImportPreview {
     effects: [],
     twitchRewards: [],
     filters: null,
+    filtersChange: null,
     regulars: [],
     quotes: [],
     collisions: { commands: [], timers: [], regulars: [] },
@@ -144,6 +145,31 @@ describe("the shared import preview", () => {
     expect(shown).toContain("Replace the ones I already have");
     expect(shown).toContain("A line that could not be imported.");
     expect(shown).toContain("Confirm import");
+  });
+
+  it("shows the fields Apply will save, effect file paths, and the filter consequences", () => {
+    const value = preview({
+      commands: [{ ...COMMAND, response: "Go see {user}", level: "mod", cooldownSec: 12 }],
+      effects: [{ twitchId: "", title: "Clip", action: "video", filePath: "/clips/a.mp4", volume: 100 }],
+      filters: { ...IDLE_BOT.filters },
+      filtersChange: {
+        replaces: true,
+        lines: [
+          "Spam protection settings will be replaced with the imported ones.",
+          "Blocked words are shared with Speech and Ask, so this change also affects their filtering.",
+        ],
+        blockedWordsChanged: true,
+        blockedWordsAdded: ["new"],
+        blockedWordsRemoved: ["old"],
+      },
+    });
+    const shown = plain(renderToStaticMarkup(createElement(ImportPreviewPanel, { preview: value })));
+    expect(shown).toContain("Response: Go see {user}");
+    expect(shown).toContain("mod");
+    expect(shown).toContain("12s cooldown");
+    expect(shown).toContain("/clips/a.mp4");
+    expect(shown).toContain("Spam protection settings will be replaced");
+    expect(shown).toContain("Blocked words are shared with Speech and Ask");
   });
 
   it("keeps filters-only previews confirmable and shows the replace note", async () => {

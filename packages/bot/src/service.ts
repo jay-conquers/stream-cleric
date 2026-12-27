@@ -87,6 +87,26 @@ export class BotService extends BotChat {
     };
   }
 
+  /**
+   * The portal's copy of the snapshot. A chat hook's URL is a credential: it
+   * can post through the hook from anywhere. Only the portal copy blanks it
+   * (the way `secret` is already blanked); the desk's own snapshot below keeps
+   * the real URL so the owner can still edit the hook.
+   */
+  portalSnapshot(portalPort: number): BotSnapshot {
+    const snapshot = this.snapshot(portalPort);
+    return {
+      ...snapshot,
+      hooks: snapshot.hooks.map((hook) => ({
+        ...hook,
+        url: "",
+        urlSet: hook.url.length > 0,
+        secret: "",
+        secretSet: hook.secretSet === true || hook.secret.length > 0,
+      })),
+    };
+  }
+
   /** Portal moderators may author commands, timers, and filters only when the owner turned it on. */
   portalWritesAllowed(): boolean {
     return this.file.portalModeratorWrites;

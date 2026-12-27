@@ -411,7 +411,7 @@ export class BotEditing extends BotState {
     const row = asRecord(payload) ?? {};
     const overwrite = row.overwrite === true;
     const commands = Array.isArray(row.commands)
-      ? row.commands.map(normalizeCommand).filter((item): item is BotCommand => item !== null && item.response.trim().length > 0).slice(0, 200)
+      ? row.commands.map(normalizeCommand).filter((item): item is BotCommand => item !== null).slice(0, 200)
       : [];
     const timers = Array.isArray(row.timers)
       ? row.timers.map(normalizeTimer).filter((item): item is BotTimer => item !== null).slice(0, 100)

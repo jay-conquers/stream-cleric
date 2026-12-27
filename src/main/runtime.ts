@@ -55,8 +55,10 @@ export class Runtime extends RuntimeBot {
         commands: snapshot.commands.map((command) => command.name),
         timers: snapshot.timers.map((timer) => timer.name),
         regulars: snapshot.regulars,
+        filters: snapshot.filters,
       };
     },
+    replaceBlockedWords: (before, after) => this.replaceImportedBlockedWords(before, after),
   });
   private readonly assistant = new AssistantDesk({
     configDir: () => path.dirname(this.settings.file),
