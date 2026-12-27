@@ -287,3 +287,40 @@ describe("export racing a publish (export/publish race)", () => {
     expect(saved.exportBundle).toBe(result.bundleName);
   });
 });
+
+describe("export after publish (#794)", () => {
+  it("exports a published run, stamping the export without disturbing the publish record", async () => {
+    const configDir = tempDir();
+    const destination = tempDir();
+    const { runId, runDir } = makeRun(configDir);
+    const reviewFile = path.join(runDir, HIGHLIGHTS_REVIEW_FILE);
+    // A run that published first: rendered reel, then published.
+    fs.writeFileSync(
+      reviewFile,
+      JSON.stringify({ version: 1, state: "published", reelTitleLine: "Reel", vodTitleLine: "VOD", updatedAt: 5_000, publishedAt: 4_000, publishedVideoId: "video-123" }),
+    );
+    const service = makeService(configDir, destination);
+
+    const result = await service.exportRun(runId);
+
+    // The bundle landed and the export stamp was recorded.
+    expect(fs.existsSync(path.join(result.folder, "reel.mp4"))).toBe(true);
+    const saved = JSON.parse(fs.readFileSync(reviewFile, "utf8")) as Record<string, unknown>;
+    expect(typeof saved.exportedAt).toBe("number");
+    expect(saved.exportBundle).toBe(result.bundleName);
+    // The publish record is untouched: a publish-first run keeps its state and
+    // its video id, so a later publish still reads `published` and refuses.
+    expect(saved.state).toBe("published");
+    expect(saved.publishedVideoId).toBe("video-123");
+    expect(saved.publishedAt).toBe(4_000);
+  });
+
+  it("still refuses an approved (unrendered) run", async () => {
+    const configDir = tempDir();
+    const destination = tempDir();
+    const { runId } = makeRun(configDir, { state: "approved" });
+    const service = makeService(configDir, destination);
+
+    await expect(service.exportRun(runId)).rejects.toThrow(/render the reel before exporting/i);
+  });
+});

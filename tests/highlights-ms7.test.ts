@@ -241,7 +241,7 @@ function writeVodOption(runDir: string, key: string, option: "option-a" | "optio
 }
 
 describe("MS-7 per-source publish", () => {
-  it("identifies each source from its own start and length, and dedupes a shared video to one set call", async () => {
+  it("identifies each source from its own start and length, and sends each shared video's own pick separately (#795)", async () => {
     const { configDir, runId, runDir } = makeMultiRun({
       sources: [
         { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
@@ -259,13 +259,15 @@ describe("MS-7 per-source publish", () => {
     const result = await service.publishRun(runId);
     expect(identifyVod).toHaveBeenCalledWith({ startMs: 1_000, durationSec: 600 });
     expect(identifyVod).toHaveBeenCalledWith({ startMs: 7_200_000, durationSec: 900 });
-    // One shared target, one thumbnail set, two per-source outcomes.
-    expect(setThumbnail).toHaveBeenCalledTimes(1);
+    // One shared video, but each source sends its OWN pick's file in its OWN
+    // call: a `set` never transfers between sources.
+    expect(setThumbnail).toHaveBeenCalledTimes(2);
     expect(setThumbnail).toHaveBeenCalledWith({ videoId: "shared-vod", imagePath: expect.stringContaining(vodThumbnailOptionFileName("s1", "option-a")) });
+    expect(setThumbnail).toHaveBeenCalledWith({ videoId: "shared-vod", imagePath: expect.stringContaining(vodThumbnailOptionFileName("s2", "option-b")) });
     expect(result.review.state).toBe("published");
     expect(result.review.vodThumbnails).toEqual([
-      { sourceKey: "s1", outcome: "set", videoId: "shared-vod" },
-      { sourceKey: "s2", outcome: "set", videoId: "shared-vod" },
+      { sourceKey: "s1", outcome: "set", videoId: "shared-vod", pick: "option-a" },
+      { sourceKey: "s2", outcome: "set", videoId: "shared-vod", pick: "option-b" },
     ]);
   });
 
@@ -316,7 +318,7 @@ describe("MS-7 per-source publish", () => {
     expect(result.review.publishedVideoId).toBe("video-1");
     expect(setThumbnail).toHaveBeenCalledTimes(1);
     expect(result.review.vodThumbnails).toEqual([
-      { sourceKey: "s1", outcome: "set", videoId: "vod-1000" },
+      { sourceKey: "s1", outcome: "set", videoId: "vod-1000", pick: "option-a" },
       { sourceKey: "s2", outcome: "skipped-no-pick", note: "Stream 2's VOD: no thumbnail pick — left as-is" },
       { sourceKey: "s3", outcome: "skipped-not-identified", note: "Stream 3's VOD: No upload matches this stream." },
     ]);
@@ -370,10 +372,10 @@ describe("MS-7 per-source publish", () => {
     // The recorded set was for X, but this source now identifies Y: set Y.
     expect(setThumbnail).toHaveBeenCalledTimes(1);
     expect(setThumbnail).toHaveBeenCalledWith({ videoId: "video-Y", imagePath: expect.stringContaining("vod-s1-option-a.jpg") });
-    expect(result.review.vodThumbnails?.[0]).toEqual({ sourceKey: "s1", outcome: "set", videoId: "video-Y" });
+    expect(result.review.vodThumbnails?.[0]).toEqual({ sourceKey: "s1", outcome: "set", videoId: "video-Y", pick: "option-a" });
   });
 
-  it("honors a prior `set` when its recorded video matches the re-identified video", async () => {
+  it("honors a prior `set` when its recorded video AND pick match the current state", async () => {
     const { configDir, runId, runDir } = makeMultiRun({
       sources: [
         { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
@@ -383,7 +385,7 @@ describe("MS-7 per-source publish", () => {
       picks: [{ startSec: 10, endSec: 30 }],
       review: review("rendered", {
         chosenVodThumbnails: { s1: "option-a" },
-        vodThumbnails: [{ sourceKey: "s1", outcome: "set", videoId: "video-Y" }],
+        vodThumbnails: [{ sourceKey: "s1", outcome: "set", videoId: "video-Y", pick: "option-a" }],
       }),
     });
     writeVodOption(runDir, "s1", "option-a");
@@ -396,7 +398,35 @@ describe("MS-7 per-source publish", () => {
     const service = makeService(configDir, provider({ identifyVod, setThumbnail }));
     const result = await service.publishRun(runId);
     expect(setThumbnail).not.toHaveBeenCalled();
-    expect(result.review.vodThumbnails?.[0]).toEqual({ sourceKey: "s1", outcome: "set", videoId: "video-Y" });
+    expect(result.review.vodThumbnails?.[0]).toEqual({ sourceKey: "s1", outcome: "set", videoId: "video-Y", pick: "option-a" });
+  });
+
+  it("does not honor a prior `set` whose pick no longer matches: the new pick is sent (#795)", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      probes: { s1: 600, s2: 600 },
+      picks: [{ startSec: 10, endSec: 30 }],
+      review: review("rendered", {
+        chosenVodThumbnails: { s1: "option-b" },
+        vodThumbnails: [{ sourceKey: "s1", outcome: "set", videoId: "video-Y", pick: "option-a" }],
+      }),
+    });
+    writeVodOption(runDir, "s1", "option-b");
+    const identifyVod = vi.fn(async ({ startMs }: { startMs: number }): Promise<VodIdentification> => (
+      startMs === 1_000
+        ? { kind: "identified", videoId: "video-Y" }
+        : { kind: "not-identified", reason: "No upload matches this stream." }
+    ));
+    const setThumbnail = vi.fn(async () => undefined);
+    const service = makeService(configDir, provider({ identifyVod, setThumbnail }));
+    const result = await service.publishRun(runId);
+    // The prior set sent option-a, but the current pick is option-b: re-send.
+    expect(setThumbnail).toHaveBeenCalledTimes(1);
+    expect(setThumbnail).toHaveBeenCalledWith({ videoId: "video-Y", imagePath: expect.stringContaining("vod-s1-option-b.jpg") });
+    expect(result.review.vodThumbnails?.[0]).toEqual({ sourceKey: "s1", outcome: "set", videoId: "video-Y", pick: "option-b" });
   });
 
   it("does not honor a prior `set` row written without a videoId", async () => {
@@ -423,7 +453,92 @@ describe("MS-7 per-source publish", () => {
     const result = await service.publishRun(runId);
     expect(setThumbnail).toHaveBeenCalledTimes(1);
     expect(setThumbnail).toHaveBeenCalledWith({ videoId: "video-Y", imagePath: expect.stringContaining("vod-s1-option-a.jpg") });
-    expect(result.review.vodThumbnails?.[0]).toEqual({ sourceKey: "s1", outcome: "set", videoId: "video-Y" });
+    expect(result.review.vodThumbnails?.[0]).toEqual({ sourceKey: "s1", outcome: "set", videoId: "video-Y", pick: "option-a" });
+  });
+
+  it("does not honor a legacy prior `set` row with no recorded pick: the thumbnail is re-sent (#795)", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      probes: { s1: 600, s2: 600 },
+      picks: [{ startSec: 10, endSec: 30 }],
+      review: review("rendered", {
+        chosenVodThumbnails: { s1: "option-a" },
+        // A `set` row written before the `pick` field existed.
+        vodThumbnails: [{ sourceKey: "s1", outcome: "set", videoId: "video-Y" }],
+      }),
+    });
+    writeVodOption(runDir, "s1", "option-a");
+    const identifyVod = vi.fn(async ({ startMs }: { startMs: number }): Promise<VodIdentification> => (
+      startMs === 1_000
+        ? { kind: "identified", videoId: "video-Y" }
+        : { kind: "not-identified", reason: "No upload matches this stream." }
+    ));
+    const setThumbnail = vi.fn(async () => undefined);
+    const service = makeService(configDir, provider({ identifyVod, setThumbnail }));
+    const result = await service.publishRun(runId);
+    // No recorded pick means the prior set cannot be trusted: re-send.
+    expect(setThumbnail).toHaveBeenCalledTimes(1);
+    expect(setThumbnail).toHaveBeenCalledWith({ videoId: "video-Y", imagePath: expect.stringContaining("vod-s1-option-a.jpg") });
+    expect(result.review.vodThumbnails?.[0]).toEqual({ sourceKey: "s1", outcome: "set", videoId: "video-Y", pick: "option-a" });
+  });
+
+  it("excludes the recorded reel from every source's identification on resume (#791)", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      probes: { s1: 600, s2: 600 },
+      picks: [{ startSec: 10, endSec: 30 }],
+      review: review("rendered"),
+    });
+    fs.writeFileSync(
+      path.join(runDir, "upload.json"),
+      JSON.stringify({ version: 1, sessionUri: "https://upload.example/session", totalBytes: 4, updatedAt: 1, videoId: "video-1" }),
+    );
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "not-identified", reason: "No upload matches this stream." }));
+    const service = makeService(configDir, provider({ identifyVod }));
+    await service.publishRun(runId);
+    // The reel id threads through to each source's identification.
+    expect(identifyVod).toHaveBeenCalledWith({ startMs: 1_000, durationSec: 600, excludeVideoId: "video-1" });
+    expect(identifyVod).toHaveBeenCalledWith({ startMs: 2_000, durationSec: 600, excludeVideoId: "video-1" });
+  });
+
+  it("re-identifies each source excluding the adopted reel on the session-expired adoption path (#791 M1)", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      probes: { s1: 600, s2: 600 },
+      picks: [{ startSec: 10, endSec: 30 }],
+      review: review("rendered"),
+    });
+    // A resume whose record has a session but no video id: the #774 premise.
+    fs.writeFileSync(
+      path.join(runDir, "upload.json"),
+      JSON.stringify({ version: 1, sessionUri: "https://upload.example/expired", totalBytes: 4, updatedAt: 1 }),
+    );
+    const uploadFile = vi.fn<UploadsProvider["uploadFile"]>()
+      .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" });
+    const findUploadedReel = vi.fn<UploadsProvider["findUploadedReel"]>(async () => ({ kind: "found", videoId: "video-1" }));
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "not-identified", reason: "No upload matches this stream." }));
+    const noProbeMedia = {
+      probe: async () => ({ ok: false as const, error: "probe not available in tests" }),
+    } as unknown as MediaRunner;
+    const service = makeService(configDir, provider({ uploadFile, findUploadedReel, identifyVod }), noProbeMedia);
+
+    await service.publishRun(runId);
+
+    // Pre-upload: each source identified with no exclusion. After the adopted id
+    // is known, each source is re-identified excluding it.
+    expect(identifyVod).toHaveBeenCalledWith({ startMs: 1_000, durationSec: 600 });
+    expect(identifyVod).toHaveBeenCalledWith({ startMs: 2_000, durationSec: 600 });
+    expect(identifyVod).toHaveBeenCalledWith({ startMs: 1_000, durationSec: 600, excludeVideoId: "video-1" });
+    expect(identifyVod).toHaveBeenCalledWith({ startMs: 2_000, durationSec: 600, excludeVideoId: "video-1" });
   });
 
   it("does not let one source's missing file poison a shared target's second source", async () => {
@@ -446,7 +561,36 @@ describe("MS-7 per-source publish", () => {
     expect(setThumbnail).toHaveBeenCalledWith({ videoId: "shared-vod", imagePath: expect.stringContaining("vod-s2-option-b.jpg") });
     expect(result.review.vodThumbnails).toEqual([
       { sourceKey: "s1", outcome: "failed", note: "Stream 1's VOD: The VOD thumbnail file was missing." },
-      { sourceKey: "s2", outcome: "set", videoId: "shared-vod" },
+      { sourceKey: "s2", outcome: "set", videoId: "shared-vod", pick: "option-b" },
+    ]);
+  });
+
+  it("records a source's own missing file, not a shared provider failure (#795)", async () => {
+    const { configDir, runId, runDir } = makeMultiRun({
+      sources: [
+        { key: "s1", source: { kind: "file", path: "/recordings/a.mp4", startMs: 1_000 } },
+        { key: "s2", source: { kind: "file", path: "/recordings/b.mp4", startMs: 2_000 } },
+      ],
+      probes: { s1: 600, s2: 600 },
+      picks: [{ startSec: 10, endSec: 30 }, { startSec: 100, endSec: 130, sourceKey: "s2" }],
+      review: review("rendered", { chosenVodThumbnails: { s1: "option-a", s2: "option-b" } }),
+    });
+    // Both sources identify the same video. The first source's file exists and
+    // its set fails at the provider; the second source's file is never written.
+    writeVodOption(runDir, "s1", "option-a");
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "shared-vod" }));
+    const setThumbnail = vi.fn(async ({ imagePath }: { videoId: string; imagePath: string }) => {
+      if (imagePath.includes(vodThumbnailOptionFileName("s1", "option-a"))) throw new Error("provider down");
+      return undefined;
+    });
+    const service = makeService(configDir, provider({ identifyVod, setThumbnail }));
+    const result = await service.publishRun(runId);
+    // Only the first source's set was attempted. The second source's outcome is
+    // its own missing-file failure, never the shared provider message.
+    expect(setThumbnail).toHaveBeenCalledTimes(1);
+    expect(result.review.vodThumbnails).toEqual([
+      { sourceKey: "s1", outcome: "failed", note: "Stream 1's VOD: provider down" },
+      { sourceKey: "s2", outcome: "failed", note: "Stream 2's VOD: The VOD thumbnail file was missing." },
     ]);
   });
 

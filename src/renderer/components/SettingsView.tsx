@@ -604,8 +604,9 @@ export function SettingsView({
   });
   // The uploads line follows the desk's own saved login (#433): nothing before
   // a connect, the allow prompt while that login cannot upload, and a quiet
-  // line once it can. An older file with no recorded scopes still counts as
-  // able to upload, matching the upload path's rule.
+  // line once it can. The upload scope is granted only by the explicit
+  // allow-uploads action, so a legacy record with no recorded scopes shows
+  // uploads as not allowed — the prompt to run allow-uploads.
   const youtubeUploadsNote = uploadsPromptNote({
     connected: youtubeDesk?.connected === true,
     canUpload: youtubeScopesCanUpload(youtubeDesk?.scopes ?? []),

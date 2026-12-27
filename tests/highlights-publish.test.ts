@@ -131,6 +131,20 @@ describe("VOD identification", () => {
     expect(VOD_WINDOW_AFTER_MS).toBe(6 * 60 * 60_000);
   });
 
+  it("excludes one video id from candidacy, so the run's own reel can never match (#791)", () => {
+    const startMs = 10_000;
+    const durationSec = 600;
+    const reel = { videoId: "reel-1", publishedAtMs: startMs + 5 * 60_000, durationSec: 600, title: "The Reel" };
+    const vod = { videoId: "vod-9", publishedAtMs: startMs + 6 * 60_000, durationSec: 605, title: "VOD 9" };
+    // Both would match on window + duration; the reel is excluded, leaving the VOD.
+    expect(identifyVod({ videos: [reel, vod], startMs, durationSec, excludeVideoId: "reel-1" }))
+      .toEqual({ kind: "identified", videoId: "vod-9" });
+    // The reel as the ONLY candidate is excluded → not-identified, never the reel.
+    expect(identifyVod({ videos: [reel], startMs, durationSec, excludeVideoId: "reel-1" }).kind).toBe("not-identified");
+    // Without an exclusion the two candidates are ambiguous, exactly as before.
+    expect(identifyVod({ videos: [reel, vod], startMs, durationSec }).kind).toBe("not-identified");
+  });
+
   it("builds the twitch and youtube VOD links", () => {
     expect(twitchVodUrl("123")).toBe("https://www.twitch.tv/videos/123");
     expect(youtubeWatchUrl("abc")).toBe("https://www.youtube.com/watch?v=abc");
@@ -333,6 +347,35 @@ describe("HighlightsService.publishRun", () => {
     expect(uploadFile).not.toHaveBeenCalled();
     expect(result.review.state).toBe("published");
     expect(result.review.publishedVideoId).toBe("video-9");
+  });
+
+  it("excludes the recorded reel from VOD identification on resume, identifying the true VOD (#791)", async () => {
+    const record = { version: 1, sessionUri: "https://upload.example/session", totalBytes: 4, updatedAt: 1, videoId: "video-1" };
+    const { configDir, runId } = makeRun(review("rendered", { chosenVodThumbnail: "option-a" }), { uploadSession: record });
+    // The channel's own uploads hold the just-uploaded reel (video-1) and the
+    // true VOD (vod-9), both inside the window and duration tolerance.
+    const videos = [
+      { videoId: "video-1", publishedAtMs: 1_000, durationSec: 60, title: "The Reel" },
+      { videoId: "vod-9", publishedAtMs: 61_000, durationSec: 60, title: "VOD 9" },
+    ];
+    const identifyVodProvider = vi.fn(async (input: { startMs: number; durationSec: number; excludeVideoId?: string }) =>
+      identifyVod({ videos, ...input }));
+    const setThumbnail = vi.fn(async () => undefined);
+    const service = makeService(configDir, provider({ identifyVod: identifyVodProvider, setThumbnail }));
+    const result = await service.publishRun(runId);
+    // The reel id is threaded as the exclusion.
+    expect(identifyVodProvider).toHaveBeenCalledWith(expect.objectContaining({ excludeVideoId: "video-1" }));
+    // The true VOD is identified and its thumbnail set, never the reel.
+    expect(result.review.vodThumbnail).toBe("set");
+    expect(setThumbnail).toHaveBeenCalledWith({ videoId: "vod-9", imagePath: expect.stringContaining("option-a.jpg") });
+  });
+
+  it("does not exclude anything when there is no recorded video id", async () => {
+    const { configDir, runId } = makeRun(review("rendered"));
+    const identifyVodProvider = vi.fn(async (): Promise<VodIdentification> => ({ kind: "not-identified", reason: "No upload matches this stream." }));
+    const service = makeService(configDir, provider({ identifyVod: identifyVodProvider }));
+    await service.publishRun(runId);
+    expect(identifyVodProvider).toHaveBeenCalledWith({ startMs: 1_000, durationSec: 60 });
   });
 
   it("persists the publish from a fresh read, preserving a concurrent exportedAt stamp", async () => {
@@ -556,6 +599,60 @@ describe("HighlightsService.publishRun", () => {
         // The persisted title is preferred over the rebuilt metadata title.
         expect(findUploadedReel).toHaveBeenCalledWith(expect.objectContaining({ title: "Original title" }));
         expect(result.review.publishedVideoId).toBe("video-9");
+      });
+    });
+
+    describe("send-back: adoption re-identifies the VOD (#791 M1)", () => {
+      // The adoption path (session-expired → reconcile → adopt the found reel)
+      // produces a video id that was never in the record at publish start, so
+      // the pre-upload identification was not excluded. The thumbnail step must
+      // re-identify with that id excluded, so the reel is never mistaken for the
+      // VOD it was cut from.
+      it("sets the VOD thumbnail on the true VOD, never the adopted reel", async () => {
+        const { configDir, runId } = makeRun(review("rendered", { chosenVodThumbnail: "option-a" }), { uploadSession: expiredSession });
+        const uploadFile = vi.fn<UploadsProvider["uploadFile"]>()
+          .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" });
+        const findUploadedReel = vi.fn<UploadsProvider["findUploadedReel"]>(async () => ({ kind: "found", videoId: "video-1" }));
+        // The channel list holds the just-adopted reel AND the true VOD, both in
+        // window and duration tolerance: without the exclusion the reel alone
+        // would "identify" as the VOD.
+        const videos = [
+          { videoId: "video-1", publishedAtMs: 1_000, durationSec: 60, title: "The Reel" },
+          { videoId: "vod-9", publishedAtMs: 61_000, durationSec: 60, title: "VOD 9" },
+        ];
+        const identifyVodProvider = vi.fn(async (input: { startMs: number; durationSec: number; excludeVideoId?: string }) =>
+          identifyVod({ videos, ...input }));
+        const setThumbnail = vi.fn(async () => undefined);
+        const service = makeService(configDir, provider({ uploadFile, findUploadedReel, identifyVod: identifyVodProvider, setThumbnail }));
+
+        const result = await service.publishRun(runId);
+
+        // The pre-upload identification is unexcluded; the thumbnail
+        // identification re-runs excluding the adopted id.
+        expect(identifyVodProvider).toHaveBeenCalledWith({ startMs: 1_000, durationSec: 60 });
+        expect(identifyVodProvider).toHaveBeenCalledWith({ startMs: 1_000, durationSec: 60, excludeVideoId: "video-1" });
+        expect(result.review.vodThumbnail).toBe("set");
+        expect(setThumbnail).toHaveBeenCalledWith({ videoId: "vod-9", imagePath: expect.stringContaining("option-a.jpg") });
+        expect(setThumbnail).not.toHaveBeenCalledWith(expect.objectContaining({ videoId: "video-1" }));
+      });
+
+      it("skips the VOD thumbnail as not-identified when the adopted reel is the only candidate", async () => {
+        const { configDir, runId } = makeRun(review("rendered", { chosenVodThumbnail: "option-a" }), { uploadSession: expiredSession });
+        const uploadFile = vi.fn<UploadsProvider["uploadFile"]>()
+          .mockResolvedValueOnce({ ok: false as const, kind: "session-expired" as const, message: "expired" });
+        const findUploadedReel = vi.fn<UploadsProvider["findUploadedReel"]>(async () => ({ kind: "found", videoId: "video-1" }));
+        // Only the reel is a candidate: after exclusion, nothing identifies, and
+        // the VOD thumbnail is skipped — never set on the reel.
+        const videos = [{ videoId: "video-1", publishedAtMs: 1_000, durationSec: 60, title: "The Reel" }];
+        const identifyVodProvider = vi.fn(async (input: { startMs: number; durationSec: number; excludeVideoId?: string }) =>
+          identifyVod({ videos, ...input }));
+        const setThumbnail = vi.fn(async () => undefined);
+        const service = makeService(configDir, provider({ uploadFile, findUploadedReel, identifyVod: identifyVodProvider, setThumbnail }));
+
+        const result = await service.publishRun(runId);
+
+        expect(result.review.vodThumbnail).toBe("skipped-not-identified");
+        expect(setThumbnail).not.toHaveBeenCalled();
       });
     });
   });

@@ -260,15 +260,22 @@ export const VOD_DURATION_TOLERANCE_SEC = 300;
  * window `[start − 15 min, end + 6 h]` and its duration is within a few
  * minutes of the run's. Exactly one candidate is identified; zero or more
  * than one is never a guess.
+ *
+ * `excludeVideoId` removes one video id from candidacy outright. A resumed
+ * publish passes the run's own uploaded reel id here, so the just-uploaded
+ * reel can never be mistaken for the VOD it was cut from.
  */
 export function identifyVod(input: {
   videos: readonly YoutubeOwnVideo[];
   startMs: number;
   durationSec: number;
+  /** A video id that can never be a candidate (the run's own reel, #791). */
+  excludeVideoId?: string;
 }): VodIdentification {
   const windowStart = input.startMs - VOD_WINDOW_BEFORE_MS;
   const windowEnd = input.startMs + input.durationSec * 1000 + VOD_WINDOW_AFTER_MS;
   const candidates = input.videos.filter((video) => {
+    if (input.excludeVideoId && video.videoId === input.excludeVideoId) return false;
     if (video.publishedAtMs < windowStart || video.publishedAtMs > windowEnd) return false;
     return Math.abs(video.durationSec - input.durationSec) <= VOD_DURATION_TOLERANCE_SEC;
   });
@@ -334,7 +341,7 @@ export interface UploadsProvider {
   /** `thumbnails.set` on a video with a local image file. */
   setThumbnail(input: { videoId: string; imagePath: string }): Promise<void>;
   /** Own-channel VOD identification: exactly one video id, or a human reason. */
-  identifyVod(input: { startMs: number; durationSec: number }): Promise<VodIdentification>;
+  identifyVod(input: { startMs: number; durationSec: number; excludeVideoId?: string }): Promise<VodIdentification>;
   /** Reconcile a session-expired resume against the channel's own uploads (#774). */
   findUploadedReel(input: { title: string; durationSec: number; notBeforeMs: number }): Promise<UploadedReelMatch>;
 }
@@ -384,9 +391,9 @@ export function uploadsProvider(deps: UploadsProviderDeps): UploadsProvider {
       const contentType = IMAGE_MIME[path.extname(imagePath).toLowerCase()] ?? "image/jpeg";
       await deps.client().setThumbnail({ videoId, bytes, contentType });
     },
-    identifyVod: async ({ startMs, durationSec }) => {
+    identifyVod: async ({ startMs, durationSec, excludeVideoId }) => {
       const videos = await deps.listVideos();
-      return identifyVod({ videos, startMs, durationSec });
+      return identifyVod({ videos, startMs, durationSec, excludeVideoId });
     },
     findUploadedReel: async ({ title, durationSec, notBeforeMs }) => {
       const videos = await deps.listVideos();

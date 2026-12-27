@@ -50,6 +50,13 @@ export interface VodThumbnailResult {
    * before this field existed, which are never honored as set.
    */
   videoId?: string;
+  /**
+   * The chosen option a successful `set` sent (#795). A `set` row records the
+   * pick whose file it sent, so a later re-entry honors it only when that is
+   * still the source's CURRENT pick. Absent on rows written before this field
+   * existed, which are never honored as set.
+   */
+  pick?: "option-a" | "option-b";
 }
 
 /** The per-source VOD option filename, beside today's shared reel options (#753 MS-7). */
@@ -234,6 +241,7 @@ export function parseReview(value: unknown): HighlightsReview | null {
         outcome: outcome.outcome,
         ...(typeof outcome.note === "string" ? { note: outcome.note } : {}),
         ...(outcome.outcome === "set" && typeof outcome.videoId === "string" && outcome.videoId ? { videoId: outcome.videoId } : {}),
+        ...(outcome.outcome === "set" && (outcome.pick === "option-a" || outcome.pick === "option-b") ? { pick: outcome.pick } : {}),
       });
     }
     if (outcomes.length > 0) review.vodThumbnails = outcomes;
