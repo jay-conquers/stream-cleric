@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-27 — Muse — v0.47.0 released (Adversarial Pass 2 remediation complete)
+
+- **Bump 5f63ce7 on main, tag v0.47.0 on the bump commit.** Same six-file bump shape as v0.46.0/v0.46.1 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.47.0). Cut from main @ 353669d, the AP2 Wave 3 closeout tip (PR #900 bookkeeping).
+- **Contents:** the complete Adversarial Pass 2 remediation on top of v0.46.1 — Wave 2 (all 26 Majors #778–#803 plus rider #872, PRs #874–#883) and Wave 3 (all Minors/Nits/residuals in batches 3A–3F, PRs #888–#900 incl. bookkeeping: socket-auth incl. the #778 absolute socket-session cap raised to 24h per Jay's Dec 27 ruling, MCP, bot, highlights pool/sweep, HL6, clip-pull/multi-source; plus #860–#866, #884, #890, and the T4-S3 discard-wins and T7-S1 ruling fixes). With this release every finding from the Dec 26–27 adversarial pass is fixed; the wave's closing verification sweep re-ran the audit's probes and closed 99/99 items.
+- **Release run 52149658009: all five jobs success on the first attempt** (gate, appimage, windows, macos, publish) — no re-runs, no flakes, no waivers in the release run itself. Pre-tag suite in the release clone: 4,099/4,101 under Python 3.12 — the two failures are the standing waived flakes, both log-verified timeout signatures (rvc-runtime download-progress, 20000ms; widget-registry browser, 30000ms Puppeteer); an isolated re-run had rvc-runtime green and widget-registry failing with the identical browser timeout. Release published 2026-12-27T18:13:20Z, not a draft, marked latest: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.47.0
+- **Artifact-verified:** AppImage sha256 three-way match — published SHA256SUMS.txt = downloaded release asset = the release run's release-linux artifact: 4da40052fa4b025a53443309d3c6303ecdb877988e5e8ff61b40faf6be803d79. All six assets present (AppImage, win exe, mac dmg, SHA256SUMS.txt, latest.yml, latest-linux.yml).
+- **Release body:** set by edit after publish to the CHANGELOG 0.47.0 prose.
+- **Costs:** the release cut itself is coordinator work (no OpenCode spend).
+- **Next / residuals:** Jay's Sun Dec 27 session installs v0.47.0 (superseding the run sheet's v0.46.1) for the setup + follow-up walkthrough + evening test stream. Residuals outside the sweep: #885–#887 (Ember spot-check follow-ups) remain open for a future small wave; SUSPECT items T3-S1/T3-S2/T6-S1 still held for live evidence (Nightbot token shape, StreamElements regulars body, Twitch out-of-range clip semantics — the last rides the #443 live spike).
+
 ## 2026-12-27 — Muse (AP2 Wave 2 coordinator): Batch 2E socket-auth cap & MCP grant merged (PR #882, `f6dc748`) — WAVE 2 COMPLETE
 
 - **#778, #779 closed — all 26 AP2 Majors plus the #872 rider are
