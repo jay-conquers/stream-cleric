@@ -118,6 +118,7 @@ const MCP_HIGHLIGHTS_SOURCE_ID = /^[a-f0-9]{16}$/;
  * cannot drift apart.
  */
 export const MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX = MAX_PROPOSED_PICKS;
+export const MCP_HIGHLIGHTS_COLLECTIONS_MAX = 100;
 export const MCP_HIGHLIGHTS_PROPOSAL_LINE_MAX = TITLE_LINE_MAX;
 export const MCP_HIGHLIGHTS_PROPOSAL_LINES_MAX = MAX_TITLE_OPTIONS;
 
@@ -1102,6 +1103,14 @@ export interface McpConfirmDetail {
   /** For a compilation start (#753 MS-8): the source count and total duration, so the scope is visible. */
   compilation?: { sourceCount: number; durationSec: number };
   /**
+   * For a compilation start (#810): the display names of the VODs that appear
+   * more than once among the chosen sessions. The sentence discloses them so
+   * the person's approval can carry the duplicate confirmation.
+   */
+  duplicateVodSources?: string[];
+  /** For a VOD thumbnail choose (#811): the chosen source's display name. */
+  sourceName?: string;
+  /**
    * For a highlights step the assistant is about to run or submit for: the
    * brain that step uses right now (none, model, or the user's agent). The
    * sentence for a model call is only used while the brain is `model`.
@@ -1505,7 +1514,10 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       if ("sources" in call) {
         const scope = call.sources.length === 1 ? "1 stream" : `${call.sources.length} streams`;
         const length = detail?.compilation ? `, about ${durationPhrase(detail.compilation.durationSec)} long` : "";
-        return `${who} wants to start a compilation from ${scope}${length}.`;
+        const duplicate = detail?.duplicateVodSources && detail.duplicateVodSources.length > 0
+          ? ` The VOD ${detail.duplicateVodSources.map((name) => `"${scrubPublicText(name, 200)}"`).join(", ")} appears more than once; approving includes both copies.`
+          : "";
+        return `${who} wants to start a compilation from ${scope}${length}.${duplicate}`;
       }
       return "sessionId" in call
         ? `${who} wants to start a highlights run on the session "${highlightRunPhrase(detail?.name, call.sessionId)}".`
@@ -1539,7 +1551,7 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     case "highlights_preferences_save":
       return call.aiPreferences === ""
         ? `${who} wants to clear the Highlights AI preferences.`
-        : `${who} wants to set the Highlights AI preferences (${call.aiPreferences.length.toLocaleString("en-US")} characters of guidance for picking and titling).`;
+        : `${who} wants to set the Highlights AI preferences to "${faithfulDigest(call.aiPreferences, 300)}" (guidance for picking and titling).`;
     case "highlights_propose_selection":
       // With the agent as the step's brain the call parks the run and calls no
       // model, so the sentence must not speak of a model or of spending.
@@ -1582,7 +1594,13 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       const run = highlightRunPhrase(detail?.name, call.runId);
       const option = call.option === "option-a" ? "option A" : "option B";
       if (call.target === "vod") {
-        const stream = call.sourceKey ? ` for stream ${scrubPublicText(call.sourceKey, 20).replace(/^s/, "")}` : "";
+        // On a compilation the sentence names the source's display name when
+        // the desk resolved it (#811); the raw key stays the fallback.
+        const stream = detail?.sourceName
+          ? ` for the stream "${scrubPublicText(detail.sourceName, 200)}"`
+          : call.sourceKey
+            ? ` for stream ${scrubPublicText(call.sourceKey, 20).replace(/^s/, "")}`
+            : "";
         return `${who} wants to choose VOD thumbnail ${option}${stream} for the highlights run "${run}".`;
       }
       return `${who} wants to choose thumbnail ${option} for the highlights run "${run}".`;
@@ -1607,7 +1625,12 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     case "highlights_compilation_start": {
       const count = call.entryIds.length;
       const scope = count === 1 ? "1 saved moment" : `${count} saved moments`;
-      return `${who} wants to assemble a compilation from ${scope} in the pool.`;
+      // The confirm detail is already computed (#852): name the source count
+      // and total duration the same way highlights_run_start does.
+      const sources = detail?.compilation
+        ? ` covering ${detail.compilation.sourceCount === 1 ? "1 source stream" : `${detail.compilation.sourceCount} source streams`}, about ${durationPhrase(detail.compilation.durationSec)} long`
+        : "";
+      return `${who} wants to assemble a compilation from ${scope} in the pool${sources}.`;
     }
     case "highlights_export":
       // Names the run and the fact of export only: the destination is a saved
@@ -1928,7 +1951,6 @@ function planHighlightsSelectionSave(row: Record<string, unknown>): ActionPlan {
     }
     if (candidateIds.includes(item)) return incompleteAction("A candidate can be picked once.");
     candidateIds.push(item);
-    if (candidateIds.length > 100) return incompleteAction("That is too many picks for one reel.");
   }
   return { ok: true, call: { tool: "highlights_selection_save", runId, candidateIds } };
 }
@@ -1955,6 +1977,9 @@ function planHighlightsPoolSave(row: Record<string, unknown>): ActionPlan {
     if (id === "refused") return refusedAction();
     if (!id) return incompleteAction("Name each collection by its id.");
     if (!collectionIds.includes(id)) collectionIds.push(id);
+    if (collectionIds.length > MCP_HIGHLIGHTS_COLLECTIONS_MAX) {
+      return incompleteAction(`A pool save tags at most ${MCP_HIGHLIGHTS_COLLECTIONS_MAX} collections.`);
+    }
   }
   return { ok: true, call: { tool: "highlights_pool_save", runId, collectionIds } };
 }

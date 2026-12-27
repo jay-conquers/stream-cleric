@@ -799,11 +799,24 @@ describe("highlights AI preferences write (#633)", () => {
     expect(text).toContain("\"ok\":true");
     expect(f.saveSettings).toHaveBeenCalledWith({ highlights: { aiPreferences: guide } });
     expect(confirm.mock.calls[0]?.[0].sentence).toBe(
-      `Cursor wants to set the Highlights AI preferences (${guide.length.toLocaleString("en-US")} characters of guidance for picking and titling).`,
+      `Cursor wants to set the Highlights AI preferences to "${guide}" (guidance for picking and titling).`,
     );
     const entry = started.audit.recent().find((row) => row.tool === "highlights_preferences_save");
     expect(entry?.before).toEqual({ aiPreferences: "Old guide" });
     expect(entry?.after).toEqual({ aiPreferences: guide });
+  });
+
+  it("shows a long AI preferences text as an excerpt and its total character count (#808)", async () => {
+    const f = fake();
+    const long = `${"Keep the reel playful. ".repeat(20)}END`;
+    expect(long.length).toBeGreaterThan(300);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm);
+    await call(started.port, started.token, "highlights_preferences_save", { aiPreferences: long });
+    const sentence = confirm.mock.calls[0]?.[0].sentence ?? "";
+    expect(sentence).toContain(long.slice(0, 300));
+    expect(sentence).toContain(`${long.length} chars`);
+    expect(sentence).not.toContain("END");
   });
 
   it("clears the text on an empty value and names the clear", async () => {

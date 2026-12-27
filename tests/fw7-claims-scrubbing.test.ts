@@ -157,6 +157,34 @@ describe("#624 punctuation-attached and relative paths", () => {
     }
   });
 
+  it("removes relative media paths that have no file extension (#851)", () => {
+    for (const value of [
+      "the copied media/pool-abc here",
+      "the folder sources/s1/segments here",
+      "the tail recordings/2026/chunks here",
+      "reach ../recordings/x here",
+    ]) {
+      const cleaned = scrubPublicText(value, 200);
+      expect(cleaned, value).not.toContain("media/");
+      expect(cleaned, value).not.toContain("sources/");
+      expect(cleaned, value).not.toContain("recordings/");
+      expect(cleaned, value).toContain("here");
+    }
+  });
+
+  it("leaves dates, ratios, slash prose, and the absolute/Windows rules as they were (#851)", () => {
+    for (const value of [
+      "the date 12/27 and the fraction 3/4",
+      "the ratio 24/7 and 1/2.5",
+      "read and/or write",
+    ]) {
+      expect(scrubPublicText(value, 200), value).toBe(value);
+    }
+    expect(scrubPublicText("saved /Users/alice/secret.wav now", 200)).not.toContain("/Users");
+    expect(scrubPublicText("open C:\\Users\\alice\\clip.mp4 now", 200)).not.toContain("Users");
+    expect(scrubPublicText("the copied media/pool-abc.jpg here", 200)).not.toContain("pool-abc");
+  });
+
   it("leaves ordinary prose and the existing URL rule alone", () => {
     for (const value of [
       "the date 12/24/2026 and the fraction 3/4",

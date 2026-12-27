@@ -9,6 +9,18 @@ const WINDOWS_PATH = /\b[A-Za-z]:\\[^\s"]+/g;
  * so the sentence around the path does not run together.
  */
 const UNIX_PATH = /(^|[\s"'=([{,:;])((?:\/(?:[\w.@+-]+\/)+[\w.@+-]+)|(?:\.{0,2}\/?(?:[\w.@+-]+\/)+[\w.@+-]*\.[A-Za-z][A-Za-z0-9]{0,7}))/g;
+/**
+ * A relative path that the absolute rule cannot see: a Windows-relative
+ * fragment with a file extension, a path that begins with `./` or `../`, or a
+ * path under a media-ish directory. Dates (`12/27`), ratios (`24/7`), and
+ * slash-bearing prose (`and/or`) carry no extension, no relative marker, and
+ * no media directory, so they stay.
+ */
+const MEDIA_DIR = "(?:artifacts|cache|clips|exports|highlights|media|pool|recordings|runs|segments|sources|thumbnails|tiles|transcripts)";
+const RELATIVE_PATH = new RegExp(
+  `(^|[\\s"'=([{,:;])((?:\\.{1,2}[\\\\/]|${MEDIA_DIR}[\\\\/])(?:[\\w.@+-]+[\\\\/]?)+|(?:[\\w.@+-]+[\\\\/])+[\\w.@+-]*\\.[A-Za-z][A-Za-z0-9]{0,7})`,
+  "gi",
+);
 /** An absolute path made only of numbers (`/12/24/2026`) is a date, not a path. */
 const NUMERIC_PATH = /^\/(?:\d+\/)*\d+$/;
 
@@ -18,7 +30,8 @@ export function scrubPublicText(value: string, max: number): string {
     .replace(URL_TEXT, "")
     .replace(EMAIL_TEXT, "")
     .replace(WINDOWS_PATH, "")
-    .replace(UNIX_PATH, (match, prefix: string, path: string) => (NUMERIC_PATH.test(path) ? match : prefix));
+    .replace(UNIX_PATH, (match, prefix: string, path: string) => (NUMERIC_PATH.test(path) ? match : prefix))
+    .replace(RELATIVE_PATH, (_match, prefix: string) => prefix);
   return sanitizeEventText(cleaned, max).trim();
 }
 

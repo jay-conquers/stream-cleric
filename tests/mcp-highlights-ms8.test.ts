@@ -83,7 +83,7 @@ interface Started {
   audit: McpAudit;
 }
 
-async function start(desk: McpReadDesk, confirm: McpConfirmer = async () => "allow", grants: Record<string, boolean> = { highlights: true }): Promise<Started> {
+async function start(desk: McpReadDesk, confirm: McpConfirmer = async () => "allow", grants: Record<string, boolean> = { highlights: true }, optOut: Record<string, boolean> = {}): Promise<Started> {
   const dir = tempDir("cleric-mcp-ms8-");
   dirs.push(dir);
   const store = new McpStore(dir);
@@ -91,6 +91,7 @@ async function start(desk: McpReadDesk, confirm: McpConfirmer = async () => "all
   const created = await store.create("Cursor");
   const id = store.state().tokens[0]?.id ?? "";
   await store.setGrants(id, grants);
+  if (Object.keys(optOut).length > 0) await store.setOptOut(id, optOut);
   const audit = new McpAudit(dir);
   const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
   servers.push(server);
@@ -195,13 +196,15 @@ describe("highlights_run_start compilation form", () => {
     expect(startCompilation).not.toHaveBeenCalled();
   });
 
-  it("surfaces the duplicate-VOD refusal through the confirm flow rather than bypassing it", async () => {
-    const duplicate = "This stream appears twice. Confirm that you want both copies in the compilation, or deselect one.";
-    const startCompilation = vi.fn(async () => { throw new Error(duplicate); });
+  it("names the duplicate VOD in the confirm sentence and dispatches the approval as confirmed (#810)", async () => {
+    const startCompilation = vi.fn(async (input: { confirmDuplicateVod?: boolean }) => {
+      if (!input.confirmDuplicateVod) throw new Error("This stream appears twice. Confirm that you want both copies in the compilation, or deselect one.");
+      return runView("run-9", { sourceCount: 2 });
+    });
     const desk = baseDesk({
       highlightsSessions: () => [
-        { sessionId: SESSION_ONE, startedAtMs: 1, endedAtMs: 2, binding: { kind: "bound", vodId: "vod-1", vodCreatedAtMs: 1, vodDurationSec: 300, mutedSegments: null } },
-        { sessionId: SESSION_TWO, startedAtMs: 3, endedAtMs: 4, binding: { kind: "bound", vodId: "vod-1", vodCreatedAtMs: 1, vodDurationSec: 300, mutedSegments: null } },
+        { sessionId: SESSION_ONE, startedAtMs: 1, endedAtMs: 2, binding: { kind: "bound", vodId: "vod-1", vodCreatedAtMs: 1, vodDurationSec: 300, mutedSegments: null, title: "Night stream" } },
+        { sessionId: SESSION_TWO, startedAtMs: 3, endedAtMs: 4, binding: { kind: "bound", vodId: "vod-1", vodCreatedAtMs: 1, vodDurationSec: 300, mutedSegments: null, title: "Night stream" } },
       ],
       startHighlightCompilation: startCompilation,
     });
@@ -209,9 +212,39 @@ describe("highlights_run_start compilation form", () => {
     const started = await start(desk, confirm);
 
     const text = await call(started.port, started.token, "highlights_run_start", { sources: [SESSION_ONE, SESSION_TWO] });
-    expect(text).toBe(duplicate);
+    expect(JSON.parse(text)).toMatchObject({ ok: true });
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(startCompilation).toHaveBeenCalledWith({ sources: [{ kind: "session", sessionId: SESSION_ONE }, { kind: "session", sessionId: SESSION_TWO }] });
+    const prompt = confirm.mock.calls[0]?.[0] as McpConfirmPrompt;
+    expect(prompt.sentence).toContain("Night stream");
+    expect(prompt.sentence).toContain("appears more than once");
+    expect(startCompilation).toHaveBeenCalledWith({
+      sources: [{ kind: "session", sessionId: SESSION_ONE }, { kind: "session", sessionId: SESSION_TWO }],
+      confirmDuplicateVod: true,
+    });
+  });
+
+  it("still refuses an undisclosed duplicate when the dialog is skipped (#810)", async () => {
+    const duplicate = "This stream appears twice. Confirm that you want both copies in the compilation, or deselect one.";
+    const startCompilation = vi.fn(async (input: { confirmDuplicateVod?: boolean }) => {
+      if (!input.confirmDuplicateVod) throw new Error(duplicate);
+      return runView("run-9", { sourceCount: 2 });
+    });
+    const desk = baseDesk({
+      highlightsSessions: () => [
+        { sessionId: SESSION_ONE, startedAtMs: 1, endedAtMs: 2, binding: { kind: "bound", vodId: "vod-1", vodCreatedAtMs: 1, vodDurationSec: 300, mutedSegments: null, title: "Night stream" } },
+        { sessionId: SESSION_TWO, startedAtMs: 3, endedAtMs: 4, binding: { kind: "bound", vodId: "vod-1", vodCreatedAtMs: 1, vodDurationSec: 300, mutedSegments: null, title: "Night stream" } },
+      ],
+      startHighlightCompilation: startCompilation,
+    });
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(desk, confirm, { highlights: true }, { actWithoutAsking: true });
+
+    const text = await call(started.port, started.token, "highlights_run_start", { sources: [SESSION_ONE, SESSION_TWO] });
+    expect(text).toBe(duplicate);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(startCompilation).toHaveBeenCalledWith({
+      sources: [{ kind: "session", sessionId: SESSION_ONE }, { kind: "session", sessionId: SESSION_TWO }],
+    });
   });
 
   it("passes an explicit duplicate confirmation through", async () => {
@@ -283,7 +316,7 @@ describe("candidates and source-qualified picks", () => {
     return { startSec, endSec, score: 0.5, reasons: { loudness: 1, chat: 0, events: 0, keywords: 0 }, seeds: ["loudness"], ...(sourceKey ? { sourceKey } : {}) };
   }
 
-  it("groups a multi-source shortlist and derives keyed ids", async () => {
+  it("groups a multi-source shortlist as counts and status, with ids only in the root list", async () => {
     const groupOne = [candidate(10, 40), candidate(60, 90)];
     const groupTwo = [candidate(20, 50, "s2"), candidate(70, 100, "s2")];
     const view = {
@@ -291,7 +324,7 @@ describe("candidates and source-qualified picks", () => {
       durationSec: 180,
       candidates: [...groupOne, ...groupTwo],
       groups: [
-        { key: "s1", name: "rec-s1.mp4", kind: "file", durationSec: 90, degraded: false, pickedCount: 0, pickedDurationSec: 0, candidates: groupOne },
+        { key: "s1", name: "rec-s1.mp4", kind: "file", durationSec: 90, degraded: false, pickedCount: 1, pickedDurationSec: 30, candidates: groupOne },
         { key: "s2", name: "rec-s2.mp4", kind: "file", durationSec: 90, degraded: true, pickedCount: 0, pickedDurationSec: 0, candidates: groupTwo },
       ],
     };
@@ -302,13 +335,19 @@ describe("candidates and source-qualified picks", () => {
     const started = await start(desk);
     const read = await readTool(started.port, started.token, "highlights_candidates_read", { runId: "run-1" }) as {
       candidates: { id: string; sourceKey?: string }[];
-      groups: { key: string; name: string; degraded: boolean; candidates: { id: string; sourceKey?: string }[] }[];
+      groups: { key: string; name: string; degraded: boolean; candidateCount: number; pickedCount: number; pickedDurationSec: number; candidates?: unknown }[];
     };
     expect(read.groups.map((group) => group.key)).toEqual(["s1", "s2"]);
     expect(read.groups[1]?.degraded).toBe(true);
-    expect(read.groups[0]?.candidates[0]?.id).toBe(candidateIdFor("run-1", groupOne[0]!));
-    expect(read.groups[1]?.candidates[0]?.id).toBe(candidateIdFor("run-1", groupTwo[0]!));
-    expect(read.groups[1]?.candidates[0]?.sourceKey).toBe("s2");
+    // #890: group rows keep counts/status only, never pickable ids.
+    expect(read.groups[0]).toMatchObject({ candidateCount: 2, pickedCount: 1, pickedDurationSec: 30, durationSec: 90 });
+    expect(read.groups[1]).toMatchObject({ candidateCount: 2, pickedCount: 0, pickedDurationSec: 0, durationSec: 90 });
+    expect(read.groups[0]?.candidates).toBeUndefined();
+    expect(read.groups[1]?.candidates).toBeUndefined();
+    expect(read.groups[0]?.candidateCount).toBe(2);
+    // The root list still carries the only pickable ids.
+    expect(read.candidates.map((row) => row.id)).toContain(candidateIdFor("run-1", groupOne[0]!));
+    expect(read.candidates.map((row) => row.id)).toContain(candidateIdFor("run-1", groupTwo[0]!));
   });
 
   it("stamps a saved pick with the candidate's own source key", async () => {
@@ -335,7 +374,7 @@ describe("candidates and source-qualified picks", () => {
 
 /* ---- Q9: the target-driven proposal, through the real service ---- */
 
-function multiRun(configDir: string): { runDir: string; fileOne: string; fileTwo: string; ids: { one: string[]; two: string[] } } {
+function multiRun(configDir: string, perSource = 6): { runDir: string; fileOne: string; fileTwo: string; ids: { one: string[]; two: string[] } } {
   const runDir = path.join(configDir, "highlights", "runs", "run-1");
   const sourceDirOne = path.join(runDir, "sources", "s1");
   const sourceDirTwo = path.join(runDir, "sources", "s2");
@@ -358,7 +397,7 @@ function multiRun(configDir: string): { runDir: string; fileOne: string; fileTwo
     report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: 2_000 },
   }));
   fs.writeFileSync(path.join(runDir, "review.json"), JSON.stringify({ ...defaultReview(1), targetDurationMinutes: 0 }));
-  const one: ShortlistCandidate[] = Array.from({ length: 6 }, (_, index) => {
+  const one: ShortlistCandidate[] = Array.from({ length: perSource }, (_, index) => {
     const startSec = 10 + index * 100;
     return { startSec, endSec: startSec + 30, score: 0.5, reasons: { loudness: 1, chat: 0, events: 0, keywords: 0 }, seeds: ["loudness"] };
   });
@@ -383,7 +422,7 @@ function multiRun(configDir: string): { runDir: string; fileOne: string; fileTwo
   };
 }
 
-function serviceHarness(options: { target?: number; agent?: boolean; reply?: string } = {}): {
+function serviceHarness(options: { target?: number; agent?: boolean; reply?: string; perSource?: number } = {}): {
   configDir: string;
   runDir: string;
   service: HighlightsService;
@@ -394,7 +433,7 @@ function serviceHarness(options: { target?: number; agent?: boolean; reply?: str
 } {
   const configDir = tempDir("cleric-ms8-service-");
   dirs.push(configDir);
-  const run = multiRun(configDir);
+  const run = multiRun(configDir, options.perSource);
   let settings: HighlightsSettings = {
     ...defaultHighlights(),
     selectionBrain: options.agent ? "agent" : "model",
@@ -503,6 +542,42 @@ describe("Q9 target-driven proposals", () => {
     expect(prompt).toContain("3 minutes");
   });
 
+  it("refuses an over-cap direct selection save with the proposal's reason (#807)", async () => {
+    const h = serviceHarness({ target: 0 });
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(h.desk, confirm);
+    const twelve = [...h.ids.one, ...h.ids.two];
+    const text = await call(started.port, started.token, "highlights_selection_save", { runId: "run-1", candidateIds: twelve });
+    expect(text).toBe("A proposal keeps at most 10 picks.");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(h.service.readSelection("run-1").picks).toHaveLength(0);
+    expect(() => h.service.saveSelection("run-1", Array.from({ length: 12 }, (_, index) => ({ startSec: index * 10, endSec: index * 10 + 10 }))))
+      .toThrow("A proposal keeps at most 10 picks.");
+  });
+
+  it("accepts a >100-pick shape through the direct save when the proposal door accepts it (#807)", async () => {
+    const h = serviceHarness({ target: 3, perSource: 60 });
+    const rows = [
+      ...h.ids.one.map((_, index) => ({ source: "rec-s1.mp4", candidateIndex: index, startSec: 10 + index * 100, endSec: 40 + index * 100, reason: "" })),
+      ...h.ids.two.map((_, index) => ({ source: "rec-s2.mp4", candidateIndex: index, startSec: 10 + index * 100, endSec: 40 + index * 100, reason: "" })),
+    ];
+    h.setReply(JSON.stringify({ picks: rows }));
+    const outcome = await h.service.proposeSelection("run-1");
+    expect("parked" in outcome).toBe(false);
+    if ("parked" in outcome) return;
+    expect(outcome.selection.picks).toHaveLength(120);
+
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(h.desk, confirm);
+    const text = await call(started.port, started.token, "highlights_selection_save", {
+      runId: "run-1",
+      candidateIds: [...h.ids.one, ...h.ids.two],
+    });
+    expect(JSON.parse(text)).toMatchObject({ ok: true });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(h.service.readSelection("run-1").picks).toHaveLength(120);
+  });
+
   it("keeps the old cap when a compilation has no target", async () => {
     const h = serviceHarness({ target: 0 });
     const picks = [
@@ -537,14 +612,20 @@ describe("Q9 target-driven proposals", () => {
 /* ---- VOD thumbnails ---- */
 
 describe("highlights_thumbnail_choose targets", () => {
-  function thumbnailDesk(over: { files?: Record<string, { "option-a": string | null; "option-b": string | null }> } = {}): {
+  function thumbnailDesk(over: { files?: Record<string, { "option-a": string | null; "option-b": string | null }>; multi?: boolean } = {}): {
     desk: McpReadDesk;
     reel: ReturnType<typeof vi.fn>;
     vod: ReturnType<typeof vi.fn>;
   } {
     const reel = vi.fn(async () => ({ runId: "run-1" }));
     const vod = vi.fn(async () => ({ runId: "run-1" }));
+    const groups = [
+      { key: "s1", name: "rec-s1.mp4", kind: "file", durationSec: 90, degraded: false, pickedCount: 0, pickedDurationSec: 0, candidates: [] },
+      { key: "s2", name: "rec-s2.mp4", kind: "file", durationSec: 90, degraded: false, pickedCount: 0, pickedDurationSec: 0, candidates: [] },
+    ];
     const desk = baseDesk({
+      highlightsRun: () => runView("run-1", { sourceCount: over.multi ? 2 : 1, sourceName: over.multi ? "rec-s1.mp4 + 1 more stream" : "rec-s1.mp4" }),
+      highlightsCandidates: async () => ({ runId: "run-1", durationSec: 180, candidates: [], ...(over.multi ? { groups } : {}) }),
       highlightsReview: () => ({
         ...defaultReview(1),
         runId: "run-1",
@@ -574,6 +655,41 @@ describe("highlights_thumbnail_choose targets", () => {
     await call(started.port, started.token, "highlights_thumbnail_choose", { runId: "run-1", option: "option-b", target: "vod", sourceKey: "s2" });
     expect(f.vod).toHaveBeenCalledWith("run-1", "option-b", "s2");
     expect(f.reel).not.toHaveBeenCalled();
+  });
+
+  it("refuses target=vod without a sourceKey before the dialog on a multi-source run (#811)", async () => {
+    const f = thumbnailDesk({ multi: true });
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm);
+    const text = await call(started.port, started.token, "highlights_thumbnail_choose", { runId: "run-1", option: "option-a", target: "vod" });
+    expect(text).toContain("sourceKey");
+    expect(text).toContain("rec-s1.mp4");
+    expect(text).toContain("rec-s2.mp4");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(f.vod).not.toHaveBeenCalled();
+  });
+
+  it("names the chosen source in the confirm sentence on a multi-source run (#811)", async () => {
+    const f = thumbnailDesk({ multi: true });
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm);
+    const text = await call(started.port, started.token, "highlights_thumbnail_choose", { runId: "run-1", option: "option-b", target: "vod", sourceKey: "s2" });
+    expect(JSON.parse(text)).toMatchObject({ ok: true });
+    const prompt = confirm.mock.calls[0]?.[0] as McpConfirmPrompt;
+    expect(prompt.sentence).toContain("rec-s2.mp4");
+    expect(f.vod).toHaveBeenCalledWith("run-1", "option-b", "s2");
+  });
+
+  it("keeps a single-source VOD target working without a sourceKey (#811)", async () => {
+    const f = thumbnailDesk();
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm);
+    const text = await call(started.port, started.token, "highlights_thumbnail_choose", { runId: "run-1", option: "option-a", target: "vod" });
+    expect(JSON.parse(text)).toMatchObject({ ok: true });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const prompt = confirm.mock.calls[0]?.[0] as McpConfirmPrompt;
+    expect(prompt.sentence).toBe('Cursor wants to choose VOD thumbnail option A for the highlights run "rec-s1.mp4".');
+    expect(f.vod).toHaveBeenCalledWith("run-1", "option-a", undefined);
   });
 
   it("refuses a source whose pair was never generated", async () => {
@@ -613,7 +729,7 @@ describe("the review redactor's per-source fields", () => {
 
 /* ---- the pool tools ---- */
 
-function poolDesk(): {
+function poolDesk(options: { secondAvailable?: boolean } = {}): {
   desk: McpReadDesk;
   save: ReturnType<typeof vi.fn>;
   removeEntry: ReturnType<typeof vi.fn>;
@@ -661,7 +777,7 @@ function poolDesk(): {
           collectionIds: [],
           tiles: [],
         },
-        availability: "unavailable",
+        availability: options.secondAvailable ? "ready" : "unavailable",
         reason: "The recording is missing.",
       },
     ],
@@ -765,6 +881,53 @@ describe("pool tools", () => {
     await call(started.port, started.token, "highlights_pool_remove", { collectionId: "collection-1" });
     expect(f.deleteCollection).toHaveBeenCalledWith("collection-1");
     expect(f.removeEntry).not.toHaveBeenCalled();
+  });
+
+  it("refuses more than 100 collection tags and saves nothing, and accepts exactly 100 (#850)", async () => {
+    const f = poolDesk();
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm);
+    const over = Array.from({ length: 101 }, (_, index) => `collection-${index}`);
+    const refused = await call(started.port, started.token, "highlights_pool_save", { runId: "run-2", collectionIds: over });
+    expect(refused).toContain("at most 100 collections");
+    expect(f.save).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+
+    const atCap = Array.from({ length: 100 }, (_, index) => `collection-${index}`);
+    const text = await call(started.port, started.token, "highlights_pool_save", { runId: "run-2", collectionIds: atCap });
+    expect(text).toContain("\"ok\":true");
+    expect(f.save).toHaveBeenCalledWith("run-2", atCap);
+  });
+
+  it("shows the compilation detail it already computes in the confirm sentence (#852)", async () => {
+    const f = poolDesk({ secondAvailable: true });
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm);
+    await call(started.port, started.token, "highlights_compilation_start", { entryIds: ["pool-1", "pool-2"] });
+    const prompt = confirm.mock.calls[0]?.[0] as McpConfirmPrompt;
+    expect(prompt.sentence).toContain("2 saved moments");
+    expect(prompt.sentence).toContain("2 source streams");
+    expect(prompt.sentence).toContain("1 minute");
+    expect(f.startFromPool).toHaveBeenCalledWith(["pool-1", "pool-2"]);
+  });
+
+  it("records the pool before and after a save and a remove, and the run after a compilation start (#809)", async () => {
+    const f = poolDesk();
+    const started = await start(f.desk, async () => "allow", { deletes: true });
+    await call(started.port, started.token, "highlights_pool_save", { runId: "run-1", collectionIds: [] });
+    const save = started.audit.recent().find((row) => row.tool === "highlights_pool_save");
+    expect(save?.before).toMatchObject({ entries: [{ poolId: "pool-1" }, { poolId: "pool-2" }] });
+    expect(save?.after).toMatchObject({ entries: [{ poolId: "pool-1" }, { poolId: "pool-2" }] });
+
+    await call(started.port, started.token, "highlights_pool_remove", { poolId: "pool-1" });
+    const remove = started.audit.recent().find((row) => row.tool === "highlights_pool_remove");
+    expect(((remove?.before as { entries?: { poolId: string }[] } | null)?.entries ?? []).map((entry) => entry.poolId)).toContain("pool-1");
+    expect(remove?.after).toBeDefined();
+
+    await call(started.port, started.token, "highlights_compilation_start", { entryIds: ["pool-1"] });
+    const startRow = started.audit.recent().find((row) => row.tool === "highlights_compilation_start");
+    expect(startRow?.before).toBeNull();
+    expect(startRow?.after).toMatchObject({ runId: "run-2", status: "running", step: "shortlist" });
   });
 
   it("assembles from entry ids and refuses an unavailable entry", async () => {

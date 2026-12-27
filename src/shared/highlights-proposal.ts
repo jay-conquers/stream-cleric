@@ -38,6 +38,16 @@ export const TITLING_EXCERPT_MAX = 900;
 export const MAX_TITLE_OPTIONS = 3;
 /** The most picks kept from one selection reply. A reel is a handful. */
 export const MAX_PROPOSED_PICKS = 10;
+
+/**
+ * The most picks a selection may land, shared by the proposal doors and the
+ * manual save (#753 MS-8, Q9; #807). A compilation with a soft duration target
+ * is driven by its whole candidate list; every other run keeps the single-reel
+ * cap.
+ */
+export function proposalPickCap(sourceCount: number, targetMinutes: number, candidateCount: number): number {
+  return sourceCount > 1 && targetMinutes > 0 ? candidateCount : MAX_PROPOSED_PICKS;
+}
 /** The longest title or thumbnail line the artifact keeps. A longer line is cut to this length. */
 export const TITLE_LINE_MAX = 120;
 /** The timeout for one model call. Generous because titles can be long. */
