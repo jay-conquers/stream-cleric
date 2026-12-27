@@ -182,6 +182,9 @@ function withDefaulted(spec: RenderSpec, defaulted: readonly string[]): RenderSp
  */
 export async function ensureRenderSpec(manifest: JobManifest, runDir: string, probe?: RenderSpecProbe): Promise<RenderSpec> {
   const existing = readRenderSpec(runDir);
+  // A fully resolved persisted spec is sticky with no further I/O: only a spec
+  // carrying defaulted sources needs the per-source resolution below.
+  if (existing && (existing.defaultedSources ?? []).length === 0) return existing;
   const resolved = await sourceSpecsForRun(manifest, runDir, probe);
   if (!existing) {
     const spec = withDefaulted(computeRenderSpec(resolved.specs), resolved.defaulted);
