@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-28 — Muse — v0.47.1 released (Dec 27 walkthrough fixes)
+
+- **Bump `590535f` on main, tag v0.47.1 on the bump commit.** Same six-file bump shape as v0.47.0 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.47.1). Cut from main @ `b8b3b66`, the walkthrough-fixes wave tip (PR #909).
+- **Contents:** the three fixes from Jay's hands-on walkthrough of v0.47.0 on the evening it shipped, and nothing else — dashboard panels swap when one is dragged onto an occupied slot, and the columns lay out at independent heights (#904/#905, PR #907); transcription setup settles on a confirmed state, including an explicit already-set-up answer (#906, PR #908); highlights shortlist windows grow outward to neighbouring sentence boundaries so candidates run to their natural length instead of padding to exactly 10 seconds (#902, PR #909). No new features.
+- **Release run 52315805875: all five jobs success on the first attempt** (gate, appimage, windows, macos, publish) — no re-runs, no flakes, no waivers in the release run itself. Pre-tag suite in the release clone: 4,111/4,112 under Python 3.12 — the one failure is the standing waived widget-registry browser timeout (30000ms Puppeteer signature, log-verified). A first suite run under the Mac's default Python 3.9 also failed one rvc-helper test on a `str | None` TypeError inside the helper's own Python tests; under Python 3.12 that file passes 36/36, so the interpreter was the cause, not the code. Release published 2026-12-28T14:38:19Z, not a draft, marked latest: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.47.1
+- **Artifact-verified:** AppImage sha256 three-way match — published SHA256SUMS.txt = downloaded release asset = the release run's release-linux artifact: `d1905ab898ea689615bfe73a1c74c6eec717e4f9e71eedd4a417606e5e623aa7`. All six assets present (AppImage, win exe, mac dmg, SHA256SUMS.txt, latest.yml, latest-linux.yml).
+- **Release body:** set by edit after publish to the CHANGELOG 0.47.1 prose.
+- **Costs:** the release cut itself is coordinator work (no OpenCode/Ollama spend).
+- **Next / residuals:** #903 (better clip choice — event-length spans through the model door) is fully scoped with Jay's three Dec 27 rulings and remains unbuilt; #885–#887 (Ember spot-check follow-ups) remain open; SUSPECT items T3-S1/T3-S2/T6-S1 still held for live evidence. Nothing was installed on the Arch PC (powered off at release time); Jay installs v0.47.1 in his next session.
+
 ## 2026-12-27 — Muse — v0.47.0 released (Adversarial Pass 2 remediation complete)
 
 - **Bump 5f63ce7 on main, tag v0.47.0 on the bump commit.** Same six-file bump shape as v0.46.0/v0.46.1 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.47.0). Cut from main @ 353669d, the AP2 Wave 3 closeout tip (PR #900 bookkeeping).
