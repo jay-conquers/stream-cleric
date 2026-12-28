@@ -26,6 +26,7 @@ import {
   setDashboardChatSide,
   setDashboardPanelShown,
   setDashboardPanelSize,
+  swapDashboardPanels,
   tonightStats,
   visibleDashboardPanels,
 } from "../src/shared/dashboard";
@@ -367,12 +368,16 @@ describe("dashboard stream info panel", () => {
 });
 
 describe("dashboard grid rendering", () => {
-  it("lays panels out in a grid, wide panels spanning the full row", () => {
+  it("lays panels out in bands: wide panels span the width, square panels stack in two independent columns", () => {
     const html = dashboardHtml();
     expect(html).toContain('class="dash-grid"');
-    // Tonight and readiness are the two wide strips; they span the whole row.
+    // Tonight and readiness are the two wide strips; each is its own full-width band.
     expect(html.match(/class="dash-cell is-wide"/g)).toHaveLength(2);
-    // The square panels share a row and carry the plain cell class.
+    expect(html.match(/class="dash-band is-wide"/g)).toHaveLength(2);
+    // The square panels share a band of two independent columns.
+    expect(html).toContain('class="dash-band dash-band-columns"');
+    expect(html).toContain('class="dash-column"');
+    // Square panels carry the plain cell class.
     expect(html).toContain('class="dash-cell"');
   });
 
@@ -966,7 +971,7 @@ describe("dashboard panel sizes and chat side", () => {
   });
 });
 
-describe("dashboard drag reorder", () => {
+describe("dashboard panel insert move (moveDashboardPanelTo)", () => {
   const DEFAULT_ORDER = ["tonight", "stream-health", "readiness", "ask-activity", "mod-log", "stream-info", "events", "quick-poll"];
 
   it("moves a panel to a target index", () => {
@@ -1011,6 +1016,78 @@ describe("dashboard drag reorder", () => {
     expect(moved.hidden).toEqual(["events"]);
     expect(moved.sizes).toEqual({ "mod-log": "wide" });
     expect(moved.chatSide).toBe("left");
+  });
+});
+
+describe("dashboard drag swap (#904)", () => {
+  const DEFAULT_ORDER = ["tonight", "stream-health", "readiness", "ask-activity", "mod-log", "stream-info", "events", "quick-poll"];
+
+  it("swaps two middle panels and leaves every other panel in place", () => {
+    expect(swapDashboardPanels(undefined, "stream-health", "mod-log").order).toEqual([
+      "tonight",
+      "mod-log",
+      "readiness",
+      "ask-activity",
+      "stream-health",
+      "stream-info",
+      "events",
+      "quick-poll",
+    ]);
+  });
+
+  it("swaps the first and last panels", () => {
+    expect(swapDashboardPanels(undefined, "tonight", "quick-poll").order).toEqual([
+      "quick-poll",
+      "stream-health",
+      "readiness",
+      "ask-activity",
+      "mod-log",
+      "stream-info",
+      "events",
+      "tonight",
+    ]);
+  });
+
+  it("is a no-op when either id is unknown or both are the same panel", () => {
+    expect(swapDashboardPanels(undefined, "gone", "mod-log").order).toEqual(DEFAULT_ORDER);
+    expect(swapDashboardPanels(undefined, "events", "gone").order).toEqual(DEFAULT_ORDER);
+    expect(swapDashboardPanels(undefined, "mod-log", "mod-log").order).toEqual(DEFAULT_ORDER);
+  });
+
+  it("swaps in a scrambled saved order without touching the untouched panels' positions", () => {
+    const layout = { order: ["events", "tonight", "quick-poll"], hidden: [], sizes: {}, chatSide: "right" as const };
+    const swapped = swapDashboardPanels(layout, "events", "quick-poll");
+    // Resolution fills in the registry panels; only the two ids swap places.
+    expect(swapped.order).toEqual([
+      "quick-poll",
+      "tonight",
+      "stream-health",
+      "readiness",
+      "ask-activity",
+      "mod-log",
+      "stream-info",
+      "events",
+    ]);
+  });
+
+  it("preserves hidden, sizes, and chat side", () => {
+    const layout = setDashboardChatSide(setDashboardPanelSize(setDashboardPanelShown(undefined, "events", false), "mod-log", "wide"), "left");
+    const swapped = swapDashboardPanels(layout, "stream-health", "mod-log");
+    expect(swapped.hidden).toEqual(["events"]);
+    expect(swapped.sizes).toEqual({ "mod-log": "wide" });
+    expect(swapped.chatSide).toBe("left");
+    // Hidden follows the id, not the slot.
+    expect(visibleDashboardPanels(swapped)).not.toContain("events");
+    expect(visibleDashboardPanels(swapped)).toContain("stream-health");
+  });
+
+  it("swaps a hidden panel's position while it stays hidden", () => {
+    const layout = setDashboardPanelShown(undefined, "mod-log", false);
+    const swapped = swapDashboardPanels(layout, "mod-log", "tonight");
+    expect(swapped.order[0]).toBe("mod-log");
+    expect(swapped.order[4]).toBe("tonight");
+    expect(swapped.hidden).toEqual(["mod-log"]);
+    expect(visibleDashboardPanels(swapped)[0]).toBe("stream-health");
   });
 });
 

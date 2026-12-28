@@ -11,16 +11,17 @@ import {
   dashboardSetupTitles,
   defaultDashboardLayout,
   moveDashboardPanel,
-  moveDashboardPanelTo,
   platformConnectionLabel,
   readinessSummary,
   resolveDashboardOrder,
   setDashboardChatSide,
   setDashboardPanelShown,
   setDashboardPanelSize,
+  swapDashboardPanels,
   visibleDashboardPanels,
   type DashboardLayoutSettings,
   type DashboardPanelId,
+  type DashboardPanelSize,
 } from "../../shared/dashboard";
 import type { ObsStreamHealth } from "../../shared/obs-connection";
 import type { HypeTrainView } from "../../shared/hype-train";
@@ -49,18 +50,64 @@ import type { DeskModerationAction, ModerationOffer } from "../../shared/moderat
 const PLATFORM_IDS = ["twitch", "youtube", "kick", "rumble"] as const;
 
 /**
+ * One band of the panel area: either a single wide panel (full width) or
+ * a run of square panels split across the two independent columns.
+ */
+type DashboardBand =
+  | { kind: "wide"; id: DashboardPanelId }
+  | { kind: "columns"; left: DashboardPanelId[]; right: DashboardPanelId[] };
+
+/**
+ * Split the resolved panel order into bands for the two-column stack
+ * (#905). A wide panel is a band of its own and spans the full width. A
+ * run of square panels between wide panels is split in half by position —
+ * not by measured height, so placement is deterministic and a panel only
+ * changes column when the panels around it change: the first half stacks
+ * down the left column, the second half down the right. The columns are
+ * independent, so a short card never inherits its neighbour's height.
+ * When the narrow media query folds to one column, the halves concatenate
+ * back into exactly the resolved order.
+ */
+function dashboardBands(
+  ids: readonly DashboardPanelId[],
+  sizeOf: (id: DashboardPanelId) => DashboardPanelSize,
+): DashboardBand[] {
+  const bands: DashboardBand[] = [];
+  let run: DashboardPanelId[] = [];
+  const flush = (): void => {
+    if (run.length === 0) return;
+    const half = Math.ceil(run.length / 2);
+    bands.push({ kind: "columns", left: run.slice(0, half), right: run.slice(half) });
+    run = [];
+  };
+  for (const id of ids) {
+    if (sizeOf(id) === "wide") {
+      flush();
+      bands.push({ kind: "wide", id });
+    } else {
+      run.push(id);
+    }
+  }
+  flush();
+  return bands;
+}
+
+/**
  * The desk's home screen: stream panels in the main area, the unified chat
  * column beside them. The chat column is here from the start so the
  * dashboard can stay up during a stream; Chat itself stays one click away
  * in the tab bar. The first panel is the go-live readiness check — a
  * pre-flight list, not analytics.
  *
- * The main area is a two-column grid: panels come from the registry in
+ * The main area stacks bands of panels: each wide panel spans the whole
+ * width, and runs of square panels sit in two independent columns that
+ * stack at their own natural heights (a short panel never leaves dead
+ * space because its neighbour is tall). Panels come from the registry in
  * `shared/dashboard.ts`, rendered in the streamer's saved order minus the
- * ones they turned off (Edit layout, top right). A wide panel takes the
- * whole row; a square one shares its row with a neighbour. The chat column
- * is not a panel and never moves or hides — only which side it sits on is
- * the streamer's choice. The setup guide is not a panel either.
+ * ones they turned off (Edit layout, top right); see `dashboardBands` for
+ * the column split. The chat column is not a panel and never moves or
+ * hides — only which side it sits on is the streamer's choice. The setup
+ * guide is not a panel either.
  * Until a platform is connected it is the page, and the panels stay off —
  * except that a guide step which opens Stream info brings that one panel up.
  */
@@ -499,9 +546,9 @@ export function DashboardView({
   const chatSide = dashboardChatSide(layout);
 
   // Drag-and-drop reorder, Edit layout only. Native HTML5 drag events: the
-  // dragged slot is lifted and dropped onto another slot, which moves it to
-  // that slot's place in the order. The ↑/↓ buttons stay as the keyboard
-  // path, and both write the same order array.
+  // dragged slot is dropped onto another slot, which swaps the two panels'
+  // places in the order — every other panel stays where it is. The ↑/↓
+  // buttons stay as the keyboard path and still move a panel one step.
   function dragStart(event: DragEvent<HTMLDivElement>, id: DashboardPanelId): void {
     setDraggingId(id);
     event.dataTransfer.setData("text/plain", id);
@@ -516,7 +563,7 @@ export function DashboardView({
     event.preventDefault();
     const sourceId = event.dataTransfer.getData("text/plain") as DashboardPanelId;
     if (sourceId && sourceId !== targetId) {
-      onLayoutChange(moveDashboardPanelTo(layout, sourceId, orderedPanels.indexOf(targetId)));
+      onLayoutChange(swapDashboardPanels(layout, sourceId, targetId));
     }
     setDraggingId(null);
     setDragOverId(null);
@@ -525,6 +572,79 @@ export function DashboardView({
     setDraggingId(null);
     setDragOverId(null);
   }
+
+  const editBands = dashboardBands(orderedPanels, (id) => dashboardPanelSize(layout, id));
+  const visiblePanels = visibleDashboardPanels(layout);
+  const viewBands = dashboardBands(visiblePanels, (id) => dashboardPanelSize(layout, id));
+
+  // One Edit-layout slot: the bar (label, Shown, size, ↑/↓) plus the panel.
+  const renderSlot = (id: DashboardPanelId): ReactNode => {
+    const index = orderedPanels.indexOf(id);
+    const shown = dashboardPanelShown(layout, id);
+    const size = dashboardPanelSize(layout, id);
+    const slotClass = [
+      "dash-slot",
+      size === "wide" ? "is-wide" : "",
+      shown ? "" : "is-hidden",
+      dragOverId === id ? "drag-over" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return (
+      <div
+        key={id}
+        className={slotClass}
+        draggable
+        onDragStart={(event) => dragStart(event, id)}
+        onDragOver={(event) => dragOver(event, id)}
+        onDragLeave={() => {
+          if (dragOverId === id) setDragOverId(null);
+        }}
+        onDrop={(event) => dropOn(event, id)}
+        onDragEnd={dragEnd}
+      >
+        <div className="dash-slot-bar">
+          <span className="dash-slot-label">{panelLabel(id)}</span>
+          <label className="dash-slot-toggle">
+            <input
+              type="checkbox"
+              checked={shown}
+              onChange={(event) => onLayoutChange(setDashboardPanelShown(layout, id, event.target.checked))}
+            />
+            Shown
+          </label>
+          <button
+            type="button"
+            className="ghost"
+            data-testid={`dash-slot-size-${id}`}
+            aria-pressed={size === "wide"}
+            onClick={() => onLayoutChange(setDashboardPanelSize(layout, id, size === "wide" ? "square" : "wide"))}
+          >
+            {size === "wide" ? "Wide" : "Square"}
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            aria-label={`Move ${panelLabel(id)} up`}
+            disabled={index === 0}
+            onClick={() => onLayoutChange(moveDashboardPanel(layout, id, -1))}
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            aria-label={`Move ${panelLabel(id)} down`}
+            disabled={index === orderedPanels.length - 1}
+            onClick={() => onLayoutChange(moveDashboardPanel(layout, id, 1))}
+          >
+            ↓
+          </button>
+        </div>
+        {panelNodes[id] ?? (id === "stream-health" ? <p className="dashboard-note">Not showing right now — OBS is not connected.</p> : null)}
+      </div>
+    );
+  };
 
   return (
     <div className={chatSide === "left" ? "workspace dashboard chat-left" : "workspace dashboard"}>
@@ -580,81 +700,46 @@ export function DashboardView({
               </button>
             </div>
             <div className="dash-grid">
-              {orderedPanels.map((id, index) => {
-                const shown = dashboardPanelShown(layout, id);
-                const size = dashboardPanelSize(layout, id);
-                const slotClass = [
-                  "dash-slot",
-                  size === "wide" ? "is-wide" : "",
-                  shown ? "" : "is-hidden",
-                  dragOverId === id ? "drag-over" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ");
-                return (
-                  <div
-                    key={id}
-                    className={slotClass}
-                    draggable
-                    onDragStart={(event) => dragStart(event, id)}
-                    onDragOver={(event) => dragOver(event, id)}
-                    onDragLeave={() => {
-                      if (dragOverId === id) setDragOverId(null);
-                    }}
-                    onDrop={(event) => dropOn(event, id)}
-                    onDragEnd={dragEnd}
-                  >
-                    <div className="dash-slot-bar">
-                      <span className="dash-slot-label">{panelLabel(id)}</span>
-                      <label className="dash-slot-toggle">
-                        <input
-                          type="checkbox"
-                          checked={shown}
-                          onChange={(event) => onLayoutChange(setDashboardPanelShown(layout, id, event.target.checked))}
-                        />
-                        Shown
-                      </label>
-                      <button
-                        type="button"
-                        className="ghost"
-                        data-testid={`dash-slot-size-${id}`}
-                        aria-pressed={size === "wide"}
-                        onClick={() => onLayoutChange(setDashboardPanelSize(layout, id, size === "wide" ? "square" : "wide"))}
-                      >
-                        {size === "wide" ? "Wide" : "Square"}
-                      </button>
-                      <button
-                        type="button"
-                        className="ghost"
-                        aria-label={`Move ${panelLabel(id)} up`}
-                        disabled={index === 0}
-                        onClick={() => onLayoutChange(moveDashboardPanel(layout, id, -1))}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        className="ghost"
-                        aria-label={`Move ${panelLabel(id)} down`}
-                        disabled={index === orderedPanels.length - 1}
-                        onClick={() => onLayoutChange(moveDashboardPanel(layout, id, 1))}
-                      >
-                        ↓
-                      </button>
-                    </div>
-                    {panelNodes[id] ?? (id === "stream-health" ? <p className="dashboard-note">Not showing right now — OBS is not connected.</p> : null)}
+              {editBands.map((band, bandIndex) =>
+                band.kind === "wide" ? (
+                  <div key={band.id} className="dash-band is-wide">
+                    {renderSlot(band.id)}
                   </div>
-                );
-              })}
+                ) : (
+                  <div key={`columns-${bandIndex}`} className="dash-band dash-band-columns">
+                    <div className="dash-column">{band.left.map((id) => renderSlot(id))}</div>
+                    <div className="dash-column">{band.right.map((id) => renderSlot(id))}</div>
+                  </div>
+                ),
+              )}
             </div>
           </>
         ) : (
           <div className="dash-grid">
-            {visibleDashboardPanels(layout).map((id) => (
-              <div key={id} className={dashboardPanelSize(layout, id) === "wide" ? "dash-cell is-wide" : "dash-cell"}>
-                {panelNodes[id]}
-              </div>
-            ))}
+            {viewBands.map((band, bandIndex) =>
+              band.kind === "wide" ? (
+                <div key={band.id} className="dash-band is-wide">
+                  <div className="dash-cell is-wide">{panelNodes[band.id]}</div>
+                </div>
+              ) : (
+                <div key={`columns-${bandIndex}`} className="dash-band dash-band-columns">
+                  <div className="dash-column">
+                    {band.left.map((id) => (
+                      <div key={id} className="dash-cell">
+                        {panelNodes[id]}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="dash-column">
+                    {band.right.map((id) => (
+                      <div key={id} className="dash-cell">
+                        {panelNodes[id]}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ),
+            )}
           </div>
         )}
       </section>

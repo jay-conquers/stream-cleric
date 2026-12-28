@@ -482,21 +482,31 @@ img { max-width: 100%; }
 .dash-layout-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .dash-layout-bar .dashboard-note { margin-right: auto; }
 /*
-  The panel grid: two columns, side by side. A square panel shares its row
-  with a neighbour; a wide panel (the tonight strip, the go-live check)
-  spans the whole row, like a full-width widget on a phone home screen.
-  Below ~1100px viewport the main area is too narrow for two readable
-  columns, so the grid folds to one and a wide panel spans one.
+  The panel area stacks bands vertically. A band is either one wide panel
+  (the tonight strip, the go-live check) spanning the full width, or two
+  independent columns. Each column stacks its panels at their natural
+  height — a short card never inherits the height of a tall neighbour, and
+  the next panel in the column starts right below it, with no dead space
+  in between. Placement is positional, not height-based (see
+  `dashboardBands` in DashboardView.tsx): a run of square panels is split
+  in half, first half down the left column, second half down the right.
+  Below ~1100px the main area is too narrow for two readable columns, so
+  the band folds to one column and the halves concatenate back into the
+  streamer's order.
 */
-.dash-grid {
+.dash-grid { display: flex; flex-direction: column; gap: 14px; }
+.dash-band { min-width: 0; }
+.dash-band-columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
-  align-content: start;
+  align-items: start;
 }
-.dash-grid > .dash-cell,
-.dash-grid > .dash-slot { min-width: 0; }
-.dash-grid > .is-wide { grid-column: span 2; }
+.dash-column { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.dash-column > .dash-cell,
+.dash-column > .dash-slot,
+.dash-band.is-wide > .dash-cell,
+.dash-band.is-wide > .dash-slot { min-width: 0; }
 .dash-cell { min-width: 0; }
 .dash-slot { display: grid; gap: 8px; align-content: start; }
 .dash-slot.is-hidden { opacity: 0.55; }
@@ -508,8 +518,7 @@ img { max-width: 100%; }
 .dash-chat-side { display: flex; align-items: center; gap: 6px; }
 .dash-chat-side-label { color: var(--muted); font-size: 13px; }
 @media (max-width: 1100px) {
-  .dash-grid { grid-template-columns: minmax(0, 1fr); }
-  .dash-grid > .is-wide { grid-column: span 1; }
+  .dash-band-columns { grid-template-columns: minmax(0, 1fr); }
 }
 .mod-attention .private-tag { color: var(--private); font-size: 11px; font-weight: 800; }
 [data-testid="dashboard-ask-activity"] .private-tag { color: var(--private); font-size: 11px; font-weight: 800; }

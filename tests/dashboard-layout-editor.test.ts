@@ -12,11 +12,11 @@ import type { AuthState, ConnectionStatus, StreamInfo } from "../src/shared/type
 import { DashboardView } from "../src/renderer/components/DashboardView";
 
 /**
- * Edit layout is a grid now, not a single column: every slot keeps its
- * Shown checkbox and the ↑/↓ buttons, gains a square/wide size toggle and
- * drag handles, and the bar grows a chat-side control. These pin that shape
- * in edit mode (the drag movement itself is unit-tested on the
- * `moveDashboardPanelTo` helper, which the drop handler calls).
+ * Edit layout is a banded two-column stack now, not a single column: every
+ * slot keeps its Shown checkbox and the ↑/↓ buttons, gains a square/wide
+ * size toggle and drag handles, and the bar grows a chat-side control.
+ * These pin that shape in edit mode (the drag movement itself is unit-tested
+ * on the `swapDashboardPanels` helper, which the drop handler calls).
  */
 
 const AUTH_IN: AuthState = { loggedIn: true, login: "examplechannel", userId: "123", scopes: [], missingScopes: [], clientIdSet: true };
