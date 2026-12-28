@@ -1135,7 +1135,7 @@ describe("Highlights view", () => {
       },
       highlightsTranscriptionSetup: async () => {
         ready = true;
-        return { ok: true as const };
+        return { ok: true as const, alreadySetUp: false };
       },
       highlightsTranscriptionProgress: async () => ({ running: false, message: "" }),
     });
@@ -1150,8 +1150,27 @@ describe("Highlights view", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
-    expect(status()).toBe("Ready");
+    expect(status()).toBe("Setup complete — transcription is ready.");
     expect(stateCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it("says already set up when the click found the environment and model present", async () => {
+    window.streamCleric = bridge({
+      highlightsTranscriptionState: async () => ({ envInstalled: true, model: "small" as const, modelPresent: true, hasToken: false }),
+      highlightsTranscriptionSetup: async () => ({ ok: true as const, alreadySetUp: true }),
+      highlightsTranscriptionProgress: async () => ({ running: false, message: "" }),
+    });
+    const page = await mount();
+    const status = () => page.querySelector('[data-testid="highlights-transcription-state"]')?.textContent;
+    expect(status()).toBe("Ready");
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-transcription-run"]')?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(status()).toBe("Already set up — the transcription environment and model are on this computer.");
   });
 
   it("shows a failed setup reason without marking the row ready", async () => {

@@ -972,6 +972,9 @@ export class HighlightsService {
    */
   async setupTranscription(onProgress?: (progress: TranscriptionSetupProgress) => void): Promise<TranscriptionSetupResult> {
     if (this.setupRun.running) return { ok: false, code: "install", message: "Transcription setup is already running." };
+    // Read the pre-run state before any work: it is what lets the row tell a
+    // real setup apart from a click that found everything already present.
+    const alreadySetUp = this.runtime.isInstalled() && this.runtime.modelPresent(this.settings().whisperModel);
     this.setupRun = { running: true, message: "Checking the transcription environment…" };
     const report = (progress: TranscriptionSetupProgress) => {
       this.setupRun = { running: true, message: progress.message };
@@ -1002,7 +1005,7 @@ export class HighlightsService {
         }
       }
       report({ phase: "done", message: "Transcription is ready." });
-      return { ok: true };
+      return { ok: true, alreadySetUp };
     } finally {
       this.setupRun = { running: false, message: "" };
     }
