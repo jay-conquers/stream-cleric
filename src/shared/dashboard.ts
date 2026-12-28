@@ -480,11 +480,36 @@ export function setDashboardChatSide(
 }
 
 /**
- * Move a panel to a position in the resolved order, for drag-and-drop.
- * The panel is lifted out of its current slot and inserted at
- * `targetIndex` (clamped into range). An unknown id leaves the layout
- * unchanged. This is the same order semantics `moveDashboardPanel`
- * uses — the stepwise arrow buttons and the drag both rewrite one array.
+ * Swap two panels' positions in the resolved order, for drag-and-drop:
+ * dropping panel A onto panel B exchanges their two slots and every
+ * other panel keeps its place. Hidden panels and sizes travel with their
+ * ids; the layout's hidden list, sizes map and chat side are untouched.
+ * Unknown ids and `a === b` leave the order as it is.
+ */
+export function swapDashboardPanels(
+  layout: DashboardLayoutSettings | undefined,
+  a: string,
+  b: string,
+): DashboardLayoutSettings {
+  const parsed = parseDashboardLayout(layout ?? defaultDashboardLayout());
+  const order = resolveDashboardOrder(parsed);
+  const result = { order, hidden: parsed.hidden, sizes: parsed.sizes, chatSide: parsed.chatSide };
+  if (a === b) return result;
+  const first = order.indexOf(a as DashboardPanelId);
+  const second = order.indexOf(b as DashboardPanelId);
+  if (first < 0 || second < 0) return result;
+  [order[first], order[second]] = [order[second], order[first]];
+  return result;
+}
+
+/**
+ * Move a panel to a position in the resolved order (insert semantics):
+ * the panel is lifted out of its current slot and inserted at
+ * `targetIndex` (clamped into range), pushing the occupant down. An
+ * unknown id leaves the layout unchanged. The dashboard's drag-and-drop
+ * does not use this — dropping a panel onto another swaps the two
+ * (`swapDashboardPanels`); this stays for callers that need an explicit
+ * insert. The ↑/↓ buttons use `moveDashboardPanel` (adjacent steps).
  */
 export function moveDashboardPanelTo(
   layout: DashboardLayoutSettings | undefined,
