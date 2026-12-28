@@ -1717,6 +1717,7 @@ export function HighlightsView({
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupMessage, setSetupMessage] = useState("");
   const [setupFailure, setSetupFailure] = useState("");
+  const [setupSettled, setSetupSettled] = useState("");
   const [tokenDraft, setTokenDraft] = useState("");
   const [tokenNote, setTokenNote] = useState("");
   const [tokenBusy, setTokenBusy] = useState(false);
@@ -1849,6 +1850,7 @@ export function HighlightsView({
     if (!bridge || setupBusy) return;
     setSetupBusy(true);
     setSetupFailure("");
+    setSetupSettled("");
     setSetupMessage("Setting up transcription…");
     if (!bridge.highlightsTranscriptionSetup) {
       setSetupBusy(false);
@@ -1862,6 +1864,9 @@ export function HighlightsView({
         return;
       }
       setSetupMessage("");
+      setSetupSettled(result.alreadySetUp
+        ? "Already set up — the transcription environment and model are on this computer."
+        : "Setup complete — transcription is ready.");
       readSetupState();
     }).catch((err: unknown) => {
       setSetupBusy(false);
@@ -1895,9 +1900,11 @@ export function HighlightsView({
     ? (setupMessage || "Setting up transcription…")
     : setupFailure
       ? `Failed: ${setupFailure}`
-      : setup?.envInstalled && setup.modelPresent
-        ? "Ready"
-        : "Not set up";
+      : setupSettled
+        ? setupSettled
+        : setup?.envInstalled && setup.modelPresent
+          ? "Ready"
+          : "Not set up";
 
   useEffect(() => {
     const bridge = api();
@@ -2614,8 +2621,10 @@ export function HighlightsView({
                 onChange={(event) => {
                   const next = event.target.value === "base" ? "base" : "small";
                   // A failure belonged to the model that was selected; the new
-                  // selection re-checks its own presence.
+                  // selection re-checks its own presence, so the settled line
+                  // from the old model goes too.
                   setSetupFailure("");
+                  setSetupSettled("");
                   void onSaveHighlights({ whisperModel: next }).catch((err: unknown) => {
                     setError(plainIpcError(err, "The model could not be saved."));
                   });

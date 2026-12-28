@@ -86,16 +86,23 @@ describe("highlights transcription setup", () => {
     const { service, fetchCalls } = rig();
     const progress: string[] = [];
     const result = await service.setupTranscription((step) => progress.push(`${step.phase}:${step.message}`));
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, alreadySetUp: true });
     expect(fetchCalls).toEqual([]);
     expect(progress.at(-1)).toMatch(/^done:/);
     expect(service.transcriptionSetupProgress()).toEqual({ running: false, message: "" });
   });
 
+  it("reports a run that only installed the environment as not already set up", async () => {
+    const { service } = rig({ installed: false, present: true });
+    const result = await service.setupTranscription();
+    expect(result).toEqual({ ok: true, alreadySetUp: false });
+    expect(service.transcriptionSetupState()).toMatchObject({ envInstalled: true, modelPresent: true });
+  });
+
   it("fetches the selected model when it is absent, with the provisioned interpreter and the models root", async () => {
     const { service, fetchCalls, modelsRoot } = rig({ present: false });
     const result = await service.setupTranscription();
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, alreadySetUp: false });
     expect(fetchCalls).toHaveLength(1);
     expect(fetchCalls[0]).toMatchObject({ python: "/provisioned/env/python3", model: "small", downloadRoot: modelsRoot, token: "" });
     expect(service.transcriptionSetupState().modelPresent).toBe(true);
@@ -105,7 +112,7 @@ describe("highlights transcription setup", () => {
     const { service, fetchCalls } = rig({ present: false });
     await service.setHfToken(TOKEN);
     const result = await service.setupTranscription();
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, alreadySetUp: false });
     expect(fetchCalls[0]?.token).toBe(TOKEN);
     const surfaces = [service.transcriptionSetupState(), service.transcriptionSetupProgress(), result, await service.setHfToken(TOKEN)];
     for (const surface of surfaces) {
@@ -195,7 +202,7 @@ describe("the transcriptions setup IPC channels", () => {
     expect(await call("app:highlights-transcription-token", TOKEN)).toMatchObject({ hasToken: true });
     // A non-string from the window clears the token rather than reaching the store.
     expect(await call("app:highlights-transcription-token", { token: TOKEN })).toMatchObject({ hasToken: false });
-    expect(await call("app:highlights-transcription-setup")).toEqual({ ok: true });
+    expect(await call("app:highlights-transcription-setup")).toEqual({ ok: true, alreadySetUp: false });
     expect(await call("app:highlights-transcription-state")).toMatchObject({ modelPresent: true });
   });
 });

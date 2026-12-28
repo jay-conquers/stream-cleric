@@ -121,8 +121,15 @@ export interface TranscriptionSetupProgressView {
 
 export type TranscriptionSetupFailureCode = "unsupported" | "offline" | "checksum" | "install" | "model";
 
-/** Setup either finished with everything present or failed with a plain sentence. */
-export type TranscriptionSetupResult = { ok: true } | { ok: false; code: TranscriptionSetupFailureCode; message: string };
+/**
+ * Setup either finished with everything present or failed with a plain sentence.
+ * `alreadySetUp` says whether the environment and the selected model were both
+ * present before the run, so the row can show a settled confirmation that
+ * differs from the "Ready" it showed before the click.
+ */
+export type TranscriptionSetupResult =
+  | { ok: true; alreadySetUp: boolean }
+  | { ok: false; code: TranscriptionSetupFailureCode; message: string };
 
 /** Settings block. Additive: absent keys fill in from the defaults. */
 export interface HighlightsSettings {
