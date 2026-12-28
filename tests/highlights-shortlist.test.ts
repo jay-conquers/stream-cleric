@@ -7,6 +7,7 @@ import {
   MIN_CLIP_SEC,
   MIN_GAP_SEC,
   type ShortlistInput,
+  type ShortlistSegment,
 } from "../src/shared/highlights-shortlist";
 
 function loud(start: number, db: number): { start: number; end: number; db: number } {
@@ -186,5 +187,79 @@ describe("shortlist builder", () => {
       }),
       { numRuns: 500 },
     );
+  });
+});
+
+describe("natural-length expansion (#902)", () => {
+  function segment(start: number, end: number, text = ""): { start: number; end: number; text: string; words: [] } {
+    return { start, end, text, words: [] };
+  }
+
+  it("expands too-short snapped windows to varied natural lengths on continuous speech", () => {
+    // 3–7s segments separated by 0.5–2s gaps: a run of continuous speech.
+    const lengths = [3.4, 5.2, 4.6, 6.4, 3.1, 5.8, 4.2, 6.1, 3.6, 5.4, 4.9, 6.2];
+    const gaps = [0.7, 1.3, 0.5, 1.8, 0.9, 1.1, 0.6, 1.6, 0.8, 1.2, 1.0, 0.5];
+    const transcript: ShortlistSegment[] = [];
+    let cursor = 0;
+    for (let index = 0; index < lengths.length; index += 1) {
+      transcript.push(segment(cursor, cursor + lengths[index]));
+      cursor += lengths[index] + gaps[index];
+    }
+
+    // One loud second inside segments 1, 4, 7, and 10, far enough apart to stay
+    // distinct after merging.
+    const loudness = Array.from({ length: Math.ceil(cursor) + 1 }, (_, index) => loud(index, -40));
+    for (const start of [5, 24, 41, 59]) loudness[start] = loud(start, -5);
+
+    const candidates = buildShortlist({ loudness, silence: [], scenes: [], transcript });
+    const durations = candidates.map((candidate) => candidate.endSec - candidate.startSec);
+
+    expect(candidates.length).toBeGreaterThanOrEqual(2);
+    for (const duration of durations) {
+      expect(duration).toBeGreaterThanOrEqual(MIN_CLIP_SEC - 1e-9);
+      expect(duration).toBeLessThanOrEqual(MAX_CLIP_SEC + 1e-9);
+      // Padding forces exactly MIN_CLIP_SEC; these windows must not be padded.
+      expect(duration).not.toBeCloseTo(MIN_CLIP_SEC, 9);
+    }
+    expect(new Set(durations.map((duration) => duration.toFixed(3))).size).toBeGreaterThan(1);
+
+    // Expanded edges land on transcript segment boundaries, never mid-segment.
+    for (const candidate of candidates) {
+      expect(transcript.some((entry) => Math.abs(entry.start - candidate.startSec) < 1e-9)).toBe(true);
+      expect(transcript.some((entry) => Math.abs(entry.end - candidate.endSec) < 1e-9)).toBe(true);
+    }
+  });
+
+  it("pads to the floor when the segment is isolated or the transcript is empty", () => {
+    const isolatedLoudness = Array.from({ length: 40 }, (_, index) => loud(index, -30));
+    isolatedLoudness[20] = loud(20, -4);
+    const isolated = buildShortlist({
+      loudness: isolatedLoudness,
+      silence: [],
+      scenes: [],
+      transcript: [segment(18, 22)],
+    });
+    expect(isolated).toHaveLength(1);
+    expect(isolated[0].endSec - isolated[0].startSec).toBeCloseTo(MIN_CLIP_SEC, 9);
+    expect(isolated[0].startSec).toBeCloseTo(15, 9);
+
+    const silentLoudness = Array.from({ length: 40 }, (_, index) => loud(index, -30));
+    silentLoudness[30] = loud(30, -4);
+    const noTranscript = buildShortlist({ loudness: silentLoudness, silence: [], scenes: [], transcript: [] });
+    expect(noTranscript).toHaveLength(1);
+    expect(noTranscript[0].endSec - noTranscript[0].startSec).toBeCloseTo(MIN_CLIP_SEC, 9);
+    expect(noTranscript[0].startSec).toBeCloseTo(25.5, 9);
+  });
+
+  it("stops at MAX_CLIP_SEC on a dense run, keeping the start", () => {
+    const transcript = [segment(0, 3), segment(3.5, 95), segment(95.5, 140)];
+    const loudness = Array.from({ length: 145 }, (_, index) => loud(index, -40));
+    loudness[1] = loud(1, -4); // seed at 1.5s, inside the first 3s segment
+
+    const candidates = buildShortlist({ loudness, silence: [], scenes: [], transcript });
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].startSec).toBe(0);
+    expect(candidates[0].endSec).toBe(MAX_CLIP_SEC);
+    expect(candidates[0].endSec - candidates[0].startSec).toBe(MAX_CLIP_SEC);
   });
 });

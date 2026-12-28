@@ -169,18 +169,92 @@ function bucketZScores(buckets: number[]): (number | null)[] {
 function seedWindow(seed: Seed, input: ShortlistInput): SeedWindow | null {
   const start = snapStart(seed.atSec, input);
   const end = snapEnd(seed.atSec, input);
-  const raw = end - start;
   const seeds: ShortlistCandidate["seeds"] = [seed.kind];
-  if (raw < MIN_CLIP_SEC) {
-    const pad = (MIN_CLIP_SEC - raw) / 2;
-    const clampedStart = Math.max(0, start - pad);
-    return { startSec: clampedStart, endSec: clampedStart + MIN_CLIP_SEC, seeds, db: seed.db };
+  if (end - start >= MIN_CLIP_SEC) {
+    if (end - start > MAX_CLIP_SEC) {
+      // Keep the start and trim the tail to the clamp.
+      return { startSec: start, endSec: start + MAX_CLIP_SEC, seeds, db: seed.db };
+    }
+    return { startSec: start, endSec: end, seeds, db: seed.db };
   }
-  if (raw > MAX_CLIP_SEC) {
-    // Keep the start and trim the tail to the clamp.
-    return { startSec: start, endSec: start + MAX_CLIP_SEC, seeds, db: seed.db };
+
+  // Too short: grow to neighbouring transcript segments before padding, so a
+  // run of real speech yields windows of natural length instead of every
+  // candidate being padded to exactly MIN_CLIP_SEC (#902).
+  const expanded = expandToSegmentBoundaries(start, end, input.transcript);
+  const length = expanded.endSec - expanded.startSec;
+  if (length >= MIN_CLIP_SEC) {
+    return { startSec: expanded.startSec, endSec: expanded.endSec, seeds, db: seed.db };
   }
-  return { startSec: start, endSec: end, seeds, db: seed.db };
+  // No transcript neighbour could carry the window to the floor (no
+  // transcript, or an isolated segment): pad symmetrically as before.
+  const pad = (MIN_CLIP_SEC - length) / 2;
+  const clampedStart = Math.max(0, expanded.startSec - pad);
+  return { startSec: clampedStart, endSec: clampedStart + MIN_CLIP_SEC, seeds, db: seed.db };
+}
+
+/**
+ * Grow a too-short window outward to neighbouring transcript segment
+ * boundaries. Each step extends toward the reachable neighbour (gap at most
+ * SNAP_RADIUS_SEC) with the smaller gap, preferring the end on a tie, until
+ * the window reaches MIN_CLIP_SEC, runs out of neighbours, or an extension
+ * would exceed MAX_CLIP_SEC. Expanded edges land on segment boundaries; the
+ * cap path then trims the tail exactly as before.
+ */
+function expandToSegmentBoundaries(startSec: number, endSec: number, segments: ShortlistSegment[]): { startSec: number; endSec: number } {
+  let start = startSec;
+  let end = endSec;
+  for (let step = 0; step <= segments.length; step += 1) {
+    if (end - start >= MIN_CLIP_SEC) break;
+    const previous = previousSegmentBefore(start, segments);
+    const next = nextSegmentAfter(end, segments);
+    const startGap = previous === null ? Number.POSITIVE_INFINITY : start - previous.end;
+    const endGap = next === null ? Number.POSITIVE_INFINITY : next.start - end;
+    const canExtendStart = startGap <= SNAP_RADIUS_SEC;
+    const canExtendEnd = endGap <= SNAP_RADIUS_SEC;
+    if (!canExtendStart && !canExtendEnd) break;
+    const extendEnd = canExtendEnd && (!canExtendStart || endGap <= startGap);
+    let newStart = start;
+    let newEnd = end;
+    if (extendEnd && next !== null) {
+      newEnd = next.end;
+    } else if (previous !== null) {
+      newStart = previous.start;
+    }
+    if (newStart === start && newEnd === end) break;
+    if (newEnd - newStart > MAX_CLIP_SEC) {
+      // Same cap path as above: keep the start and trim the tail. The start
+      // stays put so the seed the window came from is never trimmed away.
+      return { startSec: start, endSec: start + MAX_CLIP_SEC };
+    }
+    start = newStart;
+    end = newEnd;
+  }
+  return { startSec: start, endSec: end };
+}
+
+/** The latest transcript segment that ends at or before `startSec`. */
+function previousSegmentBefore(startSec: number, segments: ShortlistSegment[]): ShortlistSegment | null {
+  let best: ShortlistSegment | null = null;
+  for (const segment of segments) {
+    if (segment.end > startSec) continue;
+    if (best === null || segment.end > best.end || (segment.end === best.end && segment.start < best.start)) {
+      best = segment;
+    }
+  }
+  return best;
+}
+
+/** The earliest transcript segment that starts at or after `endSec`. */
+function nextSegmentAfter(endSec: number, segments: ShortlistSegment[]): ShortlistSegment | null {
+  let best: ShortlistSegment | null = null;
+  for (const segment of segments) {
+    if (segment.start < endSec) continue;
+    if (best === null || segment.start < best.start || (segment.start === best.start && segment.end > best.end)) {
+      best = segment;
+    }
+  }
+  return best;
 }
 
 function snapStart(atSec: number, input: ShortlistInput): number {
