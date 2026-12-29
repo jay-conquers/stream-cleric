@@ -14,6 +14,7 @@ import type { HighlightsCandidateView, HighlightsCandidatesView } from "../src/s
 import type { HighlightsRunView } from "../src/shared/highlights";
 import type { Settings } from "../src/shared/types";
 import { sanitizeThumbnailStyleProfile, thumbnailStylePresets } from "../src/shared/thumbnail-style";
+import { flushDurableWrites } from "../src/shared/durable-write";
 import { HighlightsSection } from "../src/renderer/components/settings/HighlightsSection";
 import { SettingsProvider, type SettingsViewModel } from "../src/renderer/components/settings/settings-context";
 import { transparentPng } from "./helpers/png";
@@ -21,7 +22,10 @@ import { tempDir as makeTemp } from "./helpers/tmp";
 
 const tempDirs: string[] = [];
 
-afterEach(() => {
+afterEach(async () => {
+  // A settings write's history file is durable and async; let it land before
+  // the temp folder goes away so cleanup cannot race the write.
+  await flushDurableWrites();
   delete window.streamCleric;
   for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
   tempDirs.length = 0;
