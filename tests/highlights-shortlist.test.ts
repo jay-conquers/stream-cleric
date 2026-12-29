@@ -192,6 +192,51 @@ describe("shortlist builder", () => {
   });
 });
 
+describe("event activity percentile (#903 Part A tuning)", () => {
+  /*
+   * The activity threshold is the run's own 85th-percentile dB, so only the
+   * loudest ~15% of a run can cluster into an event. These two 300s runs pin
+   * that boundary from both sides, on behaviour alone:
+   *
+   *   A — 45s loud (15% of the run, three 15s runs 15s apart): one event, 0–75s.
+   *   B — 60s loud (20% of the run, one run): no event at all.
+   *
+   * The old above-median rule (median -50 dB in both) made B a 60s event, so B
+   * fails if the threshold reverts toward the middle of the distribution. A
+   * fails if the threshold climbs to the 90th percentile or higher, where the
+   * 15% tier no longer clears it. Between them the pair brackets the setting to
+   * the 80–85% band on behaviour alone, which is what makes this a pin on
+   * EVENT_ACTIVITY_PERCENTILE rather than a snapshot of its value.
+   */
+  it("clusters a run whose loud tier is 15% of the total into one event", () => {
+    const loudness = Array.from({ length: 300 }, (_, index) => loud(index, -50));
+    for (const from of [0, 30, 60]) {
+      for (let start = from; start < from + 15; start += 1) loudness[start] = loud(start, -10);
+    }
+
+    const candidates = buildShortlist({ loudness, silence: [], scenes: [], transcript: [] });
+    const events = candidates.filter((candidate) => candidate.parts !== undefined);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.startSec).toBe(0);
+    expect(events[0]?.endSec).toBe(75);
+  });
+
+  it("forms no event when the loud tier is 20% of the run, though the median rule did", () => {
+    const loudness = Array.from({ length: 300 }, (_, index) => loud(index, -50));
+    for (let start = 0; start < 60; start += 1) loudness[start] = loud(start, -10);
+
+    const candidates = buildShortlist({ loudness, silence: [], scenes: [], transcript: [] });
+
+    // 60s of unbroken loud gameplay is no longer event activity: the 85th
+    // percentile sits at the loud tier, and activity must be above it.
+    expect(candidates.filter((candidate) => candidate.parts !== undefined)).toHaveLength(0);
+    // The loud seconds are still above the median, so the #902 seed path keeps
+    // proposing moment candidates there — that path is unchanged by the tuning.
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.every((candidate) => candidate.seeds.includes("loudness"))).toBe(true);
+  });
+});
+
 describe("natural-length expansion (#902)", () => {
   function segment(start: number, end: number, text = ""): { start: number; end: number; text: string; words: [] } {
     return { start, end, text, words: [] };
