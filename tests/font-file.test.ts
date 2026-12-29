@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -151,8 +151,19 @@ describe("font checker", () => {
     const checker = fs.readFileSync(path.join("src", "shared", "font-file.ts"), "utf8");
     expect(checker).not.toMatch(/from ["']node:/);
     expect(checker).not.toContain("fetch(");
-    const tracked = execSync("git ls-files '*.ttf' '*.otf' '*.woff' '*.woff2'", { encoding: "utf8" });
-    expect(tracked.trim()).toBe("");
+    // The font library still ships no user font binaries. The one exception is
+    // the bundled thumbnail starter set (#913), which ships real files with
+    // their licence files beside them and an audit table.
+    // execFileSync keeps the git invocation shell-free: single-quoted globs are
+    // not stripped by cmd.exe on Windows, so execSync matched nothing there.
+    // Normalize any separator (and CRLF) so prefix checks work on every OS.
+    const tracked = execFileSync("git", ["ls-files", "*.ttf", "*.otf", "*.woff", "*.woff2"], { encoding: "utf8" })
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((file) => file.replace(/\\/g, "/"));
+    expect(tracked.filter((file) => !file.startsWith("src/main/highlights/bundled-fonts/"))).toEqual([]);
+    expect(tracked.length).toBeGreaterThan(0);
   });
 });
 

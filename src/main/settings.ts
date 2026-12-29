@@ -21,6 +21,7 @@ import { appearanceFrom } from "../shared/appearance";
 import { defaultOptionalCounts, optionalCountsFrom } from "../shared/optional-counts";
 import { defaultHighlights, highlightsFromPatch, type HighlightsPatch } from "../shared/highlights";
 import { defaultOverlayNotice, overlayNoticeFrom } from "../shared/overlay-notice";
+import { thumbnailStyleFromPatch } from "../shared/thumbnail-style";
 import type { Settings } from "../shared/types";
 import { readPlatformSetup } from "./platform-setup";
 import { defaultConfigGuard, type ConfigGuard } from "../shared/config-guard";
@@ -45,6 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
   optionalCounts: defaultOptionalCounts(),
   highlights: defaultHighlights(),
   overlayNotice: defaultOverlayNotice(),
+  thumbnailStyle: null,
 };
 
 /**
@@ -209,6 +211,7 @@ export function mergeSettings(current: Settings, patch: SettingsUpdate): Setting
     optionalCounts: optionalCountsFrom(patch.optionalCounts, current.optionalCounts ?? defaultOptionalCounts()),
     highlights: highlightsFromPatch(current.highlights, patch.highlights),
     overlayNotice: overlayNoticeFrom(patch.overlayNotice, current.overlayNotice ?? defaultOverlayNotice()),
+    thumbnailStyle: thumbnailStyleFromPatch(patch.thumbnailStyle, current.thumbnailStyle ?? null),
     windowBounds: patch.windowBounds !== undefined ? patch.windowBounds : current.windowBounds,
   };
   const nav = navFromPatch(current.nav, patch.nav);

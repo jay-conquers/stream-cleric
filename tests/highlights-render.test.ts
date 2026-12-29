@@ -7,6 +7,7 @@ import {
   loudnormApplyArgs,
   loudnormMeasureArgs,
   parseLoudnormJson,
+  styledThumbnailArgs,
   thumbnailArgs,
   thumbnailOptionMidpoints,
   thumbnailOptionMidpointsQuad,
@@ -143,6 +144,61 @@ describe("highlights render arg builders", () => {
     const picks = [{ startSec: 10, endSec: 30 }];
     const candidates = [{ startSec: 10, endSec: 30, score: 0.8 }];
     expect(thumbnailOptionMidpointsQuad(picks, candidates)).toEqual({ a: 20, b: 20, c: null, d: null });
+  });
+});
+
+/**
+ * The fallback gate (#913): these pin `thumbnailArgs`' exact legacy output.
+ * The function is untouched by the style-profile work, so the same assertions
+ * hold against the base build. The styled recipe is a sibling and never
+ * replaces this output.
+ */
+describe("legacy thumbnail args are pinned exactly", () => {
+  const NO_LOGO_FILTER =
+    "[0:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,format=yuv420p[bg];"
+    + "gradients=s=1280x400:c0=black@0:c1=black@0.75:x0=0:y0=0:x1=0:y1=400:type=linear[grad];"
+    + "[bg][grad]overlay=0:320[base];"
+    + "[base]drawtext=fontfile='/fonts/NotoSans.ttf':text='Big moment':fontcolor=white:fontsize=56:x=64:y=520:shadowcolor=black@0.8:shadowx=2:shadowy=2[one];"
+    + "[one]drawtext=fontfile='/fonts/NotoSans.ttf':text='Full VOD':fontcolor=white:fontsize=40:x=64:y=596:shadowcolor=black@0.8:shadowx=2:shadowy=2[two];"
+    + "[two]null[out]";
+
+  it("pins a representative recipe with no logo", () => {
+    expect(thumbnailArgs("/src.mp4", 20, "/out/option-a.jpg", {
+      line1: "Big moment",
+      line2: "Full VOD",
+      fontPath: "/fonts/NotoSans.ttf",
+      logoPath: null,
+    })).toEqual([
+      "-y", "-hide_banner", "-loglevel", "error", "-ss", "20.000", "-i", "/src.mp4",
+      "-filter_complex", NO_LOGO_FILTER,
+      "-map", "[out]", "-frames:v", "1", "-q:v", "4", "/out/option-a.jpg",
+    ]);
+  });
+
+  it("pins a representative recipe with a logo", () => {
+    const filter = NO_LOGO_FILTER
+      .replace("[two]null[out]", "[1:v]scale=w=256:h=-2[logo];[two][logo]overlay=W-w-32:32[out]");
+    expect(thumbnailArgs("/src.mp4", 20, "/out/option-a.jpg", {
+      line1: "Big moment",
+      line2: "Full VOD",
+      fontPath: "/fonts/NotoSans.ttf",
+      logoPath: "/logo.png",
+    })).toEqual([
+      "-y", "-hide_banner", "-loglevel", "error", "-ss", "20.000", "-i", "/src.mp4", "-i", "/logo.png",
+      "-filter_complex", filter,
+      "-map", "[out]", "-frames:v", "1", "-q:v", "4", "/out/option-a.jpg",
+    ]);
+  });
+});
+
+describe("styled thumbnail args (#913)", () => {
+  it("extracts the same frame and composites the overlay PNG at 0:0", () => {
+    expect(styledThumbnailArgs("/src.mp4", 20, "/out/option-a.jpg", "/tmp/overlay.png")).toEqual([
+      "-y", "-hide_banner", "-loglevel", "error", "-ss", "20.000", "-i", "/src.mp4", "-i", "/tmp/overlay.png",
+      "-filter_complex",
+      "[0:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,format=rgba[bg];[bg][1:v]overlay=0:0,format=yuv420p[out]",
+      "-map", "[out]", "-frames:v", "1", "-q:v", "4", "/out/option-a.jpg",
+    ]);
   });
 });
 

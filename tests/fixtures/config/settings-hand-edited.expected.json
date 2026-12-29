@@ -53,7 +53,9 @@
   },
   "platforms": {
     "confirmed": true,
-    "enabled": ["twitch"],
+    "enabled": [
+      "twitch"
+    ],
     "kickAcknowledged": false
   },
   "dashboardLayout": {
@@ -94,5 +96,6 @@
   },
   "overlayNotice": {
     "dismissed": false
-  }
+  },
+  "thumbnailStyle": null
 }

@@ -212,6 +212,8 @@ export class Runtime extends RuntimeBot {
       this.highlightsService = new HighlightsService({
         configDir: path.dirname(this.settings.file),
         settings: () => this.settings.load().highlights,
+        thumbnailStyle: () => this.settings.load().thumbnailStyle,
+        thumbnailRenderer: this.overlayRenderer,
         connections: askHighlightsConnections(() => path.dirname(this.settings.file)),
         fetchImpl: this.fetchImpl,
         log: (message) => this.log.warn(message),
