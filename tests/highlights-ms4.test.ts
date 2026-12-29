@@ -249,11 +249,18 @@ describe("§1 clips step per-source timeout re-arm", () => {
       now: () => BASE,
       clips: clips.provider,
       fetchImpl: fakeFetch(),
-      stepTimeoutMs: 500,
+      // The budget is wall-clock while the healthy source's work is a chain
+      // of awaited fs operations: on a loaded Windows CI runner that chain
+      // inflates ~8x, and a 500 ms budget cut the healthy source too (#927).
+      // 5 s matches the ap2 clips tests and leaves ~9x headroom; the hung
+      // source still times out, which is what this test exercises.
+      stepTimeoutMs: 5_000,
     });
     const final = await runner.startReview(manifest.runId);
     expect(final.steps.clips.status).toBe("done");
-    expect(final.steps.clips.detail).toMatch(/timed out for First/);
+    // Exact match, not a substring: if the healthy source ever times out
+    // too, its own "timed out for Second." part must fail loudly (#927).
+    expect(final.steps.clips.detail).toBe("Clip fetching timed out for First.");
     const dir = store.dirOf(manifest.runId);
     // Source 2 completed: its map is ready and its clip transcript written.
     const s2Map = readSegmentMap(path.join(dir, "sources", "s2"));
