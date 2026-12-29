@@ -394,7 +394,9 @@ describe("the park lifecycle", () => {
     const model = harness();
     expect("parked" in await model.service.proposeSelection(RUN)).toBe(false);
     expect(fs.existsSync(parkFile(model))).toBe(false);
-    expect(model.calls).toHaveLength(1);
+    // #903B: the span door runs first and this reply has no spans, so the
+    // candidate door follows with the second call.
+    expect(model.calls).toHaveLength(2);
 
     const none = harness({ settings: { selectionBrain: "none", titlingBrain: "none" } });
     await expect(none.service.proposeSelection(RUN)).rejects.toThrow("Selection is set to none, so no model or agent proposes picks. Pick the moments by hand, or change the brain for this step in the Highlights settings.");
@@ -1345,8 +1347,8 @@ describe("defaults for a file written before agent mode", () => {
     const h = harness();
     expect(h.service.brains()).toEqual({ selection: "model", titling: "model" });
     await h.service.proposeSelection(RUN);
-    expect(h.calls).toHaveLength(1);
-    expect(h.calls[0]?.apiKey).toBe("fake-key-for-tests-0000");
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1]?.apiKey).toBe("fake-key-for-tests-0000");
   });
 
   it("keeps using the shared default connection where the link was never set, as it did before agent mode", async () => {
@@ -1355,9 +1357,9 @@ describe("defaults for a file written before agent mode", () => {
     const h = harness({ connections: [shared] });
     expect(h.service.brains()).toEqual({ selection: "model", titling: "model" });
     await h.service.proposeSelection(RUN);
-    expect(h.calls).toHaveLength(1);
-    expect(h.calls[0]?.url).toBe(shared.endpoint);
-    expect(h.calls[0]?.body.model).toBe("shared-model");
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1]?.url).toBe(shared.endpoint);
+    expect(h.calls[1]?.body.model).toBe("shared-model");
   });
 
   it("is none where no connection resolves, and nothing is called", async () => {
