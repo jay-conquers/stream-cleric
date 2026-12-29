@@ -356,6 +356,19 @@ describe("youtube upload client", () => {
     expect(captured.body).toEqual(new Uint8Array([1, 2, 3]));
     expect(meter.usedUnits).toBe(YOUTUBE_QUOTA_COSTS.thumbnailsSet);
   });
+
+  it("surfaces YouTube's own reason when thumbnails.set is refused (#917)", async () => {
+    const fetchImpl = fakeFetch(async () => new Response(JSON.stringify({
+      error: {
+        message: "The request metadata is invalid.",
+        errors: [{ reason: "invalidImage", message: "The image is not a valid JPEG." }],
+      },
+    }), { status: 400 }));
+    const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl });
+
+    await expect(client.setThumbnail({ videoId: "video-1", bytes: new Uint8Array([1]), contentType: "image/jpeg" }))
+      .rejects.toThrow("YouTube refused the thumbnail (HTTP 400): The image is not a valid JPEG.");
+  });
 });
 
 function fixedSource(totalBytes: number): YoutubeUploadSource {

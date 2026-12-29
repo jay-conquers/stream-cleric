@@ -82,6 +82,11 @@ export function buildReviewView(runId: string, runDir: string, review: Highlight
   const previews = listMp4(path.join(runDir, "previews"));
   const optionA = fs.existsSync(path.join(runDir, "thumbnails", "option-a.jpg")) ? path.join(runDir, "thumbnails", "option-a.jpg") : null;
   const optionB = fs.existsSync(path.join(runDir, "thumbnails", "option-b.jpg")) ? path.join(runDir, "thumbnails", "option-b.jpg") : null;
+  // The single-source VOD pair (#912). Pre-change runs have neither file and
+  // no note, so the field stays absent and a caller keeps its legacy fallback.
+  const vodOptionA = path.join(runDir, "thumbnails", "vod-option-a.jpg");
+  const vodOptionB = path.join(runDir, "thumbnails", "vod-option-b.jpg");
+  const hasVodOptions = fs.existsSync(vodOptionA) || fs.existsSync(vodOptionB) || review.thumbnailOptionsNote !== undefined;
   const vodThumbnailFiles = listVodThumbnailFiles(path.join(runDir, "thumbnails"));
   return {
     runId,
@@ -95,12 +100,20 @@ export function buildReviewView(runId: string, runDir: string, review: Highlight
     chosenVodThumbnail: review.chosenVodThumbnail ?? null,
     chosenVodThumbnails: review.chosenVodThumbnails ?? null,
     ...(Object.keys(vodThumbnailFiles).length > 0 ? { vodThumbnailFiles } : {}),
+    ...(hasVodOptions ? {
+      vodThumbnailOptions: {
+        "option-a": fs.existsSync(vodOptionA) ? vodOptionA : null,
+        "option-b": fs.existsSync(vodOptionB) ? vodOptionB : null,
+      },
+    } : {}),
+    thumbnailOptionsNote: review.thumbnailOptionsNote ?? null,
     publishedAt: review.publishedAt ?? null,
     publishedVideoId: review.publishedVideoId ?? null,
     vodThumbnail: review.vodThumbnail ?? null,
     vodThumbnailNote: review.vodThumbnailNote ?? null,
     vodThumbnails: review.vodThumbnails ?? null,
     reelThumbnail: review.reelThumbnail ?? null,
+    reelThumbnailNote: review.reelThumbnailNote ?? null,
   };
 }
 

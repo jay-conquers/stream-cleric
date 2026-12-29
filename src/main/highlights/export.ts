@@ -23,8 +23,12 @@ import { sourceDisplayName } from "./source";
 export const HIGHLIGHTS_EXPORT_REEL = "reel.mp4";
 /** The title-options text file's name inside the bundle. */
 export const HIGHLIGHTS_EXPORT_TITLES = "title-options.txt";
-/** The thumbnail option names inside the bundle, in the order they are written. */
-export const HIGHLIGHTS_EXPORT_THUMBNAILS = ["thumbnail-a.jpg", "thumbnail-b.jpg"] as const;
+/**
+ * The thumbnail option names inside the bundle, in the order they are written.
+ * The reel pair keeps today's names; a single-source run's own VOD pair (#912)
+ * travels beside it so an export can reproduce both targets.
+ */
+export const HIGHLIGHTS_EXPORT_THUMBNAILS = ["thumbnail-a.jpg", "thumbnail-b.jpg", "thumbnail-vod-a.jpg", "thumbnail-vod-b.jpg"] as const;
 /**
  * The bundle's own record of which run it belongs to (#858). A retry after a
  * post-copy failure uses it to finish recording the SAME bundle instead of
@@ -36,6 +40,8 @@ export const HIGHLIGHTS_EXPORT_RUN_FILE = ".streamcleric-run.json";
 const THUMBNAIL_SOURCES: Record<(typeof HIGHLIGHTS_EXPORT_THUMBNAILS)[number], string> = {
   "thumbnail-a.jpg": "option-a.jpg",
   "thumbnail-b.jpg": "option-b.jpg",
+  "thumbnail-vod-a.jpg": "vod-option-a.jpg",
+  "thumbnail-vod-b.jpg": "vod-option-b.jpg",
 };
 
 /** How many collision suffixes are tried before the export gives up. */

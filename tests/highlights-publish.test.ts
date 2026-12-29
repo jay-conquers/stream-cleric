@@ -9,6 +9,7 @@ import {
   identifyVod,
   readUploadSession,
   twitchVodUrl,
+  uploadsProvider,
   UploadRefusalError,
   VOD_DURATION_TOLERANCE_SEC,
   VOD_WINDOW_AFTER_MS,
@@ -23,7 +24,7 @@ import { YoutubeDataApi, type YoutubeOwnVideo } from "../src/shared/platform/you
 import { HighlightsService } from "../src/main/highlights/service";
 import type { MediaRunner } from "../src/main/highlights/media";
 import { emptySteps } from "../src/main/highlights/job-store";
-import type { YoutubeUploadResult } from "../src/shared/platform/youtube-upload";
+import type { YoutubeUploadClient, YoutubeUploadResult } from "../src/shared/platform/youtube-upload";
 import { defaultHighlights, type JobManifest } from "../src/shared/highlights";
 import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
 import type { HighlightsProposal } from "../src/shared/highlights-proposal";
@@ -151,32 +152,89 @@ describe("VOD identification pagination (#826)", () => {
     return { videoId: `video-${index}`, publishedAtMs, durationSec, title: `Video ${index}` };
   }
 
-  it("finds a VOD beyond the first 50 uploads by following page tokens", async () => {
+  function isoDuration(seconds: number): string {
+    return `PT${Math.floor(seconds / 60)}M${seconds % 60}S`;
+  }
+
+  /** A channel/playlist/videos fetch that refuses any `/videos?mine=` call, as YouTube does. */
+  function uploadsFetch(input: {
+    uploadsId: string;
+    pages: Record<string, YoutubeOwnVideo[]>;
+    seen: { path: string; params: URLSearchParams }[];
+  }): typeof fetch {
+    const all = Object.values(input.pages).flat();
+    return (async (request: RequestInfo | URL) => {
+      const url = new URL(String(request));
+      input.seen.push({ path: url.pathname, params: url.searchParams });
+      if (url.pathname.endsWith("/channels")) {
+        return new Response(JSON.stringify({ items: [{ contentDetails: { relatedPlaylists: { uploads: input.uploadsId } } }] }), { status: 200 });
+      }
+      if (url.pathname.endsWith("/playlistItems")) {
+        const token = url.searchParams.get("pageToken") ?? "";
+        const items = (input.pages[token] ?? []).map((video) => ({
+          snippet: { title: video.title, publishedAt: new Date(video.publishedAtMs).toISOString(), resourceId: { videoId: video.videoId } },
+          contentDetails: { videoId: video.videoId, videoPublishedAt: new Date(video.publishedAtMs).toISOString() },
+        }));
+        return new Response(JSON.stringify({ items, ...(token === "" ? { nextPageToken: "page2" } : {}) }), { status: 200 });
+      }
+      if (url.pathname.endsWith("/videos")) {
+        if (url.searchParams.get("mine") !== null) {
+          return new Response(JSON.stringify({ error: { message: "No filter selected. Expected one of: chart, myRating, id" } }), { status: 400 });
+        }
+        const ids = (url.searchParams.get("id") ?? "").split(",").filter(Boolean);
+        const items = ids.map((id) => {
+          const video = all.find((row) => row.videoId === id);
+          if (!video) return { id };
+          return { id, snippet: { publishedAt: new Date(video.publishedAtMs).toISOString(), title: video.title }, contentDetails: { duration: isoDuration(video.durationSec) } };
+        });
+        return new Response(JSON.stringify({ items }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }) as typeof fetch;
+  }
+
+  it("reads the uploads playlist and resolves durations with an explicit id filter", async () => {
     // Newer than the target and well outside its identification window.
     const firstPage = Array.from({ length: 50 }, (_, index) => ownVideo(index, 100_000_000 + index * 1_000));
-    const target = ownVideo(60, 1_000_000);
-    const pages: Record<string, YoutubeOwnVideo[]> = { "": firstPage, page2: [target] };
-    const seenTokens: string[] = [];
-    const fetchImpl = (async (input: RequestInfo | URL) => {
-      const token = new URL(String(input)).searchParams.get("pageToken") ?? "";
-      seenTokens.push(token);
-      const items = (pages[token] ?? []).map((video) => ({
-        id: video.videoId,
-        snippet: { publishedAt: new Date(video.publishedAtMs).toISOString(), title: video.title },
-        contentDetails: { duration: `PT${Math.floor(video.durationSec / 60)}M${video.durationSec % 60}S` },
-      }));
-      return new Response(JSON.stringify({ items, ...(token === "" ? { nextPageToken: "page2" } : {}) }), { status: 200 });
-    }) as typeof fetch;
+    const target = ownVideo(60, 1_000_000, 601);
+    const seen: { path: string; params: URLSearchParams }[] = [];
+    const fetchImpl = uploadsFetch({ uploadsId: "UUdesk", pages: { "": firstPage, page2: [target] }, seen });
     const api = new YoutubeDataApi({ token: async () => "token", fetchImpl });
 
     const scan = await api.listMyVideos();
 
     expect(scan.complete).toBe(true);
     expect(scan.videos).toHaveLength(51);
-    expect(seenTokens).toEqual(["", "page2"]);
+    // Playlist order is preserved (newest first); titles and durations come
+    // from the videos call, the publish time from its snippet.
+    expect(scan.videos[0]).toEqual({ videoId: "video-0", publishedAtMs: 100_000_000, durationSec: 600, title: "Video 0" });
+    expect(scan.videos[50]).toEqual(target);
+    const listingCalls = seen.filter((call) => call.path.endsWith("/playlistItems"));
+    expect(listingCalls.map((call) => call.params.get("pageToken"))).toEqual([null, "page2"]);
+    const videoCalls = seen.filter((call) => call.path.endsWith("/videos"));
+    expect(videoCalls.length).toBe(2);
+    for (const call of videoCalls) {
+      expect(call.params.get("mine")).toBeNull();
+      expect(call.params.get("id")).toBeTruthy();
+    }
     // The target is older than the whole first page but identification finds it.
     const found = identifyVod({ videos: scan.videos, startMs: target.publishedAtMs, durationSec: target.durationSec });
     expect(found).toEqual({ kind: "identified", videoId: "video-60" });
+  });
+
+  it("reports incomplete at the listing page bound when a further page exists", async () => {
+    const firstPage = [ownVideo(0, 100_000_000)];
+    const seen: { path: string; params: URLSearchParams }[] = [];
+    const fetchImpl = uploadsFetch({ uploadsId: "UUdesk", pages: { "": firstPage, page2: [ownVideo(1, 99_000_000)] }, seen });
+    const api = new YoutubeDataApi({ token: async () => "token", fetchImpl });
+
+    const scan = await api.listMyVideos({ maxPages: 1 });
+
+    expect(scan.complete).toBe(false);
+    expect(scan.videos.map((video) => video.videoId)).toEqual(["video-0"]);
+    for (const call of seen.filter((row) => row.path.endsWith("/videos"))) {
+      expect(call.params.get("mine")).toBeNull();
+    }
   });
 
   it("distinguishes 'no match in the uploads scanned' from 'beyond the scan limit'", () => {
@@ -188,6 +246,78 @@ describe("VOD identification pagination (#826)", () => {
     expect(complete.reason).not.toBe(bounded.reason);
     expect(bounded.reason).toMatch(/beyond the scan limit/);
     expect(bounded.reason).toMatch(/not checked/);
+  });
+});
+
+describe("uploads provider thumbnail retry (#917)", () => {
+  function imageFile(): string {
+    const dir = tempDir();
+    const file = path.join(dir, "thumb.jpg");
+    fs.writeFileSync(file, "image bytes");
+    return file;
+  }
+
+  function clientWith(setThumbnail: (input: { videoId: string; bytes: Uint8Array; contentType: string }) => Promise<void>): YoutubeUploadClient {
+    return { setThumbnail } as unknown as YoutubeUploadClient;
+  }
+
+  function provider(setThumbnail: (input: { videoId: string; bytes: Uint8Array; contentType: string }) => Promise<void>, log: (message: string) => void, sleep: (ms: number) => Promise<void>, thumbnailRetryDelaysMs: readonly number[]) {
+    return uploadsProvider({
+      connected: () => true,
+      canUpload: () => true,
+      client: () => clientWith(setThumbnail),
+      listVideos: async () => ({ videos: [], complete: true }),
+      log,
+      sleep,
+      thumbnailRetryDelaysMs,
+    });
+  }
+
+  it("retries a processing-race failure, succeeds, and logs every attempt", async () => {
+    let calls = 0;
+    const setThumbnail = vi.fn(async () => {
+      calls += 1;
+      if (calls < 3) throw new Error(`processing race ${calls}`);
+    });
+    const log = vi.fn();
+    const sleep = vi.fn(async (_ms: number) => undefined);
+    const uploads = provider(setThumbnail, log, sleep, [20, 45, 90]);
+
+    await uploads.setThumbnail({ videoId: "video-1", imagePath: imageFile() });
+
+    expect(setThumbnail).toHaveBeenCalledTimes(3);
+    expect(sleep.mock.calls.map((call) => call[0])).toEqual([20, 45]);
+    expect(log).toHaveBeenCalledWith("thumbnail set attempt 1 for video-1 failed: processing race 1");
+    expect(log).toHaveBeenCalledWith("thumbnail set attempt 2 for video-1 failed: processing race 2");
+    expect(log).toHaveBeenCalledWith("thumbnail set for video-1 succeeded after 3 attempts");
+  });
+
+  it("throws the last reason after one initial attempt plus three retries", async () => {
+    let calls = 0;
+    const setThumbnail = vi.fn(async () => {
+      calls += 1;
+      throw new Error(`refused ${calls}`);
+    });
+    const log = vi.fn();
+    const sleep = vi.fn(async () => undefined);
+    const uploads = provider(setThumbnail, log, sleep, [0, 0, 0]);
+
+    await expect(uploads.setThumbnail({ videoId: "video-2", imagePath: imageFile() })).rejects.toThrow(/refused 4/);
+
+    expect(setThumbnail).toHaveBeenCalledTimes(4);
+    expect(sleep).toHaveBeenCalledTimes(3);
+    expect(log).toHaveBeenCalledWith("thumbnail set for video-2 failed after 4 attempts: refused 4");
+  });
+
+  it("fails immediately on an unreadable image without calling the client or sleeping", async () => {
+    const setThumbnail = vi.fn(async () => undefined);
+    const sleep = vi.fn(async () => undefined);
+    const uploads = provider(setThumbnail, vi.fn(), sleep, [0, 0, 0]);
+
+    await expect(uploads.setThumbnail({ videoId: "video-3", imagePath: path.join(tempDir(), "missing.jpg") })).rejects.toThrow(/ENOENT|no such file/i);
+
+    expect(setThumbnail).not.toHaveBeenCalled();
+    expect(sleep).not.toHaveBeenCalled();
   });
 });
 
@@ -443,6 +573,33 @@ describe("HighlightsService.publishRun", () => {
     expect(setThumbnail).toHaveBeenCalledWith({ videoId: "vod-9", imagePath: expect.stringContaining("option-b.jpg") });
     // The reel set uses the reel pick on the uploaded video id.
     expect(setThumbnail).toHaveBeenCalledWith({ videoId: "video-1", imagePath: expect.stringContaining("option-a.jpg") });
+  });
+
+  it("sets the VOD thumbnail from the VOD's own pair, not the shared reel file (#912)", async () => {
+    const { configDir, runId, runDir } = makeRun(review("rendered", { chosenThumbnail: "option-b", chosenVodThumbnail: "option-a" }));
+    fs.writeFileSync(path.join(runDir, "thumbnails", "vod-option-a.jpg"), "vod option bytes");
+    const setThumbnail = vi.fn(async () => undefined);
+    const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+    const service = makeService(configDir, provider({ setThumbnail, identifyVod }));
+
+    const result = await service.publishRun(runId);
+
+    expect(result.review.vodThumbnail).toBe("set");
+    expect(setThumbnail).toHaveBeenCalledWith({ videoId: "vod-9", imagePath: expect.stringContaining("vod-option-a.jpg") });
+    expect(setThumbnail).not.toHaveBeenCalledWith({ videoId: "vod-9", imagePath: expect.stringMatching(/[\\/]option-a\.jpg$/) });
+  });
+
+  it("records the reel thumbnail failure reason as a note (#917)", async () => {
+    const { configDir, runId } = makeRun(review("rendered", { chosenThumbnail: "option-a" }));
+    const setThumbnail = vi.fn(async () => {
+      throw new Error("reel boom");
+    });
+    const service = makeService(configDir, provider({ setThumbnail }));
+
+    const result = await service.publishRun(runId);
+
+    expect(result.review.reelThumbnail).toBe("failed");
+    expect(result.review.reelThumbnailNote).toContain("reel boom");
   });
 
   it("skips the VOD thumbnail without a pick, with no set call", async () => {

@@ -43,6 +43,17 @@ const IMAGE_MIME: Record<string, string> = {
   ".png": "image/png",
 };
 
+/**
+ * The thumbnail retry backoff (#917). A 400 immediately after an upload is
+ * YouTube's processing race; the same image set minutes later succeeds. Three
+ * retries after the first attempt give it roughly two and a half minutes.
+ */
+export const THUMBNAIL_RETRY_DELAYS_MS = [20_000, 45_000, 90_000] as const;
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /** The full-VOD link for a twitch-vod run: the bound Twitch VOD. */
 export function twitchVodUrl(vodId: string): string {
   return `https://www.twitch.tv/videos/${vodId}`;
@@ -403,6 +414,10 @@ export interface UploadsProviderDeps {
   listVideos: () => Promise<YoutubeOwnVideoScan>;
   publishGuard?: () => YoutubeUploadIdentityGuard | null;
   log?: (message: string) => void;
+  /** Delays between thumbnail attempts (#917). Defaults to the real backoff. */
+  thumbnailRetryDelaysMs?: readonly number[];
+  /** Injectable sleep so tests run instantly (#917). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /** Build the upload provider from the desk's seams, adding file I/O and logging. */
@@ -446,13 +461,36 @@ export function uploadsProvider(deps: UploadsProviderDeps): UploadsProvider {
       }
     },
     setThumbnail: async ({ videoId, imagePath, guard }) => {
+      // Read once, before any attempt: a missing or unreadable file fails
+      // immediately and never spends a retry or a quota unit.
       const bytes = new Uint8Array(await fs.promises.readFile(imagePath));
       const contentType = IMAGE_MIME[path.extname(imagePath).toLowerCase()] ?? "image/jpeg";
-      await deps.client(guard).setThumbnail({ videoId, bytes, contentType });
+      const delays = deps.thumbnailRetryDelaysMs ?? THUMBNAIL_RETRY_DELAYS_MS;
+      const sleep = deps.sleep ?? defaultSleep;
+      const attempts = delays.length + 1;
+      let lastReason = "The thumbnail could not be set.";
+      for (let attempt = 1; attempt <= attempts; attempt += 1) {
+        try {
+          await deps.client(guard).setThumbnail({ videoId, bytes, contentType });
+          deps.log?.(`thumbnail set for ${videoId} succeeded after ${attempt} attempt${attempt === 1 ? "" : "s"}`);
+          return;
+        } catch (err) {
+          lastReason = err instanceof Error ? err.message : "The thumbnail could not be set.";
+          deps.log?.(`thumbnail set attempt ${attempt} for ${videoId} failed: ${lastReason}`);
+          if (attempt < attempts) await sleep(delays[attempt - 1] ?? 0);
+        }
+      }
+      deps.log?.(`thumbnail set for ${videoId} failed after ${attempts} attempts: ${lastReason}`);
+      throw new Error(lastReason);
     },
     identifyVod: async ({ startMs, durationSec, excludeVideoId }) => {
-      const scan = await listing();
-      return identifyVod({ videos: scan.videos, startMs, durationSec, excludeVideoId, scanComplete: scan.complete });
+      try {
+        const scan = await listing();
+        return identifyVod({ videos: scan.videos, startMs, durationSec, excludeVideoId, scanComplete: scan.complete });
+      } catch (err) {
+        deps.log?.(`vod identification failed: ${err instanceof Error ? err.message : "unknown error"}`);
+        throw err;
+      }
     },
     findUploadedReel: async ({ title, durationSec, notBeforeMs }) => {
       const scan = await listing();

@@ -364,6 +364,49 @@ export function thumbnailOptionMidpoints(picks: readonly { startSec: number; end
   return { a, b };
 }
 
+/**
+ * Four distinct thumbnail midpoints for the single-source pair (#912). `a`
+ * and `b` are exactly `thumbnailOptionMidpoints`' pair. `c` and `d` are the
+ * next distinct pick midpoints in preference order: picks ranked by their best
+ * overlapping candidate score (the same scoring option B uses), ties by pick
+ * order, walking [first pick, ...ranked picks] and keeping only a value that
+ * differs from every midpoint already collected. Null when the pool runs out;
+ * a single pick always has c and d null.
+ */
+export function thumbnailOptionMidpointsQuad(
+  picks: readonly { startSec: number; endSec: number }[],
+  candidates: readonly { startSec: number; endSec: number; score: number }[],
+): { a: number; b: number; c: number | null; d: number | null } {
+  const midpoint = (start: number, end: number): number => (start + end) / 2;
+  const { a, b } = thumbnailOptionMidpoints(picks, candidates);
+  if (picks.length === 0) return { a, b, c: null, d: null };
+
+  const ranked = picks
+    .map((pick, index) => {
+      const overlap = candidates.filter((candidate) => candidate.endSec > pick.startSec && candidate.startSec < pick.endSec);
+      const score = overlap.reduce((best, candidate) => Math.max(best, candidate.score), Number.NEGATIVE_INFINITY);
+      return { index, score };
+    })
+    .sort((left, right) => right.score - left.score || left.index - right.index)
+    .map((row) => picks[row.index])
+    .filter((pick): pick is { startSec: number; endSec: number } => pick !== undefined);
+
+  const first = picks[0];
+  const collected = [a, b];
+  let c: number | null = null;
+  let d: number | null = null;
+  for (const pick of [first, ...ranked]) {
+    if (!pick) continue;
+    const value = midpoint(pick.startSec, pick.endSec);
+    if (collected.includes(value)) continue;
+    collected.push(value);
+    if (c === null) c = value;
+    else if (d === null) d = value;
+    if (c !== null && d !== null) break;
+  }
+  return { a, b, c, d };
+}
+
 /** A thumbnail midpoint together with the source key of the pick that produced it (#753 MS-7). */
 export interface SourcedThumbnailMidpoint {
   midSec: number;

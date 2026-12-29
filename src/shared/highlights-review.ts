@@ -108,6 +108,13 @@ export interface HighlightsReview {
   vodThumbnails?: VodThumbnailResult[];
   /** The reel thumbnail outcome (#433). */
   reelThumbnail?: "set" | "skipped-no-pick" | "failed";
+  /** The surfaced reason when the reel thumbnail failed (#917). */
+  reelThumbnailNote?: string;
+  /**
+   * The honest shortfall when a single-source run could not offer two distinct
+   * frames for the VOD's own thumbnail pair (#912). Absent when it could.
+   */
+  thumbnailOptionsNote?: string;
   /**
    * This run's soft target length override, in minutes (#753 MS-6, design
    * §6.3). Absent means "use the user's Highlights setting"; zero means "no
@@ -258,6 +265,8 @@ export function parseReview(value: unknown): HighlightsReview | null {
   if (row.vodThumbnail === "set" || row.vodThumbnail === "skipped-no-pick" || row.vodThumbnail === "skipped-not-identified" || row.vodThumbnail === "failed") review.vodThumbnail = row.vodThumbnail;
   if (typeof row.vodThumbnailNote === "string") review.vodThumbnailNote = row.vodThumbnailNote;
   if (row.reelThumbnail === "set" || row.reelThumbnail === "skipped-no-pick" || row.reelThumbnail === "failed") review.reelThumbnail = row.reelThumbnail;
+  if (typeof row.reelThumbnailNote === "string") review.reelThumbnailNote = row.reelThumbnailNote;
+  if (typeof row.thumbnailOptionsNote === "string") review.thumbnailOptionsNote = row.thumbnailOptionsNote;
   // The per-run soft target is optional and additive (#753 MS-6); a malformed
   // value reads as absent, which follows the user's own setting.
   if (typeof row.targetDurationMinutes === "number" && Number.isFinite(row.targetDurationMinutes)) {
@@ -289,6 +298,13 @@ export interface HighlightsReviewView {
   chosenVodThumbnails?: Record<string, "option-a" | "option-b"> | null;
   /** The per-source VOD thumbnail option files, by source key (#753 MS-7). Multi-source runs only. */
   vodThumbnailFiles?: Record<string, { "option-a": string | null; "option-b": string | null }> | null;
+  /**
+   * The single-source VOD pair's own files (#912). Absent on runs generated
+   * before the pair existed, so a caller may fall back to the shared reel pair.
+   */
+  vodThumbnailOptions?: { "option-a": string | null; "option-b": string | null } | null;
+  /** The honest shortfall when the VOD pair had fewer than two distinct frames (#912). */
+  thumbnailOptionsNote?: string | null;
   /** When the run was published, if ever (#433). */
   publishedAt?: number | null;
   /** The uploaded video id, when published (#433). */
@@ -301,6 +317,8 @@ export interface HighlightsReviewView {
   vodThumbnails?: VodThumbnailResult[] | null;
   /** The reel thumbnail outcome (#433). */
   reelThumbnail?: "set" | "skipped-no-pick" | "failed" | null;
+  /** The surfaced reason when the reel thumbnail failed (#917). */
+  reelThumbnailNote?: string | null;
   /** The review step's failure reason, when previews failed. */
   reviewError?: string;
   /** The render step's failure reason, when the final render failed. */

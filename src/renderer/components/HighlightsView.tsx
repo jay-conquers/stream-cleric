@@ -993,11 +993,12 @@ function ThumbnailOption({ runId, option, name, prefix, chosen, busy, onChoose }
   );
 }
 
-/** The reel thumbnail outcome in plain words (#433), or an empty line when the view carries none. */
-function reelThumbnailLine(outcome: HighlightsReviewView["reelThumbnail"]): string {
+/** The reel thumbnail outcome in plain words, with its surfaced reason (#433, #917). */
+function reelThumbnailLine(outcome: HighlightsReviewView["reelThumbnail"], note: HighlightsReviewView["reelThumbnailNote"]): string {
+  const reason = note?.trim() ? ` — ${note.trim()}` : "";
   if (outcome === "set") return "Reel thumbnail set.";
   if (outcome === "skipped-no-pick") return "Reel thumbnail: none was picked, so none was set.";
-  if (outcome === "failed") return "Reel thumbnail could not be set.";
+  if (outcome === "failed") return `Reel thumbnail could not be set${reason}.`;
   return "";
 }
 
@@ -1304,6 +1305,12 @@ function HighlightReviewSection({
 
   const optionA = review.thumbnails["option-a"];
   const optionB = review.thumbnails["option-b"];
+  // The single-source VOD pair (#912). Runs generated before it existed carry
+  // no `vodThumbnailOptions` field, so only those keep the shared-pair fallback.
+  const vodPair = review.vodThumbnailOptions;
+  const vodOptionA = vodPair ? vodPair["option-a"] : optionA;
+  const vodOptionB = vodPair ? vodPair["option-b"] : optionB;
+  const vodOptionName = (option: "option-a" | "option-b"): string => vodPair ? `vod-${option}.jpg` : `${option}.jpg`;
   // The per-source VOD rows (#753 MS-7). The manifest's summaries name the
   // streams; if a caller built a view without them, the option files still
   // identify which sources have a pair.
@@ -1546,8 +1553,8 @@ function HighlightReviewSection({
             <div data-testid="highlights-published">
               <p data-testid="highlights-published-id">Video ID: {review.publishedVideoId || "unknown"}</p>
               <div data-testid="highlights-published-thumbnails">
-                {reelThumbnailLine(review.reelThumbnail) ? (
-                  <p data-testid="highlights-published-reel-thumbnail">{reelThumbnailLine(review.reelThumbnail)}</p>
+                {reelThumbnailLine(review.reelThumbnail, review.reelThumbnailNote) ? (
+                  <p data-testid="highlights-published-reel-thumbnail">{reelThumbnailLine(review.reelThumbnail, review.reelThumbnailNote)}</p>
                 ) : null}
                 {review.vodThumbnails?.length ? (
                   review.vodThumbnails.map((row) => {
@@ -1671,6 +1678,9 @@ function HighlightReviewSection({
             </div>
           </div>
         ) : null}
+        {review.thumbnailOptionsNote ? (
+          <p className="form-note" data-testid="highlight-thumbnail-options-note">{review.thumbnailOptionsNote}</p>
+        ) : null}
         {vodRows.length > 0 ? (
           vodRows.map((summary) => {
             const files = review.vodThumbnailFiles?.[summary.key];
@@ -1693,18 +1703,18 @@ function HighlightReviewSection({
               </div>
             );
           })
-        ) : optionA || optionB ? (
+        ) : vodOptionA || vodOptionB ? (
           <div data-testid="highlight-vod-thumbnail-row">
             <span className="dash-slot-label">VOD thumbnail</span>
             <p className="form-note" data-testid="highlight-vod-thumbnail-note">
               The thumbnail for the full stream VOD. If you don&apos;t pick one, the VOD keeps the thumbnail YouTube gives it.
             </p>
             <div className="file-row" data-testid="highlight-vod-thumbnail-options">
-              {optionA ? (
-                <ThumbnailOption runId={runId} option="option-a" name="option-a.jpg" prefix="highlight-vod-thumbnail" chosen={review.chosenVodThumbnail === "option-a"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-a")} />
+              {vodOptionA ? (
+                <ThumbnailOption runId={runId} option="option-a" name={vodOptionName("option-a")} prefix="highlight-vod-thumbnail" chosen={review.chosenVodThumbnail === "option-a"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-a")} />
               ) : null}
-              {optionB ? (
-                <ThumbnailOption runId={runId} option="option-b" name="option-b.jpg" prefix="highlight-vod-thumbnail" chosen={review.chosenVodThumbnail === "option-b"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-b")} />
+              {vodOptionB ? (
+                <ThumbnailOption runId={runId} option="option-b" name={vodOptionName("option-b")} prefix="highlight-vod-thumbnail" chosen={review.chosenVodThumbnail === "option-b"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-b")} />
               ) : null}
             </div>
           </div>

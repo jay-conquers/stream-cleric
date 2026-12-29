@@ -191,6 +191,66 @@ describe("highlights thumbnail line rule", () => {
     expect(chosen.chosenThumbnail).toBe("option-a");
     expect(service.getReview(runId).chosenThumbnail).toBe("option-a");
   });
+
+  it("renders a distinct VOD pair from four frames, with no shortfall note (#912)", async () => {
+    const { configDir, runId } = makeRun();
+    const runDir = path.join(configDir, "highlights", "runs", runId);
+    const picks = [
+      { startSec: 10, endSec: 30 },
+      { startSec: 50, endSec: 70 },
+      { startSec: 90, endSec: 110 },
+      { startSec: 130, endSec: 150 },
+    ];
+    fs.writeFileSync(path.join(runDir, HIGHLIGHTS_SELECTION_FILE), JSON.stringify({ version: 1, picks, updatedAt: 2 }));
+    fs.writeFileSync(path.join(runDir, "candidates.json"), JSON.stringify({
+      candidates: [
+        { startSec: 10, endSec: 30, score: 0.3 },
+        { startSec: 50, endSec: 70, score: 0.9 },
+        { startSec: 90, endSec: 110, score: 0.5 },
+        { startSec: 130, endSec: 150, score: 0.1 },
+      ],
+    }));
+    const seek: Record<string, string> = {};
+    const media = {
+      probe: async () => ({ ok: true as const, info: { durationMs: 60_000, width: 1920, height: 1080, fps: 30, hasAudio: true, hasVideo: true } }),
+      run: async (_binary: string, args: string[]) => {
+        const out = args[args.length - 1];
+        if (typeof out === "string" && out.endsWith(".jpg")) {
+          const at = args.indexOf("-ss");
+          seek[path.basename(out)] = at >= 0 ? args[at + 1] ?? "" : "";
+          fs.mkdirSync(path.dirname(out), { recursive: true });
+          fs.writeFileSync(out, "fake");
+        }
+        return { ok: true as const, code: 0, stdout: "", stderr: "" };
+      },
+    } as unknown as MediaRunner;
+    const service = new HighlightsService({ configDir, settings: () => defaultHighlights(), media });
+
+    const view = await service.generateThumbnails(runId, { reelTitleLine: "Reel", vodTitleLine: "VOD" });
+
+    for (const name of ["option-a.jpg", "option-b.jpg", "vod-option-a.jpg", "vod-option-b.jpg"]) {
+      expect(fs.existsSync(path.join(runDir, "thumbnails", name)), name).toBe(true);
+    }
+    // Reel: a = first midpoint 20, b = best score 60. VOD: c = 100, d = 140.
+    expect(seek["option-a.jpg"]).toBe("20.000");
+    expect(seek["option-b.jpg"]).toBe("60.000");
+    expect(seek["vod-option-a.jpg"]).toBe("100.000");
+    expect(seek["vod-option-b.jpg"]).toBe("140.000");
+    expect(view.vodThumbnailOptions?.["option-a"]).toContain("vod-option-a.jpg");
+    expect(view.vodThumbnailOptions?.["option-b"]).toContain("vod-option-b.jpg");
+    expect(view.thumbnailOptionsNote).toBeNull();
+  });
+
+  it("records an honest shortfall when a run cannot offer two VOD options (#912)", async () => {
+    const { configDir, runId } = makeRun();
+    const service = makeService(configDir);
+
+    const view = await service.generateThumbnails(runId, { reelTitleLine: "Reel", vodTitleLine: "VOD" });
+
+    expect(view.thumbnailOptionsNote).toContain("did not have enough distinct frames");
+    expect(view.vodThumbnailOptions).toEqual({ "option-a": null, "option-b": null });
+    expect(fs.existsSync(path.join(configDir, "highlights", "runs", runId, "thumbnails", "vod-option-a.jpg"))).toBe(false);
+  });
 });
 
 describe("published is terminal for picks and thumbnails (#793)", () => {

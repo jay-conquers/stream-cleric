@@ -9,6 +9,7 @@ import {
   parseLoudnormJson,
   thumbnailArgs,
   thumbnailOptionMidpoints,
+  thumbnailOptionMidpointsQuad,
 } from "../src/shared/highlights-render";
 import { loudnormTwoPass } from "../src/main/highlights/render";
 import type { MediaRunner } from "../src/main/highlights/media";
@@ -102,6 +103,46 @@ describe("highlights render arg builders", () => {
       { startSec: 40, endSec: 60, score: 0.9 },
     ];
     expect(thumbnailOptionMidpoints(picks, candidates)).toEqual({ a: 10, b: 50 });
+  });
+
+  it("adds c and d as the next distinct pick midpoints in score order (#912)", () => {
+    const picks = [
+      { startSec: 0, endSec: 20 },
+      { startSec: 40, endSec: 60 },
+      { startSec: 80, endSec: 100 },
+      { startSec: 120, endSec: 140 },
+    ];
+    const candidates = [
+      { startSec: 0, endSec: 20, score: 0.3 },
+      { startSec: 40, endSec: 60, score: 0.9 },
+      { startSec: 80, endSec: 100, score: 0.5 },
+      { startSec: 120, endSec: 140, score: 0.1 },
+    ];
+    const quad = thumbnailOptionMidpointsQuad(picks, candidates);
+    const pair = thumbnailOptionMidpoints(picks, candidates);
+    // The reel pair is byte-identical to today's pair.
+    expect({ a: quad.a, b: quad.b }).toEqual(pair);
+    // Ranked: pick 2 (50), pick 3 (90), pick 1 (10, already a), pick 4 (130).
+    expect(quad).toEqual({ a: 10, b: 50, c: 90, d: 130 });
+    expect(new Set([quad.a, quad.b, quad.c, quad.d]).size).toBe(4);
+  });
+
+  it("has no c or d when the pick pool has no further distinct midpoint", () => {
+    const picks = [
+      { startSec: 0, endSec: 20 },
+      { startSec: 40, endSec: 60 },
+    ];
+    const candidates = [
+      { startSec: 0, endSec: 20, score: 0.3 },
+      { startSec: 40, endSec: 60, score: 0.9 },
+    ];
+    expect(thumbnailOptionMidpointsQuad(picks, candidates)).toEqual({ a: 10, b: 50, c: null, d: null });
+  });
+
+  it("has c and d null for a single pick", () => {
+    const picks = [{ startSec: 10, endSec: 30 }];
+    const candidates = [{ startSec: 10, endSec: 30, score: 0.8 }];
+    expect(thumbnailOptionMidpointsQuad(picks, candidates)).toEqual({ a: 20, b: 20, c: null, d: null });
   });
 });
 
