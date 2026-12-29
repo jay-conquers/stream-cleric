@@ -1048,6 +1048,65 @@ describe("Highlights view", () => {
     expect(html).toContain("Score 0.72");
   });
 
+  it("draws an event candidate's span bar with a tick at each part boundary and a Split button", () => {
+    const html = renderToStaticMarkup(createElement(HighlightCandidateCard, {
+      candidate: candidate({
+        startSec: 30,
+        endSec: 120,
+        parts: [{ startSec: 35, endSec: 50 }, { startSec: 70, endSec: 100 }],
+      }),
+      picked: false,
+      durationSec: 300,
+      onPick: () => undefined,
+      onReject: () => undefined,
+      onSplit: () => undefined,
+    }));
+    expect(html).toContain('data-testid="candidate-span-bar"');
+    expect(html).toContain('data-testid="candidate-span-part-0"');
+    expect(html).toContain('data-testid="candidate-span-part-1"');
+    for (const index of [0, 1, 2, 3]) {
+      expect(html).toContain(`data-testid="candidate-span-tick-${index}"`);
+    }
+    expect(html).toContain('data-testid="candidate-split"');
+    expect(html).toContain("Split");
+  });
+
+  it("leaves a plain candidate without a span bar or Split button", () => {
+    const html = renderToStaticMarkup(createElement(HighlightCandidateCard, {
+      candidate: candidate(),
+      picked: false,
+      onPick: () => undefined,
+      onReject: () => undefined,
+    }));
+    expect(html).not.toContain('data-testid="candidate-span-bar"');
+    expect(html).not.toContain('data-testid="candidate-split"');
+    expect(html).toContain('data-testid="candidate-pick-30"');
+  });
+
+  it("splits an event candidate into its parts in the review's working list", async () => {
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({
+        status: "success",
+        report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: Date.now() },
+      })],
+      highlightsCandidates: async () => candidates([candidate({
+        startSec: 30,
+        endSec: 120,
+        parts: [{ startSec: 35, endSec: 50 }, { startSec: 70, endSec: 100 }],
+      })]),
+    });
+    const page = await mount();
+    const split = page.querySelector<HTMLButtonElement>('[data-testid="candidate-split"]');
+    expect(split).not.toBeNull();
+    await act(async () => {
+      split?.click();
+    });
+    expect(page.querySelector('[data-testid="candidate-split"]')).toBeNull();
+    expect(page.querySelector('[data-testid="candidate-pick-35"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="candidate-pick-70"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="candidate-pick-30"]')).toBeNull();
+  });
+
   it("shows a cached frame as a data URL when extraction worked", () => {
     const html = renderToStaticMarkup(createElement(HighlightCandidateCard, {
       candidate: candidate({ thumbnail: { mime: "image/jpeg", bytes: new Uint8Array([1, 2, 3]) } }),

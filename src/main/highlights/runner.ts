@@ -2344,7 +2344,7 @@ function offsetSegment(segment: ShortlistSegment, offset: number): ShortlistSegm
   };
 }
 
-function readScan(file: string): { peaks: ShortlistLoudness[]; silence: ShortlistSilence[]; scenes: number[]; durationMs?: number } | null {
+export function readScan(file: string): { peaks: ShortlistLoudness[]; silence: ShortlistSilence[]; scenes: number[]; durationMs?: number } | null {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8")) as never;
   } catch {
@@ -2371,7 +2371,7 @@ function readCandidateFile(file: string): ShortlistCandidate[] {
   }
 }
 
-function readSignals(sourcePath: string, sourceStartMs: number, durationMs: number): { buckets: number[]; events: { atSec: number; kind: string; magnitude?: number }[] } | undefined {
+export function readSignals(sourcePath: string, sourceStartMs: number, durationMs: number): { buckets: number[]; events: { atSec: number; kind: string; magnitude?: number }[] } | undefined {
   try {
     const text = fs.readFileSync(signalsPathFor(sourcePath), "utf8");
     const signals = parseHighlightSignals(text);

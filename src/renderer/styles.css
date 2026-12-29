@@ -2323,6 +2323,15 @@ label.stacked-field textarea { resize: vertical; }
   background: var(--input);
 }
 .highlight-thumb.none { border: 1px solid var(--line); }
+/* An event candidate's span bar (#903B): the candidate's range, its part
+   windows, and a tick at each part boundary. The recording, not the view, is
+   the scale, so a long event visibly takes more of the bar. */
+.candidate-span { display: grid; gap: 4px; }
+.candidate-span-bar { position: relative; height: 10px; border-radius: 999px; background: var(--input); border: 1px solid var(--line); overflow: hidden; }
+.candidate-span-range { position: absolute; top: 0; bottom: 0; background: var(--accent-soft, rgba(120, 160, 255, 0.25)); }
+.candidate-span-part { position: absolute; top: 2px; bottom: 2px; border-radius: 999px; background: var(--accent, #78a0ff); opacity: 0.75; }
+.candidate-span-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.candidate-span-note { margin: 0; }
 .highlight-preview {
   width: 320px;
   aspect-ratio: 16 / 9;
