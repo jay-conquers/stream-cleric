@@ -93,6 +93,7 @@ function bridge(overrides: Partial<StreamClericApi>): StreamClericApi {
       runId: "run-1",
       state: "draft",
       reelTitleLine: "",
+      vodTitle: "",
       vodTitleLine: "",
       previews: [],
       outputs: null,
@@ -293,6 +294,7 @@ describe("Highlights view", () => {
         runId: "run-1",
         state: "rendered",
         reelTitleLine: "",
+        vodTitle: "",
         vodTitleLine: "",
         previews: [],
         outputs: { reel: "/runs/run-1/reel.mp4" },
@@ -331,6 +333,7 @@ describe("Highlights view", () => {
         runId: "run-1",
         state: "rendered",
         reelTitleLine: "",
+        vodTitle: "",
         vodTitleLine: "",
         previews: [],
         outputs: { reel: "/runs/run-1/reel.mp4" },
@@ -363,6 +366,7 @@ describe("Highlights view", () => {
         runId: "run-1",
         state: "rendered",
         reelTitleLine: "",
+        vodTitle: "",
         vodTitleLine: "",
         previews: [],
         outputs: { reel: "/runs/run-1/reel.mp4" },
@@ -988,7 +992,7 @@ describe("Highlights view", () => {
     });
   }
 
-  it("drafts title options and fills the existing title fields when one is chosen", async () => {
+  it("drafts title options and fills the VOD title field when one is chosen", async () => {
     const proposal = {
       version: 1 as const,
       titling: {
@@ -1025,11 +1029,83 @@ describe("Highlights view", () => {
       title?.click();
     });
     expect(page.querySelector<HTMLInputElement>('[data-testid="highlight-thumbnail-title-vod"]')?.value).toBe("The Run");
+    // #914: a title option never fills the VOD thumbnail line field.
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlight-thumbnail-line-vod"]')?.value).toBe("");
     const reel = page.querySelector<HTMLButtonElement>('[data-testid="highlights-reel-line-option-0"]');
     await act(async () => {
       reel?.click();
     });
     expect(page.querySelector<HTMLInputElement>('[data-testid="highlight-thumbnail-title-reel"]')?.value).toBe("Big finish");
+  });
+
+  it("keeps the VOD title and the VOD thumbnail line independent (#914)", async () => {
+    const proposal = {
+      version: 1 as const,
+      titling: {
+        connectionLabel: "meta",
+        model: "Ember 1.1",
+        createdAt: 3,
+        titles: ["The Run", "Second Title"],
+        reelThumbnailLines: ["Big finish"],
+        vodThumbnailLines: ["Full VOD", "Clip line"],
+      },
+    };
+    window.streamCleric = bridge({
+      highlightsConnections: async () => [{ id: "meta", label: "meta", model: "profile-model", hasKey: true }],
+      highlightsListRuns: async () => [run({
+        status: "success",
+        report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: Date.now() },
+      })],
+      highlightsCandidates: async () => candidates([candidate()]),
+      highlightsSelection: async () => ({ version: 1, picks: [{ startSec: 30, endSec: 60 }], updatedAt: 1 }),
+      highlightsDraftTitles: async () => proposal,
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...HIGHLIGHTS, titlingModel: { connectionId: "meta", model: "Ember 1.1" } },
+      onSaveHighlights: async () => undefined,
+    }));
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-draft-titles"]')?.click();
+    });
+
+    const titleOne = page.querySelector<HTMLButtonElement>('[data-testid="highlights-title-option-1"]');
+    const vodLineOne = page.querySelector<HTMLButtonElement>('[data-testid="highlights-vod-line-option-1"]');
+    expect(titleOne?.getAttribute("aria-pressed")).toBe("false");
+    expect(vodLineOne?.getAttribute("aria-pressed")).toBe("false");
+
+    // Choosing a title sets only the VOD title.
+    await act(async () => {
+      titleOne?.click();
+    });
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlight-thumbnail-title-vod"]')?.value).toBe("Second Title");
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlight-thumbnail-line-vod"]')?.value).toBe("");
+    expect(titleOne?.getAttribute("aria-pressed")).toBe("true");
+    expect(vodLineOne?.getAttribute("aria-pressed")).toBe("false");
+
+    // Choosing a VOD thumbnail line sets only the thumbnail line.
+    await act(async () => {
+      vodLineOne?.click();
+    });
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlight-thumbnail-line-vod"]')?.value).toBe("Clip line");
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlight-thumbnail-title-vod"]')?.value).toBe("Second Title");
+    expect(titleOne?.getAttribute("aria-pressed")).toBe("true");
+    expect(vodLineOne?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("sends the VOD title and VOD thumbnail line to thumbnail generation as separate fields (#914)", async () => {
+    const inputs: Array<{ reelTitleLine: string; vodTitleLine: string; vodTitle?: string; logoPath?: string }> = [];
+    const review = reviewView({ vodTitleLine: "Thumbnail line", vodTitle: "Published title" });
+    window.streamCleric = reviewBridge(() => review, {
+      highlightsThumbnailGenerate: async (_runId: string, input: { reelTitleLine: string; vodTitleLine: string; vodTitle?: string; logoPath?: string }) => {
+        inputs.push(input);
+        return review;
+      },
+    });
+    const page = await mountReview();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlight-thumbnail-generate"]')?.click();
+    });
+    expect(inputs).toEqual([{ reelTitleLine: "", vodTitleLine: "Thumbnail line", vodTitle: "Published title", logoPath: "" }]);
   });
 
   it("renders badges only for the reasons the candidate has, and no image when extraction failed", () => {
@@ -1409,6 +1485,7 @@ describe("Highlights view", () => {
         runId: "run-1",
         state: "in-review",
         reelTitleLine: "",
+        vodTitle: "",
         vodTitleLine: "",
         previews: ["preview-0.mp4"],
         outputs: null,
@@ -1450,6 +1527,7 @@ describe("Highlights view", () => {
       runId: "run-1",
       state: "in-review",
       reelTitleLine: "",
+      vodTitle: "",
       vodTitleLine: "",
       previews: [],
       outputs: null,
@@ -1480,6 +1558,19 @@ describe("Highlights view", () => {
     });
     return page;
   }
+
+  it("puts Start review after the Thumbnails section, and labels thumbnails optional (#915)", async () => {
+    window.streamCleric = reviewBridge(() => reviewView({ state: "draft", thumbnails: { "option-a": null, "option-b": null } }));
+    const page = await mountReview();
+
+    const thumbnails = page.querySelector('[data-testid="highlight-thumbnails"]');
+    const start = page.querySelector('[data-testid="highlight-review-start"]');
+    expect(thumbnails).not.toBeNull();
+    expect(start).not.toBeNull();
+    // The committing action comes after every section it commits, including Thumbnails.
+    expect(thumbnails!.compareDocumentPosition(start!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(page.querySelector('[data-testid="highlight-thumbnails-optional"]')?.textContent).toBe("Optional");
+  });
 
   it("labels the two thumbnail picks and keeps the VOD pick separate from the reel pick", async () => {
     const reelChoices: string[] = [];
@@ -1666,6 +1757,7 @@ describe("Highlights view", () => {
         runId: "run-1",
         state: "draft",
         reelTitleLine: "",
+        vodTitle: "",
         vodTitleLine: "",
         previews: [],
         outputs: null,

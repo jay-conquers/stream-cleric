@@ -2513,6 +2513,8 @@ export interface McpHighlightsReviewRead {
   runId: string;
   state: ReviewState;
   reelTitleLine: string;
+  /** The VOD's published title (#914), distinct from its thumbnail line. */
+  vodTitle: string;
   vodTitleLine: string;
   previews: string[];
   outputs: { reel: string } | null;
@@ -3014,6 +3016,7 @@ export function redactHighlightsReview(input: unknown): McpHighlightsReviewRead 
     runId,
     state: reviewStateOf(row.state),
     reelTitleLine: publicText(row.reelTitleLine, HIGHLIGHTS_TITLE_LINE_MAX),
+    vodTitle: publicText(row.vodTitle, HIGHLIGHTS_TITLE_LINE_MAX),
     vodTitleLine: publicText(row.vodTitleLine, HIGHLIGHTS_TITLE_LINE_MAX),
     previews: arrayOf(row.previews).flatMap((item) => {
       const name = fileName(item);

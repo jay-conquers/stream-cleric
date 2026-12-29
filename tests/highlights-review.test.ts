@@ -60,11 +60,37 @@ describe("highlights review state machine", () => {
     const review = defaultReview(7);
     expect(review.state).toBe("draft");
     expect(review.reelTitleLine).toBe("");
+    expect(review.vodTitle).toBe("");
     expect(review.vodTitleLine).toBe("");
     expect(parseReview(JSON.parse(JSON.stringify(review)))?.state).toBe("draft");
     expect(parseReview({ version: 2 })).toBeNull();
     expect(parseReview("nope")).toBeNull();
     expect(parseReview({ version: 1, state: "bogus", updatedAt: 1 })).toBeNull();
+  });
+
+  it("keeps a pre-split record's single vodTitleLine as both the title and the thumbnail line (#914)", () => {
+    const parsed = parseReview({
+      version: 1,
+      state: "rendered",
+      reelTitleLine: "Reel line",
+      vodTitleLine: "The old single line",
+      updatedAt: 4,
+    });
+    expect(parsed?.vodTitle).toBe("The old single line");
+    expect(parsed?.vodTitleLine).toBe("The old single line");
+  });
+
+  it("keeps a post-split record's title and thumbnail line independent (#914)", () => {
+    const parsed = parseReview({
+      version: 1,
+      state: "rendered",
+      reelTitleLine: "Reel line",
+      vodTitle: "The published title",
+      vodTitleLine: "The thumbnail line",
+      updatedAt: 5,
+    });
+    expect(parsed?.vodTitle).toBe("The published title");
+    expect(parsed?.vodTitleLine).toBe("The thumbnail line");
   });
 
   it("folds title lines for the no-repeat rule", () => {

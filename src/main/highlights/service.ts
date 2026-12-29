@@ -2056,7 +2056,7 @@ export class HighlightsService {
    * rendered refuses. For a twitch-vod run the clips phase runs first, before
    * previews; a token-user refusal happens before any clip is created.
    */
-  async startReview(runId: string, lines?: { reelTitleLine?: unknown; vodTitleLine?: unknown }): Promise<HighlightsReviewView> {
+  async startReview(runId: string, lines?: { reelTitleLine?: unknown; vodTitle?: unknown; vodTitleLine?: unknown }): Promise<HighlightsReviewView> {
     this.requirePicks(runId);
     const dir = this.store.dirOf(runId);
     const manifest0 = this.store.read(runId);
@@ -2073,8 +2073,9 @@ export class HighlightsService {
     const review = readReview(dir);
     const state = transitionReview(review.state, "start");
     const reelTitleLine = typeof lines?.reelTitleLine === "string" ? lines.reelTitleLine : review.reelTitleLine;
+    const vodTitle = typeof lines?.vodTitle === "string" ? lines.vodTitle : review.vodTitle;
     const vodTitleLine = typeof lines?.vodTitleLine === "string" ? lines.vodTitleLine : review.vodTitleLine;
-    await updateReview(dir, (current) => ({ ...current, state, reelTitleLine, vodTitleLine }));
+    await updateReview(dir, (current) => ({ ...current, state, reelTitleLine, vodTitle, vodTitleLine }));
     const manifest = await this.runner.startReview(runId);
     await this.persistClipMedia(runId);
     return this.reviewView(runId, dir, manifest.steps.review.detail, manifest.steps.render.detail);
@@ -2937,6 +2938,9 @@ export class HighlightsService {
     const row = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
     const reelTitleLine = typeof row.reelTitleLine === "string" ? row.reelTitleLine.trim() : "";
     const vodTitleLine = typeof row.vodTitleLine === "string" ? row.vodTitleLine.trim() : "";
+    // #914: the VOD's published title is its own field; it never reaches the
+    // thumbnail recipe. An older caller that omits it keeps the saved title.
+    const vodTitle = typeof row.vodTitle === "string" ? row.vodTitle.trim() : current.vodTitle;
     if (foldTitleLine(reelTitleLine) === foldTitleLine(vodTitleLine)) {
       throw new Error("The reel and VOD titles must be different.");
     }
@@ -2988,7 +2992,7 @@ export class HighlightsService {
         : undefined;
     }
 
-    await updateReview(dir, (current) => ({ ...current, reelTitleLine, vodTitleLine, thumbnailOptionsNote }));
+    await updateReview(dir, (current) => ({ ...current, reelTitleLine, vodTitle, vodTitleLine, thumbnailOptionsNote }));
     return this.reviewView(runId, dir, manifest?.steps.review.detail, manifest?.steps.render.detail);
   }
 
