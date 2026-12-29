@@ -12,6 +12,26 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-28 — Flash — #903 cap run 2: coordinator send-back applied on `fix/903-event-cap`
+
+- **Branch `fix/903-event-cap`; run-2 code commit is `b4d7252` (this entry and the WIP update sit on top). Not pushed and no PR** (coordinator audits first).
+- **What changed:** the coordinator's fixture audit showed run 1's merge-anyway branch defeated the cap on real data — a sparse piece merged back into its neighbour even when that recreated an over-cap candidate. `mergeLowSubstancePieces` now merges a piece with <30s of clipped cluster substance only when the merged piece stays ≤`EVENT_MAX_SEC`; otherwise the low-substance piece is kept whole as its own candidate. The peak-carrying exception and its `carriesPeak` helper are deleted, and the function no longer needs the event bounds/context. Nothing is dropped in any branch, so the cap is now universal. The split algorithm, constants, substance definition, and the ≤cap single-candidate path are unchanged.
+- **Real fixture harness** (the same one that reproduced the base 7 events/455s and 13/857.6s): Dec 27 now **9 events, longest 288.1s, median 155s**; Dec 28 **18 events, longest 297.6s, median 229.5s** — every event ≤300s. Run 1's 341s and 550/536.5/473.5/… candidates are gone; more pieces appear because unmergeable low-substance pieces are kept. Total candidates stay capped at 24.
+- **Tests:** both substance-branch tests reworked to the ruling (unmergeable low-substance start and end pieces each kept whole; 2 pieces, all ≤300s, contiguous, union = original bounds; the 418s overage expectation is gone). New regression test shaped like the real data: >600s event, dense 0–280s stretch, <30s-sparse tail to 658s; every piece ≤300s and the sparse pieces stay their own candidates. The property test now also asserts the universal `EVENT_MAX_SEC` bound on event candidates.
+- **Verified:** typecheck + typecheck:packages clean; targeted candidates+shortlist 34/34; full suite 4,183 passed / 1 failed — only the standing waived macOS `widget-registry` 30,000ms Puppeteer timeout; lint exit 0, 135 warnings / 0 errors (ratchet 136). Suite log `~/903-cap-suite-run2.log`; report updated at `~/RUN-REPORT-903cap.md`.
+- **Do not undo:** the cap is the hard rule in every branch. Never-drop means keep the piece as a candidate — never accept an over-cap merge.
+
+---
+
+## 2026-12-28 — Flash — #903 cap built on `fix/903-event-cap` (unmerged, awaiting audit)
+
+- **Branch `fix/903-event-cap` off main `5117b8d`; the code commit is `547a7a7` (this `collab/` bookkeeping sits on top of it). Not pushed and no PR** (coordinator audits first). Scope is `src/shared/highlights-shortlist.ts` plus its tests only.
+- **What changed:** `EVENT_MAX_SEC = 300` (fixed constant, Jay's Dec 28 ruling) now caps the *finished* event bounds, after sentence snapping and regardless of which signals bridged the cluster. An over-cap event splits at its quietest feasible 1s loudness second, snapped to the end of the containing/most-preceding transcript segment; recursion cuts a >600s range in the middle third first; every feasible window is clamped to ±`EVENT_MIN_SUBSTANCE_SEC` so no piece is a sliver. Each piece is its own candidate via the existing `buildEventCandidate` construction (own peak, own intersecting seeds, `eventParts` clipped to the piece) and pieces touch exactly so `mergeOverlapping`/`enforceMinGap` keep them. A piece with <30s of clipped cluster substance merges into the higher-substance neighbour; if that would breach the cap it is kept whole when it carries the event's peak, otherwise it merges anyway and the overage is accepted (never drop a piece). Both branches have tests.
+- **Verified:** typecheck, typecheck:packages clean; shortlist/candidates tests 33/33; full suite 4,180 passed / 1 failed — only the standing waived macOS `widget-registry` "checks, reviews, and confirms from the library in a browser" 30s Puppeteer timeout (also fails in isolation, unrelated to the shortlist); lint 135 warnings, 0 errors (ratchet 136).
+- **Booking note:** the older `fix/shortlist-natural-windows` WIP row for #902 is stale — #902 landed in v0.47.1 via PR #909. This branch is the #903 cap follow-on on the same files; the stale row can be cleared.
+
+---
+
 ## 2026-12-28 — Muse — v0.47.1 released (Dec 27 walkthrough fixes)
 
 - **Bump `590535f` on main, tag v0.47.1 on the bump commit.** Same six-file bump shape as v0.47.0 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.47.1). Cut from main @ `b8b3b66`, the walkthrough-fixes wave tip (PR #909).

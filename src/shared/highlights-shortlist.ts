@@ -10,6 +10,10 @@
  * from the seed sources is clustered first; a cluster with enough substance
  * becomes one event candidate whose bounds expand to complete sentences. The
  * per-seed moment windows are unchanged for everything an event does not cover.
+ *
+ * #903 cap: a finished event may not run longer than EVENT_MAX_SEC. A longer
+ * one splits at its quietest interior sentence boundary, recursively, and every
+ * piece becomes its own event candidate (Jay's Dec 28 ruling).
  */
 
 export interface ShortlistWord {
@@ -106,6 +110,13 @@ export const EVENT_GAP_BRIDGE_SEC = 20;
  */
 export const EVENT_MIN_SUBSTANCE_SEC = 30;
 /**
+ * An event candidate may not run longer than this many seconds. A longer
+ * finished event splits at its quietest interior point, recursively, until
+ * every piece fits; each piece becomes its own event candidate (#903 cap;
+ * Jay's Dec 28 ruling). A fixed constant, never a setting.
+ */
+export const EVENT_MAX_SEC = 300;
+/**
  * Loudness activity for event clustering means above this percentile of the
  * run's own 1s RMS dB values (#903 Part A tuning; Jay's Dec 28 ruling —
  * replaces the above-median rule, which bridged sustained loud gameplay into
@@ -198,7 +209,7 @@ export function buildShortlist(input: ShortlistInput): ShortlistCandidate[] {
   const clusters = clusterActivity(collectActivitySpans(context));
   const events = clusters
     .filter((cluster) => cluster.substance >= EVENT_MIN_SUBSTANCE_SEC)
-    .map((cluster) => buildEventCandidate(cluster, context, momentWindows));
+    .flatMap((cluster) => buildEventCandidates(cluster, context, momentWindows));
 
   // A seed that falls inside an event's bounds belongs to the event, never to
   // a second moment candidate (#903 Part A).
@@ -490,7 +501,7 @@ function clusterActivity(spans: ActivitySpan[]): ActivityCluster[] {
 }
 
 /** Total activity time in a set of spans, counting overlap once. */
-function unionLength(spans: ActivitySpan[]): number {
+function unionLength(spans: readonly { startSec: number; endSec: number }[]): number {
   const ranges = mergeRanges(spans.map((span) => ({ startSec: span.startSec, endSec: span.endSec })));
   return ranges.reduce((total, range) => total + (range.endSec - range.startSec), 0);
 }
@@ -676,18 +687,47 @@ function nearestSilenceEdgeAfter(atSec: number, silence: ShortlistSilence[]): nu
   return best;
 }
 
-function buildEventCandidate(cluster: ActivityCluster, context: BuildContext, momentWindows: SeedWindow[]): ShortlistCandidate {
+/**
+ * An event's candidates: the finished bounds whole when they fit the cap,
+ * otherwise one candidate per split piece (#903 cap). Splitting happens after
+ * `eventBounds`, so the cap applies to the finished event regardless of which
+ * signals bridged it.
+ */
+function buildEventCandidates(
+  cluster: ActivityCluster,
+  context: BuildContext,
+  momentWindows: SeedWindow[],
+): ShortlistCandidate[] {
   const bounds = eventBounds(cluster, context.input);
-  const peak = loudnessPeakInRange(context, cluster.startSec, cluster.endSec);
+  if (bounds.endSec - bounds.startSec <= EVENT_MAX_SEC) {
+    // Today's single-candidate path, with the peak taken over the cluster as
+    // before: an event at or under the cap is unchanged by #903 cap.
+    return [buildEventCandidate(cluster, bounds, cluster, context, momentWindows)];
+  }
+  return splitEventPieces(cluster, bounds, context).map((piece) => buildEventCandidate(cluster, piece, piece, context, momentWindows));
+}
+
+function buildEventCandidate(
+  cluster: ActivityCluster,
+  bounds: { startSec: number; endSec: number },
+  peakRange: { startSec: number; endSec: number },
+  context: BuildContext,
+  momentWindows: SeedWindow[],
+): ShortlistCandidate {
+  const peak = loudnessPeakInRange(context, peakRange.startSec, peakRange.endSec);
   const reasons = scoreWindow({
     startSec: bounds.startSec,
     endSec: bounds.endSec,
     db: peak?.db,
-    peakSec: peak?.mid ?? (cluster.startSec + cluster.endSec) / 2,
+    peakSec: peak?.mid ?? (peakRange.startSec + peakRange.endSec) / 2,
   }, context);
+  // Only the cluster's spans that actually reach this candidate: identical to
+  // today's event for an unsplit event (the bounds contain the whole cluster),
+  // and the piece's own signals for a split one.
+  const spans = cluster.spans.filter((span) => span.endSec > bounds.startSec && span.startSec < bounds.endSec);
   const seeds: ShortlistCandidate["seeds"] = [];
-  if (cluster.spans.some((span) => span.kind === "loudness")) seeds.push("loudness");
-  if (cluster.spans.some((span) => span.kind === "signal")) seeds.push("signal");
+  if (spans.some((span) => span.kind === "loudness")) seeds.push("loudness");
+  if (spans.some((span) => span.kind === "signal")) seeds.push("signal");
   return {
     startSec: bounds.startSec,
     endSec: bounds.endSec,
@@ -696,6 +736,157 @@ function buildEventCandidate(cluster: ActivityCluster, context: BuildContext, mo
     seeds,
     parts: eventParts(cluster, bounds, momentWindows),
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Event length cap (#903 cap)                                         */
+/* ------------------------------------------------------------------ */
+
+/** Split finished event bounds into candidates no longer than EVENT_MAX_SEC. */
+function splitEventPieces(
+  cluster: ActivityCluster,
+  bounds: { startSec: number; endSec: number },
+  context: BuildContext,
+): { startSec: number; endSec: number }[] {
+  const pieces = splitRangeAtQuietestSecond({ startSec: bounds.startSec, endSec: bounds.endSec }, context);
+  return mergeLowSubstancePieces(pieces, cluster);
+}
+
+/**
+ * Recursively cut a range longer than the cap at its quietest feasible second
+ * (snapped to a sentence boundary). Each cut is clamped so both pieces keep at
+ * least EVENT_MIN_SUBSTANCE_SEC of span; a length over twice the cap is cut in
+ * the middle third first, so neither piece is left enormous.
+ */
+function splitRangeAtQuietestSecond(
+  range: { startSec: number; endSec: number },
+  context: BuildContext,
+): { startSec: number; endSec: number }[] {
+  if (range.endSec - range.startSec <= EVENT_MAX_SEC) return [range];
+  const split = chooseSplitSecond(range, context);
+  return [
+    ...splitRangeAtQuietestSecond({ startSec: range.startSec, endSec: split }, context),
+    ...splitRangeAtQuietestSecond({ startSec: split, endSec: range.endSec }, context),
+  ];
+}
+
+/**
+ * The second to cut a longer-than-cap range at:
+ *
+ * - A range of at most twice the cap cuts anywhere in
+ *   [end − max, start + max] and both pieces still fit.
+ * - A longer range cuts in the middle third, so recursion halves the work.
+ * - Either window is clamped to [start + min substance, end − min substance]
+ *   so a cut never leaves a sliver.
+ * - Inside that window: the quietest 1s loudness second, else the window's
+ *   midpoint; then the end of the transcript segment containing or most closely
+ *   preceding it, with the nearest in-window segment boundary and finally the
+ *   raw second as fallbacks.
+ */
+function chooseSplitSecond(range: { startSec: number; endSec: number }, context: BuildContext): number {
+  const length = range.endSec - range.startSec;
+  let from = length > 2 * EVENT_MAX_SEC ? range.startSec + length / 3 : range.endSec - EVENT_MAX_SEC;
+  let to = length > 2 * EVENT_MAX_SEC ? range.endSec - length / 3 : range.startSec + EVENT_MAX_SEC;
+  from = Math.max(from, range.startSec + EVENT_MIN_SUBSTANCE_SEC);
+  to = Math.min(to, range.endSec - EVENT_MIN_SUBSTANCE_SEC);
+  // Defensive only: a length over the cap always leaves from < to above.
+  if (!(to > from)) return (range.startSec + range.endSec) / 2;
+  const second = quietestSecondInRange(context, from, to);
+  return snapSplitToSentence(second, from, to, context.input.transcript);
+}
+
+/**
+ * The midpoint of the quietest 1s loudness window whose midpoint falls in the
+ * window; the window's midpoint when no loudness data falls there. Ties keep
+ * the earliest second, so the choice is deterministic.
+ */
+function quietestSecondInRange(context: BuildContext, fromSec: number, toSec: number): number {
+  let best: LoudnessPoint | null = null;
+  for (const point of windowsInRange(context, fromSec, toSec)) {
+    if (best === null || point.db < best.db) best = point;
+  }
+  return best?.mid ?? (fromSec + toSec) / 2;
+}
+
+/**
+ * Move a split second to a sentence boundary: the end of the transcript segment
+ * containing it or most closely preceding it. If that boundary is outside the
+ * feasible window, the nearest segment boundary inside the window stands in;
+ * with no such boundary (or no transcript) the raw second is used.
+ */
+function snapSplitToSentence(atSec: number, fromSec: number, toSec: number, segments: ShortlistSegment[]): number {
+  if (segments.length === 0) return atSec;
+  const preceding = segmentContaining(atSec, segments, "end") ?? previousSegmentBefore(atSec, segments);
+  if (preceding !== null && preceding.end >= fromSec && preceding.end <= toSec) return preceding.end;
+  let best: number | null = null;
+  for (const segment of segments) {
+    for (const boundary of [segment.start, segment.end]) {
+      if (boundary < fromSec || boundary > toSec) continue;
+      if (best === null || Math.abs(boundary - atSec) < Math.abs(best - atSec)) best = boundary;
+    }
+  }
+  return best ?? atSec;
+}
+
+/**
+ * Enforce the substance rule on split pieces: a piece with less than
+ * EVENT_MIN_SUBSTANCE_SEC of the cluster's activity merges into its adjacent
+ * piece with the greater substance (an end piece has one neighbour; a tie goes
+ * to the earlier neighbour). A merge happens only when the merged piece stays
+ * at or under EVENT_MAX_SEC; if it would recreate an over-cap piece, the
+ * low-substance piece is kept whole as its own candidate. Nothing is ever
+ * dropped: a piece is only ever combined or kept, never discarded, so an
+ * unmergeable low-substance piece still appears in the shortlist.
+ */
+function mergeLowSubstancePieces(
+  pieces: { startSec: number; endSec: number }[],
+  cluster: ActivityCluster,
+): { startSec: number; endSec: number }[] {
+  const states = pieces.map((piece) => ({ startSec: piece.startSec, endSec: piece.endSec, keep: false }));
+  for (let guard = 0; guard <= pieces.length * 2; guard += 1) {
+    let lowIndex = -1;
+    for (let index = 0; index < states.length; index += 1) {
+      if (states[index]!.keep) continue;
+      if (pieceSubstance(states[index]!, cluster) < EVENT_MIN_SUBSTANCE_SEC) {
+        lowIndex = index;
+        break;
+      }
+    }
+    if (lowIndex < 0) break;
+    // A lone piece has nowhere to merge; it is the whole event, so keep it.
+    if (states.length === 1) {
+      states[0]!.keep = true;
+      continue;
+    }
+    const low = states[lowIndex]!;
+    const left = lowIndex > 0 ? states[lowIndex - 1]! : null;
+    const right = lowIndex < states.length - 1 ? states[lowIndex + 1]! : null;
+    let neighbourIndex: number;
+    if (left === null) neighbourIndex = lowIndex + 1;
+    else if (right === null) neighbourIndex = lowIndex - 1;
+    else neighbourIndex = pieceSubstance(left, cluster) >= pieceSubstance(right, cluster) ? lowIndex - 1 : lowIndex + 1;
+    const neighbour = states[neighbourIndex]!;
+    const mergedLength = Math.max(low.endSec, neighbour.endSec) - Math.min(low.startSec, neighbour.startSec);
+    if (mergedLength > EVENT_MAX_SEC) {
+      // The merge would breach the cap, so keep the low-substance piece whole
+      // as its own candidate rather than dropping it or accepting the overage.
+      low.keep = true;
+      continue;
+    }
+    const startSec = Math.min(low.startSec, neighbour.startSec);
+    const endSec = Math.max(low.endSec, neighbour.endSec);
+    neighbour.startSec = startSec;
+    neighbour.endSec = endSec;
+    states.splice(lowIndex, 1);
+  }
+  return states.map((state) => ({ startSec: state.startSec, endSec: state.endSec }));
+}
+
+/** The cluster's activity time inside a piece, overlap counted once. */
+function pieceSubstance(piece: { startSec: number; endSec: number }, cluster: ActivityCluster): number {
+  return unionLength(cluster.spans
+    .filter((span) => span.endSec > piece.startSec && span.startSec < piece.endSec)
+    .map((span) => clipRange(span, piece)));
 }
 
 /**
