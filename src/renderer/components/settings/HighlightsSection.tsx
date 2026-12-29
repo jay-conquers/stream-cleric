@@ -37,6 +37,7 @@ import { CheckRow } from "../CheckRow";
 import { ColorField } from "../ColorField";
 import { SliderField } from "../SliderField";
 import { UnsavedChangesBar } from "../UnsavedChangesBar";
+import { useUnsavedLeave } from "../useUnsavedLeave";
 import { SettingsSection } from "./fields";
 import { useSettingsView } from "./settings-context";
 
@@ -77,8 +78,13 @@ function clampInt(value: string, min: number, max: number, fallback: number): nu
 /** Find up to three cached candidate frames from the newest finished run that has them. */
 async function loadPreviewFrames(): Promise<PreviewFrame[]> {
   const bridge = api();
-  if (!bridge) return [];
-  const runs = await bridge.highlightsListRuns().catch(() => []);
+  if (!bridge?.highlightsListRuns || !bridge.highlightsCandidates) return [];
+  let runs;
+  try {
+    runs = await bridge.highlightsListRuns();
+  } catch {
+    return [];
+  }
   const finished = runs
     .filter((run) => run.status === "success" || run.status === "partial")
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -145,7 +151,7 @@ export function HighlightsSection() {
     }
     const frame = frames[Math.min(selectedFrame, frames.length - 1)];
     const bridge = api();
-    if (!frame || !bridge) return;
+    if (!frame || !bridge?.highlightsThumbnailPreview) return;
     const ticket = ++previewSeq.current;
     const timer = window.setTimeout(() => {
       if (ticket !== previewSeq.current) return;
@@ -187,7 +193,7 @@ export function HighlightsSection() {
 
   function chooseImage(onFile: (file: string) => void): void {
     const bridge = api();
-    if (!bridge) return;
+    if (!bridge?.pickMediaFile) return;
     void bridge.pickMediaFile("image").then((file) => {
       if (file) onFile(file);
     }).catch((err: unknown) => {
@@ -197,7 +203,7 @@ export function HighlightsSection() {
 
   function chooseFontFile(): void {
     const bridge = api();
-    if (!bridge) return;
+    if (!bridge?.pickMediaFile) return;
     void bridge.pickMediaFile("font").then((file) => {
       if (file) edit((next) => {
         next.font = { kind: "file", path: file };
@@ -208,7 +214,7 @@ export function HighlightsSection() {
   }
 
   async function save(): Promise<void> {
-    if (saveLocked) return;
+    if (saveLocked) throw new Error("Render a preview before saving.");
     await vm.onSave({ thumbnailStyle: draft });
   }
 
@@ -216,6 +222,10 @@ export function HighlightsSection() {
     setDraft(saved ? cloneProfile(saved) : null);
     setPreviewUrl(null);
   }
+
+  // The bar and the leave prompt are the repo's save-on-purpose pair; the
+  // Settings form's own fields autosave separately.
+  const leave = useUnsavedLeave({ dirty, onSave: save });
 
   const initialSaved = saved ?? null;
   const savedKey = profileKey(initialSaved);
@@ -288,7 +298,7 @@ export function HighlightsSection() {
                           next.font = { kind: "bundled", id: font.id };
                         })}
                       />
-                      <span style={{ fontFamily: `"${font.family}", sans-serif` }}>{font.label}</span>
+                      <span style={{ fontFamily: `"${font.family}", sans-serif`, fontWeight: font.weight }}>{font.label}</span>
                     </label>
                   ))}
                 </div>
@@ -690,12 +700,14 @@ export function HighlightsSection() {
 
         <UnsavedChangesBar
           dirty={dirty}
+          suspendShortcut={leave.promptOpen}
           saveDisabled={saveLocked}
           saveHint={saveLocked ? "Render a preview before saving." : null}
           onSave={save}
           onDiscard={discard}
         />
       </div>
+      {leave.dialog}
     </SettingsSection>
   );
 }

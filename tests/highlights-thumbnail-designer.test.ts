@@ -203,7 +203,12 @@ describe("thumbnail style designer (#913 PR 2)", () => {
 
     expect(saved).toHaveLength(1);
     const patch = asSettingsPatch(saved[0]);
-    expect(patch.thumbnailStyle).toEqual(sanitizeThumbnailStyleProfile(bold));
+    const expected = sanitizeThumbnailStyleProfile(bold);
+    expect(patch.thumbnailStyle).toEqual(expected);
+    // The real main-process path: the allowlist accepts the slice and the
+    // settings store rebuilds it through PR 1's sanitizer.
+    const persisted = await new SettingsStore(tempDir()).update(patch, { commit: true });
+    expect(persisted.thumbnailStyle).toEqual(expected);
   });
 
   it("locks Save until a preview renders when a real frame is available", async () => {
