@@ -8,6 +8,7 @@ import type { RunSource } from "../src/shared/highlights";
 import {
   buildShortlist,
   EVENT_GAP_BRIDGE_SEC,
+  EVENT_MAX_SEC,
   EVENT_MIN_SUBSTANCE_SEC,
   MAX_CANDIDATES,
   MAX_CLIP_SEC,
@@ -272,5 +273,152 @@ describe("script-only event candidates (#903 Part A)", () => {
       counts[slice] += 1;
     }
     expect(counts.every((count) => count > 0)).toBe(true);
+  });
+});
+
+/* #903 cap: a finished event may not run longer than EVENT_MAX_SEC. */
+
+describe("event length cap (#903 cap)", () => {
+  function sortedEvents(input: ShortlistInput) {
+    return eventCandidates(input).sort((a, b) => a.startSec - b.startSec);
+  }
+
+  function expectContiguousPieces(
+    events: { startSec: number; endSec: number }[],
+    startSec: number,
+    endSec: number,
+  ): void {
+    expect(events.length).toBeGreaterThanOrEqual(1);
+    expect(events[0]!.startSec).toBeCloseTo(startSec, 9);
+    expect(events[events.length - 1]!.endSec).toBeCloseTo(endSec, 9);
+    // Pieces touch at their split points, so `mergeOverlapping` (strict
+    // overlap only) keeps every one of them.
+    for (let index = 1; index < events.length; index += 1) {
+      expect(events[index]!.startSec).toBe(events[index - 1]!.endSec);
+    }
+  }
+
+  function expectCapped(events: { startSec: number; endSec: number }[]): void {
+    for (const event of events) {
+      expect(event.endSec - event.startSec).toBeLessThanOrEqual(EVENT_MAX_SEC + 1e-9);
+    }
+  }
+
+  it("splits an event longer than 500s at its quietest second, not at an edge", () => {
+    // 468s of bridged activity (10s runs every 26s), finished at 478s by the
+    // last run. The run is long enough that the 85th percentile sits on the
+    // quiet floor, so this is one event, not a percentile artefact.
+    const track = quietTrack(2000);
+    for (let from = 0; from <= 490; from += 26) span(track, from, from + 10, -10);
+    // The quiet dip inside [478 − 300, 0 + 300] = [178, 300].
+    track[260] = loudAt(260, -70);
+
+    const events = sortedEvents({ loudness: track, silence: [], scenes: [], transcript: [] });
+    expect(events).toHaveLength(2);
+    expectContiguousPieces(events, 0, 478);
+    expectCapped(events);
+    expect(events[0]!.endSec).toBeCloseTo(260.5, 9);
+    // The cut is interior: both pieces are well past the minimum substance band.
+    expect(events[0]!.endSec).toBeGreaterThan(EVENT_MIN_SUBSTANCE_SEC);
+    expect(events[1]!.endSec - events[1]!.startSec).toBeGreaterThan(EVENT_MIN_SUBSTANCE_SEC);
+  });
+
+  it("lands split points on transcript segment boundaries, never mid-sentence", () => {
+    const track = quietTrack(2000);
+    for (let from = 0; from <= 490; from += 26) span(track, from, from + 10, -10);
+    track[260] = loudAt(260, -70);
+    // 20s sentences one second apart, tiling the event.
+    const transcript: ShortlistSegment[] = [];
+    for (let start = 0; start < 504; start += 21) transcript.push(segment(start, Math.min(start + 20, 504)));
+
+    const events = sortedEvents({ loudness: track, silence: [], scenes: [], transcript });
+    expect(events).toHaveLength(2);
+    // Sentence snapping finishes the event at the last complete sentence, 503s.
+    expectContiguousPieces(events, 0, 503);
+    expectCapped(events);
+    // The quietest second (260.5) sits inside the 252–272 segment, so the cut
+    // moves to that sentence's end instead of landing mid-sentence.
+    expect(events[0]!.endSec).toBe(272);
+    for (const event of events) {
+      for (const edge of [event.startSec, event.endSec]) {
+        const ownEdge = edge === 0 || edge === 503;
+        const sentenceEdge = transcript.some((entry) => entry.start === edge || entry.end === edge);
+        expect(ownEdge || sentenceEdge).toBe(true);
+      }
+    }
+  });
+
+  it("recursively yields at least three pieces for an event longer than 600s", () => {
+    // 695s of bridged activity: the middle-third rule cuts near 350, then each
+    // half over the cap cuts again at its own quiet dip.
+    const track = quietTrack(4000);
+    for (let from = 0; from <= 675; from += 25) span(track, from, from + 20, -10);
+    track[175] = loudAt(175, -70);
+    track[350] = loudAt(350, -70);
+    track[525] = loudAt(525, -70);
+
+    const events = sortedEvents({ loudness: track, silence: [], scenes: [], transcript: [] });
+    expect(events.length).toBeGreaterThanOrEqual(3);
+    expectContiguousPieces(events, 0, 695);
+    expectCapped(events);
+    const ends = events.map((event) => event.endSec);
+    expect(ends).toHaveLength(4);
+    [175.5, 350.5, 525.5, 695].forEach((end, index) => expect(ends[index]!).toBeCloseTo(end, 9));
+  });
+
+  it("leaves an event at or under the cap whole", () => {
+    const track = quietTrack(2000);
+    for (let from = 0; from <= 275; from += 25) span(track, from, from + 20, -10);
+
+    const events = sortedEvents({ loudness: track, silence: [], scenes: [], transcript: [] });
+    expect(events).toHaveLength(1);
+    expect(events[0]!.startSec).toBe(0);
+    expect(events[0]!.endSec).toBe(295);
+    expect(events[0]!.parts).toBeDefined();
+  });
+
+  it("never splits a pure moment candidate", () => {
+    // One loud second is far too little substance to become an event, so this
+    // is the #902 moment path; the cap must not touch it.
+    const track = quietTrack(2000);
+    track[100] = loudAt(100, -5);
+
+    const candidates = buildShortlist({ loudness: track, silence: [], scenes: [], transcript: [segment(90, 180)] });
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]!.parts).toBeUndefined();
+    expect(candidates[0]!.endSec - candidates[0]!.startSec).toBeLessThanOrEqual(MAX_CLIP_SEC);
+  });
+
+  it("keeps a low-substance piece whole when it carries the event's loudness peak", () => {
+    // Sparse 1s activity every 21s (bridged into one 0–420s event) plus a solid
+    // run at 380–420s. The split at 120.5 leaves 6s of substance on the left,
+    // which would merge into a 420s piece — over the cap. It stays its own
+    // candidate instead, because it holds the event's peak second (0.5s).
+    const track = quietTrack(2400);
+    for (let start = 0; start <= 378; start += 21) track[start] = loudAt(start, -10);
+    span(track, 380, 420, -10);
+
+    const events = sortedEvents({ loudness: track, silence: [], scenes: [], transcript: [] });
+    expect(events).toHaveLength(2);
+    expectContiguousPieces(events, 0, 420);
+    expectCapped(events);
+    expect(events[0]!.endSec).toBeCloseTo(120.5, 9);
+    expect(events[1]!.startSec).toBeCloseTo(120.5, 9);
+  });
+
+  it("merges a low-substance piece into its neighbour and accepts the overage when it holds no peak", () => {
+    // A solid 0–40s run then 1s activity every 21s to 418s. The split at 118.5
+    // leaves 15s of substance on the right, over the cap when merged — and the
+    // right piece holds no peak, so Jay's ruling merge-anyway branch applies:
+    // one 418s candidate, overage accepted, nothing dropped.
+    const track = quietTrack(2400);
+    span(track, 0, 40, -10);
+    for (let start = 60; start <= 417; start += 21) track[start] = loudAt(start, -10);
+
+    const events = sortedEvents({ loudness: track, silence: [], scenes: [], transcript: [] });
+    expect(events).toHaveLength(1);
+    expect(events[0]!.startSec).toBe(0);
+    expect(events[0]!.endSec).toBe(418);
+    expect(events[0]!.endSec - events[0]!.startSec).toBeGreaterThan(EVENT_MAX_SEC);
   });
 });
