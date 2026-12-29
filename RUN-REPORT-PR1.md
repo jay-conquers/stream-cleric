@@ -75,3 +75,51 @@ Proving tests in `tests/highlights-review-service.test.ts`:
 Gates after the fix: `npm run typecheck` clean; `npm run typecheck:packages`
 clean; `npm run lint` exit 0, 135 warnings (no new warning in either changed
 file); `npm test -- tests/highlights-review-service.test.ts` 25 passed.
+
+## Rebase onto e88dbc0
+
+Rebased `fix/publish-thumbnails` onto `origin/main` @ `e88dbc0` (the #903 wave,
+including #903B span-door work). No push; no PR opened.
+
+### Conflicted files and resolutions
+
+- **`collab/WIP.md`** — bookkeeping conflict, replayed once for each of the
+  three commits that touched the board (`f56fe17`, `3f53213`, `dbbe45a`).
+  Resolved by union every time: main's `feat/903b-llm-door` claim row and the
+  branch's `fix/publish-thumbnails` claim row are both present. No row from
+  either side was dropped. The temporary rebase-claim row used while this work
+  was in flight was removed at the end, leaving exactly the two claim rows.
+- **`src/main/highlights/service.ts`** — one real conflict, in the import block
+  above `HighlightsProposal`. Main's side carried the #903B imports
+  (`snapSpanToSentences`, `ShortlistInput`/`ShortlistWord`,
+  `buildActSummaries`/`buildTimelineView`); the branch carried
+  `thumbnailOptionMidpointsQuad` (#912). Resolved by keeping main's span-door
+  imports and widening the `highlights-render` import with
+  `thumbnailOptionMidpointsQuad`. No other hunk conflicted: the #903B span-door
+  methods (`trySpanProposal`, `spanDurationSec`, `timelineInput`,
+  `tasteExamples`, taste/refinement helpers) and the #912/#916/#917 work
+  (quad midpoints, VOD pair generation, shortfall note, VOD-targeted publish,
+  reel-note plumbing, chooseVodThumbnail pre-change fallback, identifyVod
+  logging) are all present in the rebased file.
+
+No other file conflicted. Auto-merged files preserved both sides; nothing was
+dropped or hand-forced.
+
+### Gates after the rebase
+
+- `npm run typecheck` — clean.
+- `npm run typecheck:packages` — clean.
+- `npm run lint` — exit 0, 134 warnings (under the cap of 136); no warning in
+  any changed file.
+- Focused vitest — 13 files, 300 tests passed:
+  `highlights-publish`, `youtube-publish-identity`, `youtube-upload`,
+  `highlights-render`, `highlights-review-service`, `highlights-export`,
+  `highlights-ms7`, `highlights-screen`, `highlights-review`,
+  `mcp-highlights-ms8`, plus the #903B files `highlights-timeline`,
+  `highlights-span`, `highlights-span-door`.
+- Full suite `npm test` — **4,164 passed / 4,165 tests; 345 passed / 346
+  files.** The single failure was `tests/rvc-runtime.test.ts` → "surfaces
+  received and total bytes from the runtime while downloading",
+  `TestTimeoutError: Test timed out in 20000ms` — the standing flake, in its
+  known timeout shape. Re-run in isolation: 28/28 passed in 557 ms.
+  `widget-registry` passed in the full run.
