@@ -5,6 +5,16 @@ import { afterEach, describe, expect, it } from "vitest";
 import { frameExtractionArgs, readCandidates } from "../src/main/highlights/candidates";
 import type { MediaRunner } from "../src/main/highlights/media";
 import type { RunSource } from "../src/shared/highlights";
+import {
+  buildShortlist,
+  EVENT_GAP_BRIDGE_SEC,
+  EVENT_MIN_SUBSTANCE_SEC,
+  MAX_CANDIDATES,
+  MAX_CLIP_SEC,
+  SCENE_PEAK_WINDOW_SEC,
+  type ShortlistInput,
+  type ShortlistSegment,
+} from "../src/shared/highlights-shortlist";
 
 const dirs: string[] = [];
 
@@ -108,5 +118,140 @@ describe("highlights candidates", () => {
     const { media } = fakeMedia();
     const view = await readCandidates({ runId: "run-1", runDir: dir, sources: FILE_SOURCES, media });
     expect(view).toEqual({ runId: "run-1", durationSec: 0, candidates: [] });
+  });
+});
+
+/* #903 Part A: the script path's event candidates. */
+
+function loudAt(start: number, db: number): { start: number; end: number; db: number } {
+  return { start, end: start + 1, db };
+}
+
+function quietTrack(total: number, baseDb = -50): { start: number; end: number; db: number }[] {
+  return Array.from({ length: total }, (_, index) => loudAt(index, baseDb));
+}
+
+function span(track: { start: number; end: number; db: number }[], fromSec: number, toSec: number, db: number): void {
+  for (let start = fromSec; start < toSec; start += 1) track[start] = loudAt(start, db);
+}
+
+function segment(start: number, end: number, text = ""): ShortlistSegment {
+  return { start, end, text, words: [] };
+}
+
+function eventCandidates(input: ShortlistInput) {
+  return buildShortlist(input).filter((candidate) => candidate.parts !== undefined);
+}
+
+describe("script-only event candidates (#903 Part A)", () => {
+  it(`bridges a ${EVENT_GAP_BRIDGE_SEC}s quiet gap into one event but not a 25s gap`, () => {
+    const bridged = quietTrack(120);
+    span(bridged, 0, 20, -20);
+    span(bridged, 35, 55, -20);
+    const bridgedEvents = eventCandidates({ loudness: bridged, silence: [], scenes: [], transcript: [] });
+    expect(bridgedEvents).toHaveLength(1);
+    expect(bridgedEvents[0]?.startSec).toBe(0);
+    expect(bridgedEvents[0]?.endSec).toBe(55);
+
+    const split = quietTrack(120);
+    span(split, 0, 15, -20);
+    span(split, 40, 55, -20);
+    const splitCandidates = buildShortlist({ loudness: split, silence: [], scenes: [], transcript: [] });
+    expect(splitCandidates.filter((candidate) => candidate.parts !== undefined)).toHaveLength(0);
+    expect(splitCandidates.length).toBeGreaterThan(0);
+  });
+
+  it(`keeps a cluster with less than ${EVENT_MIN_SUBSTANCE_SEC}s of activity as moments`, () => {
+    const track = quietTrack(120);
+    span(track, 0, 10, -20);
+    span(track, 25, 35, -20);
+    const candidates = buildShortlist({ loudness: track, silence: [], scenes: [], transcript: [] });
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.every((candidate) => candidate.parts === undefined)).toBe(true);
+  });
+
+  it("lands event bounds on sentence boundaries and emits an event longer than the clip cap whole", () => {
+    const track = quietTrack(130);
+    for (const from of [5, 25, 45, 65, 85]) span(track, from, from + 10, -20);
+    const transcript = [segment(0, 20), segment(21, 50), segment(51, 90), segment(91, 120)];
+    const events = eventCandidates({ loudness: track, silence: [], scenes: [], transcript });
+    expect(events).toHaveLength(1);
+    expect(events[0]?.startSec).toBe(0);
+    expect(events[0]?.endSec).toBe(120);
+    expect((events[0]?.endSec ?? 0) - (events[0]?.startSec ?? 0)).toBeGreaterThan(MAX_CLIP_SEC);
+  });
+
+  it("consumes seeds inside an event and keeps parts sorted, inside the bounds, and non-overlapping", () => {
+    const track = quietTrack(200);
+    span(track, 5, 35, -20);
+    track[100] = loudAt(100, -20);
+    const transcript = [segment(0, 20), segment(21, 50)];
+    const candidates = buildShortlist({ loudness: track, silence: [], scenes: [], transcript });
+    const events = candidates.filter((candidate) => candidate.parts !== undefined);
+    expect(events).toHaveLength(1);
+    const event = events[0]!;
+
+    const moments = candidates.filter((candidate) => candidate.parts === undefined);
+    expect(moments.length).toBeGreaterThan(0);
+    for (const moment of moments) {
+      const overlaps = moment.startSec < event.endSec && moment.endSec > event.startSec;
+      expect(overlaps).toBe(false);
+    }
+
+    const parts = event.parts ?? [];
+    expect(parts.length).toBeGreaterThan(0);
+    for (let index = 0; index < parts.length; index += 1) {
+      expect(parts[index]!.startSec).toBeGreaterThanOrEqual(event.startSec);
+      expect(parts[index]!.endSec).toBeLessThanOrEqual(event.endSec);
+      if (index > 0) expect(parts[index]!.startSec).toBeGreaterThanOrEqual(parts[index - 1]!.endSec - 1e-9);
+    }
+  });
+
+  it("scores a quiet-to-explosion span above a flat-loud span with the same peak", () => {
+    const track = quietTrack(400);
+    span(track, 100, 140, -30);
+    span(track, 113, 127, -10);
+    span(track, 300, 340, -10);
+
+    const candidates = buildShortlist({ loudness: track, silence: [], scenes: [], transcript: [] });
+    const withQuietThirds = candidates.find((candidate) => candidate.startSec <= 120 && candidate.endSec >= 120);
+    const flat = candidates.find((candidate) => candidate.startSec <= 320 && candidate.endSec >= 320);
+    expect(withQuietThirds?.parts).toBeDefined();
+    expect(flat?.parts).toBeDefined();
+    expect(withQuietThirds?.reasons.shape ?? 0).toBeGreaterThan(flat?.reasons.shape ?? 0);
+  });
+
+  it("rewards a scene cut at the peak and not one elsewhere", () => {
+    const track = quietTrack(400);
+    span(track, 100, 140, -10);
+    span(track, 300, 340, -10);
+
+    const candidates = buildShortlist({ loudness: track, silence: [], scenes: [100.5], transcript: [] });
+    const withScene = candidates.find((candidate) => candidate.startSec <= 120 && candidate.endSec >= 120);
+    const withoutScene = candidates.find((candidate) => candidate.startSec <= 320 && candidate.endSec >= 320);
+    expect(withScene?.reasons.scene).toBe(1);
+    expect(withoutScene?.reasons.scene).toBe(0);
+    expect(withScene?.score ?? 0).toBeGreaterThan(withoutScene?.score ?? 0);
+    expect(SCENE_PEAK_WINDOW_SEC).toBe(2);
+  });
+
+  it("spreads the kept candidates across the stream's sixths", () => {
+    const duration = 4200;
+    const track = quietTrack(duration);
+    // Thirty loud, well-separated moments inside the first sixth: gaps stay
+    // above the event bridge, so these stay moment candidates rather than one
+    // giant event.
+    for (let index = 0; index < 30; index += 1) track[5 + index * 23] = loudAt(5 + index * 23, -5);
+    // One quieter moment in each later sixth, all below the first sixth's score.
+    for (const start of [900, 1600, 2300, 3000, 3700]) track[start] = loudAt(start, -20);
+
+    const candidates = buildShortlist({ loudness: track, silence: [], scenes: [], transcript: [] });
+    expect(candidates).toHaveLength(MAX_CANDIDATES);
+    const counts = Array.from({ length: 6 }, () => 0);
+    for (const candidate of candidates) {
+      const slice = Math.max(0, Math.min(5, Math.floor(candidate.startSec / (duration / 6))));
+      counts[slice] += 1;
+    }
+    expect(counts.every((count) => count > 0)).toBe(true);
   });
 });
