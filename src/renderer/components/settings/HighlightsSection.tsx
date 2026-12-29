@@ -702,7 +702,9 @@ export function HighlightsSection() {
           dirty={dirty}
           suspendShortcut={leave.promptOpen}
           saveDisabled={saveLocked}
-          saveHint={saveLocked ? "Render a preview before saving." : null}
+          saveHint={saveLocked
+            ? (framesState !== "ready" ? "Checking for a frame from your highlights runs…" : "Render a preview before saving.")
+            : null}
           onSave={save}
           onDiscard={discard}
         />
