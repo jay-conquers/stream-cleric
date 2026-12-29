@@ -35,6 +35,19 @@ import {
  */
 export interface ThumbnailOverlayRenderer {
   render(profile: ThumbnailStyleProfile, format: ThumbnailFormat, line1: string, line2: string): Promise<Uint8Array>;
+  /**
+   * The designer's preview (#913 PR 2): the same draw ops over a real run
+   * frame. `backgroundFile` is a validated, run-scoped frame path. Optional so
+   * the generator's existing fakes stay valid; the service refuses a preview
+   * when the supplied renderer cannot do it.
+   */
+  renderPreview?(
+    profile: ThumbnailStyleProfile,
+    format: ThumbnailFormat,
+    line1: string,
+    line2: string,
+    backgroundFile: string,
+  ): Promise<Uint8Array>;
 }
 
 /** One loaded page that can evaluate scripts. Supplied by the Electron window owner. */
@@ -68,6 +81,7 @@ export async function overlayRenderRequest(
   format: ThumbnailFormat,
   line1: string,
   line2: string,
+  backgroundFile?: string | null,
 ): Promise<OverlayRenderRequest> {
   const resolved = resolveThumbnailFont(profile.font);
   const fontBytes = await fs.promises.readFile(resolved.path);
@@ -92,7 +106,15 @@ export async function overlayRenderRequest(
   const style = profile[format];
   if (style.panel.enabled && style.panel.fill.kind === "image") await add(style.panel.fill.path);
   await add(profile.logo.path);
-  return { profile, format, line1, line2, font, images };
+  const background = backgroundFile
+    ? (images.find((item) => item.path === backgroundFile) ?? (await fileImage(backgroundFile)))
+    : null;
+  if (background && !images.some((item) => item.path === background.path)) images.push(background);
+  return { profile, format, line1, line2, font, images, background };
+}
+
+async function fileImage(file: string): Promise<OverlayPageImage> {
+  return { path: file, dataUrl: await fileDataUrl(file, imageMime(file)) };
 }
 
 /**
@@ -116,6 +138,11 @@ export function createOverlayRenderer(open: () => Promise<OverlayPageSession>): 
   return {
     async render(profile, format, line1, line2) {
       const request = await overlayRenderRequest(profile, format, line1, line2);
+      const session = await page();
+      return runOverlayRender((script) => session.execute(script), request);
+    },
+    async renderPreview(profile, format, line1, line2, backgroundFile) {
+      const request = await overlayRenderRequest(profile, format, line1, line2, backgroundFile);
       const session = await page();
       return runOverlayRender((script) => session.execute(script), request);
     },

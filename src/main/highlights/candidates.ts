@@ -115,6 +115,14 @@ export async function readCandidates(options: ReadCandidatesOptions): Promise<Hi
   return { runId: options.runId, durationSec, candidates: views.length > 0 ? views : groups.flatMap((group) => group.candidates), groups };
 }
 
+interface CandidateFrame {
+  thumbnail: HighlightsCandidateView["thumbnail"];
+  /** The cached frame's basename inside the run's `frames/` folder (#913 PR 2). */
+  frameFile: string | null;
+}
+
+const NO_FRAME: CandidateFrame = { thumbnail: null, frameFile: null };
+
 /** One candidate's card, resolving its frame against its own source. */
 async function candidateView(
   options: ReadCandidatesOptions,
@@ -125,16 +133,17 @@ async function candidateView(
   const source = sourceForKey(options.sources, key);
   const sourceDir = sourceArtifactDir(options.runDir, options.sources, key);
   const segments = parseSegments(readJson(path.join(sourceDir, "transcript.json")));
-  let thumbnail: HighlightsCandidateView["thumbnail"] = null;
+  let frame: CandidateFrame = NO_FRAME;
   if (source?.source.kind === "file") {
-    thumbnail = await frameThumbnail(options, candidate, key, source.source.path, frames);
+    frame = await frameThumbnail(options, candidate, key, source.source.path, frames);
   } else if (source?.source.kind === "twitch-vod") {
-    thumbnail = await vodTileThumbnail(options, candidate, key, sourceDir, frames);
+    frame = await vodTileThumbnail(options, candidate, key, sourceDir, frames);
   }
   return {
     ...candidate,
     transcript: transcriptExcerptFor(segments, candidate.startSec, candidate.endSec),
-    thumbnail,
+    thumbnail: frame.thumbnail,
+    frameFile: frame.frameFile,
   };
 }
 
@@ -144,28 +153,28 @@ async function frameThumbnail(
   key: string,
   sourcePath: string,
   frames: string,
-): Promise<HighlightsCandidateView["thumbnail"]> {
+): Promise<CandidateFrame> {
   const midSec = (candidate.startSec + candidate.endSec) / 2;
   const stem = key === PRIMARY_SOURCE_KEY ? "frame" : `frame-${key}`;
   const file = path.join(frames, `${stem}-${Math.round(midSec * 1000)}.jpg`);
   const cached = readBytes(file);
-  if (cached) return { mime: "image/jpeg", bytes: cached };
+  if (cached) return { thumbnail: { mime: "image/jpeg", bytes: cached }, frameFile: path.basename(file) };
   try {
     fs.mkdirSync(frames, { recursive: true });
   } catch {
-    return null;
+    return NO_FRAME;
   }
   try {
     const result = await options.media.run("ffmpeg", frameExtractionArgs(sourcePath, midSec, file));
     if (!result.ok || result.code !== 0) {
       options.log?.(`could not extract a highlights frame at ${midSec.toFixed(1)}s`);
-      return null;
+      return NO_FRAME;
     }
   } catch {
-    return null;
+    return NO_FRAME;
   }
   const bytes = readBytes(file);
-  return bytes ? { mime: "image/jpeg", bytes } : null;
+  return bytes ? { thumbnail: { mime: "image/jpeg", bytes }, frameFile: path.basename(file) } : NO_FRAME;
 }
 
 /**
@@ -206,29 +215,29 @@ async function vodTileThumbnail(
   key: string,
   sourceDir: string,
   frames: string,
-): Promise<HighlightsCandidateView["thumbnail"]> {
+): Promise<CandidateFrame> {
   const midSec = (candidate.startSec + candidate.endSec) / 2;
   const frame = resolveVodFrame(sourceDir, midSec);
-  if (!frame) return null;
+  if (!frame) return NO_FRAME;
   const file = path.join(frames, `frame-${key}-tile-${frame.tileId}-${Math.round(midSec * 1000)}.jpg`);
   const cached = readBytes(file);
-  if (cached) return { mime: "image/jpeg", bytes: cached };
+  if (cached) return { thumbnail: { mime: "image/jpeg", bytes: cached }, frameFile: path.basename(file) };
   try {
     fs.mkdirSync(frames, { recursive: true });
   } catch {
-    return null;
+    return NO_FRAME;
   }
   try {
     const result = await options.media.run("ffmpeg", frameExtractionArgs(frame.file, frame.offsetSec, file));
     if (!result.ok || result.code !== 0) {
       options.log?.(`could not extract a tile frame at ${midSec.toFixed(1)}s`);
-      return null;
+      return NO_FRAME;
     }
   } catch {
-    return null;
+    return NO_FRAME;
   }
   const bytes = readBytes(file);
-  return bytes ? { mime: "image/jpeg", bytes } : null;
+  return bytes ? { thumbnail: { mime: "image/jpeg", bytes }, frameFile: path.basename(file) } : NO_FRAME;
 }
 
 /** A tile id (`t<startMs>-<endMs>`) back to its coverage geometry; null for any other shape. */

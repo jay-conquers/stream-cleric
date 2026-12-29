@@ -8,7 +8,7 @@
  * ops, and returns a PNG data URL. Every decision lives in the shared spec.
  */
 
-import { buildOverlaySpec, type OverlayOp, type OverlaySpec } from "../shared/thumbnail-overlay-spec";
+import { buildOverlaySpec, coverFitRect, type OverlayOp, type OverlaySpec } from "../shared/thumbnail-overlay-spec";
 import type { ThumbnailFormat, ThumbnailStyleProfile } from "../shared/thumbnail-style";
 
 export interface OverlayPageFont {
@@ -29,6 +29,11 @@ export interface OverlayPageRequest {
   line2: string;
   font: OverlayPageFont;
   images: OverlayPageImage[];
+  /**
+   * A real run frame drawn under the ops, cover-fit to 1280×720 (#913 PR 2).
+   * The generator never sets it; the designer's preview does.
+   */
+  background: OverlayPageImage | null;
 }
 
 declare global {
@@ -74,13 +79,25 @@ async function render(request: OverlayPageRequest): Promise<string> {
     },
   });
 
-  draw(ctx, spec, request.font, images);
+  draw(ctx, spec, request.font, images, request.background);
   return canvas.toDataURL("image/png");
 }
 
-function draw(ctx: CanvasRenderingContext2D, spec: OverlaySpec, font: OverlayPageFont, images: Images): void {
+function draw(
+  ctx: CanvasRenderingContext2D,
+  spec: OverlaySpec,
+  font: OverlayPageFont,
+  images: Images,
+  background: OverlayPageImage | null,
+): void {
   ctx.save();
   ctx.clearRect(0, 0, spec.width, spec.height);
+  if (background) {
+    const image = images.get(background.path);
+    if (!image) throw new Error("The preview frame was not loaded before drawing.");
+    const crop = coverFitRect(image.naturalWidth, image.naturalHeight, { x: 0, y: 0, width: spec.width, height: spec.height });
+    ctx.drawImage(image, crop.sx, crop.sy, crop.sw, crop.sh, crop.dx, crop.dy, crop.dw, crop.dh);
+  }
   ctx.textBaseline = "top";
   for (const op of spec.ops) drawOp(ctx, op, font, images);
   ctx.restore();

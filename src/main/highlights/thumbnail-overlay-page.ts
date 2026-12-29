@@ -38,6 +38,8 @@ export interface OverlayRenderRequest {
   line2: string;
   font: OverlayPageFont;
   images: OverlayPageImage[];
+  /** The real run frame under the ops, or null for the transparent generator overlay (#913 PR 2). */
+  background: OverlayPageImage | null;
 }
 
 /**

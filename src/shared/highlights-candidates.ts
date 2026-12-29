@@ -16,6 +16,12 @@ export interface HighlightsCandidateView extends ShortlistCandidate {
   transcript: string;
   /** A ~320 px wide JPEG frame at the range midpoint, or null when it could not be extracted. */
   thumbnail: { mime: string; bytes: Uint8Array } | null;
+  /**
+   * The cached frame's basename inside the run's `frames/` folder, when one
+   * was read (#913 PR 2). The designer's preview names this file back to main;
+   * it is never a path and never escapes the run.
+   */
+  frameFile?: string | null;
 }
 
 export interface HighlightsCandidatesView {
