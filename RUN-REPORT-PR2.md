@@ -132,3 +132,49 @@ run.
   `vodTitle` into the recipe.
 - `BRIEF-PR2.md` was left untracked in the checkout; it is not part of the
   change.
+
+## Rebase onto 28d09cd
+
+Rebased `fix/review-card-fields` onto `origin/main` @ `28d09cd` (PR #920,
+carrying the #912/#916/#917 publish-thumbnail work). Post-rebase commits:
+`857531e` (#914/#915 implementation) and `d2e9d7f` (this report). Nothing was
+pushed and no pull request was opened.
+
+### Conflicts and resolutions
+
+- `src/main/highlights/service.ts` — **one real conflict.** `generateThumbnails`
+  ended in two different `updateReview` calls: main wrote `reelTitleLine`,
+  `vodTitleLine`, and `thumbnailOptionsNote`; the branch wrote `reelTitleLine`,
+  `vodTitle`, and `vodTitleLine`. Resolved to the union:
+  `{ ...current, reelTitleLine, vodTitle, vodTitleLine, thumbnailOptionsNote }`.
+  Both sides' surrounding behaviour was already in the file and was kept
+  intact: main's quad thumbnail midpoints, VOD pair generation, shortfall note,
+  VOD-targeted publish and `chooseVodThumbnail` fallback, `identifyVod` logging,
+  and reel-note plumbing; the branch's `vodTitle` acceptance/persistence in
+  `startReview` and `generateThumbnails`.
+- `collab/WIP.md` — auto-merged, no conflict. The union kept main's claim rows
+  and this branch's PR2 claim; no row was dropped.
+- `src/main/highlights/{review,upload}.ts`,
+  `src/renderer/components/HighlightsView.tsx`,
+  `src/shared/{highlights-review,api,mcp-tools}.ts`,
+  `src/main/ipc/highlights.ts`, and the test files — auto-merged. Verified
+  against `origin/main` that main's thumbnail outcome/picker changes and the
+  branch's `vodTitle`/`vodLine` split plus Start-review-at-bottom both survive.
+
+No conflict was irreconcilable.
+
+### Gate results
+
+| Gate | Result |
+|---|---|
+| `npm run typecheck` | clean (exit 0) |
+| `npm run typecheck:packages` | clean (exit 0) |
+| `npm run lint` | exit 0; 134 warnings (ceiling 136); no new warning in a changed file (the only highlights warning is the pre-existing `runner.ts` spread warning) |
+| Focused vitest (`highlights-screen`, `highlights-review`, `highlights-review-service`, `highlights-publish`, `highlights-render`, `highlights-export`, `youtube-upload`) | 7 files / 216 tests passed |
+| `npm test` (full suite) | 346 files; **4,173 passed, 1 failed** of 4,174 tests |
+
+The single full-suite failure was `tests/rvc-runtime.test.ts` › "surfaces
+received and total bytes from the runtime while downloading", a
+`TestTimeoutError` at 20,000 ms — the documented standing flake shape. Re-run
+in isolation: 28/28 passed in 678 ms. `widget-registry` passed in the full run.
+No other failure appeared.
