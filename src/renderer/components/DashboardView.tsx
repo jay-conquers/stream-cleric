@@ -681,18 +681,18 @@ export function DashboardView({
                 <button
                   type="button"
                   className="ghost"
-                  aria-pressed={chatSide === "right"}
-                  onClick={() => onLayoutChange(setDashboardChatSide(layout, "right"))}
-                >
-                  Right
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
                   aria-pressed={chatSide === "left"}
                   onClick={() => onLayoutChange(setDashboardChatSide(layout, "left"))}
                 >
                   Left
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  aria-pressed={chatSide === "right"}
+                  onClick={() => onLayoutChange(setDashboardChatSide(layout, "right"))}
+                >
+                  Right
                 </button>
               </div>
               <button type="button" className="ghost" onClick={() => onLayoutChange(defaultDashboardLayout())}>

@@ -135,6 +135,13 @@ describe("the dashboard layout editor", () => {
     expect(field(page, "dashboard-layout-editor")).toBeTruthy();
     expect(buttonNamed(page, "Right").getAttribute("aria-pressed")).toBe("true");
     expect(buttonNamed(page, "Left").getAttribute("aria-pressed")).toBe("false");
+    // Each chat-side button sits on the side it selects: Left first, Right second.
+    const chatSide = field(page, "dashboard-layout-editor").querySelector('[aria-label="Chat side"]');
+    expect(chatSide).toBeTruthy();
+    expect([...(chatSide?.querySelectorAll("button") ?? [])].map((button) => button.textContent?.trim())).toEqual([
+      "Left",
+      "Right",
+    ]);
     // The wide default (readiness) reads Wide; the explicit wide mod-log reads Wide too.
     expect(buttonNamed(page, "Wide")).toBeTruthy();
     // A square default (quick poll) reads Square.
