@@ -106,6 +106,13 @@ export const EVENT_GAP_BRIDGE_SEC = 20;
  */
 export const EVENT_MIN_SUBSTANCE_SEC = 30;
 /**
+ * Loudness activity for event clustering means above this percentile of the
+ * run's own 1s RMS dB values (#903 Part A tuning; Jay's Dec 28 ruling —
+ * replaces the above-median rule, which bridged sustained loud gameplay into
+ * multi-minute events). A fixed constant, never a setting.
+ */
+export const EVENT_ACTIVITY_PERCENTILE = 0.85;
+/**
  * A scene change within this many seconds of a candidate's peak second counts
  * as a peak scene (#903 Part A; Jay's Dec 27 ruling). A fixed constant.
  */
@@ -158,6 +165,8 @@ interface LoudnessPoint {
 interface BuildContext {
   input: ShortlistInput;
   medianDb: number;
+  /** The event-clustering activity threshold: the run's EVENT_ACTIVITY_PERCENTILE dB. */
+  activityDb: number;
   /** Every dB value, ascending, for percentile queries. */
   loudnessByDb: number[];
   /** Every window's midpoint and dB, ascending by midpoint, for range queries. */
@@ -211,6 +220,7 @@ function buildContext(input: ShortlistInput): BuildContext {
   return {
     input,
     medianDb: medianDb(input.loudness),
+    activityDb: percentile(loudnessByDb, EVENT_ACTIVITY_PERCENTILE) ?? -Infinity,
     loudnessByDb,
     loudnessByMid,
     bucketZs: input.signals ? bucketZScores(input.signals.buckets) : [],
@@ -420,13 +430,16 @@ function nearestSilenceEdge(atSec: number, silence: ShortlistSilence[]): number 
 /* ------------------------------------------------------------------ */
 
 /**
- * The seed sources as time spans: contiguous runs of above-median loudness
- * seconds, one 5s span per chat-spike bucket, and one 1s span per seed event.
+ * The seed sources as time spans: contiguous runs of loudness seconds above the
+ * run's EVENT_ACTIVITY_PERCENTILE dB, one 5s span per chat-spike bucket, and one
+ * 1s span per seed event. The percentile is deliberately stricter than the
+ * median the seed path uses, so sustained loud gameplay does not turn into one
+ * long event (#903 Part A, Jay's Dec 28 ruling).
  */
 function collectActivitySpans(context: BuildContext): ActivitySpan[] {
   const spans: ActivitySpan[] = [];
   const loud = context.input.loudness
-    .filter((window) => window.db > context.medianDb)
+    .filter((window) => window.db > context.activityDb)
     .sort((a, b) => a.start - b.start || a.end - b.end);
   let current: ActivitySpan | null = null;
   for (const window of loud) {

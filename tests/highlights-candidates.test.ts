@@ -145,34 +145,46 @@ function eventCandidates(input: ShortlistInput) {
 
 describe("script-only event candidates (#903 Part A)", () => {
   it(`bridges a ${EVENT_GAP_BRIDGE_SEC}s quiet gap into one event but not a 25s gap`, () => {
-    const bridged = quietTrack(120);
-    span(bridged, 0, 20, -20);
-    span(bridged, 35, 55, -20);
+    // Activity is the -10 dB tier. The -20 dB tier sits exactly at the run's
+    // 85th percentile, so it is deliberately not activity — event activity
+    // starts *above* the percentile (#903 tuning). It exists to hold the
+    // percentile above the quiet floor.
+    const bridged = quietTrack(300);
+    span(bridged, 0, 20, -10);
+    span(bridged, 35, 55, -10);
+    span(bridged, 230, 260, -20);
     const bridgedEvents = eventCandidates({ loudness: bridged, silence: [], scenes: [], transcript: [] });
     expect(bridgedEvents).toHaveLength(1);
     expect(bridgedEvents[0]?.startSec).toBe(0);
     expect(bridgedEvents[0]?.endSec).toBe(55);
 
-    const split = quietTrack(120);
-    span(split, 0, 15, -20);
-    span(split, 40, 55, -20);
+    const split = quietTrack(300);
+    span(split, 0, 15, -10);
+    span(split, 40, 55, -10);
+    span(split, 230, 260, -20);
     const splitCandidates = buildShortlist({ loudness: split, silence: [], scenes: [], transcript: [] });
     expect(splitCandidates.filter((candidate) => candidate.parts !== undefined)).toHaveLength(0);
     expect(splitCandidates.length).toBeGreaterThan(0);
   });
 
   it(`keeps a cluster with less than ${EVENT_MIN_SUBSTANCE_SEC}s of activity as moments`, () => {
-    const track = quietTrack(120);
-    span(track, 0, 10, -20);
-    span(track, 25, 35, -20);
+    // Two 10s runs of -10 dB activity, 15s apart: one cluster, but only 20s of
+    // substance. The -30 dB tier holds the 85th percentile so these runs are
+    // real event activity rather than being filtered out up front.
+    const track = quietTrack(140);
+    span(track, 0, 10, -10);
+    span(track, 25, 35, -10);
+    span(track, 90, 120, -30);
     const candidates = buildShortlist({ loudness: track, silence: [], scenes: [], transcript: [] });
     expect(candidates.length).toBeGreaterThan(0);
     expect(candidates.every((candidate) => candidate.parts === undefined)).toBe(true);
   });
 
   it("lands event bounds on sentence boundaries and emits an event longer than the clip cap whole", () => {
-    const track = quietTrack(130);
-    for (const from of [5, 25, 45, 65, 85]) span(track, from, from + 10, -20);
+    // A long run whose activity stays inside the loudest 15%: the 85th
+    // percentile falls on the quiet floor, so every -10 dB second is activity.
+    const track = quietTrack(540);
+    for (const from of [5, 25, 45, 65, 85]) span(track, from, from + 10, -10);
     const transcript = [segment(0, 20), segment(21, 50), segment(51, 90), segment(91, 120)];
     const events = eventCandidates({ loudness: track, silence: [], scenes: [], transcript });
     expect(events).toHaveLength(1);
@@ -182,9 +194,12 @@ describe("script-only event candidates (#903 Part A)", () => {
   });
 
   it("consumes seeds inside an event and keeps parts sorted, inside the bounds, and non-overlapping", () => {
-    const track = quietTrack(200);
-    span(track, 5, 35, -20);
-    track[100] = loudAt(100, -20);
+    // The -20 dB filler holds the 85th percentile above the -10 dB activity, so
+    // only the 30s run (and the lone second at 100s) is event activity.
+    const track = quietTrack(220);
+    span(track, 5, 35, -10);
+    track[100] = loudAt(100, -10);
+    span(track, 165, 189, -20);
     const transcript = [segment(0, 20), segment(21, 50)];
     const candidates = buildShortlist({ loudness: track, silence: [], scenes: [], transcript });
     const events = candidates.filter((candidate) => candidate.parts !== undefined);
@@ -208,7 +223,9 @@ describe("script-only event candidates (#903 Part A)", () => {
   });
 
   it("scores a quiet-to-explosion span above a flat-loud span with the same peak", () => {
-    const track = quietTrack(400);
+    // 540s keeps the quiet floor above 85% of the run, so the 85th percentile is
+    // the floor and both loud regions are activity.
+    const track = quietTrack(540);
     span(track, 100, 140, -30);
     span(track, 113, 127, -10);
     span(track, 300, 340, -10);
@@ -222,7 +239,9 @@ describe("script-only event candidates (#903 Part A)", () => {
   });
 
   it("rewards a scene cut at the peak and not one elsewhere", () => {
-    const track = quietTrack(400);
+    // 540s as above: the 85th percentile is the quiet floor, so both loud
+    // regions cluster into events.
+    const track = quietTrack(540);
     span(track, 100, 140, -10);
     span(track, 300, 340, -10);
 
