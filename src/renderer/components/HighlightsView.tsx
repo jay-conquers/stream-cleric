@@ -571,15 +571,30 @@ export function HighlightCandidateCard({
   picked,
   onPick,
   onReject,
+  durationSec,
+  onSplit,
 }: {
   candidate: HighlightsCandidateView;
   picked: boolean;
   onPick: () => void;
   onReject: () => void;
+  /** The recording's length, so an event's span bar can show where it sits. Zero or absent uses the card's own scale. */
+  durationSec?: number;
+  /** Split an event candidate into its parts in the review's working list. */
+  onSplit?: () => void;
 }) {
   const badges = candidateBadges(candidate.reasons);
   const image = candidate.thumbnail ? bytesToDataUrl(candidate.thumbnail) : "";
   const key = Math.round(candidate.startSec);
+  const parts = candidate.parts ?? [];
+  const hasParts = parts.length > 0;
+  const scaleStart = durationSec !== undefined && durationSec > 0 ? 0 : candidate.startSec;
+  const scaleEnd = durationSec !== undefined && durationSec > 0 ? durationSec : Math.max(candidate.endSec, candidate.startSec + 1);
+  const percent = (atSec: number): number => {
+    const width = Math.max(1e-9, scaleEnd - scaleStart);
+    return Math.max(0, Math.min(100, ((atSec - scaleStart) / width) * 100));
+  };
+  const boundaries = parts.flatMap((part) => [part.startSec, part.endSec]);
   return (
     <li data-testid="highlight-candidate">
       <div className="file-row">
@@ -589,6 +604,35 @@ export function HighlightCandidateCard({
             <strong>{formatCandidateRange(candidate.startSec, candidate.endSec)}</strong>
             <span className="count">Score {candidate.score.toFixed(2)}</span>
           </header>
+          {hasParts ? (
+            <div className="candidate-span" data-testid="candidate-span">
+              <div className="candidate-span-bar" data-testid="candidate-span-bar">
+                <span
+                  className="candidate-span-range"
+                  style={{ left: `${percent(candidate.startSec)}%`, width: `${percent(candidate.endSec) - percent(candidate.startSec)}%` }}
+                />
+                {parts.map((part, index) => (
+                  <span
+                    key={`part-${index}`}
+                    className="candidate-span-part"
+                    data-testid={`candidate-span-part-${index}`}
+                    style={{ left: `${percent(part.startSec)}%`, width: `${percent(part.endSec) - percent(part.startSec)}%` }}
+                  />
+                ))}
+                {boundaries.map((atSec, index) => (
+                  <span
+                    key={`tick-${index}`}
+                    className="candidate-span-tick"
+                    data-testid={`candidate-span-tick-${index}`}
+                    style={{ left: `${percent(atSec)}%` }}
+                  />
+                ))}
+              </div>
+              <p className="form-note" data-testid="candidate-span-note">
+                Event span with {parts.length} moment{parts.length === 1 ? "" : "s"} inside. Split it to pick the moments separately.
+              </p>
+            </div>
+          ) : null}
           {badges.length > 0 ? (
             <div className="chips">
               {badges.map((badge) => (
@@ -608,6 +652,11 @@ export function HighlightCandidateCard({
             >
               {picked ? "Unpick" : "Pick"}
             </button>
+            {hasParts && onSplit ? (
+              <button type="button" className="ghost" data-testid="candidate-split" onClick={onSplit}>
+                Split
+              </button>
+            ) : null}
             <button type="button" className="ghost" data-testid={`candidate-reject-${key}`} onClick={onReject}>
               Reject
             </button>
@@ -628,6 +677,7 @@ function CandidateGroupSection({
   onToggleExpand,
   onPick,
   onReject,
+  onSplit,
 }: {
   group: HighlightsCandidateGroup;
   picks: readonly HighlightPick[];
@@ -637,6 +687,7 @@ function CandidateGroupSection({
   onToggleExpand: () => void;
   onPick: (candidate: HighlightsCandidateView) => void;
   onReject: (candidate: HighlightsCandidateView) => void;
+  onSplit: (candidate: HighlightsCandidateView) => void;
 }) {
   const visible = group.candidates
     .filter((candidate) => !rejected.includes(candidateRejectionKey(candidate, multiSource)))
@@ -662,8 +713,10 @@ function CandidateGroupSection({
             key={`${group.key}-${candidate.startSec}-${candidate.endSec}`}
             candidate={candidate}
             picked={picked}
+            durationSec={group.durationSec}
             onPick={() => onPick(candidate)}
             onReject={() => onReject(candidate)}
+            onSplit={() => onSplit(candidate)}
           />
         ))}
       </ul>
@@ -2444,6 +2497,25 @@ export function HighlightsView({
     savePicks(selectedRunId, toggleCandidate(candidate, picks, durationSec));
   }
 
+  /** Replace an event candidate with its parts in this visit's working list (never on disk). */
+  function splitCandidate(candidate: HighlightsCandidateView): void {
+    const parts = candidate.parts ?? [];
+    if (parts.length === 0) return;
+    const key = candidateRejectionKey(candidate, multiSource);
+    const base: HighlightsCandidateView = { ...candidate };
+    delete base.parts;
+    const replacements = parts.map((part) => ({ ...base, startSec: part.startSec, endSec: part.endSec }));
+    const replace = (list: HighlightsCandidateView[]): HighlightsCandidateView[] => list.flatMap((item) =>
+      candidateRejectionKey(item, multiSource) === key ? replacements : [item]);
+    setCandidates((current) => current
+      ? {
+        ...current,
+        candidates: replace(current.candidates),
+        ...(current.groups ? { groups: current.groups.map((group) => ({ ...group, candidates: replace(group.candidates) })) } : {}),
+      }
+      : current);
+  }
+
   function rejectCandidate(candidate: HighlightsCandidateView): void {
     if (!selectedRunId) return;
     const runId = selectedRunId;
@@ -3045,6 +3117,7 @@ export function HighlightsView({
                   onToggleExpand={() => setExpandedGroups((current) => ({ ...current, [group.key]: !current[group.key] }))}
                   onPick={pickCandidate}
                   onReject={rejectCandidate}
+                  onSplit={splitCandidate}
                 />
               ))
             ) : (
@@ -3054,8 +3127,10 @@ export function HighlightsView({
                     key={`${candidate.startSec}-${candidate.endSec}`}
                     candidate={candidate}
                     picked={pickIndexForCandidate(candidate, picks) >= 0}
+                    durationSec={durationSec}
                     onPick={() => pickCandidate(candidate)}
                     onReject={() => rejectCandidate(candidate)}
+                    onSplit={() => splitCandidate(candidate)}
                   />
                 ))}
               </ul>
