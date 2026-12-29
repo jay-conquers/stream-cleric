@@ -13,6 +13,8 @@ export function UnsavedChangesBar({
   saving = false,
   suspendShortcut = false,
   error = null,
+  saveDisabled = false,
+  saveHint = null,
   onSave,
   onDiscard,
 }: {
@@ -21,6 +23,10 @@ export function UnsavedChangesBar({
   /** True while the leave dialog is open, so Ctrl/Cmd+S does not save behind it. */
   suspendShortcut?: boolean;
   error?: string | null;
+  /** A caller rule (e.g. preview before saving) keeps Save unavailable until it passes. */
+  saveDisabled?: boolean;
+  /** Plain-words reason the caller rule is holding Save. */
+  saveHint?: string | null;
   onSave: () => Promise<void>;
   onDiscard: () => void;
 }) {
@@ -32,7 +38,7 @@ export function UnsavedChangesBar({
   const message = caught || error;
 
   const save = useCallback(async () => {
-    if (saving || pendingRef.current) return;
+    if (saving || saveDisabled || pendingRef.current) return;
     pendingRef.current = true;
     setPending(true);
     setCaught(null);
@@ -46,7 +52,7 @@ export function UnsavedChangesBar({
       pendingRef.current = false;
       setPending(false);
     }
-  }, [onSave, saving]);
+  }, [onSave, saveDisabled, saving]);
 
   useEffect(() => {
     if (!flash) return;
@@ -73,13 +79,14 @@ export function UnsavedChangesBar({
   return (
     <div className="unsaved-bar" data-testid="unsaved-bar" role="region" aria-label={saved ? "Saved" : "Unsaved changes"}>
       <p data-testid="unsaved-status">{saved ? "Saved" : "Unsaved changes"}</p>
+      {saveHint && dirty && !saved ? <p className="count" data-testid="unsaved-hint">{saveHint}</p> : null}
       {message && !saved ? <p className="form-error" role="alert" data-testid="unsaved-error">{message}</p> : null}
       {dirty ? (
         <div className="unsaved-actions">
           <button type="button" className="ghost" data-testid="unsaved-discard" disabled={locked} onClick={onDiscard}>
             Discard
           </button>
-          <button type="button" className="primary unsaved-save" data-testid="unsaved-save" disabled={locked} onClick={() => void save()}>
+          <button type="button" className="primary unsaved-save" data-testid="unsaved-save" disabled={locked || saveDisabled} onClick={() => void save()}>
             Save
           </button>
         </div>

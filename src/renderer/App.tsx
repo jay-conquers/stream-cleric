@@ -941,7 +941,12 @@ export function App() {
       ) : null}
 
       {shownView === "highlights" ? (
-        <HighlightsView highlights={settings.highlights} onSaveHighlights={saveHighlightsSettings} />
+        <HighlightsView
+          highlights={settings.highlights}
+          onSaveHighlights={saveHighlightsSettings}
+          onOpenThumbnailStyle={() => openSettingsField("highlights", "settings-thumbnail-style")}
+          thumbnailStyleActive={settings.thumbnailStyle !== null}
+        />
       ) : shownView === "chat" ? (
         <ChatOverlayView
           file={chatOverlay}

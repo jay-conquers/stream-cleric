@@ -56,6 +56,7 @@ function candidate(overrides: Partial<HighlightsCandidateView> = {}): Highlights
     seeds: ["loudness"],
     transcript: "that was huge",
     thumbnail: null,
+    frameFile: null,
     ...overrides,
   };
 }
@@ -1570,6 +1571,32 @@ describe("Highlights view", () => {
     // The committing action comes after every section it commits, including Thumbnails.
     expect(thumbnails!.compareDocumentPosition(start!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(page.querySelector('[data-testid="highlight-thumbnails-optional"]')?.textContent).toBe("Optional");
+  });
+
+  it("offers a quiet Customize thumbnail style shortcut to Settings (#913 PR 2)", async () => {
+    let opened = 0;
+    window.streamCleric = reviewBridge(() => reviewView({ state: "draft" }));
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...defaultHighlights(), sourceFolder: "/recordings", exportFolder: "/exports", autoPrepareOfferSeen: true, reelBuildOfferSeen: true },
+      onSaveHighlights: async () => undefined,
+      onOpenThumbnailStyle: () => {
+        opened += 1;
+      },
+      thumbnailStyleActive: true,
+    }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const row = page.querySelector('[data-testid="highlight-thumbnail-style"]');
+    expect(row).not.toBeNull();
+    expect(page.querySelector('[data-testid="highlight-thumbnail-style-open"]')?.textContent).toBe("Customize thumbnail style");
+    expect(page.querySelector('[data-testid="highlight-thumbnail-style-note"]')?.textContent).toContain("active");
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlight-thumbnail-style-open"]')?.click();
+    });
+    expect(opened).toBe(1);
   });
 
   it("labels the two thumbnail picks and keeps the VOD pick separate from the reel pick", async () => {

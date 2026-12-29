@@ -1,0 +1,701 @@
+/**
+ * Settings → Highlights: the thumbnail-style designer (#913 PR 2).
+ *
+ * The section edits a draft of `ThumbnailStyleProfile` and saves it through the
+ * normal `app:update-settings` path (`thumbnailStyle: null` means today's
+ * thumbnails). The preview renders that draft over a real frame from one of
+ * the user's own finished highlights runs — never a placeholder image.
+ *
+ * The save rule is deliberately small: when a preview frame exists, Save stays
+ * disabled until the current session has rendered at least one preview. Once
+ * it has, later draft edits do not re-lock Save. With no run frame anywhere
+ * (a fresh install) Save is allowed and the style applies from the next run.
+ */
+
+import { useEffect, useRef, useState } from "react";
+import type { HighlightsCandidatesView } from "../../../shared/highlights-candidates";
+import { formatClock } from "../../../shared/highlights-candidates";
+import { plainIpcError } from "../../../shared/ipc-error";
+import {
+  BUNDLED_THUMBNAIL_FONTS,
+  LINE_POSITIONS,
+  PANEL_SIDES,
+  SIZE_MODES,
+  THUMBNAIL_CORNERS,
+  defaultThumbnailStyleProfile,
+  sanitizeThumbnailStyleProfile,
+  thumbnailStylePresets,
+  type LinePosition,
+  type PanelSide,
+  type SizeMode,
+  type ThumbnailCorner,
+  type ThumbnailFormat,
+  type ThumbnailStyleProfile,
+} from "../../../shared/thumbnail-style";
+import { api } from "../../api";
+import { CheckRow } from "../CheckRow";
+import { ColorField } from "../ColorField";
+import { SliderField } from "../SliderField";
+import { UnsavedChangesBar } from "../UnsavedChangesBar";
+import { SettingsSection } from "./fields";
+import { useSettingsView } from "./settings-context";
+
+interface PreviewFrame {
+  runId: string;
+  frameFile: string;
+  dataUrl: string;
+  label: string;
+}
+
+const DEFAULT_LINES = { title: "Title line", subtitle: "Subtitle line" };
+const PREVIEW_DEBOUNCE_MS = 350;
+
+function bytesToDataUrl(image: { mime: string; bytes: Uint8Array }): string {
+  const bytes = image.bytes instanceof Uint8Array ? image.bytes : new Uint8Array(image.bytes);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return `data:${image.mime};base64,${btoa(binary)}`;
+}
+
+function cloneProfile(profile: ThumbnailStyleProfile): ThumbnailStyleProfile {
+  return sanitizeThumbnailStyleProfile(profile);
+}
+
+function profileKey(profile: ThumbnailStyleProfile | null): string {
+  return JSON.stringify(profile);
+}
+
+function clampInt(value: string, min: number, max: number, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(parsed)));
+}
+
+/** Find up to three cached candidate frames from the newest finished run that has them. */
+async function loadPreviewFrames(): Promise<PreviewFrame[]> {
+  const bridge = api();
+  if (!bridge) return [];
+  const runs = await bridge.highlightsListRuns().catch(() => []);
+  const finished = runs
+    .filter((run) => run.status === "success" || run.status === "partial")
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 4);
+  for (const run of finished) {
+    let view: HighlightsCandidatesView;
+    try {
+      view = await bridge.highlightsCandidates(run.runId);
+    } catch {
+      continue;
+    }
+    const seen = new Set<string>();
+    const frameFiles = view.candidates
+      .filter((candidate) => candidate.thumbnail && candidate.frameFile)
+      .filter((candidate) => {
+        const file = candidate.frameFile as string;
+        if (seen.has(file)) return false;
+        seen.add(file);
+        return true;
+      })
+      .slice(0, 3);
+    if (frameFiles.length === 0) continue;
+    return frameFiles.map((candidate) => ({
+      runId: run.runId,
+      frameFile: candidate.frameFile as string,
+      dataUrl: bytesToDataUrl(candidate.thumbnail as { mime: string; bytes: Uint8Array }),
+      label: `Frame at ${formatClock(candidate.startSec)}`,
+    }));
+  }
+  return [];
+}
+
+export function HighlightsSection() {
+  const vm = useSettingsView();
+  const saved = vm.settings.thumbnailStyle;
+  const [draft, setDraft] = useState<ThumbnailStyleProfile | null>(() => (saved ? cloneProfile(saved) : null));
+  const [format, setFormat] = useState<ThumbnailFormat>("reel");
+  const [lines, setLines] = useState(DEFAULT_LINES);
+  const [frames, setFrames] = useState<PreviewFrame[]>([]);
+  const [framesState, setFramesState] = useState<"loading" | "ready">("loading");
+  const [selectedFrame, setSelectedFrame] = useState(0);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewed, setPreviewed] = useState(false);
+  const previewSeq = useRef(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadPreviewFrames().then((next) => {
+      if (cancelled) return;
+      setFrames(next);
+      setFramesState("ready");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draft || framesState !== "ready" || frames.length === 0) {
+      previewSeq.current += 1;
+      return;
+    }
+    const frame = frames[Math.min(selectedFrame, frames.length - 1)];
+    const bridge = api();
+    if (!frame || !bridge) return;
+    const ticket = ++previewSeq.current;
+    const timer = window.setTimeout(() => {
+      if (ticket !== previewSeq.current) return;
+      setPreviewBusy(true);
+      setPreviewError(null);
+      void bridge.highlightsThumbnailPreview(frame.runId, {
+        profile: draft,
+        format,
+        lines,
+        frameFile: frame.frameFile,
+      }).then((image) => {
+        if (ticket !== previewSeq.current) return;
+        setPreviewUrl(bytesToDataUrl(image));
+        setPreviewed(true);
+      }).catch((err: unknown) => {
+        if (ticket !== previewSeq.current) return;
+        setPreviewError(plainIpcError(err, "The preview could not be rendered."));
+      }).finally(() => {
+        if (ticket === previewSeq.current) setPreviewBusy(false);
+      });
+    }, PREVIEW_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [draft, format, frames, framesState, lines, selectedFrame]);
+
+  const dirty = profileKey(draft) !== profileKey(saved ?? null);
+  const hasFrames = framesState === "ready" && frames.length > 0;
+  // No save before frame discovery finishes, and no save on a fresh draft while
+  // a real frame is available until at least one preview has rendered.
+  const saveLocked = draft !== null && (framesState !== "ready" || (hasFrames && !previewed));
+
+  function edit(update: (next: ThumbnailStyleProfile) => void): void {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = cloneProfile(current);
+      update(next);
+      return next;
+    });
+  }
+
+  function chooseImage(onFile: (file: string) => void): void {
+    const bridge = api();
+    if (!bridge) return;
+    void bridge.pickMediaFile("image").then((file) => {
+      if (file) onFile(file);
+    }).catch((err: unknown) => {
+      vm.setError(plainIpcError(err, "That image could not be used."));
+    });
+  }
+
+  function chooseFontFile(): void {
+    const bridge = api();
+    if (!bridge) return;
+    void bridge.pickMediaFile("font").then((file) => {
+      if (file) edit((next) => {
+        next.font = { kind: "file", path: file };
+      });
+    }).catch((err: unknown) => {
+      vm.setError(plainIpcError(err, "That font file could not be used."));
+    });
+  }
+
+  async function save(): Promise<void> {
+    if (saveLocked) return;
+    await vm.onSave({ thumbnailStyle: draft });
+  }
+
+  function discard(): void {
+    setDraft(saved ? cloneProfile(saved) : null);
+    setPreviewUrl(null);
+  }
+
+  const initialSaved = saved ?? null;
+  const savedKey = profileKey(initialSaved);
+  const lastSavedKey = useRef(savedKey);
+  // A saved profile that changed outside this section (another window, a
+  // settings restore) replaces a clean draft; an edited draft stays put.
+  useEffect(() => {
+    const previous = lastSavedKey.current;
+    lastSavedKey.current = savedKey;
+    if (previous === savedKey) return;
+    setDraft((current) => (profileKey(current) === previous ? (initialSaved ? cloneProfile(initialSaved) : null) : current));
+  }, [initialSaved, savedKey]);
+
+  const style = draft ? draft[format] : null;
+  const previewLabel = dirty ? "Preview — unsaved" : "Preview";
+
+  return (
+    <SettingsSection id="highlights">
+      <div className="thumbnail-designer" id="settings-thumbnail-style" data-testid="thumbnail-designer" tabIndex={-1}>
+        <p className="form-note">
+          One thumbnail style is used for every reel and VOD thumbnail the app makes. Your title and subtitle
+          lines still come from each run.
+        </p>
+
+        <section className="thumbnail-group" data-testid="thumbnail-enable">
+          <h4>Style</h4>
+          <CheckRow
+            id="settings-thumbnail-enable"
+            testId="thumbnail-enable-toggle"
+            checked={draft !== null}
+            onChange={(on) => {
+              setPreviewUrl(null);
+              setPreviewError(null);
+              setDraft(on ? (saved ? cloneProfile(saved) : defaultThumbnailStyleProfile()) : null);
+            }}
+          >
+            Use my thumbnail style
+          </CheckRow>
+          <p className="count">Off means today&apos;s thumbnails.</p>
+          <div className="chips" data-testid="thumbnail-presets">
+            {thumbnailStylePresets().map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="chip"
+                data-testid={`thumbnail-preset-${preset.id}`}
+                onClick={() => setDraft(cloneProfile(preset.profile))}
+              >
+                {preset.name}
+              </button>
+            ))}
+          </div>
+          <p className="count">A preset starts a new draft. Nothing is saved until you save.</p>
+        </section>
+
+        <div className="thumbnail-designer-layout">
+          {draft && style ? (
+            <div className="thumbnail-controls">
+              <section className="thumbnail-group" data-testid="thumbnail-font">
+                <h4>Font</h4>
+                <div className="thumbnail-font-list" data-testid="thumbnail-font-picker">
+                  {BUNDLED_THUMBNAIL_FONTS.map((font) => (
+                    <label key={font.id} className="check-row">
+                      <input
+                        type="radio"
+                        name="thumbnail-font"
+                        data-testid={`thumbnail-font-${font.id}`}
+                        checked={draft.font.kind === "bundled" && draft.font.id === font.id}
+                        onChange={() => edit((next) => {
+                          next.font = { kind: "bundled", id: font.id };
+                        })}
+                      />
+                      <span style={{ fontFamily: `"${font.family}", sans-serif` }}>{font.label}</span>
+                    </label>
+                  ))}
+                </div>
+                <button type="button" className="ghost" data-testid="thumbnail-font-file" onClick={chooseFontFile}>
+                  Use my own font file…
+                </button>
+                {draft.font.kind === "file" ? (
+                  <p className="count" data-testid="thumbnail-font-file-path">{draft.font.path}</p>
+                ) : null}
+              </section>
+
+              <section className="thumbnail-group" data-testid="thumbnail-text-treatment">
+                <h4>Text treatment</h4>
+                <ColorField label="Fill colour" value={draft.text.fill} onChange={(value) => edit((next) => {
+                  next.text.fill = value;
+                })} />
+                <CheckRow
+                  id="settings-thumbnail-accent"
+                  testId="thumbnail-accent-toggle"
+                  checked={draft.text.accent !== null}
+                  onChange={(on) => edit((next) => {
+                    next.text.accent = on ? next.text.accent ?? "#ffd166" : null;
+                  })}
+                >
+                  Use an accent colour for the subtitle
+                </CheckRow>
+                {draft.text.accent !== null ? (
+                  <ColorField label="Accent colour" value={draft.text.accent} onChange={(value) => edit((next) => {
+                    next.text.accent = value;
+                  })} />
+                ) : null}
+                <ColorField label="Outline colour" value={draft.text.outline} onChange={(value) => edit((next) => {
+                  next.text.outline = value;
+                })} />
+                <SliderField
+                  label="Outline width"
+                  value={String(draft.text.outlineWidth)}
+                  min={0}
+                  max={20}
+                  suffix=" px"
+                  testId="thumbnail-outline-width"
+                  onDraft={(value) => edit((next) => {
+                    next.text.outlineWidth = clampInt(value, 0, 20, next.text.outlineWidth);
+                  })}
+                />
+                <CheckRow
+                  id="settings-thumbnail-shadow"
+                  testId="thumbnail-shadow"
+                  checked={draft.text.shadow}
+                  onChange={(on) => edit((next) => {
+                    next.text.shadow = on;
+                  })}
+                >
+                  Drop shadow
+                </CheckRow>
+              </section>
+
+              <section className="thumbnail-group" data-testid="thumbnail-lines">
+                <h4>Title / subtitle lines — {format === "reel" ? "Reel" : "VOD"}</h4>
+                {(["title", "subtitle"] as const).map((role) => {
+                  const line = style.lines[role];
+                  const name = role === "title" ? "title" : "subtitle";
+                  return (
+                    <div key={role} className="thumbnail-line" data-testid={`thumbnail-line-${role}`}>
+                      <strong>{role === "title" ? "Title line" : "Subtitle line"}</strong>
+                      <CheckRow
+                        id={`settings-thumbnail-${role}-show`}
+                        testId={`thumbnail-${role}-show`}
+                        checked={line.show}
+                        onChange={(on) => edit((next) => {
+                          next[format].lines[role].show = on;
+                        })}
+                      >
+                        Show this line
+                      </CheckRow>
+                      <label className="stacked-field">
+                        Position
+                        <select
+                          data-testid={`thumbnail-${role}-position`}
+                          value={line.position}
+                          onChange={(event) => edit((next) => {
+                            next[format].lines[role].position = event.target.value as LinePosition;
+                          })}
+                        >
+                          {LINE_POSITIONS.map((position) => (
+                            <option key={position} value={position}>
+                              {position === "bottom-left" ? "Bottom-left stack" : position === "panel" ? "In the panel" : "Top"}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="stacked-field">
+                        Size behaviour
+                        <select
+                          data-testid={`thumbnail-${role}-size-mode`}
+                          value={line.sizeMode}
+                          onChange={(event) => edit((next) => {
+                            next[format].lines[role].sizeMode = event.target.value as SizeMode;
+                          })}
+                        >
+                          {SIZE_MODES.map((mode) => (
+                            <option key={mode} value={mode}>
+                              {mode === "fixed" ? "Fixed" : "Shrink to fit"}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="stacked-field">
+                        Size (pixels)
+                        <input
+                          type="number"
+                          min={8}
+                          max={200}
+                          data-testid={`thumbnail-${role}-size`}
+                          value={String(line.size)}
+                          onChange={(event) => edit((next) => {
+                            next[format].lines[role].size = clampInt(event.target.value, 8, 200, next[format].lines[role].size);
+                          })}
+                        />
+                      </label>
+                      <label className="stacked-field">
+                        Sample text (preview only)
+                        <input
+                          data-testid={`thumbnail-sample-${name}`}
+                          value={lines[role === "title" ? "title" : "subtitle"]}
+                          onChange={(event) => setLines((current) => ({
+                            ...current,
+                            [role === "title" ? "title" : "subtitle"]: event.target.value,
+                          }))}
+                        />
+                      </label>
+                    </div>
+                  );
+                })}
+              </section>
+
+              <section className="thumbnail-group" data-testid="thumbnail-logo">
+                <h4>Logo / watermark</h4>
+                <button
+                  type="button"
+                  className="ghost"
+                  data-testid="thumbnail-logo-file"
+                  onClick={() => chooseImage((file) => edit((next) => {
+                    next.logo.path = file;
+                  }))}
+                >
+                  Choose logo…
+                </button>
+                {draft.logo.path ? (
+                  <>
+                    <p className="count" data-testid="thumbnail-logo-path">{draft.logo.path}</p>
+                    <button
+                      type="button"
+                      className="ghost"
+                      data-testid="thumbnail-logo-remove"
+                      onClick={() => edit((next) => {
+                        next.logo.path = null;
+                        next.logo.alwaysShow = false;
+                      })}
+                    >
+                      Remove logo
+                    </button>
+                  </>
+                ) : null}
+                <CheckRow
+                  id="settings-thumbnail-logo-always"
+                  testId="thumbnail-logo-always"
+                  checked={draft.logo.alwaysShow}
+                  onChange={(on) => edit((next) => {
+                    next.logo.alwaysShow = on;
+                  })}
+                >
+                  Always show the logo
+                </CheckRow>
+                <label className="stacked-field">
+                  Corner
+                  <select
+                    data-testid="thumbnail-logo-corner"
+                    value={draft.logo.corner}
+                    onChange={(event) => edit((next) => {
+                      next.logo.corner = event.target.value as ThumbnailCorner;
+                    })}
+                  >
+                    {THUMBNAIL_CORNERS.map((corner) => (
+                      <option key={corner} value={corner}>{corner}</option>
+                    ))}
+                  </select>
+                </label>
+                <SliderField
+                  label="Size"
+                  value={String(draft.logo.sizePercent)}
+                  min={1}
+                  max={100}
+                  suffix="%"
+                  testId="thumbnail-logo-size"
+                  onDraft={(value) => edit((next) => {
+                    next.logo.sizePercent = clampInt(value, 1, 100, next.logo.sizePercent);
+                  })}
+                />
+                <SliderField
+                  label="Opacity"
+                  value={String(draft.logo.opacity)}
+                  min={0}
+                  max={100}
+                  suffix="%"
+                  testId="thumbnail-logo-opacity"
+                  onDraft={(value) => edit((next) => {
+                    next.logo.opacity = clampInt(value, 0, 100, next.logo.opacity);
+                  })}
+                />
+                <label className="stacked-field">
+                  Inset from the corner (pixels)
+                  <input
+                    type="number"
+                    min={0}
+                    max={400}
+                    data-testid="thumbnail-logo-inset"
+                    value={String(draft.logo.inset)}
+                    onChange={(event) => edit((next) => {
+                      next.logo.inset = clampInt(event.target.value, 0, 400, next.logo.inset);
+                    })}
+                  />
+                </label>
+              </section>
+
+              <section className="thumbnail-group" data-testid="thumbnail-format-panel">
+                <h4>{format === "reel" ? "Reel" : "VOD"} panel</h4>
+                <CheckRow
+                  id="settings-thumbnail-panel-enabled"
+                  testId="thumbnail-panel-enabled"
+                  checked={style.panel.enabled}
+                  onChange={(on) => edit((next) => {
+                    next[format].panel.enabled = on;
+                  })}
+                >
+                  Show a panel
+                </CheckRow>
+                <label className="stacked-field">
+                  Side
+                  <select
+                    data-testid="thumbnail-panel-side"
+                    value={style.panel.side}
+                    onChange={(event) => edit((next) => {
+                      next[format].panel.side = event.target.value as PanelSide;
+                    })}
+                  >
+                    {PANEL_SIDES.map((side) => (
+                      <option key={side} value={side}>{side === "bottom" ? "Bottom band" : side === "left" ? "Left" : "Right"}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="stacked-field">
+                  Fill
+                  <select
+                    data-testid="thumbnail-panel-fill-kind"
+                    value={style.panel.fill.kind}
+                    onChange={(event) => {
+                      if (event.target.value === "image") {
+                        chooseImage((file) => edit((next) => {
+                          next[format].panel.fill = { kind: "image", path: file };
+                        }));
+                        return;
+                      }
+                      edit((next) => {
+                        next[format].panel.fill = {
+                          kind: "color",
+                          color: next[format].panel.fill.kind === "color" ? next[format].panel.fill.color : "#0b1220",
+                        };
+                      });
+                    }}
+                  >
+                    <option value="color">Solid colour</option>
+                    <option value="image">Image</option>
+                  </select>
+                </label>
+                {style.panel.fill.kind === "color" ? (
+                  <ColorField label="Panel colour" value={style.panel.fill.color} onChange={(value) => edit((next) => {
+                    next[format].panel.fill = { kind: "color", color: value };
+                  })} />
+                ) : (
+                  <>
+                    <p className="count" data-testid="thumbnail-panel-image-path">{style.panel.fill.path}</p>
+                    <button
+                      type="button"
+                      className="ghost"
+                      data-testid="thumbnail-panel-image"
+                      onClick={() => chooseImage((file) => edit((next) => {
+                        next[format].panel.fill = { kind: "image", path: file };
+                      }))}
+                    >
+                      Choose panel image…
+                    </button>
+                  </>
+                )}
+                <CheckRow
+                  id="settings-thumbnail-divider"
+                  testId="thumbnail-divider"
+                  checked={style.panel.divider.enabled}
+                  onChange={(on) => edit((next) => {
+                    next[format].panel.divider.enabled = on;
+                  })}
+                >
+                  Show a divider line
+                </CheckRow>
+                {style.panel.divider.enabled ? (
+                  <ColorField label="Divider colour" value={style.panel.divider.color} onChange={(value) => edit((next) => {
+                    next[format].panel.divider.color = value;
+                  })} />
+                ) : null}
+                <label className="stacked-field">
+                  Logo corner for {format === "reel" ? "reels" : "VODs"}
+                  <select
+                    data-testid="thumbnail-format-logo-corner"
+                    value={style.logoCorner ?? "shared"}
+                    onChange={(event) => edit((next) => {
+                      next[format].logoCorner = event.target.value === "shared" ? null : event.target.value as ThumbnailCorner;
+                    })}
+                  >
+                    <option value="shared">Use the shared corner</option>
+                    {THUMBNAIL_CORNERS.map((corner) => (
+                      <option key={corner} value={corner}>{corner}</option>
+                    ))}
+                  </select>
+                </label>
+              </section>
+            </div>
+          ) : (
+            <div className="thumbnail-controls">
+              <p className="form-note" data-testid="thumbnail-style-off">
+                Turn on “Use my thumbnail style” to choose a font, lines, and a panel.
+              </p>
+            </div>
+          )}
+
+          <aside className="thumbnail-preview" data-testid="thumbnail-preview">
+              <div className="chips" data-testid="thumbnail-format-switch">
+                {(["reel", "vod"] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className="chip"
+                    data-testid={`thumbnail-format-${value}`}
+                    aria-pressed={format === value}
+                    onClick={() => setFormat(value)}
+                  >
+                    {value === "reel" ? "Reel" : "VOD"}
+                  </button>
+                ))}
+              </div>
+              {framesState === "loading" ? (
+                <p className="form-note" data-testid="thumbnail-preview-loading">Looking for a frame from your highlights runs…</p>
+              ) : frames.length === 0 ? (
+                <div data-testid="thumbnail-preview-empty">
+                  <p className="form-note">Run highlights on a stream first — the preview needs a real frame from one of your streams.</p>
+                  <p className="count">
+                    {draft
+                      ? "This style will apply from your next highlights run."
+                      : "Turn on a style to use it on your next highlights run."}
+                  </p>
+                </div>
+              ) : draft === null ? (
+                <p className="form-note" data-testid="thumbnail-preview-off">
+                  Turn on “Use my thumbnail style” to preview it on your own frame.
+                </p>
+              ) : (
+                <>
+                  <p className="count" data-testid="thumbnail-preview-label">{previewLabel}</p>
+                  {previewUrl ? (
+                    <img data-testid="thumbnail-preview-image" src={previewUrl} alt={`Thumbnail preview for the ${format === "reel" ? "reel" : "VOD"}`} />
+                  ) : (
+                    <div className="thumbnail-preview-placeholder" data-testid="thumbnail-preview-busy">
+                      {previewBusy ? "Rendering preview…" : "The preview will appear here."}
+                    </div>
+                  )}
+                  {previewBusy && previewUrl ? (
+                    <p className="count" data-testid="thumbnail-preview-rendering">Rendering preview…</p>
+                  ) : null}
+                  {previewError ? <p className="form-error" data-testid="thumbnail-preview-error">{previewError}</p> : null}
+                  <div className="thumbnail-frames" data-testid="thumbnail-frames">
+                    {frames.map((frame, index) => (
+                      <button
+                        key={frame.frameFile}
+                        type="button"
+                        className="thumbnail-frame"
+                        data-testid={`thumbnail-frame-${index}`}
+                        aria-pressed={index === selectedFrame}
+                        title={frame.label}
+                        onClick={() => setSelectedFrame(index)}
+                      >
+                        <img src={frame.dataUrl} alt={frame.label} />
+                      </button>
+                    ))}
+                  </div>
+                  <p className="count">Frames come from your own highlights runs.</p>
+                </>
+              )}
+          </aside>
+        </div>
+
+        <UnsavedChangesBar
+          dirty={dirty}
+          saveDisabled={saveLocked}
+          saveHint={saveLocked ? "Render a preview before saving." : null}
+          onSave={save}
+          onDiscard={discard}
+        />
+      </div>
+    </SettingsSection>
+  );
+}
