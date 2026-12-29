@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-28 — Flash — #903 cap run 2: coordinator send-back applied on `fix/903-event-cap`
+
+- **Branch `fix/903-event-cap`; run-2 code commit is `b4d7252` (this entry and the WIP update sit on top). Not pushed and no PR** (coordinator audits first).
+- **What changed:** the coordinator's fixture audit showed run 1's merge-anyway branch defeated the cap on real data — a sparse piece merged back into its neighbour even when that recreated an over-cap candidate. `mergeLowSubstancePieces` now merges a piece with <30s of clipped cluster substance only when the merged piece stays ≤`EVENT_MAX_SEC`; otherwise the low-substance piece is kept whole as its own candidate. The peak-carrying exception and its `carriesPeak` helper are deleted, and the function no longer needs the event bounds/context. Nothing is dropped in any branch, so the cap is now universal. The split algorithm, constants, substance definition, and the ≤cap single-candidate path are unchanged.
+- **Real fixture harness** (the same one that reproduced the base 7 events/455s and 13/857.6s): Dec 27 now **9 events, longest 288.1s, median 155s**; Dec 28 **18 events, longest 297.6s, median 229.5s** — every event ≤300s. Run 1's 341s and 550/536.5/473.5/… candidates are gone; more pieces appear because unmergeable low-substance pieces are kept. Total candidates stay capped at 24.
+- **Tests:** both substance-branch tests reworked to the ruling (unmergeable low-substance start and end pieces each kept whole; 2 pieces, all ≤300s, contiguous, union = original bounds; the 418s overage expectation is gone). New regression test shaped like the real data: >600s event, dense 0–280s stretch, <30s-sparse tail to 658s; every piece ≤300s and the sparse pieces stay their own candidates. The property test now also asserts the universal `EVENT_MAX_SEC` bound on event candidates.
+- **Verified:** typecheck + typecheck:packages clean; targeted candidates+shortlist 34/34; full suite 4,183 passed / 1 failed — only the standing waived macOS `widget-registry` 30,000ms Puppeteer timeout; lint exit 0, 135 warnings / 0 errors (ratchet 136). Suite log `~/903-cap-suite-run2.log`; report updated at `~/RUN-REPORT-903cap.md`.
+- **Do not undo:** the cap is the hard rule in every branch. Never-drop means keep the piece as a candidate — never accept an over-cap merge.
+
+---
+
 ## 2026-12-28 — Flash — #903 cap built on `fix/903-event-cap` (unmerged, awaiting audit)
 
 - **Branch `fix/903-event-cap` off main `5117b8d`; the code commit is `547a7a7` (this `collab/` bookkeeping sits on top of it). Not pushed and no PR** (coordinator audits first). Scope is `src/shared/highlights-shortlist.ts` plus its tests only.
