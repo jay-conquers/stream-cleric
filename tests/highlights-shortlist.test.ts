@@ -173,7 +173,9 @@ describe("shortlist builder", () => {
         for (const candidate of candidates) {
           const duration = candidate.endSec - candidate.startSec;
           expect(duration).toBeGreaterThanOrEqual(MIN_CLIP_SEC - 1e-6);
-          expect(duration).toBeLessThanOrEqual(MAX_CLIP_SEC + 1e-6);
+          // Event candidates are deliberately not clamped to MAX_CLIP_SEC (#903);
+          // the cap still applies to every moment window.
+          if (candidate.parts === undefined) expect(duration).toBeLessThanOrEqual(MAX_CLIP_SEC + 1e-6);
         }
         for (let i = 0; i < candidates.length; i += 1) {
           for (let j = i + 1; j < candidates.length; j += 1) {
