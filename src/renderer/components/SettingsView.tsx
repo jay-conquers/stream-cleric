@@ -31,6 +31,7 @@ import { SettingsProvider, type SettingsViewModel } from "./settings/settings-co
 import { AccountsSection } from "./settings/AccountsSection";
 import { AppSection } from "./settings/AppSection";
 import { ChatSection } from "./settings/ChatSection";
+import { HighlightsSection } from "./settings/HighlightsSection";
 import { IntegrationsSection } from "./settings/IntegrationsSection";
 import { SupportSection } from "./settings/SupportSection";
 
@@ -676,6 +677,8 @@ export function SettingsView({
               <AccountsSection />
 
               <ChatSection />
+
+              <HighlightsSection />
 
               <AppSection />
 

@@ -330,6 +330,32 @@ describe("navigation guard", () => {
     expect(second).toBe(false);
   });
 
+  it("disables the leave dialog's Save while a caller rule holds it", async () => {
+    function Page({ saveDisabled }: { saveDisabled: boolean }) {
+      const leave = useUnsavedLeave({ dirty: true, onSave: async () => undefined, saveDisabled });
+      return createElement(
+        "div",
+        null,
+        createElement("button", {
+          type: "button",
+          "data-testid": "go",
+          onClick: () => leave.guard(() => undefined),
+        }, "Go"),
+        leave.dialog,
+      );
+    }
+    const page = await render(createElement(Page, { saveDisabled: true }));
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='go']")?.click();
+    });
+    expect(page.querySelector<HTMLButtonElement>("[data-testid='leave-save']")?.disabled).toBe(true);
+
+    await act(async () => {
+      root?.render(createElement(Page, { saveDisabled: false }));
+    });
+    expect(page.querySelector<HTMLButtonElement>("[data-testid='leave-save']")?.disabled).toBe(false);
+  });
+
   it("saves the Ask provider fields from the bar and guards leaving", async () => {
     const saved: AskProfile[] = [];
     const screen: AskScreen = {

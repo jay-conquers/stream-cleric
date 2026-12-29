@@ -301,6 +301,7 @@ const api: StreamClericApi = {
   highlightsReviewRender: (runId) => invoke("app:highlights-review-render", runId),
   highlightsMediaRead: (runId, fileName) => invoke("app:highlights-media-read", runId, fileName),
   highlightsThumbnailGenerate: (runId, input) => invoke("app:highlights-thumbnail-generate", runId, input),
+  highlightsThumbnailPreview: (runId, input) => invoke("app:highlights-thumbnail-preview", runId, input),
   highlightsThumbnailChoose: (runId, option) => invoke("app:highlights-thumbnail-choose", runId, option),
   highlightsThumbnailChooseVod: (runId, option, sourceKey) => invoke("app:highlights-thumbnail-choose-vod", runId, option, sourceKey),
   highlightsExport: (runId) => invoke("app:highlights-export", runId),

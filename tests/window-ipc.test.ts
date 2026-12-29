@@ -275,6 +275,7 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:highlights-review-render",
     "app:highlights-media-read",
     "app:highlights-thumbnail-generate",
+    "app:highlights-thumbnail-preview",
     "app:highlights-thumbnail-choose",
     "app:highlights-thumbnail-choose-vod",
     "app:highlights-export",
@@ -313,7 +314,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(243);
+    expect(seen.size).toBe(244);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

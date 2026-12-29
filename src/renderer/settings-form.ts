@@ -33,6 +33,7 @@ export const TWITCH_SCOPE_REASONS = [
 export const SETTINGS_SECTION_LABELS = {
   platforms: "Accounts & connections",
   chat: "Chat",
+  highlights: "Highlights",
   app: "App",
   integrations: "Integrations",
   support: "Support / Donations",
@@ -42,6 +43,7 @@ export const SETTINGS_SECTION_LABELS = {
 export const SETTINGS_SECTIONS = [
   { id: "platforms", label: SETTINGS_SECTION_LABELS.platforms },
   { id: "chat", label: SETTINGS_SECTION_LABELS.chat },
+  { id: "highlights", label: SETTINGS_SECTION_LABELS.highlights },
   { id: "app", label: SETTINGS_SECTION_LABELS.app },
   { id: "integrations", label: SETTINGS_SECTION_LABELS.integrations },
   { id: "support", label: SETTINGS_SECTION_LABELS.support },

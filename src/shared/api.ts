@@ -28,7 +28,7 @@ import type { ShoutoutClipSettings, ShoutoutClipState } from "./shoutout-play";
 import type { Appearance } from "./appearance";
 import type { OptionalCountSettings } from "./optional-counts";
 import type { OverlayNoticeSettings } from "./overlay-notice";
-import type { ThumbnailStyleProfile } from "./thumbnail-style";
+import type { ThumbnailFormat, ThumbnailStyleProfile } from "./thumbnail-style";
 import type { PlatformSelection } from "./platform/selection";
 import type { MentionRoster } from "./mentions";
 import type { ModerationCommand } from "./moderation";
@@ -515,6 +515,12 @@ export interface StreamClericApi {
   highlightsMediaRead(runId: string, fileName: string): Promise<{ mime: string; bytes: Uint8Array } | null>;
   /** Generate the two thumbnail options from the title lines and an optional logo. */
   highlightsThumbnailGenerate(runId: string, input: { reelTitleLine: string; vodTitleLine: string; vodTitle?: string; logoPath?: string }): Promise<HighlightsReviewView>;
+  /**
+   * Render the designer's live preview (#913 PR 2): the draft profile's ops
+   * over one of the run's own cached frames. `frameFile` is a basename in the
+   * run's `frames/` folder; main refuses anything else.
+   */
+  highlightsThumbnailPreview(runId: string, input: { profile: ThumbnailStyleProfile; format: ThumbnailFormat; lines: { title: string; subtitle: string }; frameFile: string }): Promise<{ mime: string; bytes: Uint8Array }>;
   /** Persist the chosen thumbnail option. */
   highlightsThumbnailChoose(runId: string, option: "option-a" | "option-b"): Promise<HighlightsReviewView>;
   /** Persist the distinct VOD-thumbnail pick (#433), per source for a compilation (#753 MS-7). */

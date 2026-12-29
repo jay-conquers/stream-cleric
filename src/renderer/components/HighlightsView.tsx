@@ -1033,6 +1033,8 @@ function HighlightReviewSection({
   canDraftTitlesWithAgent,
   exportFolder,
   onRendered,
+  onOpenThumbnailStyle,
+  thumbnailStyleActive,
 }: {
   runId: string;
   /** The run's row, for the pool's collection proposal and source labels. */
@@ -1047,6 +1049,10 @@ function HighlightReviewSection({
   /** The saved export folder. Empty means export is unavailable, with the reason shown. */
   exportFolder: string;
   onRendered?: () => void;
+  /** The publish-flow shortcut to Settings → Highlights (#913 PR 2). No editing happens here. */
+  onOpenThumbnailStyle?: () => void;
+  /** True when a thumbnail style profile is saved, so the shortcut can say it is active. */
+  thumbnailStyleActive?: boolean;
 }) {
   const [review, setReview] = useState<HighlightsReviewView | null>(null);
   const [reviewError, setReviewError] = useState("");
@@ -1573,6 +1579,23 @@ function HighlightReviewSection({
       <div className="tts-card-settings" data-testid="highlight-thumbnails">
         <strong>Thumbnails</strong>
         <span className="count" data-testid="highlight-thumbnails-optional">Optional</span>
+        {onOpenThumbnailStyle ? (
+          <div className="file-row" data-testid="highlight-thumbnail-style">
+            <button
+              type="button"
+              className="text-button"
+              data-testid="highlight-thumbnail-style-open"
+              onClick={onOpenThumbnailStyle}
+            >
+              Customize thumbnail style in Settings
+            </button>
+            <span className="count" data-testid="highlight-thumbnail-style-note">
+              {thumbnailStyleActive
+                ? "A saved style applies to thumbnails you generate."
+                : "Choose a style in Settings → Highlights to use it on thumbnails you generate."}
+            </span>
+          </div>
+        ) : null}
         <label className="stacked-field">
           Reel thumbnail line
           <input data-testid="highlight-thumbnail-title-reel" value={reelLine} onChange={(event) => setReelLine(event.currentTarget.value)} />
@@ -1753,9 +1776,15 @@ function HighlightReviewSection({
 export function HighlightsView({
   highlights,
   onSaveHighlights,
+  onOpenThumbnailStyle,
+  thumbnailStyleActive = false,
 }: {
   highlights: HighlightsSettings;
   onSaveHighlights: (patch: HighlightsPatch) => Promise<void>;
+  /** Jump to Settings → Highlights; the publish flow never edits the style in place (#913 PR 2). */
+  onOpenThumbnailStyle?: () => void;
+  /** True when a saved style profile exists, so the shortcut can note it is active. */
+  thumbnailStyleActive?: boolean;
 }) {
   const [now, setNow] = useState(() => Date.now());
   const [sources, setSources] = useState<HighlightsSourceListing | null>(null);
@@ -3253,6 +3282,8 @@ export function HighlightsView({
           canDraftTitlesWithAgent={brains.titling === "agent"}
           exportFolder={highlights.exportFolder}
           onRendered={noteReelRendered}
+          onOpenThumbnailStyle={onOpenThumbnailStyle}
+          thumbnailStyleActive={thumbnailStyleActive}
         />
       ) : null}
 

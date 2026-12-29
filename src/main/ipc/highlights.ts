@@ -117,6 +117,7 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
   on("app:highlights-review-render", (id) => service.renderFinal(runId(id)));
   on("app:highlights-media-read", (id, fileName) => service.readMedia(runId(id), fileName));
   on("app:highlights-thumbnail-generate", (id, input) => service.generateThumbnails(runId(id), input));
+  on("app:highlights-thumbnail-preview", (id, input) => service.previewThumbnail(runId(id), input));
   on("app:highlights-thumbnail-choose", (id, option) => service.chooseThumbnail(runId(id), option));
   on("app:highlights-thumbnail-choose-vod", (id, option, sourceKey) => service.chooseVodThumbnail(runId(id), option, sourceKey));
   on("app:highlights-export", (id) => service.exportRun(runId(id)));

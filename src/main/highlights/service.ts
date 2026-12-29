@@ -108,7 +108,7 @@ import type { YoutubeUploadIdentityGuard } from "../../shared/platform/youtube-u
 import { renderThumbnail } from "./render";
 import { thumbnailFontPath } from "./thumbnail-font";
 import { renderStyledThumbnail, type ThumbnailOverlayRenderer } from "./thumbnail-overlay";
-import type { ThumbnailFormat, ThumbnailStyleProfile } from "../../shared/thumbnail-style";
+import { sanitizeThumbnailStyleProfile, type ThumbnailFormat, type ThumbnailStyleProfile } from "../../shared/thumbnail-style";
 import { listSourceFiles } from "./sources";
 import { WhisperHelper } from "./whisper-helper";
 import { WhisperRuntime } from "./whisper-runtime";
@@ -2932,6 +2932,44 @@ export class HighlightsService {
     this.requireRun(runId);
     if (typeof fileName !== "string") return null;
     return readRunMedia(this.store.dirOf(runId), fileName);
+  }
+
+  /**
+   * Render the designer's live preview (#913 PR 2): one of the user's own run
+   * frames under the draft profile's draw ops. The draft crosses IPC
+   * unsanitized, so it is rebuilt through PR 1's sanitizer before rendering.
+   * The frame is a cached candidate-frame basename inside this run's
+   * `frames/` folder only; a path from the window is never trusted. Returns
+   * PNG bytes.
+   */
+  async previewThumbnail(runId: string, input: unknown): Promise<{ mime: string; bytes: Uint8Array }> {
+    this.requireRun(runId);
+    const renderer = this.thumbnailRenderer;
+    if (!renderer?.renderPreview) throw new Error("The thumbnail renderer is not available.");
+    const row = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
+    const format: ThumbnailFormat | null = row.format === "reel" || row.format === "vod" ? row.format : null;
+    if (!format) throw new Error("Choose a thumbnail format to preview.");
+    const lineRow = row.lines && typeof row.lines === "object" && !Array.isArray(row.lines) ? (row.lines as Record<string, unknown>) : {};
+    const title = typeof lineRow.title === "string" ? lineRow.title.slice(0, 200) : "";
+    const subtitle = typeof lineRow.subtitle === "string" ? lineRow.subtitle.slice(0, 200) : "";
+    const profile = sanitizeThumbnailStyleProfile(row.profile);
+    const frameFile = typeof row.frameFile === "string" ? row.frameFile : "";
+    const framePath = this.previewFramePath(this.store.dirOf(runId), frameFile);
+    const bytes = await renderer.renderPreview(profile, format, title, subtitle, framePath);
+    return { mime: "image/png", bytes };
+  }
+
+  /** A basename inside `<run>/frames/`, or a refusal. Never a path from the window. */
+  private previewFramePath(dir: string, frameFile: string): string {
+    const base = path.basename(frameFile);
+    if (!base || base !== frameFile) throw new Error("That preview frame could not be found.");
+    const frames = path.resolve(dir, "frames");
+    const target = path.resolve(frames, base);
+    if (path.dirname(target) !== frames) throw new Error("That preview frame could not be found.");
+    const ext = path.extname(target).toLowerCase();
+    if (ext !== ".jpg" && ext !== ".jpeg" && ext !== ".png") throw new Error("That preview frame could not be found.");
+    if (!fs.existsSync(target)) throw new Error("That preview frame could not be found.");
+    return target;
   }
 
   /**

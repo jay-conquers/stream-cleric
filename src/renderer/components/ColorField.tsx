@@ -8,10 +8,13 @@ function swatchColor(value: string): string {
 export function ColorField({
   label,
   value,
+  disabled = false,
   onChange,
 }: {
   label: string;
   value: string;
+  /** A caller rule left this colour unused (e.g. outline width is 0). */
+  disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   const [text, setText] = useState(value);
@@ -28,6 +31,7 @@ export function ColorField({
           aria-label={`${label} swatch`}
           title={value}
           value={swatchColor(value)}
+          disabled={disabled}
           onChange={(event) => onChange(event.target.value.toLowerCase())}
         />
         <input
@@ -36,6 +40,7 @@ export function ColorField({
           title={value}
           spellCheck={false}
           value={text}
+          disabled={disabled}
           onChange={(event) => {
             const next = event.target.value;
             setText(next);

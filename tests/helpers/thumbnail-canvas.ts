@@ -32,6 +32,16 @@ export async function createCanvasOverlayRenderer(): Promise<CanvasOverlayRender
       render(profile: ThumbnailStyleProfile, format: ThumbnailFormat, line1: string, line2: string): Promise<Uint8Array> {
         return overlayRenderRequest(profile, format, line1, line2).then((request) => runOverlayRender(execute, request));
       },
+      renderPreview(
+        profile: ThumbnailStyleProfile,
+        format: ThumbnailFormat,
+        line1: string,
+        line2: string,
+        backgroundFile: string,
+      ): Promise<Uint8Array> {
+        return overlayRenderRequest(profile, format, line1, line2, backgroundFile)
+          .then((request) => runOverlayRender(execute, request));
+      },
     },
     close: () => browser.close(),
   };
