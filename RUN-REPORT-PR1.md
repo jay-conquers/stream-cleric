@@ -51,3 +51,27 @@ New tests were added (not modifications) to `tests/highlights-publish.test.ts`, 
 - Focused vitest by path (`highlights-publish`, `youtube-publish-identity`, `youtube-upload`, `highlights-render`, `highlights-review-service`, `highlights-export`, `highlights-ms7`, `highlights-screen`, `highlights-review`, `mcp-highlights-ms8`) — 10 files, 266 tests passed.
 
 The full suite was left for the coordinator's audit, as the brief specified.
+
+## Send-back fix — pre-change VOD picks in `chooseVodThumbnail` (`f910380`)
+
+The coordinator's send-back found one gap: the single-source branch of
+`chooseVodThumbnail` refused every VOD pick on a run generated before this
+change, whose thumbnails exist only as the legacy shared pair. The fix first
+decides whether the run is post-change: the review carries
+`thumbnailOptionsNote`, or either `vod-option-a.jpg` / `vod-option-b.jpg`
+exists. Post-change runs keep the existing refusal when the picked vod file is
+missing. A run with neither marker accepts the pick when the legacy
+`thumbnails/<option>.jpg` exists — the same fallback publish already uses — and
+refuses with the existing message only when neither file exists.
+
+Proving tests in `tests/highlights-review-service.test.ts`:
+
+- A pre-change-shaped run (shared pair on disk, no vod files, no note) accepts
+  a VOD pick and persists it. Verified red against the pre-fix service code
+  (the existing "not been generated" refusal) and green after the fix.
+- A post-change shortfall run (note on the record, shared pair on disk, no vod
+  files) still refuses.
+
+Gates after the fix: `npm run typecheck` clean; `npm run typecheck:packages`
+clean; `npm run lint` exit 0, 135 warnings (no new warning in either changed
+file); `npm test -- tests/highlights-review-service.test.ts` 25 passed.
