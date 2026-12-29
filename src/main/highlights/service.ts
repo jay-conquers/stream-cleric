@@ -37,7 +37,7 @@ import { parsePicks, previewNameForPick, type HighlightsSelection, type Highligh
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import type { PoolAvailability, PoolCollection, PoolEntry, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
 import { foldTitleLine, transitionReview, vodThumbnailOptionFileName, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView, type VodThumbnailResult } from "../../shared/highlights-review";
-import { intermediateArgs, thumbnailOptionMidpoints, thumbnailOptionMidpointsBySource, type ThumbnailRecipe } from "../../shared/highlights-render";
+import { intermediateArgs, thumbnailOptionMidpoints, thumbnailOptionMidpointsBySource, thumbnailOptionMidpointsQuad, type ThumbnailRecipe } from "../../shared/highlights-render";
 import { snapSpanToSentences, type ShortlistCandidate, type ShortlistInput, type ShortlistSegment, type ShortlistWord } from "../../shared/highlights-shortlist";
 import { buildActSummaries, buildTimelineView } from "../../shared/highlights-timeline";
 import {
@@ -2297,7 +2297,7 @@ export class HighlightsService {
     const thumbnailIdentified = recordHadVideoId || (identified.kind === "identified" && identified.videoId !== videoId)
       ? identified
       : await this.identifyVodSafe(provider, dir, manifest, videoId);
-    const { reelThumbnail, vodThumbnail, vodThumbnailNote, thumbnailError } = await this.publishThumbnails(provider, dir, review, videoId, thumbnailIdentified, guard);
+    const { reelThumbnail, reelThumbnailNote, vodThumbnail, vodThumbnailNote, thumbnailError } = await this.publishThumbnails(provider, dir, review, videoId, thumbnailIdentified, guard);
 
     // 5. Persist the publish through the serialized read-modify-write lane
     // (#775), so a concurrent `exportedAt` stamp or pick change that landed
@@ -2308,6 +2308,7 @@ export class HighlightsService {
       publishedAt: this.now(),
       publishedVideoId: videoId,
       reelThumbnail,
+      ...(reelThumbnailNote ? { reelThumbnailNote } : {}),
       vodThumbnail,
       ...(vodThumbnailNote ? { vodThumbnailNote } : {}),
     }));
@@ -2383,7 +2384,7 @@ export class HighlightsService {
         ...(vodUrl ? { vodUrl } : {}),
       };
     }));
-    const { reelThumbnail, outcomes, thumbnailError } = await this.publishThumbnailsMulti(provider, dir, review, videoId, thumbnailSources, guard);
+    const { reelThumbnail, reelThumbnailNote, outcomes, thumbnailError } = await this.publishThumbnailsMulti(provider, dir, review, videoId, thumbnailSources, guard);
 
     // The publish record lands through the serialized read-modify-write lane
     // (#775), as HL6 does; the per-source rows were already persisted
@@ -2394,6 +2395,7 @@ export class HighlightsService {
       publishedAt: this.now(),
       publishedVideoId: videoId,
       reelThumbnail,
+      ...(reelThumbnailNote ? { reelThumbnailNote } : {}),
       vodThumbnails: outcomes,
     }));
     await clearUploadSession(dir);
@@ -2702,9 +2704,10 @@ export class HighlightsService {
     videoId: string,
     identified: VodIdentification,
     guard?: YoutubeUploadIdentityGuard,
-  ): Promise<{ reelThumbnail: "set" | "skipped-no-pick" | "failed"; vodThumbnail: "set" | "skipped-no-pick" | "skipped-not-identified" | "failed"; vodThumbnailNote?: string; thumbnailError?: string }> {
+  ): Promise<{ reelThumbnail: "set" | "skipped-no-pick" | "failed"; reelThumbnailNote?: string; vodThumbnail: "set" | "skipped-no-pick" | "skipped-not-identified" | "failed"; vodThumbnailNote?: string; thumbnailError?: string }> {
     const errors: string[] = [];
     let reelThumbnail: "set" | "skipped-no-pick" | "failed" = "skipped-no-pick";
+    let reelThumbnailNote: string | undefined;
     if (review.chosenThumbnail) {
       const imagePath = path.join(dir, "thumbnails", `${review.chosenThumbnail}.jpg`);
       if (fs.existsSync(imagePath)) {
@@ -2713,11 +2716,13 @@ export class HighlightsService {
           reelThumbnail = "set";
         } catch (err) {
           reelThumbnail = "failed";
-          errors.push(err instanceof Error ? err.message : "The reel thumbnail could not be set.");
+          reelThumbnailNote = err instanceof Error ? err.message : "The reel thumbnail could not be set.";
+          errors.push(reelThumbnailNote);
         }
       } else {
         reelThumbnail = "failed";
-        errors.push("The reel thumbnail file was missing.");
+        reelThumbnailNote = "The reel thumbnail file was missing.";
+        errors.push(reelThumbnailNote);
       }
     }
 
@@ -2729,7 +2734,10 @@ export class HighlightsService {
       vodThumbnail = "skipped-not-identified";
       vodThumbnailNote = identified.reason;
     } else {
-      const imagePath = path.join(dir, "thumbnails", `${review.chosenVodThumbnail}.jpg`);
+      // The VOD's own pair (#912); a pre-change run has no vod file, so the
+      // shared option with the chosen suffix remains the honest fallback.
+      const vodPath = path.join(dir, "thumbnails", `vod-${review.chosenVodThumbnail}.jpg`);
+      const imagePath = fs.existsSync(vodPath) ? vodPath : path.join(dir, "thumbnails", `${review.chosenVodThumbnail}.jpg`);
       if (fs.existsSync(imagePath)) {
         try {
           await provider.setThumbnail({ videoId: identified.videoId, imagePath, ...(guard ? { guard } : {}) });
@@ -2748,6 +2756,7 @@ export class HighlightsService {
 
     return {
       reelThumbnail,
+      ...(reelThumbnailNote ? { reelThumbnailNote } : {}),
       vodThumbnail,
       ...(vodThumbnailNote ? { vodThumbnailNote } : {}),
       ...(errors.length > 0 ? { thumbnailError: errors.join(" ") } : {}),
@@ -2771,9 +2780,10 @@ export class HighlightsService {
     videoId: string,
     sources: readonly SourceVodState[],
     guard?: YoutubeUploadIdentityGuard,
-  ): Promise<{ reelThumbnail: "set" | "skipped-no-pick" | "failed"; outcomes: VodThumbnailResult[]; thumbnailError?: string }> {
+  ): Promise<{ reelThumbnail: "set" | "skipped-no-pick" | "failed"; reelThumbnailNote?: string; outcomes: VodThumbnailResult[]; thumbnailError?: string }> {
     const errors: string[] = [];
     let reelThumbnail: "set" | "skipped-no-pick" | "failed" = "skipped-no-pick";
+    let reelThumbnailNote: string | undefined;
     if (review.chosenThumbnail) {
       const imagePath = path.join(dir, "thumbnails", `${review.chosenThumbnail}.jpg`);
       if (fs.existsSync(imagePath)) {
@@ -2782,11 +2792,13 @@ export class HighlightsService {
           reelThumbnail = "set";
         } catch (err) {
           reelThumbnail = "failed";
-          errors.push(err instanceof Error ? err.message : "The reel thumbnail could not be set.");
+          reelThumbnailNote = err instanceof Error ? err.message : "The reel thumbnail could not be set.";
+          errors.push(reelThumbnailNote);
         }
       } else {
         reelThumbnail = "failed";
-        errors.push("The reel thumbnail file was missing.");
+        reelThumbnailNote = "The reel thumbnail file was missing.";
+        errors.push(reelThumbnailNote);
       }
     }
 
@@ -2861,6 +2873,7 @@ export class HighlightsService {
       .sort((a, b) => (order.get(a.sourceKey) ?? 0) - (order.get(b.sourceKey) ?? 0));
     return {
       reelThumbnail,
+      ...(reelThumbnailNote ? { reelThumbnailNote } : {}),
       outcomes: final,
       ...(errors.length > 0 ? { thumbnailError: errors.join(" ") } : {}),
     };
@@ -2935,6 +2948,7 @@ export class HighlightsService {
     const thumbnailsDir = path.join(dir, "thumbnails");
     fs.mkdirSync(thumbnailsDir, { recursive: true });
     const recipe = (line1: string, line2: string) => ({ line1, line2, fontPath, logoPath: logoPath || null });
+    let thumbnailOptionsNote: string | undefined;
 
     if (manifest && manifest.sources.length > 1) {
       // Multi-source (#753 MS-7): the shared reel pair keeps today's names;
@@ -2943,16 +2957,38 @@ export class HighlightsService {
     } else {
       const sourcePath = manifest ? sourcePathOf(primarySourceOf(manifest)) : "";
       const candidates = readCandidateList(dir);
-      const { a, b } = thumbnailOptionMidpoints(picks, candidates);
+      // The reel keeps its exact pair; c/d are the next distinct frames, and
+      // the VOD gets its OWN pair from them (#912). Never a reel duplicate.
+      const { a, b, c, d } = thumbnailOptionMidpointsQuad(picks, candidates);
       const optionAPath = path.join(thumbnailsDir, "option-a.jpg");
       const optionBPath = path.join(thumbnailsDir, "option-b.jpg");
       const optionA = await renderThumbnail(this.media, sourcePath, a, optionAPath, recipe(reelTitleLine, vodTitleLine));
       if (!optionA.ok) throw new Error(optionA.message);
       const optionB = await renderThumbnail(this.media, sourcePath, b, optionBPath, recipe(vodTitleLine, reelTitleLine));
       if (!optionB.ok) throw new Error(optionB.message);
+      // Within the VOD pair, option-a leads with the VOD line, mirroring the
+      // reel pair. Only the options that resolved are rendered; a stale file
+      // from an earlier generation is removed so the set never overstates.
+      const vodOptions: { midpoint: number | null; name: string; lines: [string, string] }[] = [
+        { midpoint: c, name: "vod-option-a.jpg", lines: [vodTitleLine, reelTitleLine] },
+        { midpoint: d, name: "vod-option-b.jpg", lines: [reelTitleLine, vodTitleLine] },
+      ];
+      for (const option of vodOptions) {
+        const outPath = path.join(thumbnailsDir, option.name);
+        if (option.midpoint === null) {
+          fs.rmSync(outPath, { force: true });
+          continue;
+        }
+        const rendered = await renderThumbnail(this.media, sourcePath, option.midpoint, outPath, recipe(option.lines[0], option.lines[1]));
+        if (!rendered.ok) throw new Error(rendered.message);
+      }
+      const generated = vodOptions.filter((option) => option.midpoint !== null).length;
+      thumbnailOptionsNote = generated < 2
+        ? "This run did not have enough distinct frames for the VOD thumbnail to have two options of its own."
+        : undefined;
     }
 
-    await updateReview(dir, (current) => ({ ...current, reelTitleLine, vodTitleLine }));
+    await updateReview(dir, (current) => ({ ...current, reelTitleLine, vodTitleLine, thumbnailOptionsNote }));
     return this.reviewView(runId, dir, manifest?.steps.review.detail, manifest?.steps.render.detail);
   }
 
@@ -3074,6 +3110,22 @@ export class HighlightsService {
       }
       await updateReview(dir, (current) => ({ ...current, chosenVodThumbnails: { ...current.chosenVodThumbnails, [key]: option } }));
     } else {
+      // The pick must name an option in the VOD's own generated pair (#912).
+      // A missing file means the pair was never generated (or is gone); refuse
+      // before the pick is recorded rather than publish an image from nowhere.
+      // Runs generated BEFORE this change have no vod pair and no note: their
+      // VOD options exist only as the legacy shared pair, so accept that same
+      // fallback publish uses instead of refusing a pick that is real.
+      const imagePath = path.join(dir, "thumbnails", `vod-${option}.jpg`);
+      const legacyImagePath = path.join(dir, "thumbnails", `${option}.jpg`);
+      const vodPairExpected =
+        review.thumbnailOptionsNote !== undefined ||
+        fs.existsSync(path.join(dir, "thumbnails", "vod-option-a.jpg")) ||
+        fs.existsSync(path.join(dir, "thumbnails", "vod-option-b.jpg"));
+      const hasImage = fs.existsSync(imagePath) || (!vodPairExpected && fs.existsSync(legacyImagePath));
+      if (!hasImage) {
+        throw new Error("The VOD thumbnail options have not been generated, so the VOD pick cannot be saved.");
+      }
       await updateReview(dir, (current) => ({ ...current, chosenVodThumbnail: option }));
     }
     return this.reviewView(runId, dir);

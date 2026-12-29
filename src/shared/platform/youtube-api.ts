@@ -16,7 +16,7 @@ import { asRecord } from "../record";
 
 const API = "https://www.googleapis.com/youtube/v3";
 
-/** One uploads page (YouTube's `videos.list` maximum for this call). */
+/** One uploads page (YouTube's list-call maximum, used by `playlistItems` and `videos`). */
 export const YOUTUBE_UPLOADS_PAGE_SIZE = 50;
 /**
  * The scan bound for VOD identification (#826): 10 pages × 50 = 500 uploads.
@@ -407,40 +407,114 @@ export class YoutubeDataApi {
   }
 
   /**
-   * The signed-in channel's own uploads, newest first (#433, #826). Follows
-   * `nextPageToken` up to a bounded number of pages so a VOD older than the
-   * newest 50 uploads is still found. Rows without a usable publish time or
-   * duration are dropped; the caller does the window matching. `complete` is
-   * false only when uploads exist beyond the scan bound and were not read.
+   * The signed-in channel's own uploads, newest first (#433, #826, #916).
+   * `videos.list` has no `mine` filter, so the channel's uploads playlist is
+   * read instead: `channels.list` resolves the playlist, `playlistItems.list`
+   * pages it in playlist order, and `videos.list` with an explicit `id` filter
+   * supplies the authoritative publish times, durations, and titles. Follows
+   * `nextPageToken` up to a bounded number of listing pages so a VOD older
+   * than the newest 50 uploads is still found. Rows without a usable publish
+   * time or duration are dropped; the caller does the window matching.
+   * `complete` is false only when uploads exist beyond the scan bound and
+   * were not read.
    */
   async listMyVideos(options: { maxResults?: number; maxPages?: number } = {}): Promise<YoutubeOwnVideoScan> {
-    const maxResults = options.maxResults ?? YOUTUBE_UPLOADS_PAGE_SIZE;
-    const maxPages = options.maxPages ?? YOUTUBE_UPLOADS_MAX_PAGES;
-    const videos: YoutubeOwnVideo[] = [];
+    const maxResults = Math.min(YOUTUBE_UPLOADS_PAGE_SIZE, Math.max(1, Math.trunc(options.maxResults ?? YOUTUBE_UPLOADS_PAGE_SIZE)));
+    const maxPages = Math.max(0, Math.trunc(options.maxPages ?? YOUTUBE_UPLOADS_MAX_PAGES));
+
+    // Step 1: the channel's uploads playlist. `channels.list` supports `mine`
+    // (unlike `videos.list`); its contentDetails carry the related playlist id.
+    const channel = await this.request("GET", "/channels", YOUTUBE_QUOTA_COSTS.channelsList, {
+      part: "contentDetails",
+      mine: "true",
+      maxResults: "1",
+    });
+    const channelRow = asRecord(arrayOf(channel.items)[0]);
+    const uploadsPlaylistId = text(asRecord(asRecord(channelRow?.contentDetails)?.relatedPlaylists)?.uploads);
+    if (!uploadsPlaylistId) {
+      throw new YoutubeApiError(404, "channelUploadsNotFound", "This channel's uploads playlist could not be found.");
+    }
+
+    // Step 2: page the uploads playlist. Each item's publish time prefers the
+    // video's own publish time, falling back to when it entered the playlist.
+    interface PlaylistEntry {
+      videoId: string;
+      publishedAtMs: number;
+      title: string;
+      /** Opportunistic; playlistItems normally carries no duration. */
+      durationSec: number | null;
+    }
+    const entries: PlaylistEntry[] = [];
     let pageToken = "";
+    let complete = true;
     for (let page = 0; page < maxPages; page += 1) {
       const query: Record<string, string> = {
         part: "snippet,contentDetails",
-        mine: "true",
+        playlistId: uploadsPlaylistId,
         maxResults: String(maxResults),
-        order: "date",
       };
       if (pageToken) query.pageToken = pageToken;
-      const json = await this.request("GET", "/videos", YOUTUBE_QUOTA_COSTS.videosList, query);
+      const json = await this.request("GET", "/playlistItems", YOUTUBE_QUOTA_COSTS.playlistItemsList, query);
+      for (const item of arrayOf(json.items)) {
+        const row = asRecord(item);
+        const snippet = asRecord(row?.snippet);
+        const content = asRecord(row?.contentDetails);
+        const videoId = text(content?.videoId) || text(asRecord(snippet?.resourceId)?.videoId);
+        if (!videoId) continue;
+        const publishedRaw = text(content?.videoPublishedAt) || text(snippet?.publishedAt);
+        entries.push({
+          videoId,
+          publishedAtMs: Date.parse(publishedRaw),
+          title: text(snippet?.title),
+          durationSec: parseIsoDuration(text(content?.duration)),
+        });
+      }
+      const nextPageToken = text(json.nextPageToken);
+      if (!nextPageToken) {
+        complete = true;
+        break;
+      }
+      if (page + 1 >= maxPages) {
+        complete = false;
+        break;
+      }
+      pageToken = nextPageToken;
+    }
+
+    // Step 3: authoritative durations (and publish times/titles) with `id`,
+    // the one videos.list filter that selects the channel's own uploads.
+    interface VideoRow { publishedAtMs: number; durationSec: number; title: string }
+    const byId = new Map<string, VideoRow>();
+    for (let start = 0; start < entries.length; start += YOUTUBE_UPLOADS_PAGE_SIZE) {
+      const ids = entries.slice(start, start + YOUTUBE_UPLOADS_PAGE_SIZE).map((entry) => entry.videoId);
+      const json = await this.request("GET", "/videos", YOUTUBE_QUOTA_COSTS.videosList, {
+        part: "snippet,contentDetails",
+        id: ids.join(","),
+      });
       for (const item of arrayOf(json.items)) {
         const row = asRecord(item);
         const videoId = text(row?.id);
         if (!videoId) continue;
-        const publishedAtMs = Date.parse(text(asRecord(row?.snippet)?.publishedAt));
+        const snippet = asRecord(row?.snippet);
+        const publishedAtMs = Date.parse(text(snippet?.publishedAt));
         const durationSec = parseIsoDuration(text(asRecord(row?.contentDetails)?.duration));
         if (!Number.isFinite(publishedAtMs) || durationSec === null) continue;
-        videos.push({ videoId, publishedAtMs, durationSec, title: text(asRecord(row?.snippet)?.title) });
+        byId.set(videoId, { publishedAtMs, durationSec, title: text(snippet?.title) });
       }
-      const nextPageToken = text(json.nextPageToken);
-      if (!nextPageToken) return { videos, complete: true };
-      pageToken = nextPageToken;
     }
-    return { videos, complete: false };
+
+    const videos: YoutubeOwnVideo[] = [];
+    for (const entry of entries) {
+      const row = byId.get(entry.videoId);
+      if (row) {
+        videos.push({ videoId: entry.videoId, publishedAtMs: row.publishedAtMs, durationSec: row.durationSec, title: row.title });
+      } else if (entry.durationSec !== null && Number.isFinite(entry.publishedAtMs)) {
+        // A row the videos call did not return can still stand on a duration
+        // the listing happened to carry; without one it is dropped.
+        videos.push({ videoId: entry.videoId, publishedAtMs: entry.publishedAtMs, durationSec: entry.durationSec, title: entry.title });
+      }
+    }
+    return { videos, complete };
   }
 
   private async listBroadcastItems(part: string, filter: YoutubeBroadcastListFilter): Promise<unknown[]> {

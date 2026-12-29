@@ -18,6 +18,7 @@
  */
 
 import { YOUTUBE_QUOTA_COSTS, type YoutubeQuotaMeter } from "./youtube-quota";
+import { youtubeErrorDetail } from "./youtube-api";
 import { redact } from "../redact";
 
 /** The resumable-upload endpoint. */
@@ -209,7 +210,12 @@ export class YoutubeUploadClient {
       throw new Error(`The thumbnail could not be uploaded: ${redact(err instanceof Error ? err.message : "network")}`);
     }
     if (!response.ok) {
-      throw new Error(`YouTube refused the thumbnail (HTTP ${response.status}).`);
+      const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      const parsed = youtubeErrorDetail(json);
+      const detail = redact(parsed.message || parsed.reason).trim();
+      throw new Error(detail
+        ? `YouTube refused the thumbnail (HTTP ${response.status}): ${detail}`
+        : `YouTube refused the thumbnail (HTTP ${response.status}).`);
     }
   }
 
