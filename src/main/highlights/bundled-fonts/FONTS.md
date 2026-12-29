@@ -10,12 +10,12 @@ The app ships this folder through `electron-builder.yml` (`extraResources` →
 
 | Font | File | Source URL | Licence | Licence file | SHA-256 |
 | --- | --- | --- | --- | --- | --- |
-| Anton | `Anton-Regular.ttf` | <https://github.com/google/fonts/tree/main/ofl/anton> | SIL OFL 1.1 | `Anton-OFL.txt` | `a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab` |
-| Archivo Black | `ArchivoBlack-Regular.ttf` | <https://github.com/google/fonts/tree/main/ofl/archivoblack> | SIL OFL 1.1 | `ArchivoBlack-OFL.txt` | `dd9a89a019b4849f66ab75455fe7bdf931311042cbb0f0f97acc061539703180` |
-| Bebas Neue | `BebasNeue-Regular.ttf` | <https://github.com/google/fonts/tree/main/ofl/bebasneue> | SIL OFL 1.1 | `BebasNeue-OFL.txt` | `08e4623805102d819f58601e46e345648846075e363b2ceb23313c2d1c83ec73` |
-| Bangers | `Bangers-Regular.ttf` | <https://github.com/google/fonts/tree/main/ofl/bangers> | SIL OFL 1.1 | `Bangers-OFL.txt` | `4160a7311de9342674cce9160cde9fcbb30f48190397d86ff1b70b455af65824` |
-| Montserrat ExtraBold | `Montserrat[wght].ttf` | <https://github.com/google/fonts/tree/main/ofl/montserrat> | SIL OFL 1.1 | `Montserrat-OFL.txt` | `0f7b311b2f3279e4eef9b2f968bcdbab6e28f4daeb1f049f4f278a902bcd82f7` |
-| Press Start 2P | `PressStart2P-Regular.ttf` | <https://github.com/google/fonts/tree/main/ofl/pressstart2p> | SIL OFL 1.1 | `PressStart2P-OFL.txt` | `034c77f1f05ec89421e4a63f0e3a4ca1ecf852cc6d2bf611f126f275728e017d` |
+| Anton | `Anton-Regular.ttf` | <https://raw.githubusercontent.com/google/fonts/main/ofl/anton/Anton-Regular.ttf> | SIL OFL 1.1 | `Anton-OFL.txt` | `a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab` |
+| Archivo Black | `ArchivoBlack-Regular.ttf` | <https://raw.githubusercontent.com/google/fonts/main/ofl/archivoblack/ArchivoBlack-Regular.ttf> | SIL OFL 1.1 | `ArchivoBlack-OFL.txt` | `dd9a89a019b4849f66ab75455fe7bdf931311042cbb0f0f97acc061539703180` |
+| Bebas Neue | `BebasNeue-Regular.ttf` | <https://raw.githubusercontent.com/google/fonts/main/ofl/bebasneue/BebasNeue-Regular.ttf> | SIL OFL 1.1 | `BebasNeue-OFL.txt` | `08e4623805102d819f58601e46e345648846075e363b2ceb23313c2d1c83ec73` |
+| Bangers | `Bangers-Regular.ttf` | <https://raw.githubusercontent.com/google/fonts/main/ofl/bangers/Bangers-Regular.ttf> | SIL OFL 1.1 | `Bangers-OFL.txt` | `4160a7311de9342674cce9160cde9fcbb30f48190397d86ff1b70b455af65824` |
+| Montserrat ExtraBold | `Montserrat[wght].ttf` | <https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf> | SIL OFL 1.1 | `Montserrat-OFL.txt` | `0f7b311b2f3279e4eef9b2f968bcdbab6e28f4daeb1f049f4f278a902bcd82f7` |
+| Press Start 2P | `PressStart2P-Regular.ttf` | <https://raw.githubusercontent.com/google/fonts/main/ofl/pressstart2p/PressStart2P-Regular.ttf> | SIL OFL 1.1 | `PressStart2P-OFL.txt` | `034c77f1f05ec89421e4a63f0e3a4ca1ecf852cc6d2bf611f126f275728e017d` |
 
 ## Notes
 
