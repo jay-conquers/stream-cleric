@@ -2,14 +2,16 @@
  * Settings → Highlights: the thumbnail-style designer (#913 PR 2).
  *
  * The section edits a draft of `ThumbnailStyleProfile` and saves it through the
- * normal `app:update-settings` path (`thumbnailStyle: null` means today's
- * thumbnails). The preview renders that draft over a real frame from one of
- * the user's own finished highlights runs — never a placeholder image.
+ * normal `app:update-settings` path (`thumbnailStyle: null` means the app's
+ * built-in thumbnails). The preview renders that draft over a real frame from
+ * one of the user's own finished highlights runs — never a placeholder image.
  *
  * The save rule is deliberately small: when a preview frame exists, Save stays
- * disabled until the current session has rendered at least one preview. Once
- * it has, later draft edits do not re-lock Save. With no run frame anywhere
- * (a fresh install) Save is allowed and the style applies from the next run.
+ * disabled until the current session has rendered at least one preview, and it
+ * is held again while the preview for the current draft is still rendering or
+ * has just failed. With no finished run at all (a fresh install) Save is
+ * allowed and the style applies from the next run. A frame-lookup failure is
+ * not a fresh install: it keeps Save locked and says so.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -48,8 +50,21 @@ interface PreviewFrame {
   label: string;
 }
 
+interface FrameLookup {
+  frames: PreviewFrame[];
+  /** Runs exist (or the run list failed), but no frame could be loaded. */
+  failed: boolean;
+}
+
 const DEFAULT_LINES = { title: "Title line", subtitle: "Subtitle line" };
 const PREVIEW_DEBOUNCE_MS = 350;
+
+const CORNER_LABELS: Record<ThumbnailCorner, string> = {
+  "top-left": "Top left",
+  "top-right": "Top right",
+  "bottom-left": "Bottom left",
+  "bottom-right": "Bottom right",
+};
 
 function bytesToDataUrl(image: { mime: string; bytes: Uint8Array }): string {
   const bytes = image.bytes instanceof Uint8Array ? image.bytes : new Uint8Array(image.bytes);
@@ -75,20 +90,25 @@ function clampInt(value: string, min: number, max: number, fallback: number): nu
   return Math.min(max, Math.max(min, Math.round(parsed)));
 }
 
-/** Find up to three cached candidate frames from the newest finished run that has them. */
-async function loadPreviewFrames(): Promise<PreviewFrame[]> {
+/**
+ * Find up to three cached candidate frames from the newest finished run that
+ * has them. No finished run at all is the fresh-install case (`failed: false`);
+ * runs that exist without a loadable frame, and any lookup error, are failures.
+ */
+async function loadPreviewFrames(): Promise<FrameLookup> {
   const bridge = api();
-  if (!bridge?.highlightsListRuns || !bridge.highlightsCandidates) return [];
+  if (!bridge?.highlightsListRuns || !bridge.highlightsCandidates) return { frames: [], failed: true };
   let runs;
   try {
     runs = await bridge.highlightsListRuns();
   } catch {
-    return [];
+    return { frames: [], failed: true };
   }
   const finished = runs
     .filter((run) => run.status === "success" || run.status === "partial")
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, 4);
+  if (finished.length === 0) return { frames: [], failed: false };
   for (const run of finished) {
     let view: HighlightsCandidatesView;
     try {
@@ -107,14 +127,17 @@ async function loadPreviewFrames(): Promise<PreviewFrame[]> {
       })
       .slice(0, 3);
     if (frameFiles.length === 0) continue;
-    return frameFiles.map((candidate) => ({
-      runId: run.runId,
-      frameFile: candidate.frameFile as string,
-      dataUrl: bytesToDataUrl(candidate.thumbnail as { mime: string; bytes: Uint8Array }),
-      label: `Frame at ${formatClock(candidate.startSec)}`,
-    }));
+    return {
+      frames: frameFiles.map((candidate) => ({
+        runId: run.runId,
+        frameFile: candidate.frameFile as string,
+        dataUrl: bytesToDataUrl(candidate.thumbnail as { mime: string; bytes: Uint8Array }),
+        label: `Frame at ${formatClock(candidate.startSec)}`,
+      })),
+      failed: false,
+    };
   }
-  return [];
+  return { frames: [], failed: true };
 }
 
 export function HighlightsSection() {
@@ -125,18 +148,34 @@ export function HighlightsSection() {
   const [lines, setLines] = useState(DEFAULT_LINES);
   const [frames, setFrames] = useState<PreviewFrame[]>([]);
   const [framesState, setFramesState] = useState<"loading" | "ready">("loading");
+  const [framesLookupFailed, setFramesLookupFailed] = useState(false);
   const [selectedFrame, setSelectedFrame] = useState(0);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewed, setPreviewed] = useState(false);
+  // The exact draft/format/lines/frame that produced the latest successful
+  // render (or the latest failure). Comparing it during render means Save is
+  // held the moment an edit lands, before the debounce even fires.
+  const [renderedKey, setRenderedKey] = useState<string | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  // Selecting "Image" only reveals the picker button; the model keeps its
+  // colour fill until a file is actually chosen, so cancelling changes nothing.
+  const [panelImageArmed, setPanelImageArmed] = useState<Record<ThumbnailFormat, boolean>>({ reel: false, vod: false });
   const previewSeq = useRef(0);
+
+  const currentFrame = framesState === "ready" && frames.length > 0
+    ? frames[Math.min(selectedFrame, frames.length - 1)]
+    : undefined;
+  const previewKey = draft && currentFrame
+    ? JSON.stringify({ profile: draft, format, lines, frameFile: currentFrame.frameFile })
+    : null;
 
   useEffect(() => {
     let cancelled = false;
-    void loadPreviewFrames().then((next) => {
+    void loadPreviewFrames().then((lookup) => {
       if (cancelled) return;
-      setFrames(next);
+      setFrames(lookup.frames);
+      setFramesLookupFailed(lookup.failed);
       setFramesState("ready");
     });
     return () => {
@@ -145,42 +184,62 @@ export function HighlightsSection() {
   }, []);
 
   useEffect(() => {
-    if (!draft || framesState !== "ready" || frames.length === 0) {
+    if (!draft || !currentFrame || framesLookupFailed) {
       previewSeq.current += 1;
       return;
     }
-    const frame = frames[Math.min(selectedFrame, frames.length - 1)];
     const bridge = api();
-    if (!frame || !bridge?.highlightsThumbnailPreview) return;
+    if (!bridge?.highlightsThumbnailPreview) {
+      previewSeq.current += 1;
+      return;
+    }
     const ticket = ++previewSeq.current;
     const timer = window.setTimeout(() => {
       if (ticket !== previewSeq.current) return;
-      setPreviewBusy(true);
-      setPreviewError(null);
-      void bridge.highlightsThumbnailPreview(frame.runId, {
+      void bridge.highlightsThumbnailPreview(currentFrame.runId, {
         profile: draft,
         format,
         lines,
-        frameFile: frame.frameFile,
+        frameFile: currentFrame.frameFile,
       }).then((image) => {
         if (ticket !== previewSeq.current) return;
         setPreviewUrl(bytesToDataUrl(image));
+        setRenderedKey(previewKey);
+        setFailedKey(null);
+        setPreviewError(null);
         setPreviewed(true);
       }).catch((err: unknown) => {
         if (ticket !== previewSeq.current) return;
+        setFailedKey(previewKey);
         setPreviewError(plainIpcError(err, "The preview could not be rendered."));
-      }).finally(() => {
-        if (ticket === previewSeq.current) setPreviewBusy(false);
       });
     }, PREVIEW_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [draft, format, frames, framesState, lines, selectedFrame]);
+  }, [currentFrame, draft, format, framesLookupFailed, lines, previewKey]);
 
   const dirty = profileKey(draft) !== profileKey(saved ?? null);
   const hasFrames = framesState === "ready" && frames.length > 0;
+  const previewSettled = previewKey !== null && renderedKey === previewKey;
+  const previewFailed = previewKey !== null && failedKey === previewKey;
+  const previewPending = previewKey !== null && !previewSettled && !previewFailed;
   // No save before frame discovery finishes, and no save on a fresh draft while
-  // a real frame is available until at least one preview has rendered.
-  const saveLocked = draft !== null && (framesState !== "ready" || (hasFrames && !previewed));
+  // a real frame is available until at least one preview has rendered. Every
+  // later edit holds Save again until that exact draft's preview settles, so a
+  // failed or stale preview cannot be saved.
+  const saveLocked = draft !== null && (
+    framesState !== "ready" ||
+    framesLookupFailed ||
+    (hasFrames && (!previewed || !previewSettled))
+  );
+  const saveHint = !saveLocked
+    ? null
+    : framesState !== "ready"
+      ? "Checking for a frame from your highlights runs…"
+      : framesLookupFailed
+        ? "No frame could be loaded from your runs, so saving is paused."
+        : previewFailed
+          ? "The preview could not be rendered, so saving is paused."
+          : "Waiting for the preview to render…";
 
   function edit(update: (next: ThumbnailStyleProfile) => void): void {
     setDraft((current) => {
@@ -214,18 +273,22 @@ export function HighlightsSection() {
   }
 
   async function save(): Promise<void> {
-    if (saveLocked) throw new Error("Render a preview before saving.");
+    if (saveLocked) throw new Error(saveHint ?? "The preview is not ready yet.");
     await vm.onSave({ thumbnailStyle: draft });
   }
 
   function discard(): void {
     setDraft(saved ? cloneProfile(saved) : null);
     setPreviewUrl(null);
+    setPreviewError(null);
+    setRenderedKey(null);
+    setFailedKey(null);
+    setPanelImageArmed({ reel: false, vod: false });
   }
 
   // The bar and the leave prompt are the repo's save-on-purpose pair; the
   // Settings form's own fields autosave separately.
-  const leave = useUnsavedLeave({ dirty, onSave: save });
+  const leave = useUnsavedLeave({ dirty, onSave: save, saveDisabled: saveLocked });
 
   const initialSaved = saved ?? null;
   const savedKey = profileKey(initialSaved);
@@ -250,6 +313,15 @@ export function HighlightsSection() {
           lines still come from each run.
         </p>
 
+        <UnsavedChangesBar
+          dirty={dirty}
+          suspendShortcut={leave.promptOpen}
+          saveDisabled={saveLocked}
+          saveHint={saveHint}
+          onSave={save}
+          onDiscard={discard}
+        />
+
         <section className="thumbnail-group" data-testid="thumbnail-enable">
           <h4>Style</h4>
           <CheckRow
@@ -259,12 +331,15 @@ export function HighlightsSection() {
             onChange={(on) => {
               setPreviewUrl(null);
               setPreviewError(null);
+              setRenderedKey(null);
+              setFailedKey(null);
+              setPanelImageArmed({ reel: false, vod: false });
               setDraft(on ? (saved ? cloneProfile(saved) : defaultThumbnailStyleProfile()) : null);
             }}
           >
             Use my thumbnail style
           </CheckRow>
-          <p className="count">Off means today&apos;s thumbnails.</p>
+          <p className="count">Off uses the app&apos;s built-in thumbnails.</p>
           <div className="chips" data-testid="thumbnail-presets">
             {thumbnailStylePresets().map((preset) => (
               <button
@@ -272,7 +347,10 @@ export function HighlightsSection() {
                 type="button"
                 className="chip"
                 data-testid={`thumbnail-preset-${preset.id}`}
-                onClick={() => setDraft(cloneProfile(preset.profile))}
+                onClick={() => {
+                  setDraft(cloneProfile(preset.profile));
+                  setPanelImageArmed({ reel: false, vod: false });
+                }}
               >
                 {preset.name}
               </button>
@@ -298,7 +376,7 @@ export function HighlightsSection() {
                           next.font = { kind: "bundled", id: font.id };
                         })}
                       />
-                      <span style={{ fontFamily: `"${font.family}", sans-serif`, fontWeight: font.weight }}>{font.label}</span>
+                      <span>{font.label}</span>
                     </label>
                   ))}
                 </div>
@@ -330,9 +408,14 @@ export function HighlightsSection() {
                     next.text.accent = value;
                   })} />
                 ) : null}
-                <ColorField label="Outline colour" value={draft.text.outline} onChange={(value) => edit((next) => {
-                  next.text.outline = value;
-                })} />
+                <ColorField
+                  label="Outline colour"
+                  value={draft.text.outline}
+                  disabled={draft.text.outlineWidth === 0}
+                  onChange={(value) => edit((next) => {
+                    next.text.outline = value;
+                  })}
+                />
                 <SliderField
                   label="Outline width"
                   value={String(draft.text.outlineWidth)}
@@ -379,12 +462,18 @@ export function HighlightsSection() {
                         <select
                           data-testid={`thumbnail-${role}-position`}
                           value={line.position}
+                          disabled={!line.show}
                           onChange={(event) => edit((next) => {
                             next[format].lines[role].position = event.target.value as LinePosition;
                           })}
                         >
                           {LINE_POSITIONS.map((position) => (
-                            <option key={position} value={position}>
+                            <option
+                              key={position}
+                              value={position}
+                              disabled={position === "panel" && !style.panel.enabled}
+                              title={position === "panel" && !style.panel.enabled ? "The panel is off, so this line uses the bottom-left stack." : undefined}
+                            >
                               {position === "bottom-left" ? "Bottom-left stack" : position === "panel" ? "In the panel" : "Top"}
                             </option>
                           ))}
@@ -395,6 +484,7 @@ export function HighlightsSection() {
                         <select
                           data-testid={`thumbnail-${role}-size-mode`}
                           value={line.sizeMode}
+                          disabled={!line.show}
                           onChange={(event) => edit((next) => {
                             next[format].lines[role].sizeMode = event.target.value as SizeMode;
                           })}
@@ -414,6 +504,7 @@ export function HighlightsSection() {
                           max={200}
                           data-testid={`thumbnail-${role}-size`}
                           value={String(line.size)}
+                          disabled={!line.show}
                           onChange={(event) => edit((next) => {
                             next[format].lines[role].size = clampInt(event.target.value, 8, 200, next[format].lines[role].size);
                           })}
@@ -424,6 +515,7 @@ export function HighlightsSection() {
                         <input
                           data-testid={`thumbnail-sample-${name}`}
                           value={lines[role === "title" ? "title" : "subtitle"]}
+                          disabled={!line.show}
                           onChange={(event) => setLines((current) => ({
                             ...current,
                             [role === "title" ? "title" : "subtitle"]: event.target.value,
@@ -471,19 +563,37 @@ export function HighlightsSection() {
                     next.logo.alwaysShow = on;
                   })}
                 >
-                  Always show the logo
+                  Draw this logo on every thumbnail
                 </CheckRow>
+                <p className="count">Off leaves the logo out.</p>
                 <label className="stacked-field">
                   Corner
                   <select
                     data-testid="thumbnail-logo-corner"
                     value={draft.logo.corner}
+                    disabled={!draft.logo.path}
                     onChange={(event) => edit((next) => {
                       next.logo.corner = event.target.value as ThumbnailCorner;
                     })}
                   >
                     {THUMBNAIL_CORNERS.map((corner) => (
-                      <option key={corner} value={corner}>{corner}</option>
+                      <option key={corner} value={corner}>{CORNER_LABELS[corner]}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="stacked-field">
+                  Corner on {format === "reel" ? "reels" : "VOD thumbnails"}
+                  <select
+                    data-testid="thumbnail-format-logo-corner"
+                    value={style.logoCorner ?? "shared"}
+                    disabled={!draft.logo.path}
+                    onChange={(event) => edit((next) => {
+                      next[format].logoCorner = event.target.value === "shared" ? null : event.target.value as ThumbnailCorner;
+                    })}
+                  >
+                    <option value="shared">Use the shared corner</option>
+                    {THUMBNAIL_CORNERS.map((corner) => (
+                      <option key={corner} value={corner}>{CORNER_LABELS[corner]}</option>
                     ))}
                   </select>
                 </label>
@@ -494,6 +604,7 @@ export function HighlightsSection() {
                   max={100}
                   suffix="%"
                   testId="thumbnail-logo-size"
+                  disabled={!draft.logo.path}
                   onDraft={(value) => edit((next) => {
                     next.logo.sizePercent = clampInt(value, 1, 100, next.logo.sizePercent);
                   })}
@@ -505,6 +616,7 @@ export function HighlightsSection() {
                   max={100}
                   suffix="%"
                   testId="thumbnail-logo-opacity"
+                  disabled={!draft.logo.path}
                   onDraft={(value) => edit((next) => {
                     next.logo.opacity = clampInt(value, 0, 100, next.logo.opacity);
                   })}
@@ -517,6 +629,7 @@ export function HighlightsSection() {
                     max={400}
                     data-testid="thumbnail-logo-inset"
                     value={String(draft.logo.inset)}
+                    disabled={!draft.logo.path}
                     onChange={(event) => edit((next) => {
                       next.logo.inset = clampInt(event.target.value, 0, 400, next.logo.inset);
                     })}
@@ -541,6 +654,7 @@ export function HighlightsSection() {
                   <select
                     data-testid="thumbnail-panel-side"
                     value={style.panel.side}
+                    disabled={!style.panel.enabled}
                     onChange={(event) => edit((next) => {
                       next[format].panel.side = event.target.value as PanelSide;
                     })}
@@ -554,14 +668,15 @@ export function HighlightsSection() {
                   Fill
                   <select
                     data-testid="thumbnail-panel-fill-kind"
-                    value={style.panel.fill.kind}
+                    value={panelImageArmed[format] ? "image" : style.panel.fill.kind}
+                    disabled={!style.panel.enabled}
                     onChange={(event) => {
                       if (event.target.value === "image") {
-                        chooseImage((file) => edit((next) => {
-                          next[format].panel.fill = { kind: "image", path: file };
-                        }));
+                        // Reveal the button; the picker opens only when it is clicked.
+                        setPanelImageArmed((current) => ({ ...current, [format]: true }));
                         return;
                       }
+                      setPanelImageArmed((current) => ({ ...current, [format]: false }));
                       edit((next) => {
                         next[format].panel.fill = {
                           kind: "color",
@@ -574,29 +689,57 @@ export function HighlightsSection() {
                     <option value="image">Image</option>
                   </select>
                 </label>
-                {style.panel.fill.kind === "color" ? (
-                  <ColorField label="Panel colour" value={style.panel.fill.color} onChange={(value) => edit((next) => {
-                    next[format].panel.fill = { kind: "color", color: value };
-                  })} />
-                ) : (
+                {style.panel.fill.kind === "image" ? (
                   <>
                     <p className="count" data-testid="thumbnail-panel-image-path">{style.panel.fill.path}</p>
                     <button
                       type="button"
                       className="ghost"
                       data-testid="thumbnail-panel-image"
-                      onClick={() => chooseImage((file) => edit((next) => {
-                        next[format].panel.fill = { kind: "image", path: file };
-                      }))}
+                      disabled={!style.panel.enabled}
+                      onClick={() => chooseImage((file) => {
+                        setPanelImageArmed((current) => ({ ...current, [format]: false }));
+                        edit((next) => {
+                          next[format].panel.fill = { kind: "image", path: file };
+                        });
+                      })}
                     >
                       Choose panel image…
                     </button>
                   </>
+                ) : panelImageArmed[format] ? (
+                  <>
+                    <p className="count" data-testid="thumbnail-panel-image-pending">No image chosen yet.</p>
+                    <button
+                      type="button"
+                      className="ghost"
+                      data-testid="thumbnail-panel-image"
+                      disabled={!style.panel.enabled}
+                      onClick={() => chooseImage((file) => {
+                        setPanelImageArmed((current) => ({ ...current, [format]: false }));
+                        edit((next) => {
+                          next[format].panel.fill = { kind: "image", path: file };
+                        });
+                      })}
+                    >
+                      Choose panel image…
+                    </button>
+                  </>
+                ) : (
+                  <ColorField
+                    label="Panel colour"
+                    value={style.panel.fill.color}
+                    disabled={!style.panel.enabled}
+                    onChange={(value) => edit((next) => {
+                      next[format].panel.fill = { kind: "color", color: value };
+                    })}
+                  />
                 )}
                 <CheckRow
                   id="settings-thumbnail-divider"
                   testId="thumbnail-divider"
                   checked={style.panel.divider.enabled}
+                  disabled={!style.panel.enabled}
                   onChange={(on) => edit((next) => {
                     next[format].panel.divider.enabled = on;
                   })}
@@ -604,25 +747,15 @@ export function HighlightsSection() {
                   Show a divider line
                 </CheckRow>
                 {style.panel.divider.enabled ? (
-                  <ColorField label="Divider colour" value={style.panel.divider.color} onChange={(value) => edit((next) => {
-                    next[format].panel.divider.color = value;
-                  })} />
-                ) : null}
-                <label className="stacked-field">
-                  Logo corner for {format === "reel" ? "reels" : "VODs"}
-                  <select
-                    data-testid="thumbnail-format-logo-corner"
-                    value={style.logoCorner ?? "shared"}
-                    onChange={(event) => edit((next) => {
-                      next[format].logoCorner = event.target.value === "shared" ? null : event.target.value as ThumbnailCorner;
+                  <ColorField
+                    label="Divider colour"
+                    value={style.panel.divider.color}
+                    disabled={!style.panel.enabled}
+                    onChange={(value) => edit((next) => {
+                      next[format].panel.divider.color = value;
                     })}
-                  >
-                    <option value="shared">Use the shared corner</option>
-                    {THUMBNAIL_CORNERS.map((corner) => (
-                      <option key={corner} value={corner}>{corner}</option>
-                    ))}
-                  </select>
-                </label>
+                  />
+                ) : null}
               </section>
             </div>
           ) : (
@@ -634,22 +767,31 @@ export function HighlightsSection() {
           )}
 
           <aside className="thumbnail-preview" data-testid="thumbnail-preview">
-              <div className="chips" data-testid="thumbnail-format-switch">
-                {(["reel", "vod"] as const).map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className="chip"
-                    data-testid={`thumbnail-format-${value}`}
-                    aria-pressed={format === value}
-                    onClick={() => setFormat(value)}
-                  >
-                    {value === "reel" ? "Reel" : "VOD"}
-                  </button>
-                ))}
+              <div className="thumbnail-format-row">
+                <span className="count" data-testid="thumbnail-format-label">Editing:</span>
+                <div className="chips" data-testid="thumbnail-format-switch">
+                  {(["reel", "vod"] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className="chip"
+                      data-testid={`thumbnail-format-${value}`}
+                      aria-pressed={format === value}
+                      onClick={() => setFormat(value)}
+                    >
+                      {value === "reel" ? "Reel" : "VOD"}
+                    </button>
+                  ))}
+                </div>
               </div>
               {framesState === "loading" ? (
                 <p className="form-note" data-testid="thumbnail-preview-loading">Looking for a frame from your highlights runs…</p>
+              ) : framesLookupFailed ? (
+                <div data-testid="thumbnail-preview-lookup-failed">
+                  <p className="form-error" data-testid="thumbnail-preview-error">
+                    No frame could be loaded from your runs. Saving stays paused until a preview can render.
+                  </p>
+                </div>
               ) : frames.length === 0 ? (
                 <div data-testid="thumbnail-preview-empty">
                   <p className="form-note">Run highlights on a stream first — the preview needs a real frame from one of your streams.</p>
@@ -670,13 +812,13 @@ export function HighlightsSection() {
                     <img data-testid="thumbnail-preview-image" src={previewUrl} alt={`Thumbnail preview for the ${format === "reel" ? "reel" : "VOD"}`} />
                   ) : (
                     <div className="thumbnail-preview-placeholder" data-testid="thumbnail-preview-busy">
-                      {previewBusy ? "Rendering preview…" : "The preview will appear here."}
+                      {previewPending ? "Rendering preview…" : "The preview will appear here."}
                     </div>
                   )}
-                  {previewBusy && previewUrl ? (
+                  {previewPending && previewUrl ? (
                     <p className="count" data-testid="thumbnail-preview-rendering">Rendering preview…</p>
                   ) : null}
-                  {previewError ? <p className="form-error" data-testid="thumbnail-preview-error">{previewError}</p> : null}
+                  {previewFailed && previewError ? <p className="form-error" data-testid="thumbnail-preview-error">{previewError}</p> : null}
                   <div className="thumbnail-frames" data-testid="thumbnail-frames">
                     {frames.map((frame, index) => (
                       <button
@@ -697,17 +839,6 @@ export function HighlightsSection() {
               )}
           </aside>
         </div>
-
-        <UnsavedChangesBar
-          dirty={dirty}
-          suspendShortcut={leave.promptOpen}
-          saveDisabled={saveLocked}
-          saveHint={saveLocked
-            ? (framesState !== "ready" ? "Checking for a frame from your highlights runs…" : "Render a preview before saving.")
-            : null}
-          onSave={save}
-          onDiscard={discard}
-        />
       </div>
       {leave.dialog}
     </SettingsSection>

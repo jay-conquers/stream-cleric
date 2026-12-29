@@ -1587,12 +1587,12 @@ function HighlightReviewSection({
               data-testid="highlight-thumbnail-style-open"
               onClick={onOpenThumbnailStyle}
             >
-              Customize thumbnail style
+              Customize thumbnail style in Settings
             </button>
             <span className="count" data-testid="highlight-thumbnail-style-note">
               {thumbnailStyleActive
-                ? "Your saved style is active on generated thumbnails."
-                : "Make thumbnails match your look."}
+                ? "A saved style applies to thumbnails you generate."
+                : "Choose a style in Settings → Highlights to use it on thumbnails you generate."}
             </span>
           </div>
         ) : null}

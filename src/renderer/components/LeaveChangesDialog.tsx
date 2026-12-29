@@ -4,12 +4,15 @@ import { Modal } from "./Modal";
 /** Save, Discard, or stay. Used when a dirty page is about to be left. */
 export function LeaveChangesDialog({
   saving,
+  saveDisabled = false,
   error,
   onSave,
   onDiscard,
   onCancel,
 }: {
   saving: boolean;
+  /** A caller rule (e.g. preview before saving) also holds this Save. */
+  saveDisabled?: boolean;
   error: string | null;
   onSave: () => void;
   onDiscard: () => void;
@@ -27,7 +30,7 @@ export function LeaveChangesDialog({
         <button type="button" className="ghost" data-testid="leave-discard" disabled={saving} onClick={onDiscard}>
           Discard
         </button>
-        <button type="button" className="primary" data-testid="leave-save" disabled={saving} onClick={onSave}>
+        <button type="button" className="primary" data-testid="leave-save" disabled={saving || saveDisabled} onClick={onSave}>
           Save
         </button>
       </div>

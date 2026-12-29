@@ -15,9 +15,12 @@ interface PendingLeave {
 export function useUnsavedLeave({
   dirty,
   onSave,
+  saveDisabled = false,
 }: {
   dirty: boolean;
   onSave: () => Promise<void>;
+  /** A caller rule (e.g. preview before saving) also holds the dialog's Save. */
+  saveDisabled?: boolean;
 }): {
   dialog: ReactNode;
   openRef: { readonly current: boolean };
@@ -27,6 +30,7 @@ export function useUnsavedLeave({
 } {
   const dirtyRef = useRef(dirty);
   const saveRef = useRef(onSave);
+  const saveDisabledRef = useRef(saveDisabled);
   const openRef = useRef(false);
   const pendingRef = useRef<PendingLeave | null>(null);
   const [pending, setPending] = useState<PendingLeave | null>(null);
@@ -39,6 +43,9 @@ export function useUnsavedLeave({
   useEffect(() => {
     saveRef.current = onSave;
   }, [onSave]);
+  useEffect(() => {
+    saveDisabledRef.current = saveDisabled;
+  }, [saveDisabled]);
 
   const offer = useCallback((next: PendingLeave) => {
     // One dialog at a time. A second request, such as a window close while a
@@ -92,7 +99,7 @@ export function useUnsavedLeave({
   }, []);
 
   const save = useCallback(async () => {
-    if (saving) return;
+    if (saving || saveDisabledRef.current) return;
     setSaving(true);
     setError(null);
     try {
@@ -112,6 +119,7 @@ export function useUnsavedLeave({
   const dialog = pending ? (
     <LeaveChangesDialog
       saving={saving}
+      saveDisabled={saveDisabled}
       error={error}
       onSave={() => void save()}
       onDiscard={discard}

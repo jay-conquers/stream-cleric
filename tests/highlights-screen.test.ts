@@ -1590,8 +1590,8 @@ describe("Highlights view", () => {
 
     const row = page.querySelector('[data-testid="highlight-thumbnail-style"]');
     expect(row).not.toBeNull();
-    expect(page.querySelector('[data-testid="highlight-thumbnail-style-open"]')?.textContent).toBe("Customize thumbnail style");
-    expect(page.querySelector('[data-testid="highlight-thumbnail-style-note"]')?.textContent).toContain("active");
+    expect(page.querySelector('[data-testid="highlight-thumbnail-style-open"]')?.textContent).toBe("Customize thumbnail style in Settings");
+    expect(page.querySelector('[data-testid="highlight-thumbnail-style-note"]')?.textContent).toContain("applies to thumbnails you generate");
 
     await act(async () => {
       page.querySelector<HTMLButtonElement>('[data-testid="highlight-thumbnail-style-open"]')?.click();

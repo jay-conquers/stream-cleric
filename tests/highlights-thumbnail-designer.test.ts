@@ -74,12 +74,19 @@ function candidates(list: HighlightsCandidateView[]): HighlightsCandidatesView {
   return { runId: "run-1", durationSec: 300, candidates: list };
 }
 
-function bridge(options: { runs?: HighlightsRunView[]; candidates?: HighlightsCandidatesView } = {}): StreamClericApi {
+function bridge(options: {
+  runs?: HighlightsRunView[];
+  candidates?: HighlightsCandidatesView;
+  preview?: () => Promise<{ mime: string; bytes: Uint8Array }>;
+  pickMediaFile?: () => Promise<string | null>;
+} = {}): StreamClericApi {
   return {
     highlightsListRuns: async () => options.runs ?? [],
     highlightsCandidates: async () => options.candidates ?? candidates([]),
-    highlightsThumbnailPreview: async () => ({ mime: "image/png", bytes: transparentPng(1280, 720) }),
-    pickMediaFile: async () => null,
+    highlightsThumbnailPreview: async () => (options.preview
+      ? options.preview()
+      : { mime: "image/png", bytes: transparentPng(1280, 720) }),
+    pickMediaFile: options.pickMediaFile ?? (async () => null),
   } as unknown as StreamClericApi;
 }
 
@@ -134,6 +141,17 @@ describe("thumbnail style designer (#913 PR 2)", () => {
     return found;
   }
 
+  function select(page: HTMLElement, testId: string): HTMLSelectElement {
+    const found = page.querySelector<HTMLSelectElement>(`[data-testid="${testId}"]`);
+    if (!found) throw new Error(`missing ${testId}`);
+    return found;
+  }
+
+  function setSelect(element: HTMLSelectElement, value: string): void {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(element, value);
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
   it("renders every control group with a saved profile", async () => {
     const preset = thumbnailStylePresets()[0]?.profile;
     if (!preset) throw new Error("expected a preset");
@@ -154,6 +172,9 @@ describe("thumbnail style designer (#913 PR 2)", () => {
     expect(page.querySelector('[data-testid="thumbnail-logo"]')?.textContent).toContain("Logo / watermark");
     expect(page.querySelector('[data-testid="thumbnail-font-picker"]')?.textContent).toContain("Montserrat ExtraBold");
     expect(checkbox(page, "thumbnail-enable-toggle").checked).toBe(true);
+    // The per-format corner lives with the shared corner, not in the panel group.
+    expect(page.querySelector('[data-testid="thumbnail-logo"] [data-testid="thumbnail-format-logo-corner"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="thumbnail-format-panel"] [data-testid="thumbnail-format-logo-corner"]')).toBeNull();
   });
 
   it("applying a preset updates the draft without saving", async () => {
@@ -253,5 +274,222 @@ describe("thumbnail style designer (#913 PR 2)", () => {
     });
     await settle();
     expect(button(page, "unsaved-save").disabled).toBe(false);
+  });
+
+  it("holds Save while a post-edit preview is in flight, before the debounce fires", async () => {
+    const preset = thumbnailStylePresets()[0]?.profile;
+    if (!preset) throw new Error("expected a preset");
+    let calls = 0;
+    let release: (() => void) | undefined;
+    window.streamCleric = bridge({
+      runs: [RUN],
+      candidates: candidates([candidate()]),
+      preview: async () => {
+        calls += 1;
+        if (calls > 2) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return { mime: "image/png", bytes: transparentPng(1280, 720) };
+      },
+    });
+    const page = await mount(await settingsWith(preset));
+    await settle(500);
+
+    // First edit: its own preview settles, so the bar becomes visible with Save enabled.
+    await act(async () => {
+      checkbox(page, "thumbnail-font-anton").click();
+    });
+    await settle(500);
+    expect(calls).toBe(2);
+    expect(button(page, "unsaved-save").disabled).toBe(false);
+
+    // Second edit: the preview for this draft is held before the debounce fires.
+    await act(async () => {
+      checkbox(page, "thumbnail-shadow").click();
+    });
+    expect(calls).toBe(2);
+    expect(button(page, "unsaved-save").disabled).toBe(true);
+    expect(page.querySelector('[data-testid="unsaved-hint"]')?.textContent)
+      .toContain("Waiting for the preview to render");
+
+    await settle(400);
+    expect(calls).toBe(3);
+    expect(button(page, "unsaved-save").disabled).toBe(true);
+
+    await act(async () => {
+      release?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await settle();
+    expect(button(page, "unsaved-save").disabled).toBe(false);
+  });
+
+  it("keeps Save disabled after a preview error and re-enables it after a successful re-render", async () => {
+    const preset = thumbnailStylePresets()[0]?.profile;
+    if (!preset) throw new Error("expected a preset");
+    let calls = 0;
+    window.streamCleric = bridge({
+      runs: [RUN],
+      candidates: candidates([candidate()]),
+      preview: async () => {
+        calls += 1;
+        if (calls === 2) throw new Error("That frame would not render.");
+        return { mime: "image/png", bytes: transparentPng(1280, 720) };
+      },
+    });
+    const page = await mount(await settingsWith(preset));
+    await settle(500);
+
+    await act(async () => {
+      checkbox(page, "thumbnail-font-anton").click();
+    });
+    await settle(500);
+    expect(calls).toBe(2);
+    expect(button(page, "unsaved-save").disabled).toBe(true);
+    expect(page.querySelector('[data-testid="thumbnail-preview-error"]')?.textContent)
+      .toContain("That frame would not render.");
+    expect(page.querySelector('[data-testid="unsaved-hint"]')?.textContent)
+      .toContain("could not be rendered");
+
+    await act(async () => {
+      checkbox(page, "thumbnail-shadow").click();
+    });
+    await settle(500);
+    expect(calls).toBe(3);
+    expect(page.querySelector('[data-testid="thumbnail-preview-error"]')).toBeNull();
+    expect(button(page, "unsaved-save").disabled).toBe(false);
+  });
+
+  it("switching format reconfigures the per-format groups", async () => {
+    const preset = thumbnailStylePresets()[1]?.profile;
+    if (!preset) throw new Error("expected a panel preset");
+    window.streamCleric = bridge();
+    const page = await mount(await settingsWith(preset));
+
+    expect(page.querySelector('[data-testid="thumbnail-format-panel"] h4')?.textContent).toBe("Reel panel");
+    expect(page.querySelector('[data-testid="thumbnail-lines"] h4')?.textContent).toContain("Reel");
+    expect(checkbox(page, "thumbnail-panel-enabled").checked).toBe(true);
+
+    await act(async () => {
+      button(page, "thumbnail-format-vod").click();
+    });
+    expect(page.querySelector('[data-testid="thumbnail-format-panel"] h4')?.textContent).toBe("VOD panel");
+    expect(page.querySelector('[data-testid="thumbnail-lines"] h4')?.textContent).toContain("VOD");
+    expect(checkbox(page, "thumbnail-panel-enabled").checked).toBe(true);
+
+    await act(async () => {
+      checkbox(page, "thumbnail-panel-enabled").click();
+    });
+    await settle();
+    expect(checkbox(page, "thumbnail-panel-enabled").checked).toBe(false);
+
+    await act(async () => {
+      button(page, "thumbnail-format-reel").click();
+    });
+    expect(page.querySelector('[data-testid="thumbnail-format-panel"] h4')?.textContent).toBe("Reel panel");
+    expect(checkbox(page, "thumbnail-panel-enabled").checked).toBe(true);
+
+    await act(async () => {
+      button(page, "thumbnail-format-vod").click();
+    });
+    expect(checkbox(page, "thumbnail-panel-enabled").checked).toBe(false);
+  });
+
+  it("reports a frame lookup failure as a preview error and keeps Save locked", async () => {
+    const preset = thumbnailStylePresets()[0]?.profile;
+    if (!preset) throw new Error("expected a preset");
+    // A finished run exists, but none of its candidates carries a cached frame.
+    window.streamCleric = bridge({ runs: [RUN], candidates: candidates([]) });
+    const page = await mount(await settingsWith(preset));
+    await settle(20);
+
+    expect(page.querySelector('[data-testid="thumbnail-preview-empty"]')).toBeNull();
+    expect(page.querySelector('[data-testid="thumbnail-preview-error"]')?.textContent)
+      .toContain("No frame could be loaded from your runs.");
+
+    await act(async () => {
+      checkbox(page, "thumbnail-shadow").click();
+    });
+    await settle();
+    expect(button(page, "unsaved-save").disabled).toBe(true);
+    expect(page.querySelector('[data-testid="unsaved-hint"]')?.textContent)
+      .toContain("No frame could be loaded from your runs");
+  });
+
+  it("reveals the panel image button without opening the picker", async () => {
+    const preset = thumbnailStylePresets()[1]?.profile;
+    if (!preset) throw new Error("expected a panel preset");
+    let pickerCalls = 0;
+    window.streamCleric = bridge({
+      pickMediaFile: async () => {
+        pickerCalls += 1;
+        return null;
+      },
+    });
+    const page = await mount(await settingsWith(preset));
+
+    await act(async () => {
+      setSelect(select(page, "thumbnail-panel-fill-kind"), "image");
+    });
+    await settle();
+    expect(pickerCalls).toBe(0);
+    expect(page.querySelector('[data-testid="thumbnail-panel-image-pending"]')?.textContent).toBe("No image chosen yet.");
+    const choose = button(page, "thumbnail-panel-image");
+
+    await act(async () => {
+      choose.click();
+    });
+    await settle();
+    expect(pickerCalls).toBe(1);
+    // Cancelling leaves the button in place; nothing snapped back to a colour.
+    expect(page.querySelector('[data-testid="thumbnail-panel-image-pending"]')).not.toBeNull();
+  });
+
+  it("disables dependent controls while their parent is off or empty", async () => {
+    const preset = thumbnailStylePresets()[0]?.profile;
+    if (!preset) throw new Error("expected a preset");
+    window.streamCleric = bridge({ pickMediaFile: async () => "/tmp/logo.png" });
+    const page = await mount(await settingsWith(preset));
+
+    expect(select(page, "thumbnail-panel-side").disabled).toBe(true);
+    expect(select(page, "thumbnail-panel-fill-kind").disabled).toBe(true);
+    expect(checkbox(page, "thumbnail-divider").disabled).toBe(true);
+    expect(select(page, "thumbnail-logo-corner").disabled).toBe(true);
+    expect(select(page, "thumbnail-format-logo-corner").disabled).toBe(true);
+    expect(page.querySelector<HTMLInputElement>('[data-testid="thumbnail-logo-size"]')?.disabled).toBe(true);
+    expect(page.querySelector<HTMLInputElement>('[aria-label="Outline colour hex"]')?.disabled).toBe(true);
+    expect(select(page, "thumbnail-title-position").querySelector<HTMLOptionElement>('option[value="panel"]')?.disabled).toBe(true);
+
+    await act(async () => {
+      checkbox(page, "thumbnail-title-show").click();
+    });
+    expect(select(page, "thumbnail-title-position").disabled).toBe(true);
+    expect(page.querySelector<HTMLInputElement>('[data-testid="thumbnail-title-size"]')?.disabled).toBe(true);
+    expect(page.querySelector<HTMLInputElement>('[data-testid="thumbnail-sample-title"]')?.disabled).toBe(true);
+
+    await act(async () => {
+      checkbox(page, "thumbnail-panel-enabled").click();
+    });
+    expect(select(page, "thumbnail-panel-side").disabled).toBe(false);
+    expect(select(page, "thumbnail-panel-fill-kind").disabled).toBe(false);
+    expect(select(page, "thumbnail-title-position").querySelector<HTMLOptionElement>('option[value="panel"]')?.disabled).toBe(false);
+
+    const outlineWidth = page.querySelector<HTMLInputElement>('[data-testid="thumbnail-outline-width"]');
+    if (!outlineWidth) throw new Error("missing outline width");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(outlineWidth, "4");
+      outlineWidth.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(page.querySelector<HTMLInputElement>('[aria-label="Outline colour hex"]')?.disabled).toBe(false);
+
+    await act(async () => {
+      button(page, "thumbnail-logo-file").click();
+    });
+    await settle();
+    expect(select(page, "thumbnail-logo-corner").disabled).toBe(false);
+    expect(select(page, "thumbnail-format-logo-corner").disabled).toBe(false);
+    expect(page.querySelector<HTMLInputElement>('[data-testid="thumbnail-logo-size"]')?.disabled).toBe(false);
   });
 });
