@@ -343,6 +343,9 @@ function stackOps(
 }
 
 function buildLogoOp(profile: ThumbnailStyleProfile, format: ThumbnailFormat, imageSize?: ImageSize): OverlayLogoOp | null {
+  // The always-show toggle is a runtime gate in v1: a saved logo whose toggle
+  // is off produces no logo op, for both formats.
+  if (!profile.logo.alwaysShow) return null;
   const path = profile.logo.path;
   if (!path) return null;
   const corner = profile[format].logoCorner ?? profile.logo.corner;

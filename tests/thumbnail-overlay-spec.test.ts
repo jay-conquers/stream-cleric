@@ -148,6 +148,7 @@ describe("thumbnail overlay draw-op spec", () => {
   it("honours the per-format logo corner override", () => {
     const profile = defaultThumbnailStyleProfile();
     profile.logo.path = "/logo.png";
+    profile.logo.alwaysShow = true;
     profile.logo.corner = "top-right";
     profile.vod.logoCorner = "bottom-left";
     const reel = buildOverlaySpec(profile, "reel", "A", "B", { measure });
@@ -158,6 +159,33 @@ describe("thumbnail overlay draw-op spec", () => {
     expect(reelLogo.rect.y).toBe(32);
     expect(vodLogo.rect.y).toBe(OVERLAY_HEIGHT - 32 - vodLogo.rect.height);
     expect(vodLogo.rect.x).toBe(32);
+  });
+
+  it("emits no logo op for either format when alwaysShow is off, even with a saved path", () => {
+    const profile = defaultThumbnailStyleProfile();
+    profile.logo.path = "/logo.png";
+    profile.logo.alwaysShow = false;
+    for (const format of ["reel", "vod"] as const) {
+      const spec = buildOverlaySpec(profile, format, "A", "B", { measure });
+      expect(spec.ops.some((op) => op.kind === "logo"), format).toBe(false);
+    }
+  });
+
+  it("emits the logo op with the expected corner and opacity when alwaysShow is on", () => {
+    const profile = defaultThumbnailStyleProfile();
+    profile.logo.path = "/logo.png";
+    profile.logo.alwaysShow = true;
+    profile.logo.opacity = 70;
+    profile.logo.corner = "bottom-right";
+    for (const format of ["reel", "vod"] as const) {
+      const spec = buildOverlaySpec(profile, format, "A", "B", { measure });
+      const logo = spec.ops.find((op) => op.kind === "logo");
+      if (logo?.kind !== "logo") throw new Error(`expected a logo for ${format}`);
+      expect(logo.path).toBe("/logo.png");
+      expect(logo.opacity).toBe(0.7);
+      expect(logo.rect.x).toBe(OVERLAY_WIDTH - 32 - logo.rect.width);
+      expect(logo.rect.y).toBe(OVERLAY_HEIGHT - 32 - logo.rect.height);
+    }
   });
 });
 
