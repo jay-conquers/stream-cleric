@@ -105,8 +105,9 @@ export const YOUTUBE_DESCRIPTION_MAX = 5000;
 /**
  * Assemble the upload metadata.
  *
- * Title fallback order (documented): the titling step's first draft when the
- * proposal has one, else the review's `reelTitleLine`, else the source name.
+ * Title fallback order (documented): the review's chosen VOD title when the
+ * streamer picked one (#914), else the titling step's first draft, else the
+ * review's `reelTitleLine`, else the source name.
  *
  * Description: one line per pick (time range plus the pick's reason from the
  * selection data), then `Full VOD: <url>` when the VOD is known. No line is
@@ -116,7 +117,7 @@ export const YOUTUBE_DESCRIPTION_MAX = 5000;
  */
 export function buildUploadMetadata(input: UploadMetadataInput): YoutubeUploadMetadata {
   const draft = input.proposal.titling?.titles?.[0]?.trim();
-  const title = (draft || input.review.reelTitleLine.trim() || input.sourceName).trim() || "Highlights";
+  const title = (input.review.vodTitle.trim() || draft || input.review.reelTitleLine.trim() || input.sourceName).trim() || "Highlights";
   // YouTube rejects a 101-character title with an opaque 400 (#829); refuse it
   // in-app with the real limit named instead of letting the API fail later.
   assertYoutubeTitle(title);

@@ -1053,6 +1053,7 @@ function HighlightReviewSection({
   const [titlingError, setTitlingError] = useState("");
   const [busy, setBusy] = useState("");
   const [reelLine, setReelLine] = useState("");
+  const [vodTitle, setVodTitle] = useState("");
   const [vodLine, setVodLine] = useState("");
   const [logoPath, setLogoPath] = useState("");
   const [exported, setExported] = useState<HighlightsExportResult | null>(null);
@@ -1074,6 +1075,7 @@ function HighlightReviewSection({
   const apply = useCallback((view: HighlightsReviewView) => {
     setReview(view);
     setReelLine(view.reelTitleLine);
+    setVodTitle(view.vodTitle);
     setVodLine(view.vodTitleLine);
     setTargetMinutes(view.targetDurationMinutes !== undefined && view.targetDurationMinutes > 0 ? String(view.targetDurationMinutes) : "");
     setReviewError("");
@@ -1188,7 +1190,7 @@ function HighlightReviewSection({
     setBusy(action);
     setReviewError("");
     const call = action === "start"
-      ? bridge.highlightsReviewStart(runId)
+      ? bridge.highlightsReviewStart(runId, { reelTitleLine: reelLine, vodTitle, vodTitleLine: vodLine })
       : action === "approve"
         ? bridge.highlightsReviewApprove(runId)
         : action === "reject"
@@ -1204,7 +1206,7 @@ function HighlightReviewSection({
     if (!bridge) return;
     setBusy("thumbnails");
     setReviewError("");
-    void bridge.highlightsThumbnailGenerate(runId, { reelTitleLine: reelLine, vodTitleLine: vodLine, logoPath }).then(apply).catch((err: unknown) => {
+    void bridge.highlightsThumbnailGenerate(runId, { reelTitleLine: reelLine, vodTitleLine: vodLine, vodTitle, logoPath }).then(apply).catch((err: unknown) => {
       setReviewError(plainIpcError(err, "The thumbnails could not be generated."));
     }).finally(() => setBusy(""));
   }
@@ -1450,12 +1452,6 @@ function HighlightReviewSection({
 
       {reviewError ? <p className="form-error" data-testid="highlight-review-error">{reviewError}</p> : null}
 
-      {review.state === "draft" ? (
-        <button type="button" className="primary" data-testid="highlight-review-start" disabled={busy !== ""} onClick={() => run("start")}>
-          {busy === "start" ? "Rendering previews…" : "Start review"}
-        </button>
-      ) : null}
-
       {review.picks && review.picks.length > 0 && review.state !== "draft" ? (
         review.sourceSummaries && review.sourceSummaries.length > 1 ? (
           <div data-testid="highlight-clip-picks">
@@ -1576,13 +1572,18 @@ function HighlightReviewSection({
 
       <div className="tts-card-settings" data-testid="highlight-thumbnails">
         <strong>Thumbnails</strong>
+        <span className="count" data-testid="highlight-thumbnails-optional">Optional</span>
         <label className="stacked-field">
-          Reel title
+          Reel thumbnail line
           <input data-testid="highlight-thumbnail-title-reel" value={reelLine} onChange={(event) => setReelLine(event.currentTarget.value)} />
         </label>
         <label className="stacked-field">
-          VOD title
-          <input data-testid="highlight-thumbnail-title-vod" value={vodLine} onChange={(event) => setVodLine(event.currentTarget.value)} />
+          VOD title (published as the video title)
+          <input data-testid="highlight-thumbnail-title-vod" value={vodTitle} onChange={(event) => setVodTitle(event.currentTarget.value)} />
+        </label>
+        <label className="stacked-field">
+          VOD thumbnail line
+          <input data-testid="highlight-thumbnail-line-vod" value={vodLine} onChange={(event) => setVodLine(event.currentTarget.value)} />
         </label>
         {canDraftTitles ? (
           <button type="button" className="primary" data-testid="highlights-draft-titles" disabled={busy !== ""} onClick={draftTitles}>
@@ -1618,8 +1619,8 @@ function HighlightReviewSection({
                   type="button"
                   className="chip"
                   data-testid={`highlights-title-option-${index}`}
-                  aria-pressed={vodLine === title}
-                  onClick={() => setVodLine(title)}
+                  aria-pressed={vodTitle === title}
+                  onClick={() => setVodTitle(title)}
                 >
                   {title}
                 </button>
@@ -1720,6 +1721,12 @@ function HighlightReviewSection({
           </div>
         ) : null}
       </div>
+
+      {review.state === "draft" ? (
+        <button type="button" className="primary" data-testid="highlight-review-start" disabled={busy !== ""} onClick={() => run("start")}>
+          {busy === "start" ? "Rendering previews…" : "Start review"}
+        </button>
+      ) : null}
 
       {poolRemoveConfirm ? (
         <ConfirmDialog

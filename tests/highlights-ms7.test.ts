@@ -39,7 +39,7 @@ function tempDir(): string {
 }
 
 function review(state: HighlightsReview["state"], extra: Partial<HighlightsReview> = {}): HighlightsReview {
-  return { version: 1, state, reelTitleLine: "Reel title", vodTitleLine: "VOD title", updatedAt: 1, ...extra };
+  return { version: 1, state, reelTitleLine: "Reel title", vodTitle: "", vodTitleLine: "VOD title", updatedAt: 1, ...extra };
 }
 
 function proposal(picks: { startSec: number; endSec: number; reason: string; sourceKey?: string }[]): HighlightsProposal {

@@ -70,7 +70,17 @@ export interface HighlightsReview {
   state: ReviewState;
   /** The reel thumbnail's title line (milestone 2). */
   reelTitleLine: string;
-  /** The VOD thumbnail's title line (milestone 2). */
+  /**
+   * The VOD's published title, which becomes the uploaded video's title (#914).
+   * Distinct from `vodTitleLine`, which is the text rendered on the VOD
+   * thumbnail. A pre-#914 record has no `vodTitle`; `parseReview` upconverts
+   * its single `vodTitleLine` into both fields so it keeps its line.
+   */
+  vodTitle: string;
+  /**
+   * The VOD thumbnail's line (milestone 2, #914): the text rendered on the VOD
+   * thumbnail. Never the published title.
+   */
   vodTitleLine: string;
   updatedAt: number;
   /** The thumbnail option the streamer chose, when thumbnails were generated. */
@@ -124,7 +134,7 @@ export interface HighlightsReview {
 }
 
 export function defaultReview(updatedAt = 0): HighlightsReview {
-  return { version: HIGHLIGHTS_REVIEW_VERSION, state: "draft", reelTitleLine: "", vodTitleLine: "", updatedAt };
+  return { version: HIGHLIGHTS_REVIEW_VERSION, state: "draft", reelTitleLine: "", vodTitle: "", vodTitleLine: "", updatedAt };
 }
 
 /** One guarded transition. `render` stands for the final-render phase completing. */
@@ -191,6 +201,14 @@ export function parseReview(value: unknown): HighlightsReview | null {
     version: 1,
     state: row.state,
     reelTitleLine: typeof row.reelTitleLine === "string" ? row.reelTitleLine : "",
+    // #914 compat: a pre-split record carried one `vodTitleLine` that served
+    // both the title and the thumbnail text, so it loads into both fields. A
+    // record written after the split keeps them independent.
+    vodTitle: typeof row.vodTitle === "string"
+      ? row.vodTitle
+      : typeof row.vodTitleLine === "string"
+        ? row.vodTitleLine
+        : "",
     vodTitleLine: typeof row.vodTitleLine === "string" ? row.vodTitleLine : "",
     updatedAt: row.updatedAt,
   };
@@ -285,6 +303,8 @@ export interface HighlightsReviewView {
   runId: string;
   state: ReviewState;
   reelTitleLine: string;
+  /** The VOD's published title (#914), distinct from its thumbnail line. */
+  vodTitle: string;
   vodTitleLine: string;
   /** Preview filenames in `<runDir>/previews/`, in pick order. */
   previews: string[];

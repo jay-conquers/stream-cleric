@@ -501,7 +501,7 @@ export interface StreamClericApi {
   /** The review screen's view: state, previews, outputs, and thumbnails. */
   highlightsReview(runId: string): Promise<HighlightsReviewView>;
   /** Move the run to `in-review` and render its previews. */
-  highlightsReviewStart(runId: string, lines?: { reelTitleLine?: string; vodTitleLine?: string }): Promise<HighlightsReviewView>;
+  highlightsReviewStart(runId: string, lines?: { reelTitleLine?: string; vodTitle?: string; vodTitleLine?: string }): Promise<HighlightsReviewView>;
   /** Approve the cut and run the final render. */
   highlightsReviewApprove(runId: string): Promise<HighlightsReviewView>;
   /** Reject the cut, returning the run to `draft`. */
@@ -511,7 +511,7 @@ export interface StreamClericApi {
   /** Read a preview or reel file's bytes for playback. */
   highlightsMediaRead(runId: string, fileName: string): Promise<{ mime: string; bytes: Uint8Array } | null>;
   /** Generate the two thumbnail options from the title lines and an optional logo. */
-  highlightsThumbnailGenerate(runId: string, input: { reelTitleLine: string; vodTitleLine: string; logoPath?: string }): Promise<HighlightsReviewView>;
+  highlightsThumbnailGenerate(runId: string, input: { reelTitleLine: string; vodTitleLine: string; vodTitle?: string; logoPath?: string }): Promise<HighlightsReviewView>;
   /** Persist the chosen thumbnail option. */
   highlightsThumbnailChoose(runId: string, option: "option-a" | "option-b"): Promise<HighlightsReviewView>;
   /** Persist the distinct VOD-thumbnail pick (#433), per source for a compilation (#753 MS-7). */

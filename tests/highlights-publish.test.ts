@@ -45,7 +45,7 @@ function tempDir(): string {
 }
 
 function review(state: HighlightsReview["state"], extra: Partial<HighlightsReview> = {}): HighlightsReview {
-  return { version: 1, state, reelTitleLine: "Reel title", vodTitleLine: "VOD title", updatedAt: 1, ...extra };
+  return { version: 1, state, reelTitleLine: "Reel title", vodTitle: "", vodTitleLine: "VOD title", updatedAt: 1, ...extra };
 }
 
 function proposal(titles?: string[], picks?: { startSec: number; endSec: number; reason: string }[]): HighlightsProposal {
@@ -61,9 +61,19 @@ function proposal(titles?: string[], picks?: { startSec: number; endSec: number;
 }
 
 describe("upload metadata assembly", () => {
-  it("falls back from titling draft to reelTitleLine to source name", () => {
+  it("prefers the chosen VOD title, then falls back from the titling draft to reelTitleLine to source name", () => {
     const sourceName = "stream.mp4";
     const picks = [{ startSec: 10, endSec: 30 }];
+    // #914: a chosen VOD title is what the uploaded video is called, and it
+    // beats both the draft's first title and the reel thumbnail line.
+    const withVodTitle = buildUploadMetadata({
+      sourceName,
+      review: review("rendered", { vodTitle: "The chosen VOD title" }),
+      proposal: proposal(["Drafted title"]),
+      picks,
+    });
+    expect(withVodTitle.title).toBe("The chosen VOD title");
+    expect(withVodTitle.title).not.toBe("Reel title");
     const withDraft = buildUploadMetadata({ sourceName, review: review("rendered"), proposal: proposal(["Drafted title"]), picks });
     expect(withDraft.title).toBe("Drafted title");
     const withLine = buildUploadMetadata({ sourceName, review: review("rendered"), proposal: proposal(), picks });

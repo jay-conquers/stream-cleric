@@ -74,11 +74,11 @@ function makeRun(): { configDir: string; runId: string } {
   return { configDir, runId };
 }
 
-function makeService(configDir: string): HighlightsService {
+function makeService(configDir: string, media: MediaRunner = fakeMedia()): HighlightsService {
   return new HighlightsService({
     configDir,
     settings: () => defaultHighlights(),
-    media: fakeMedia(),
+    media,
     whisper: fakeWhisper(),
   });
 }
@@ -181,6 +181,49 @@ describe("highlights thumbnail line rule", () => {
     const again = service.getReview(runId);
     expect(again.reelTitleLine).toBe("Big moment");
     expect(again.vodTitleLine).toBe("Full VOD");
+  });
+
+  it("persists the VOD title and thumbnail line independently (#914)", async () => {
+    const { configDir, runId } = makeRun();
+    const service = makeService(configDir);
+    const view = await service.generateThumbnails(runId, {
+      reelTitleLine: "Reel line",
+      vodTitleLine: "Thumbnail line",
+      vodTitle: "Published title",
+    });
+    expect(view.reelTitleLine).toBe("Reel line");
+    expect(view.vodTitleLine).toBe("Thumbnail line");
+    expect(view.vodTitle).toBe("Published title");
+    const again = service.getReview(runId);
+    expect(again.vodTitleLine).toBe("Thumbnail line");
+    expect(again.vodTitle).toBe("Published title");
+  });
+
+  it("renders the thumbnail line on the generated thumbnails, never the VOD title (#914)", async () => {
+    const { configDir, runId } = makeRun();
+    const base = fakeMedia();
+    const runs: string[][] = [];
+    const media = {
+      probe: base.probe,
+      run: async (binary: "ffmpeg" | "ffprobe", args: string[]) => {
+        runs.push(args);
+        return base.run(binary, args);
+      },
+    } as MediaRunner;
+    const service = makeService(configDir, media);
+
+    await service.generateThumbnails(runId, {
+      reelTitleLine: "Reel line",
+      vodTitleLine: "Thumbnail line",
+      vodTitle: "Published title",
+    });
+
+    const drawtext = runs
+      .filter((args) => args.some((arg) => arg.includes("drawtext")))
+      .map((args) => args.join(" "))
+      .join("\n");
+    expect(drawtext).toContain("Thumbnail line");
+    expect(drawtext).not.toContain("Published title");
   });
 
   it("persists the chosen option", async () => {

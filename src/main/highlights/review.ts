@@ -92,6 +92,7 @@ export function buildReviewView(runId: string, runDir: string, review: Highlight
     runId,
     state: review.state,
     reelTitleLine: review.reelTitleLine,
+    vodTitle: review.vodTitle,
     vodTitleLine: review.vodTitleLine,
     previews,
     outputs: fs.existsSync(reel) ? { reel } : null,
