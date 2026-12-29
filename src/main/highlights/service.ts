@@ -37,7 +37,7 @@ import { parsePicks, previewNameForPick, type HighlightsSelection, type Highligh
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import type { PoolAvailability, PoolCollection, PoolEntry, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
 import { foldTitleLine, transitionReview, vodThumbnailOptionFileName, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView, type VodThumbnailResult } from "../../shared/highlights-review";
-import { intermediateArgs, thumbnailOptionMidpoints, thumbnailOptionMidpointsBySource, thumbnailOptionMidpointsQuad, type ThumbnailRecipe } from "../../shared/highlights-render";
+import { intermediateArgs, thumbnailOptionMidpoints, thumbnailOptionMidpointsBySource, thumbnailOptionMidpointsQuad } from "../../shared/highlights-render";
 import { snapSpanToSentences, type ShortlistCandidate, type ShortlistInput, type ShortlistSegment, type ShortlistWord } from "../../shared/highlights-shortlist";
 import { buildActSummaries, buildTimelineView } from "../../shared/highlights-timeline";
 import {
@@ -81,7 +81,7 @@ import { HighlightsJobStore, highlightsRoot, runsRoot, viewFromManifest } from "
 import { fetchModelList } from "./models";
 import { HighlightsRunIndex } from "./run-index";
 import { HighlightsRunner, readScan, readSignals } from "./runner";
-import { MediaRunner } from "./media";
+import { MediaRunner, type MediaFailure } from "./media";
 import { readCandidates, resolveVodFrame } from "./candidates";
 import { canonicalRecordingPath, primarySourceOf, sourceDisplayName, sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
 import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
@@ -107,6 +107,8 @@ import {
 import type { YoutubeUploadIdentityGuard } from "../../shared/platform/youtube-upload";
 import { renderThumbnail } from "./render";
 import { thumbnailFontPath } from "./thumbnail-font";
+import { createElectronOverlayRenderer, renderStyledThumbnail, type ThumbnailOverlayRenderer } from "./thumbnail-overlay";
+import type { ThumbnailFormat, ThumbnailStyleProfile } from "../../shared/thumbnail-style";
 import { listSourceFiles } from "./sources";
 import { WhisperHelper } from "./whisper-helper";
 import { WhisperRuntime } from "./whisper-runtime";
@@ -136,6 +138,13 @@ export interface HighlightsServiceOptions {
   fetchImpl?: typeof fetch;
   /** The setup-time model fetch. The default spawns the helper's `--fetch-model`; tests inject a fake. */
   fetchModel?: (request: WhisperModelFetchRequest) => Promise<WhisperModelFetchResult>;
+  /**
+   * The thumbnail style profile (#913). Null (or absent) keeps the legacy
+   * thumbnail recipe. Tests inject this to prove each path.
+   */
+  thumbnailStyle?: () => ThumbnailStyleProfile | null;
+  /** The overlay renderer. Default is a hidden Electron window; tests inject a real canvas. */
+  thumbnailRenderer?: ThumbnailOverlayRenderer;
   /** The archived-VOD seam for session binding (Part 4). No provider → sessions stay unbound. */
   videos?: VideosProvider;
   /** The clips-provider seam for the twitch-vod clips phase (CP-5). No provider → clips refuse. */
@@ -193,6 +202,8 @@ export class HighlightsService {
   private readonly media: MediaRunner;
   private readonly runtime: WhisperRuntime;
   private readonly settings: () => HighlightsSettings;
+  private readonly thumbnailStyle: () => ThumbnailStyleProfile | null;
+  private thumbnailRenderer: ThumbnailOverlayRenderer | null;
   private readonly connections: HighlightsConnections;
   private readonly fetchCompletion: typeof fetchChatCompletion;
   private readonly fetchImpl: typeof fetch;
@@ -232,6 +243,8 @@ export class HighlightsService {
     this.media = media;
     this.runtime = runtime;
     this.settings = options.settings;
+    this.thumbnailStyle = options.thumbnailStyle ?? (() => null);
+    this.thumbnailRenderer = options.thumbnailRenderer ?? null;
     this.connections = options.connections ?? NO_CONNECTIONS;
     this.fetchCompletion = options.fetchCompletion ?? fetchChatCompletion;
     this.fetchImpl = options.fetchImpl ?? fetch;
@@ -2948,16 +2961,36 @@ export class HighlightsService {
 
     const manifest = this.store.read(runId);
     const picks = readSelection(dir).picks;
-    const fontPath = thumbnailFontPath();
+    // #913: a saved profile switches every option to the styled composition.
+    // No profile keeps `thumbnailArgs` and the bundled Noto Sans path exactly.
+    const style = this.thumbnailStyle();
+    const renderer = style ? (this.thumbnailRenderer ??= createElectronOverlayRenderer()) : null;
+    let legacyFontPath: string | null = null;
+    const legacyRecipe = (line1: string, line2: string) => ({
+      line1,
+      line2,
+      fontPath: legacyFontPath ?? (legacyFontPath = thumbnailFontPath()),
+      logoPath: logoPath || null,
+    });
+    const renderOne = async (
+      sourcePath: string,
+      midSec: number,
+      outPath: string,
+      line1: string,
+      line2: string,
+      format: ThumbnailFormat,
+    ): Promise<{ ok: true } | MediaFailure> => {
+      if (!style || !renderer) return renderThumbnail(this.media, sourcePath, midSec, outPath, legacyRecipe(line1, line2));
+      return renderStyledThumbnail(this.media, sourcePath, midSec, outPath, renderer, style, format, line1, line2);
+    };
     const thumbnailsDir = path.join(dir, "thumbnails");
     fs.mkdirSync(thumbnailsDir, { recursive: true });
-    const recipe = (line1: string, line2: string) => ({ line1, line2, fontPath, logoPath: logoPath || null });
     let thumbnailOptionsNote: string | undefined;
 
     if (manifest && manifest.sources.length > 1) {
       // Multi-source (#753 MS-7): the shared reel pair keeps today's names;
       // each source gets its own pair from its own stream's frames.
-      await this.generateMultiSourceThumbnails(manifest, dir, picks, recipe, reelTitleLine, vodTitleLine);
+      await this.generateMultiSourceThumbnails(manifest, dir, picks, renderOne, reelTitleLine, vodTitleLine);
     } else {
       const sourcePath = manifest ? sourcePathOf(primarySourceOf(manifest)) : "";
       const candidates = readCandidateList(dir);
@@ -2966,9 +2999,9 @@ export class HighlightsService {
       const { a, b, c, d } = thumbnailOptionMidpointsQuad(picks, candidates);
       const optionAPath = path.join(thumbnailsDir, "option-a.jpg");
       const optionBPath = path.join(thumbnailsDir, "option-b.jpg");
-      const optionA = await renderThumbnail(this.media, sourcePath, a, optionAPath, recipe(reelTitleLine, vodTitleLine));
+      const optionA = await renderOne(sourcePath, a, optionAPath, reelTitleLine, vodTitleLine, "reel");
       if (!optionA.ok) throw new Error(optionA.message);
-      const optionB = await renderThumbnail(this.media, sourcePath, b, optionBPath, recipe(vodTitleLine, reelTitleLine));
+      const optionB = await renderOne(sourcePath, b, optionBPath, vodTitleLine, reelTitleLine, "reel");
       if (!optionB.ok) throw new Error(optionB.message);
       // Within the VOD pair, option-a leads with the VOD line, mirroring the
       // reel pair. Only the options that resolved are rendered; a stale file
@@ -2983,7 +3016,7 @@ export class HighlightsService {
           fs.rmSync(outPath, { force: true });
           continue;
         }
-        const rendered = await renderThumbnail(this.media, sourcePath, option.midpoint, outPath, recipe(option.lines[0], option.lines[1]));
+        const rendered = await renderOne(sourcePath, option.midpoint, outPath, option.lines[0], option.lines[1], "vod");
         if (!rendered.ok) throw new Error(rendered.message);
       }
       const generated = vodOptions.filter((option) => option.midpoint !== null).length;
@@ -3001,7 +3034,14 @@ export class HighlightsService {
     manifest: JobManifest,
     dir: string,
     picks: readonly HighlightPick[],
-    recipe: (line1: string, line2: string) => ThumbnailRecipe,
+    renderOne: (
+      sourcePath: string,
+      midSec: number,
+      outPath: string,
+      line1: string,
+      line2: string,
+      format: ThumbnailFormat,
+    ) => Promise<{ ok: true } | MediaFailure>,
     reelTitleLine: string,
     vodTitleLine: string,
   ): Promise<void> {
@@ -3024,11 +3064,11 @@ export class HighlightsService {
       const { a, b } = thumbnailOptionMidpointsBySource(picks, readCandidateList(dir));
       const frameA = a ? this.thumbnailFrameForKey(manifest, dir, a.sourceKey, a.midSec) : null;
       if (!frameA) throw new Error("The frames for the reel thumbnail could not be found in this run.");
-      const optionA = await renderThumbnail(this.media, frameA.source, frameA.offsetSec, stage("option-a.jpg"), recipe(reelTitleLine, vodTitleLine));
+      const optionA = await renderOne(frameA.source, frameA.offsetSec, stage("option-a.jpg"), reelTitleLine, vodTitleLine, "reel");
       if (!optionA.ok) throw new Error(optionA.message);
       const frameB = b ? this.thumbnailFrameForKey(manifest, dir, b.sourceKey, b.midSec) : null;
       if (!frameB) throw new Error("The frames for the reel thumbnail could not be found in this run.");
-      const optionB = await renderThumbnail(this.media, frameB.source, frameB.offsetSec, stage("option-b.jpg"), recipe(vodTitleLine, reelTitleLine));
+      const optionB = await renderOne(frameB.source, frameB.offsetSec, stage("option-b.jpg"), vodTitleLine, reelTitleLine, "reel");
       if (!optionB.ok) throw new Error(optionB.message);
 
       for (const runSource of manifest.sources) {
@@ -3051,9 +3091,9 @@ export class HighlightsService {
         }
         const fileA = stage(vodThumbnailOptionFileName(runSource.key, "option-a"));
         const fileB = stage(vodThumbnailOptionFileName(runSource.key, "option-b"));
-        const renderedA = await renderThumbnail(this.media, frameSA.source, frameSA.offsetSec, fileA, recipe(reelTitleLine, vodTitleLine));
+        const renderedA = await renderOne(frameSA.source, frameSA.offsetSec, fileA, reelTitleLine, vodTitleLine, "vod");
         if (!renderedA.ok) throw new Error(renderedA.message);
-        const renderedB = await renderThumbnail(this.media, frameSB.source, frameSB.offsetSec, fileB, recipe(vodTitleLine, reelTitleLine));
+        const renderedB = await renderOne(frameSB.source, frameSB.offsetSec, fileB, vodTitleLine, reelTitleLine, "vod");
         if (!renderedB.ok) throw new Error(renderedB.message);
       }
       // Every file for this generation exists in staging; swap the set in.

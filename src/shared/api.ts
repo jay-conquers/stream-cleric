@@ -28,6 +28,7 @@ import type { ShoutoutClipSettings, ShoutoutClipState } from "./shoutout-play";
 import type { Appearance } from "./appearance";
 import type { OptionalCountSettings } from "./optional-counts";
 import type { OverlayNoticeSettings } from "./overlay-notice";
+import type { ThumbnailStyleProfile } from "./thumbnail-style";
 import type { PlatformSelection } from "./platform/selection";
 import type { MentionRoster } from "./mentions";
 import type { ModerationCommand } from "./moderation";
@@ -72,6 +73,8 @@ export interface SettingsPatch {
   appearance?: Appearance;
   optionalCounts?: OptionalCountSettings;
   overlayNotice?: OverlayNoticeSettings;
+  /** The whole thumbnail style profile, or null to clear it. */
+  thumbnailStyle?: ThumbnailStyleProfile | null;
 }
 
 export interface ActionsScreen {

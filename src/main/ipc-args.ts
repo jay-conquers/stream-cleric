@@ -35,6 +35,14 @@ export function asSettingsPatch(value: unknown): SettingsPatch {
   if (row.overlayNotice && typeof row.overlayNotice === "object" && !Array.isArray(row.overlayNotice)) {
     patch.overlayNotice = row.overlayNotice as SettingsPatch["overlayNotice"];
   }
+  // The profile holds user file paths. A null clears it; an object is
+  // allowlisted here and rebuilt field by field in the store's normalizer, the
+  // same way every other slice is sanitized.
+  if (row.thumbnailStyle === null) {
+    patch.thumbnailStyle = null;
+  } else if (row.thumbnailStyle && typeof row.thumbnailStyle === "object" && !Array.isArray(row.thumbnailStyle)) {
+    patch.thumbnailStyle = row.thumbnailStyle as SettingsPatch["thumbnailStyle"];
+  }
   return patch;
 }
 

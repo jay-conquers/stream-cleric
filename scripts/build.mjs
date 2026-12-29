@@ -52,4 +52,18 @@ await build({
   outfile: "dist/preload/index.cjs",
 });
 
+// The styled thumbnail overlay page (#913). The main process reads this in a
+// packaged app; dev builds the same entry from source at runtime.
+await build({
+  entryPoints: ["src/overlay/thumbnail-page.ts"],
+  bundle: true,
+  platform: "browser",
+  target: "es2022",
+  format: "iife",
+  minify: false,
+  treeShaking: false,
+  legalComments: "none",
+  outfile: "dist/overlay/thumbnail-page.js",
+});
+
 await viteBuild({ configFile: "vite.config.ts" });

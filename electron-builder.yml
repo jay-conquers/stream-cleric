@@ -40,6 +40,12 @@ extraResources:
   # second server. Settings copies its real path from the app's resources.
   - from: scripts/mcp-stdio.mjs
     to: mcp-stdio.mjs
+  # Bundled thumbnail fonts and their licence files (#913). The main process
+  # resolves these from resources/bundled-fonts in a packaged app.
+  - from: src/main/highlights/bundled-fonts
+    to: bundled-fonts
+    filter:
+      - "**/*"
 extraMetadata:
   main: dist/main/index.cjs
 linux:

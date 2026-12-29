@@ -95,6 +95,11 @@ function bundleSource(entryFile: string): string {
   return unwrapOverlayBundle(stripSourceComments(file.text));
 }
 
+/** Bundle any browser entry into the same IIFE shape overlay pages use. Sibling pages share this. */
+export function bundleOverlaySource(entryFile: string): string {
+  return bundleSource(entryFile);
+}
+
 export function overlayTemplate(entry: OverlayEntry): string {
   const source = overlaySourcePath(entry);
   if (source) {

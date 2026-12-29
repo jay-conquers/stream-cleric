@@ -479,3 +479,18 @@ export function thumbnailArgs(source: string, midSec: number, out: string, recip
   args.push("-filter_complex", parts.join(";"), "-map", "[out]", "-frames:v", "1", "-q:v", "4", out);
   return args;
 }
+
+/**
+ * The styled thumbnail recipe (#913): extract the same frame as `thumbnailArgs`,
+ * then composite a pre-rendered 1280×720 RGBA overlay PNG at 0:0. The legacy
+ * `thumbnailArgs` above stays byte-for-byte untouched; a profile is the only
+ * trigger for this recipe.
+ */
+export function styledThumbnailArgs(source: string, midSec: number, out: string, overlayPng: string): string[] {
+  const args = ["-y", "-hide_banner", "-loglevel", "error", "-ss", sec(midSec), "-i", source, "-i", overlayPng];
+  const parts: string[] = [];
+  parts.push(`[0:v]scale=${THUMBNAIL_WIDTH}:${THUMBNAIL_HEIGHT}:force_original_aspect_ratio=increase,crop=${THUMBNAIL_WIDTH}:${THUMBNAIL_HEIGHT},format=rgba[bg]`);
+  parts.push(`[bg][1:v]overlay=0:0,format=yuv420p[out]`);
+  args.push("-filter_complex", parts.join(";"), "-map", "[out]", "-frames:v", "1", "-q:v", "4", out);
+  return args;
+}

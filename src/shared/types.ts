@@ -10,6 +10,7 @@ import type { SoundTimersSnapshot } from "./sound-timers";
 import type { PlatformSelection } from "./platform/selection";
 import type { HighlightsSettings } from "./highlights";
 import type { OverlayNoticeSettings } from "./overlay-notice";
+import type { ThumbnailStyleProfile } from "./thumbnail-style";
 
 export type { FeedToggles, NoticeKind } from "./feed-toggles";
 
@@ -170,6 +171,12 @@ export interface Settings {
    * every pre-SA install, which is what makes the notice show once for them.
    */
   overlayNotice: OverlayNoticeSettings;
+  /**
+   * The streamer's thumbnail style profile (#913). Null means no profile, and
+   * thumbnail generation keeps the legacy recipe byte-for-byte. It holds user
+   * file paths, so it never crosses the MCP settings surface.
+   */
+  thumbnailStyle: ThumbnailStyleProfile | null;
   /**
    * Last page opened from a top-bar group. Missing opens Overlay for On stream.
    * Older files omit this. A saved Channel points name is read as Events.
