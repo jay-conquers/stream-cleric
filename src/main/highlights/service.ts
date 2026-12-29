@@ -3113,8 +3113,17 @@ export class HighlightsService {
       // The pick must name an option in the VOD's own generated pair (#912).
       // A missing file means the pair was never generated (or is gone); refuse
       // before the pick is recorded rather than publish an image from nowhere.
+      // Runs generated BEFORE this change have no vod pair and no note: their
+      // VOD options exist only as the legacy shared pair, so accept that same
+      // fallback publish uses instead of refusing a pick that is real.
       const imagePath = path.join(dir, "thumbnails", `vod-${option}.jpg`);
-      if (!fs.existsSync(imagePath)) {
+      const legacyImagePath = path.join(dir, "thumbnails", `${option}.jpg`);
+      const vodPairExpected =
+        review.thumbnailOptionsNote !== undefined ||
+        fs.existsSync(path.join(dir, "thumbnails", "vod-option-a.jpg")) ||
+        fs.existsSync(path.join(dir, "thumbnails", "vod-option-b.jpg"));
+      const hasImage = fs.existsSync(imagePath) || (!vodPairExpected && fs.existsSync(legacyImagePath));
+      if (!hasImage) {
         throw new Error("The VOD thumbnail options have not been generated, so the VOD pick cannot be saved.");
       }
       await updateReview(dir, (current) => ({ ...current, chosenVodThumbnail: option }));

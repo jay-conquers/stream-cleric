@@ -251,6 +251,29 @@ describe("highlights thumbnail line rule", () => {
     expect(view.vodThumbnailOptions).toEqual({ "option-a": null, "option-b": null });
     expect(fs.existsSync(path.join(configDir, "highlights", "runs", runId, "thumbnails", "vod-option-a.jpg"))).toBe(false);
   });
+
+  it("accepts a VOD pick on a pre-change run whose options are only the shared pair (#912 send-back)", async () => {
+    const { configDir, runId } = makeRun();
+    const thumbnails = path.join(configDir, "highlights", "runs", runId, "thumbnails");
+    fs.mkdirSync(thumbnails, { recursive: true });
+    for (const name of ["option-a.jpg", "option-b.jpg"]) fs.writeFileSync(path.join(thumbnails, name), "fake");
+    const service = makeService(configDir);
+
+    expect(fs.existsSync(path.join(thumbnails, "vod-option-a.jpg"))).toBe(false);
+    const view = await service.chooseVodThumbnail(runId, "option-a");
+
+    expect(view.chosenVodThumbnail).toBe("option-a");
+    expect(service.getReview(runId).chosenVodThumbnail).toBe("option-a");
+  });
+
+  it("still refuses a VOD pick when a post-change shortfall run has no vod files (#912 send-back)", async () => {
+    const { configDir, runId } = makeRun();
+    const service = makeService(configDir);
+    const generated = await service.generateThumbnails(runId, { reelTitleLine: "Reel", vodTitleLine: "VOD" });
+    expect(generated.thumbnailOptionsNote).toContain("did not have enough distinct frames");
+
+    await expect(service.chooseVodThumbnail(runId, "option-a")).rejects.toThrow("The VOD thumbnail options have not been generated");
+  });
 });
 
 describe("published is terminal for picks and thumbnails (#793)", () => {
