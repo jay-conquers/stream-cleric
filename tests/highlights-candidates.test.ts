@@ -389,11 +389,11 @@ describe("event length cap (#903 cap)", () => {
     expect(candidates[0]!.endSec - candidates[0]!.startSec).toBeLessThanOrEqual(MAX_CLIP_SEC);
   });
 
-  it("keeps a low-substance piece whole when it carries the event's loudness peak", () => {
+  it("keeps an unmergeable low-substance start piece whole instead of accepting an over-cap merge", () => {
     // Sparse 1s activity every 21s (bridged into one 0–420s event) plus a solid
     // run at 380–420s. The split at 120.5 leaves 6s of substance on the left,
     // which would merge into a 420s piece — over the cap. It stays its own
-    // candidate instead, because it holds the event's peak second (0.5s).
+    // candidate whole, nothing dropped.
     const track = quietTrack(2400);
     for (let start = 0; start <= 378; start += 21) track[start] = loudAt(start, -10);
     span(track, 380, 420, -10);
@@ -406,19 +406,42 @@ describe("event length cap (#903 cap)", () => {
     expect(events[1]!.startSec).toBeCloseTo(120.5, 9);
   });
 
-  it("merges a low-substance piece into its neighbour and accepts the overage when it holds no peak", () => {
+  it("keeps an unmergeable low-substance end piece whole instead of accepting an over-cap merge", () => {
     // A solid 0–40s run then 1s activity every 21s to 418s. The split at 118.5
-    // leaves 15s of substance on the right, over the cap when merged — and the
-    // right piece holds no peak, so Jay's ruling merge-anyway branch applies:
-    // one 418s candidate, overage accepted, nothing dropped.
+    // leaves 15s of substance on the right; merging it back would make a 418s
+    // candidate, over the cap — so it is kept whole as its own candidate.
     const track = quietTrack(2400);
     span(track, 0, 40, -10);
     for (let start = 60; start <= 417; start += 21) track[start] = loudAt(start, -10);
 
     const events = sortedEvents({ loudness: track, silence: [], scenes: [], transcript: [] });
-    expect(events).toHaveLength(1);
-    expect(events[0]!.startSec).toBe(0);
-    expect(events[0]!.endSec).toBe(418);
-    expect(events[0]!.endSec - events[0]!.startSec).toBeGreaterThan(EVENT_MAX_SEC);
+    expect(events).toHaveLength(2);
+    expectContiguousPieces(events, 0, 418);
+    expectCapped(events);
+    expect(events[0]!.endSec).toBeCloseTo(118.5, 9);
+    expect(events[1]!.endSec - events[1]!.startSec).toBeLessThanOrEqual(EVENT_MAX_SEC);
+  });
+
+  it("caps a real-shaped event with one dense stretch and a sparse tail", () => {
+    // The shape the #903 fixtures showed: >600s of bridged activity, dense
+    // through 280s and then 1s every 21s to 658s. The middle-third cut lands in
+    // the sparse tail, and the sparse pieces hold far less than 30s of
+    // substance each, so none can merge back without breaching the cap. They
+    // are kept whole as their own candidates — not merged, not dropped.
+    const track = quietTrack(2400);
+    span(track, 0, 280, -10);
+    for (let start = 300; start <= 660; start += 21) track[start] = loudAt(start, -10);
+
+    const events = sortedEvents({ loudness: track, silence: [], scenes: [], transcript: [] });
+    expect(events.length).toBeGreaterThanOrEqual(3);
+    expectContiguousPieces(events, 0, 658);
+    expectCapped(events);
+    // The dense stretch is one piece under the cap, and the sparse tail is not
+    // folded back into it.
+    expect(events[0]!.endSec).toBeGreaterThan(280);
+    expect(events[0]!.endSec).toBeLessThanOrEqual(EVENT_MAX_SEC);
+    for (const event of events.slice(1)) {
+      expect(event.startSec).toBeGreaterThanOrEqual(280);
+    }
   });
 });

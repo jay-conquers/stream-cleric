@@ -749,7 +749,7 @@ function splitEventPieces(
   context: BuildContext,
 ): { startSec: number; endSec: number }[] {
   const pieces = splitRangeAtQuietestSecond({ startSec: bounds.startSec, endSec: bounds.endSec }, context);
-  return mergeLowSubstancePieces(pieces, cluster, bounds, context);
+  return mergeLowSubstancePieces(pieces, cluster);
 }
 
 /**
@@ -832,22 +832,16 @@ function snapSplitToSentence(atSec: number, fromSec: number, toSec: number, segm
  * Enforce the substance rule on split pieces: a piece with less than
  * EVENT_MIN_SUBSTANCE_SEC of the cluster's activity merges into its adjacent
  * piece with the greater substance (an end piece has one neighbour; a tie goes
- * to the earlier neighbour). Two explicit exceptions when the merge would
- * recreate a piece over EVENT_MAX_SEC:
- *
- * - the low-substance piece carries the finished event's loudness peak, so it
- *   stays its own candidate (the neighbour keeps its side of the cut and
- *   remains within the cap), or
- * - it does not, so the merge happens anyway and the overage is accepted —
- *   Jay's ruling is that a piece is never silently dropped.
+ * to the earlier neighbour). A merge happens only when the merged piece stays
+ * at or under EVENT_MAX_SEC; if it would recreate an over-cap piece, the
+ * low-substance piece is kept whole as its own candidate. Nothing is ever
+ * dropped: a piece is only ever combined or kept, never discarded, so an
+ * unmergeable low-substance piece still appears in the shortlist.
  */
 function mergeLowSubstancePieces(
   pieces: { startSec: number; endSec: number }[],
   cluster: ActivityCluster,
-  bounds: { startSec: number; endSec: number },
-  context: BuildContext,
 ): { startSec: number; endSec: number }[] {
-  const peak = loudnessPeakInRange(context, bounds.startSec, bounds.endSec);
   const states = pieces.map((piece) => ({ startSec: piece.startSec, endSec: piece.endSec, keep: false }));
   for (let guard = 0; guard <= pieces.length * 2; guard += 1) {
     let lowIndex = -1;
@@ -874,12 +868,10 @@ function mergeLowSubstancePieces(
     const neighbour = states[neighbourIndex]!;
     const mergedLength = Math.max(low.endSec, neighbour.endSec) - Math.min(low.startSec, neighbour.startSec);
     if (mergedLength > EVENT_MAX_SEC) {
-      if (carriesPeak(low, peak)) {
-        // Branch 1: keep the low-substance piece because it holds the peak.
-        low.keep = true;
-        continue;
-      }
-      // Branch 2: merge anyway and accept the overage (never drop a piece).
+      // The merge would breach the cap, so keep the low-substance piece whole
+      // as its own candidate rather than dropping it or accepting the overage.
+      low.keep = true;
+      continue;
     }
     const startSec = Math.min(low.startSec, neighbour.startSec);
     const endSec = Math.max(low.endSec, neighbour.endSec);
@@ -895,14 +887,6 @@ function pieceSubstance(piece: { startSec: number; endSec: number }, cluster: Ac
   return unionLength(cluster.spans
     .filter((span) => span.endSec > piece.startSec && span.startSec < piece.endSec)
     .map((span) => clipRange(span, piece)));
-}
-
-/** Whether the finished event's peak second falls inside this piece. */
-function carriesPeak(piece: { startSec: number; endSec: number }, peak: LoudnessPoint | null): boolean {
-  if (peak === null) return false;
-  // Inclusive on both ends: a peak exactly on a shared split point belongs to
-  // the earlier piece, which the caller visits first.
-  return peak.mid >= piece.startSec && peak.mid <= piece.endSec;
 }
 
 /**

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import {
   buildShortlist,
+  EVENT_MAX_SEC,
   MAX_CANDIDATES,
   MAX_CLIP_SEC,
   MIN_CLIP_SEC,
@@ -173,9 +174,11 @@ describe("shortlist builder", () => {
         for (const candidate of candidates) {
           const duration = candidate.endSec - candidate.startSec;
           expect(duration).toBeGreaterThanOrEqual(MIN_CLIP_SEC - 1e-6);
-          // Event candidates are deliberately not clamped to MAX_CLIP_SEC (#903);
-          // the cap still applies to every moment window.
+          // Event candidates are deliberately not clamped to MAX_CLIP_SEC (#903),
+          // but the hard event cap applies to every one of them (#903 cap); every
+          // moment window keeps the clip cap.
           if (candidate.parts === undefined) expect(duration).toBeLessThanOrEqual(MAX_CLIP_SEC + 1e-6);
+          else expect(duration).toBeLessThanOrEqual(EVENT_MAX_SEC + 1e-6);
         }
         for (let i = 0; i < candidates.length; i += 1) {
           for (let j = i + 1; j < candidates.length; j += 1) {
