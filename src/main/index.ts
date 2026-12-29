@@ -29,6 +29,9 @@ import { configureDesktopUpdater, packagedUpdaterPaths, readPreviousReleaseVersi
 import { nodeAppImageLookup, pinAppImage } from "./app-image-path";
 import { createUpdateSession } from "./update-session";
 import { installSecretCipher, migrateSecretDirectory, osKeyStoreAvailable, secretStorageAvailable, type SecretCipher } from "../shared/secret-vault";
+import { createOverlayRenderer, type OverlayPageSession } from "./highlights/thumbnail-overlay";
+import { thumbnailOverlayHtml } from "./highlights/thumbnail-overlay-page";
+import { OVERLAY_HEIGHT, OVERLAY_WIDTH } from "../shared/thumbnail-overlay-spec";
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -48,6 +51,32 @@ app.commandLine.appendSwitch("disable-renderer-backgrounding");
 const earlyHost = desktopPathHost();
 
 let win: BrowserWindow | null = null;
+
+/**
+ * Open the hidden page that renders thumbnail overlays (#913). This is the one
+ * place the feature touches Electron; the page and the draw-op spec are
+ * Electron-free so the same page runs in tests.
+ */
+async function openThumbnailOverlayPage(): Promise<OverlayPageSession> {
+  const hidden = new BrowserWindow({
+    show: false,
+    width: OVERLAY_WIDTH,
+    height: OVERLAY_HEIGHT,
+    webPreferences: {
+      offscreen: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  await hidden.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(thumbnailOverlayHtml())}`);
+  return {
+    execute: (script) => hidden.webContents.executeJavaScript(script, true),
+    close: () => {
+      if (!hidden.isDestroyed()) hidden.destroy();
+    },
+  };
+}
 let updates: ReturnType<typeof createUpdateSession> | null = null;
 
 app.setName(brand.displayName);
@@ -141,6 +170,7 @@ async function boot(): Promise<void> {
   const runtime = new Runtime({
     dir: configDir(host),
     version: readVersion(),
+    overlayRenderer: createOverlayRenderer(openThumbnailOverlayPage),
     openExternal: async (url) => {
       await shell.openExternal(assertAllowedExternal(url));
     },

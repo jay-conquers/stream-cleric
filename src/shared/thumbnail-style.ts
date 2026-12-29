@@ -29,12 +29,12 @@ export const THUMBNAIL_STYLE_VERSION = 1;
  * without shipping six static files.
  */
 export const BUNDLED_THUMBNAIL_FONTS = [
-  { id: "anton", family: "Anton", label: "Anton", file: "Anton-Regular.ttf", weight: 400, license: "OFL-1.1" },
-  { id: "archivo-black", family: "Archivo Black", label: "Archivo Black", file: "ArchivoBlack-Regular.ttf", weight: 400, license: "OFL-1.1" },
-  { id: "bebas-neue", family: "Bebas Neue", label: "Bebas Neue", file: "BebasNeue-Regular.ttf", weight: 400, license: "OFL-1.1" },
-  { id: "bangers", family: "Bangers", label: "Bangers", file: "Bangers-Regular.ttf", weight: 400, license: "OFL-1.1" },
-  { id: "montserrat", family: "Montserrat", label: "Montserrat ExtraBold", file: "Montserrat[wght].ttf", weight: 800, license: "OFL-1.1" },
-  { id: "press-start-2p", family: "Press Start 2P", label: "Press Start 2P", file: "PressStart2P-Regular.ttf", weight: 400, license: "OFL-1.1" },
+  { id: "anton", family: "Anton", label: "Anton", file: "Anton-Regular.ttf", licenseFile: "Anton-OFL.txt", weight: 400, license: "OFL-1.1" },
+  { id: "archivo-black", family: "Archivo Black", label: "Archivo Black", file: "ArchivoBlack-Regular.ttf", licenseFile: "ArchivoBlack-OFL.txt", weight: 400, license: "OFL-1.1" },
+  { id: "bebas-neue", family: "Bebas Neue", label: "Bebas Neue", file: "BebasNeue-Regular.ttf", licenseFile: "BebasNeue-OFL.txt", weight: 400, license: "OFL-1.1" },
+  { id: "bangers", family: "Bangers", label: "Bangers", file: "Bangers-Regular.ttf", licenseFile: "Bangers-OFL.txt", weight: 400, license: "OFL-1.1" },
+  { id: "montserrat", family: "Montserrat", label: "Montserrat ExtraBold", file: "Montserrat[wght].ttf", licenseFile: "Montserrat-OFL.txt", weight: 800, license: "OFL-1.1" },
+  { id: "press-start-2p", family: "Press Start 2P", label: "Press Start 2P", file: "PressStart2P-Regular.ttf", licenseFile: "PressStart2P-OFL.txt", weight: 400, license: "OFL-1.1" },
 ] as const;
 
 export type BundledThumbnailFont = (typeof BUNDLED_THUMBNAIL_FONTS)[number];

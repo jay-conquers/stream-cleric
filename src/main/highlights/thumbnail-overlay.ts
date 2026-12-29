@@ -18,13 +18,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { styledThumbnailArgs } from "../../shared/highlights-render";
-import { OVERLAY_HEIGHT, OVERLAY_WIDTH } from "../../shared/thumbnail-overlay-spec";
 import type { ThumbnailFormat, ThumbnailStyleProfile } from "../../shared/thumbnail-style";
 import { resolveThumbnailFont } from "./bundled-fonts";
 import type { MediaFailure, MediaRunner } from "./media";
 import {
   runOverlayRender,
-  thumbnailOverlayHtml,
   type OverlayPageFont,
   type OverlayPageImage,
   type OverlayRenderRequest,
@@ -32,11 +30,17 @@ import {
 
 /**
  * Something that can turn a profile and two lines into overlay PNG bytes.
- * The desktop app uses a hidden BrowserWindow; tests inject a real canvas
- * backed by a browser.
+ * The desktop app supplies a hidden-window page session from `src/main/index.ts`
+ * (the one file allowed to import Electron); tests inject a real browser page.
  */
 export interface ThumbnailOverlayRenderer {
   render(profile: ThumbnailStyleProfile, format: ThumbnailFormat, line1: string, line2: string): Promise<Uint8Array>;
+}
+
+/** One loaded page that can evaluate scripts. Supplied by the Electron window owner. */
+export interface OverlayPageSession {
+  execute(script: string): Promise<unknown>;
+  close?(): void;
 }
 
 const IMAGE_MIME: Record<string, string> = {
@@ -91,42 +95,29 @@ export async function overlayRenderRequest(
   return { profile, format, line1, line2, font, images };
 }
 
-/** The hidden-window renderer the desktop app uses. Electron is loaded on first render. */
-export function createElectronOverlayRenderer(): ThumbnailOverlayRenderer {
-  let pending: Promise<import("electron").BrowserWindow> | null = null;
+/**
+ * Compose a renderer from a page opener. The opener is the only Electron-aware
+ * part and lives in `src/main/index.ts`; tests pass a puppeteer-backed page.
+ * The session is opened once and reused until it fails to open.
+ */
+export function createOverlayRenderer(open: () => Promise<OverlayPageSession>): ThumbnailOverlayRenderer {
+  let pending: Promise<OverlayPageSession> | null = null;
 
-  const open = async (): Promise<import("electron").BrowserWindow> => {
-    const { BrowserWindow } = await import("electron");
-    const win = new BrowserWindow({
-      show: false,
-      width: OVERLAY_WIDTH,
-      height: OVERLAY_HEIGHT,
-      webPreferences: {
-        offscreen: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    });
-    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(thumbnailOverlayHtml())}`);
-    return win;
-  };
-
-  const windowFor = async (): Promise<import("electron").BrowserWindow> => {
-    if (pending) {
-      const existing = await pending.catch(() => null);
-      if (existing && !existing.isDestroyed()) return existing;
-      pending = null;
+  const page = (): Promise<OverlayPageSession> => {
+    if (!pending) {
+      pending = open().catch((err: unknown) => {
+        pending = null;
+        throw err;
+      });
     }
-    pending = open();
     return pending;
   };
 
   return {
     async render(profile, format, line1, line2) {
       const request = await overlayRenderRequest(profile, format, line1, line2);
-      const win = await windowFor();
-      return runOverlayRender((script) => win.webContents.executeJavaScript(script, true), request);
+      const session = await page();
+      return runOverlayRender((script) => session.execute(script), request);
     },
   };
 }

@@ -74,11 +74,11 @@ let canvas: CanvasOverlayRenderer | null = null;
 
 beforeAll(async () => {
   if (available) canvas = await createCanvasOverlayRenderer();
-});
+}, 60_000);
 
 afterAll(async () => {
   await canvas?.close();
-});
+}, 30_000);
 
 describe("profile-driven thumbnail generator (#913)", () => {
   itWhenReady("renders each preset and the recreation profile on a real frame as 1280×720 JPEGs", async () => {

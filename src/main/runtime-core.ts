@@ -7,6 +7,7 @@ import { ScopeProblemLatch } from "../shared/scope-problems";
 import { secretStorageAvailable } from "../shared/secret-vault";
 import { filterEnabled, isPlatformEnabled } from "../shared/platform/selection";
 import type { DeskPlatform } from "../shared/platform/desk";
+import type { ThumbnailOverlayRenderer } from "./highlights/thumbnail-overlay";
 import { PlatformRegistry } from "../shared/platform/registry";
 import { registerDeskPlatforms } from "./platform-registration";
 import type {
@@ -94,6 +95,8 @@ export class RuntimeCore {
   readonly settings: SettingsStore;
   readonly log: Logger;
   readonly version: string;
+  /** The profile-driven thumbnail renderer, supplied by the Electron window owner. */
+  protected readonly overlayRenderer?: ThumbnailOverlayRenderer;
   protected readonly tokens: TokenStore;
   protected readonly bus = new ChatBus();
   protected readonly platforms = new PlatformRegistry<DeskPlatform>();
@@ -164,9 +167,11 @@ export class RuntimeCore {
     version?: string;
     openExternal?: (url: string) => Promise<void>;
     fetchImpl?: typeof fetch;
+    overlayRenderer?: ThumbnailOverlayRenderer;
   }) {
     this.version = deps.version ?? "0.34.0";
     this.fetchImpl = deps.fetchImpl ?? fetch;
+    this.overlayRenderer = deps.overlayRenderer;
     this.log = new Logger(appLogPath(deps.dir));
     this.youtubeSend = youtubeDesk(deps.dir, { log: this.log, fetchImpl: deps.fetchImpl });
     this.youtubeSend.setOnChange(() => this.publishYoutubeSend());

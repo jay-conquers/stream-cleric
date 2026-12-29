@@ -107,7 +107,7 @@ import {
 import type { YoutubeUploadIdentityGuard } from "../../shared/platform/youtube-upload";
 import { renderThumbnail } from "./render";
 import { thumbnailFontPath } from "./thumbnail-font";
-import { createElectronOverlayRenderer, renderStyledThumbnail, type ThumbnailOverlayRenderer } from "./thumbnail-overlay";
+import { renderStyledThumbnail, type ThumbnailOverlayRenderer } from "./thumbnail-overlay";
 import type { ThumbnailFormat, ThumbnailStyleProfile } from "../../shared/thumbnail-style";
 import { listSourceFiles } from "./sources";
 import { WhisperHelper } from "./whisper-helper";
@@ -203,7 +203,7 @@ export class HighlightsService {
   private readonly runtime: WhisperRuntime;
   private readonly settings: () => HighlightsSettings;
   private readonly thumbnailStyle: () => ThumbnailStyleProfile | null;
-  private thumbnailRenderer: ThumbnailOverlayRenderer | null;
+  private readonly thumbnailRenderer: ThumbnailOverlayRenderer | null;
   private readonly connections: HighlightsConnections;
   private readonly fetchCompletion: typeof fetchChatCompletion;
   private readonly fetchImpl: typeof fetch;
@@ -2964,7 +2964,8 @@ export class HighlightsService {
     // #913: a saved profile switches every option to the styled composition.
     // No profile keeps `thumbnailArgs` and the bundled Noto Sans path exactly.
     const style = this.thumbnailStyle();
-    const renderer = style ? (this.thumbnailRenderer ??= createElectronOverlayRenderer()) : null;
+    const renderer = this.thumbnailRenderer;
+    if (style && !renderer) throw new Error("The thumbnail renderer is not available.");
     let legacyFontPath: string | null = null;
     const legacyRecipe = (line1: string, line2: string) => ({
       line1,
