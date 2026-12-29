@@ -516,6 +516,46 @@ function eventBounds(cluster: ActivityCluster, input: ShortlistInput): { startSe
   return { startSec: start, endSec: end };
 }
 
+/**
+ * Mechanically snap one arbitrary span outward to complete transcript
+ * sentences (#903B). The start moves to the start of the segment containing or
+ * nearest before it (within `SNAP_RADIUS_SEC`), and the end to the end of the
+ * segment containing or nearest after it. Both sides then keep extending one
+ * segment at a time while the gap stays within `SNAP_RADIUS_SEC`. With no
+ * transcript the span is only clamped. The result is clamped to the recording,
+ * rounded to milliseconds, and never shorter than `MIN_CLIP_SEC`.
+ *
+ * This reuses the shortlist's own boundary helpers rather than duplicating
+ * them: event candidates and the model door's fallback snap the same way.
+ */
+export function snapSpanToSentences(
+  startSec: number,
+  endSec: number,
+  segments: readonly ShortlistSegment[],
+  durationSec: number,
+): { startSec: number; endSec: number } {
+  let start = Number.isFinite(startSec) ? startSec : 0;
+  let end = Number.isFinite(endSec) ? endSec : start + MIN_CLIP_SEC;
+  if (end < start) [start, end] = [end, start];
+  const transcript = segments as ShortlistSegment[];
+  if (transcript.length > 0) {
+    const startSegment = segmentContaining(start, transcript, "start") ?? nearestSegmentBefore(start, transcript);
+    if (startSegment) start = startSegment.start;
+    const endSegment = segmentContaining(end, transcript, "end") ?? nearestSegmentAfter(end, transcript);
+    if (endSegment) end = endSegment.end;
+    start = extendStart(start, transcript);
+    end = extendEnd(end, transcript);
+  }
+  const limit = durationSec > 0 ? durationSec : Number.POSITIVE_INFINITY;
+  start = Math.max(0, Math.min(start, limit));
+  end = Math.min(Math.max(end, start), limit);
+  if (end - start < MIN_CLIP_SEC) {
+    end = Math.min(start + MIN_CLIP_SEC, limit);
+    if (end - start < MIN_CLIP_SEC) start = Math.max(0, end - MIN_CLIP_SEC);
+  }
+  return { startSec: round(start), endSec: round(end) };
+}
+
 function segmentContaining(atSec: number, segments: ShortlistSegment[], edge: "start" | "end"): ShortlistSegment | null {
   let best: ShortlistSegment | null = null;
   for (const segment of segments) {
@@ -906,6 +946,11 @@ function keywordHitsAt(window: { startSec: number; endSec: number }, transcript:
 /* ------------------------------------------------------------------ */
 /* Merge, gap, and spread selection                                    */
 /* ------------------------------------------------------------------ */
+
+/** Milliseconds-precision rounding, the precision the selection file keeps. */
+function round(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
 
 function isEvent(candidate: ShortlistCandidate): boolean {
   return candidate.parts !== undefined;

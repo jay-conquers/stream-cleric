@@ -32,25 +32,32 @@ import type {
 import { HIGHLIGHTS_TARGET_DURATION_MAX, highlightsAgentRefusal, highlightsBrainFor } from "../../shared/highlights";
 import { awaitingSteps, type HighlightsAwaiting } from "../../shared/highlights-awaiting";
 import type { HighlightsCandidatesView } from "../../shared/highlights-candidates";
-import { transcriptExcerptFor } from "../../shared/highlights-candidates";
+import { formatClock, transcriptExcerptFor } from "../../shared/highlights-candidates";
 import { parsePicks, previewNameForPick, type HighlightsSelection, type HighlightPick } from "../../shared/highlights-selection";
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import type { PoolAvailability, PoolCollection, PoolEntry, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
 import { foldTitleLine, transitionReview, vodThumbnailOptionFileName, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView, type VodThumbnailResult } from "../../shared/highlights-review";
 import { intermediateArgs, thumbnailOptionMidpoints, thumbnailOptionMidpointsBySource, type ThumbnailRecipe } from "../../shared/highlights-render";
-import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
+import { snapSpanToSentences, type ShortlistCandidate, type ShortlistInput, type ShortlistSegment, type ShortlistWord } from "../../shared/highlights-shortlist";
+import { buildActSummaries, buildTimelineView } from "../../shared/highlights-timeline";
 import {
+  buildActSummaryPrompt,
+  buildRefinementPrompt,
   buildSelectionPrompt,
+  buildSpanPrompt,
   buildTitlingPrompt,
   completionText,
   HIGHLIGHTS_LLM_TIMEOUT_MS,
   isAgentProposal,
   MAX_PROPOSED_PICKS,
+  parseRefinementReply,
   parseSelectionReply,
+  parseSpanReply,
   parseTitlingReply,
   proposalPickCap,
   proposalStamp,
   SELECTION_PAD_SEC,
+  SPAN_REFINEMENT_MAX,
   validateSelectionPicks,
   validateTitlingLines,
   type HighlightsParked,
@@ -62,6 +69,7 @@ import {
   type ProposalAuthor,
   type SelectionPickFault,
   type SelectionPickInput,
+  type SelectionPrompt,
   type SelectionPromptSource,
   type TitlingLinesInput,
 } from "../../shared/highlights-proposal";
@@ -72,10 +80,10 @@ import { candidateIdFor } from "./candidate-id";
 import { HighlightsJobStore, highlightsRoot, runsRoot, viewFromManifest } from "./job-store";
 import { fetchModelList } from "./models";
 import { HighlightsRunIndex } from "./run-index";
-import { HighlightsRunner } from "./runner";
+import { HighlightsRunner, readScan, readSignals } from "./runner";
 import { MediaRunner } from "./media";
 import { readCandidates, resolveVodFrame } from "./candidates";
-import { primarySourceOf, sourceDisplayName, sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
+import { canonicalRecordingPath, primarySourceOf, sourceDisplayName, sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
 import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
 import type { HighlightsConnection, HighlightsConnections } from "./connections";
 import { copyRunBundle, findRunBundle, HIGHLIGHTS_EXPORT_REEL, HIGHLIGHTS_EXPORT_THUMBNAILS, HIGHLIGHTS_EXPORT_TITLES } from "./export";
@@ -105,7 +113,7 @@ import { WhisperRuntime } from "./whisper-runtime";
 import { fetchWhisperModel, type WhisperModelFetchRequest, type WhisperModelFetchResult } from "./whisper-fetch";
 import { readHfToken, writeHfToken } from "./whisper-keys";
 import { matchVod, recheckBound, SessionStore, type SessionRow } from "./sessions";
-import type { HighlightSignals } from "../../shared/highlights-signals";
+import { mapSignalsToRecording, SIGNALS_BUCKET_MS, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
 import type { ArchivedVideo } from "../twitch/helix";
 import { clipPickStates, clipReadinessRefusal, pickOverlapsMuted, planPickMedia, planTiles, readSegmentMap, resolveClipEditor, type ClipTile, type ClipsProvider, type PickMediaPlan, type SegmentMap } from "./clips";
 import type { ClipPickState } from "../../shared/highlights-review";
@@ -1268,6 +1276,17 @@ export class HighlightsService {
     // single-reel cap (#753 MS-8, Q9). With no target the old cap stays.
     const targetMinutes = sources.length > 0 ? this.effectiveTargetMinutes(readReview(dir)) : 0;
     const maxPicks = sources.length > 0 && targetMinutes > 0 ? flat.length : MAX_PROPOSED_PICKS;
+    // #903B: a single-source run with a transcript tries the event-span door
+    // first. Any failure — no transcript, no usable spans, a bad reply, a
+    // provider error — falls through to today's candidate door below, whose
+    // bytes and error behaviour are unchanged. Compilations never take this
+    // path: their grouped prompt stays exactly as it was.
+    if (sources.length === 0 && manifest) {
+      const spanned = await this.trySpanProposal(runId, dir, manifest, target, maxPicks);
+      if (spanned && spanned.length > 0) {
+        return this.landSelection(dir, { kind: "model", connectionLabel: target.connection.label, model: target.model }, spanned);
+      }
+    }
     const prompt = buildSelectionPrompt({
       candidates: flat,
       transcript: readTranscript(dir),
@@ -1283,6 +1302,198 @@ export class HighlightsService {
       throw new Error("The model did not return a usable pick. The shortlist is unchanged.");
     }
     return this.landSelection(dir, { kind: "model", connectionLabel: target.connection.label, model: target.model }, picks);
+  }
+
+  /**
+   * #903B: the event-span door. A single-source run with a transcript reads a
+   * whole-run timeline and asks the model for event spans of any length. Over
+   * the soft token budget, each half-hour act is summarised first and the span
+   * prompt reads the summaries. Each of the first `SPAN_REFINEMENT_MAX`
+   * accepted spans is then refined against the word-level transcript; a
+   * refused or failed refinement keeps the original span snapped mechanically
+   * to sentence boundaries.
+   *
+   * Returns null on any failure, including no transcript, no usable spans, a
+   * provider error, or a malformed refinement. The caller then runs today's
+   * candidate door unchanged, which is also where its error is raised.
+   */
+  private async trySpanProposal(
+    runId: string,
+    dir: string,
+    manifest: JobManifest,
+    target: { connection: HighlightsConnection; model: string },
+    maxPicks: number,
+  ): Promise<ProposedPick[] | null> {
+    const source = primarySourceOf(manifest);
+    const clipTranscript = path.join(dir, "clip-transcript.json");
+    const transcript = source.kind === "twitch-vod" && fs.existsSync(clipTranscript)
+      ? readTranscript(dir, "clip-transcript.json")
+      : readTranscript(dir);
+    if (transcript.length === 0) {
+      this.log(`span door: no transcript for ${runId}, using the candidate door`);
+      return null;
+    }
+    try {
+      const durationSec = this.spanDurationSec(dir, manifest);
+      if (!(durationSec > 0)) {
+        this.log(`span door: no recording length for ${runId}, using the candidate door`);
+        return null;
+      }
+      const input = this.timelineInput(dir, manifest, transcript, durationSec);
+      const view = buildTimelineView(input, durationSec);
+      this.log(`span door: timeline for ${runId} is ${view.estTokens} estimated tokens (${view.overBudget ? "over" : "under"} budget)`);
+      const sourceName = sourceNameOf(primarySourceOf(manifest));
+      const aiPreferences = this.settings().aiPreferences;
+      const tasteExamples = this.tasteExamples(runId, manifest);
+      let prompt: SelectionPrompt;
+      if (view.overBudget) {
+        const acts = buildActSummaries(input, durationSec);
+        const summaries = [];
+        for (const act of acts) {
+          const summary = await this.callModel(target.connection, target.model, buildActSummaryPrompt({
+            actText: act.text,
+            actIndex: act.index,
+            actCount: act.count,
+          }));
+          summaries.push({
+            index: act.index,
+            count: act.count,
+            startSec: act.startSec,
+            endSec: act.endSec,
+            summary,
+            statsLine: act.statsLine,
+          });
+        }
+        this.log(`span door: summarised ${acts.length} act(s) for ${runId}`);
+        prompt = buildSpanPrompt({ sourceName, aiPreferences, tasteExamples, actSummaries: summaries });
+      } else {
+        prompt = buildSpanPrompt({ timelineText: view.text, sourceName, aiPreferences, tasteExamples });
+      }
+      const reply = await this.callModel(target.connection, target.model, prompt);
+      const checked = parseSpanReply(reply, durationSec, maxPicks);
+      this.log(`span door: ${checked.picks.length} span(s) accepted, ${checked.issues.length} refused for ${runId}`);
+      if (checked.picks.length === 0) return null;
+
+      const words = transcript.flatMap((segment) => segment.words ?? []);
+      const frameTimes = spanFrameTimes(dir);
+      const selected: ProposedPick[] = [];
+      let refinedCount = 0;
+      for (let index = 0; index < checked.picks.length; index += 1) {
+        const pick = checked.picks[index];
+        if (!pick) continue;
+        const original = { startSec: pick.startSec, endSec: pick.endSec };
+        let range = original;
+        if (index < SPAN_REFINEMENT_MAX && words.length > 0) {
+          try {
+            const refinementReply = await this.callModel(target.connection, target.model, buildRefinementPrompt({
+              span: original,
+              words,
+              frameTimes,
+            }));
+            const refined = parseRefinementReply(refinementReply, original, durationSec);
+            if (refined) {
+              range = refined;
+              refinedCount += 1;
+            } else {
+              range = snapSpanToSentences(original.startSec, original.endSec, transcript, durationSec);
+              this.log("span door: a refinement was refused; keeping the span snapped to sentences");
+            }
+          } catch (err) {
+            range = snapSpanToSentences(original.startSec, original.endSec, transcript, durationSec);
+            this.log(`span door: a refinement failed (${err instanceof Error ? err.message : String(err)}); keeping the span snapped to sentences`);
+          }
+        } else {
+          range = snapSpanToSentences(original.startSec, original.endSec, transcript, durationSec);
+        }
+        selected.push({ ...pick, startSec: range.startSec, endSec: range.endSec });
+      }
+      this.log(`span door: refined ${refinedCount} of ${selected.length} span(s) for ${runId}`);
+      return selected;
+    } catch (err) {
+      this.log(`span door: fell back to the candidate door for ${runId} (${err instanceof Error ? err.message : String(err)})`);
+      return null;
+    }
+  }
+
+  /** The span door's recording length: the probe or the manifest, then the shortlist's furthest end. */
+  private spanDurationSec(dir: string, manifest: JobManifest): number {
+    const source = primarySourceOf(manifest);
+    const probed = source.kind === "twitch-vod" ? source.vodDurationSec : readProbeDurationSec(dir);
+    if (probed > 0) return probed;
+    let end = 0;
+    for (const candidate of readCandidateList(dir)) {
+      if (candidate.endSec > end) end = candidate.endSec;
+    }
+    return end;
+  }
+
+  /** The signal and transcript input `buildTimelineView` reads. A missing scan or signals file is empty, never an error. */
+  private timelineInput(dir: string, manifest: JobManifest, transcript: readonly ShortlistSegment[], durationSec: number): ShortlistInput {
+    const source = primarySourceOf(manifest);
+    const sourceDir = sourceArtifactDir(dir, manifest.sources, manifest.sources[0]?.key ?? "s1");
+    const scan = readScan(path.join(sourceDir, "scan.json"));
+    let signals: ShortlistInput["signals"];
+    if (source.kind === "twitch-vod") {
+      const raw = this.sessions.readSignals(String(source.sessionStartedAtMs));
+      if (raw && signalsOverlapRecording(raw, source.vodCreatedAtMs, durationSec)) {
+        const mapped = mapSignalsToRecording(raw, source.vodCreatedAtMs);
+        const bucketCount = Math.ceil(durationSec / (SIGNALS_BUCKET_MS / 1000));
+        signals = {
+          buckets: mapped.buckets.slice(0, bucketCount),
+          events: mapped.events.filter((event) => event.atSec >= 0 && event.atSec <= durationSec),
+        };
+      }
+    } else {
+      signals = readSignals(source.path, sourceStartMsOf(source), durationSec * 1000);
+    }
+    return {
+      loudness: scan?.peaks ?? [],
+      silence: scan?.silence ?? [],
+      scenes: scan?.scenes ?? [],
+      transcript: [...transcript],
+      ...(signals ? { signals } : {}),
+    };
+  }
+
+  /**
+   * Labelled examples from earlier runs of the same recording (#903B): the
+   * candidates that overlap a kept pick, and the candidates never selected.
+   * Newest runs first, at most three of each. Read-only; any failure yields no
+   * examples. Passed only to the span prompt, never to the legacy prompt.
+   */
+  private tasteExamples(runId: string, manifest: JobManifest): string[] {
+    try {
+      const currentKey = tasteSourceKey(primarySourceOf(manifest));
+      const kept: string[] = [];
+      const cut: string[] = [];
+      for (const run of this.store.listRuns().runs) {
+        if (run.runId === runId || run.sourceCount !== 1) continue;
+        const prior = this.store.read(run.runId);
+        if (!prior || prior.sources.length !== 1) continue;
+        if (tasteSourceKey(primarySourceOf(prior)) !== currentKey) continue;
+        const priorDir = this.store.dirOf(run.runId);
+        const candidates = readCandidateList(priorDir);
+        if (candidates.length === 0) continue;
+        const picks = readSelection(priorDir).picks;
+        const segments = readTranscript(priorDir);
+        for (const candidate of candidates) {
+          if (kept.length >= 3) break;
+          if (picks.some((pick) => rangesShareMoreThanHalf(pick.startSec, pick.endSec, candidate.startSec, candidate.endSec))) {
+            kept.push(formatTasteExample("Kept", candidate, segments));
+          }
+        }
+        for (const candidate of candidates) {
+          if (cut.length >= 3) break;
+          if (!picks.some((pick) => rangesShareMoreThanHalf(pick.startSec, pick.endSec, candidate.startSec, candidate.endSec))) {
+            cut.push(formatTasteExample("Cut", candidate, segments));
+          }
+        }
+        if (kept.length >= 3 && cut.length >= 3) break;
+      }
+      return [...kept, ...cut];
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -3272,6 +3483,41 @@ function readCandidateList(dir: string): ShortlistCandidate[] {
   }
 }
 
+/** The identity two runs must share to supply taste examples (#903B). */
+function tasteSourceKey(source: JobSource): string {
+  return source.kind === "file" ? `file:${canonicalRecordingPath(source.path)}` : `vod:${source.vodId}`;
+}
+
+/** True when two ranges share more than half of the shorter range. The same rule the span validator uses. */
+function rangesShareMoreThanHalf(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
+  const shared = Math.min(aEnd, bEnd) - Math.max(aStart, bStart);
+  if (shared <= 0) return false;
+  return shared > Math.min(aEnd - aStart, bEnd - bStart) / 2;
+}
+
+/** One labelled taste example, in the prompt's one-line shape. */
+function formatTasteExample(label: "Kept" | "Cut", candidate: ShortlistCandidate, segments: readonly ShortlistSegment[]): string {
+  const excerpt = transcriptExcerptFor(segments, candidate.startSec, candidate.endSec).replace(/\s+/g, " ").trim();
+  const text = excerpt.length > 120 ? `${excerpt.slice(0, 120).trim()}…` : excerpt;
+  return `${label}: ${formatClock(candidate.startSec)}–${formatClock(candidate.endSec)} — ${text || "(no transcript)"}`;
+}
+
+/** Extracted frame timestamps under `<runDir>/frames`, for the refinement prompt's text evidence. */
+function spanFrameTimes(dir: string): number[] {
+  try {
+    const times: number[] = [];
+    for (const name of fs.readdirSync(path.join(dir, "frames"))) {
+      const match = /(\d+)\.jpg$/.exec(name);
+      if (!match) continue;
+      const ms = Number(match[1]);
+      if (Number.isFinite(ms)) times.push(ms / 1000);
+    }
+    return times.sort((a, b) => a - b);
+  } catch {
+    return [];
+  }
+}
+
 /** A run's transcript segments on its own timeline. A missing file is no transcript, never a crash. */
 function readTranscriptSegments(file: string): ShortlistSegment[] {
   try {
@@ -3429,9 +3675,9 @@ function stringItems(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-function readTranscript(dir: string): ShortlistSegment[] {
+function readTranscript(dir: string, file = "transcript.json"): ShortlistSegment[] {
   try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(dir, "transcript.json"), "utf8")) as { segments?: unknown };
+    const parsed = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")) as { segments?: unknown };
     if (!Array.isArray(parsed.segments)) return [];
     const segments: ShortlistSegment[] = [];
     for (const item of parsed.segments) {
@@ -3440,10 +3686,25 @@ function readTranscript(dir: string): ShortlistSegment[] {
       if (typeof row.start !== "number" || !Number.isFinite(row.start)) continue;
       if (typeof row.end !== "number" || !Number.isFinite(row.end)) continue;
       if (typeof row.text !== "string") continue;
-      segments.push({ start: row.start, end: row.end, text: row.text, words: [] });
+      segments.push({ start: row.start, end: row.end, text: row.text, words: readWords(row.words) });
     }
     return segments;
   } catch {
     return [];
   }
+}
+
+/** A segment's word-level timings. A malformed or absent list is empty, never a lost segment. */
+function readWords(value: unknown): ShortlistWord[] {
+  if (!Array.isArray(value)) return [];
+  const words: ShortlistWord[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    if (typeof row.start !== "number" || !Number.isFinite(row.start)) continue;
+    if (typeof row.end !== "number" || !Number.isFinite(row.end)) continue;
+    if (typeof row.word !== "string") continue;
+    words.push({ start: row.start, end: row.end, word: row.word });
+  }
+  return words;
 }

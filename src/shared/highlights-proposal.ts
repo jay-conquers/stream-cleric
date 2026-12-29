@@ -363,6 +363,174 @@ export function validateSelectionPicks(
   return { picks, issues };
 }
 
+/** How many accepted spans the span door refines with the word-level transcript. */
+export const SPAN_REFINEMENT_MAX = 10;
+/** How far either side of a span the refinement prompt reads words. */
+export const SPAN_REFINE_CONTEXT_SEC = 30;
+
+/** One proposed event span, as the model door shaped it before validation. */
+export interface SpanInput {
+  startSec: number;
+  endSec: number;
+  reason: string;
+}
+
+/** Why the shared span validator refused one proposed span (#903B). */
+export type SpanFault =
+  /** No usable start or end, an end at or before the start, or a range outside the recording. */
+  | "range"
+  /** Shorter than the minimum clip length. There is deliberately no maximum. */
+  | "length"
+  /** Overlaps an already-accepted span by more than half of the shorter span. */
+  | "overlap"
+  /** A valid span past the pick limit. Only the first `maxPicks` valid spans are kept. */
+  | "too-many-picks";
+
+export interface SpanIssue {
+  /** Where the refused span sat in the submitted order. */
+  at: number;
+  fault: SpanFault;
+}
+
+export interface SpanValidation {
+  /** The spans that passed, in submitted order: at most the caller's pick cap. */
+  picks: ProposedPick[];
+  /** Every span that did not pass, in submitted order. */
+  issues: SpanIssue[];
+}
+
+/**
+ * The span validator (#903B): the sibling of `validateSelectionPicks` for the
+ * event-length door. A span passes when it has a usable range inside the
+ * recording, is at least `MIN_CLIP_SEC` long, does not overlap an earlier
+ * accepted span by more than half of the shorter span, and fits under
+ * `maxPicks`. There is no maximum length: a boss fight or a whole story may
+ * run for minutes. The caller passes the same cap today's proposal uses
+ * (`proposalPickCap` semantics), so a single reel keeps the handful rule.
+ *
+ * Every row is either kept or named in `issues`; nothing is silently dropped
+ * or rewritten. Accepted ranges are rounded to milliseconds like today's
+ * picks. Seams stay on Part A's candidate `parts`, never on a pick.
+ */
+export function validateProposedSpans(
+  rows: readonly SpanInput[],
+  durationSec: number,
+  maxPicks = MAX_PROPOSED_PICKS,
+): SpanValidation {
+  const picks: ProposedPick[] = [];
+  const issues: SpanIssue[] = [];
+  for (let at = 0; at < rows.length; at += 1) {
+    const row = rows[at];
+    if (!row) continue;
+    const startSec = row.startSec;
+    const endSec = row.endSec;
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec
+      || startSec < 0 || endSec > durationSec) {
+      issues.push({ at, fault: "range" });
+      continue;
+    }
+    if (endSec - startSec < MIN_CLIP_SEC) {
+      issues.push({ at, fault: "length" });
+      continue;
+    }
+    if (picks.some((pick) => overlapsMoreThanHalf(startSec, endSec, pick.startSec, pick.endSec))) {
+      issues.push({ at, fault: "overlap" });
+      continue;
+    }
+    if (picks.length >= maxPicks) {
+      issues.push({ at, fault: "too-many-picks" });
+      continue;
+    }
+    picks.push({ startSec: round(startSec), endSec: round(endSec), reason: cleanReason(row.reason) });
+  }
+  return { picks, issues };
+}
+
+/** True when two ranges share more than half of the shorter range's length. */
+function overlapsMoreThanHalf(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
+  const shared = Math.min(aEnd, bEnd) - Math.max(aStart, bStart);
+  if (shared <= 0) return false;
+  const shorter = Math.min(aEnd - aStart, bEnd - bStart);
+  return shared > shorter / 2;
+}
+
+/**
+ * Parse the model's span reply. Tolerant in the house style: fences are
+ * stripped, a bare array or a `spans` list is accepted, and a bad row is
+ * named in `issues` rather than inventing a pick. A reply with nothing usable
+ * returns an empty `picks` list.
+ */
+export function parseSpanReply(text: string, durationSec: number, maxPicks = MAX_PROPOSED_PICKS): SpanValidation {
+  const rows = spanReplyRows(text);
+  if (!rows) return { picks: [], issues: [] };
+  return validateProposedSpans(rows.map(spanInput), durationSec, maxPicks);
+}
+
+function spanReplyRows(text: string): unknown[] | null {
+  const root = parseJson(text);
+  if (Array.isArray(root)) return root;
+  if (root && typeof root === "object" && Array.isArray((root as Record<string, unknown>).spans)) {
+    return (root as Record<string, unknown>).spans as unknown[];
+  }
+  return null;
+}
+
+function spanInput(item: unknown): SpanInput {
+  if (!item || typeof item !== "object" || Array.isArray(item)) {
+    return { startSec: NaN, endSec: NaN, reason: "" };
+  }
+  const row = item as Record<string, unknown>;
+  return {
+    startSec: numberField(row, "startSec", "start") ?? NaN,
+    endSec: numberField(row, "endSec", "end") ?? NaN,
+    reason: typeof row.reason === "string" ? row.reason : "",
+  };
+}
+
+/** A refined span, before the shared acceptance rule judges it. */
+export interface RefinedSpanInput {
+  startSec: number;
+  endSec: number;
+}
+
+/**
+ * The refinement acceptance rule (#903B), shared so it is testable without a
+ * provider. A refined range is accepted when it is finite, inside the
+ * recording, at least `MIN_CLIP_SEC` long, and overlaps the original span at
+ * all. It may be shorter or longer than the original; the model is trimming
+ * boundaries against the transcript. Rejected or malformed ranges return
+ * null, and the caller keeps the original span snapped mechanically.
+ */
+export function validateRefinedSpan(
+  refined: RefinedSpanInput,
+  original: RefinedSpanInput,
+  durationSec: number,
+): { startSec: number; endSec: number } | null {
+  const startSec = refined.startSec;
+  const endSec = refined.endSec;
+  if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) return null;
+  if (startSec < 0 || endSec > durationSec) return null;
+  if (endSec - startSec < MIN_CLIP_SEC) return null;
+  const overlaps = startSec < original.endSec - 1e-9 && endSec > original.startSec + 1e-9;
+  if (!overlaps) return null;
+  return { startSec: round(startSec), endSec: round(endSec) };
+}
+
+/** Parse the refinement reply. Garbage, a missing range, or a rejected range is null. */
+export function parseRefinementReply(
+  text: string,
+  original: RefinedSpanInput,
+  durationSec: number,
+): { startSec: number; endSec: number } | null {
+  const root = parseJson(text);
+  if (!root || typeof root !== "object" || Array.isArray(root)) return null;
+  const row = root as Record<string, unknown>;
+  const startSec = numberField(row, "startSec", "start");
+  const endSec = numberField(row, "endSec", "end");
+  if (startSec === null || endSec === null) return null;
+  return validateRefinedSpan({ startSec, endSec }, original, durationSec);
+}
+
 /**
  * One source's slice of a compilation prompt (#753 MS-8, Q9): the source's
  * label, its candidates in their own order, and its own transcript. The
@@ -622,6 +790,201 @@ function buildCompilationSelectionPrompt(
     system: "You choose highlight moments for a streamer's compilation. Reply with one JSON object and nothing else. You have no tools.",
     user: lines.join("\n").trim(),
   };
+}
+
+/** One act's model-written summary, for the over-budget span prompt (#903B). */
+export interface SpanActSummary {
+  /** Zero-based act position. */
+  index: number;
+  count: number;
+  startSec: number;
+  endSec: number;
+  /** The act summary the model wrote from that act's timeline text. */
+  summary: string;
+  /** The act's one-line stats, kept beside the prose summary. */
+  statsLine: string;
+}
+
+/** The span prompt's options. With `actSummaries`, it becomes the summary-mode variant. */
+export interface SpanPromptInput {
+  /** The whole-run timeline text from `buildTimelineView`. Empty in summary mode. */
+  timelineText?: string;
+  sourceName?: string;
+  /** The channel's own style conventions (#633). Absent, empty, or whitespace-only adds nothing. */
+  aiPreferences?: string;
+  /** Labelled lines from earlier runs of the same source. Passed only to this prompt. */
+  tasteExamples?: readonly string[];
+  /** When present and non-empty, the prompt proposes from act summaries instead of the whole timeline. */
+  actSummaries?: readonly SpanActSummary[];
+}
+
+/**
+ * The event-span prompt (#903B). It reads a whole-run timeline (or, over
+ * budget, a set of act summaries) and asks for complete events of ANY length
+ * at least ten seconds. There is deliberately no 90-second ceiling and no
+ * candidate-window rule; human review remains the guardrail.
+ *
+ * The preferences block is the same block the existing prompts use, in the
+ * same place, so a channel's standing brief shapes this door too. Taste
+ * examples are this prompt's alone: the legacy prompt's bytes are promised.
+ */
+export function buildSpanPrompt(input: SpanPromptInput): SelectionPrompt {
+  const preferences = (input.aiPreferences ?? "").trim();
+  const examples = (input.tasteExamples ?? []).map((line) => line.trim()).filter(Boolean);
+  const acts = (input.actSummaries ?? []).filter((act) => act.summary.trim() !== "");
+  const summaryMode = acts.length > 0;
+  const lines = [
+    "Choose the event-length moments worth cutting from a stream recording.",
+    input.sourceName ? `The recording is ${input.sourceName}.` : "",
+    summaryMode
+      ? "The recording is too long to read whole. Below are summaries of its half-hour acts, with each act's one-line stats. Use them to propose spans; the second pass will refine each boundary against the word-level transcript."
+      : "Below is a timeline of the whole recording: one line per 30-second block with loudness, scenes, chat, and seed events, then that block's transcript.",
+    "",
+    "Rules:",
+    "- Prefer meaning over loudness. A joke, a story beat, a reaction, or a payoff beats a loud noise.",
+    "- Prefer complete events over fragments: a whole boss fight, a whole story, a whole argument and its resolution.",
+    "- A span may be any length of at least 10 seconds. There is NO 90-second limit on this door; an event may run for several minutes.",
+    "- The only bounds are the recording itself: start at or after 0, end at or before the recording's end.",
+    "- Start and end on sentence boundaries when one is close, so the clip opens and closes cleanly.",
+    "- Build a story order: the hook first, the payoff last.",
+    "- The reason is one short line, in plain language, without quotes.",
+    ...(preferences ? ["", "The channel's own conventions — follow these as well:", preferences] : []),
+    ...(examples.length > 0 ? ["", "Examples from earlier runs of this recording — kept moments were cut, cut moments were not:", ...examples] : []),
+    "",
+    "Reply with one JSON object and nothing else:",
+    '{"spans":[{"startSec":12,"endSec":345,"reason":"the whole boss fight"}]}',
+    "",
+    summaryMode ? "Act summaries:" : "Timeline:",
+  ].filter(Boolean);
+  if (summaryMode) {
+    for (const act of acts) {
+      lines.push("", act.statsLine, `Summary: ${act.summary.trim()}`);
+    }
+  } else {
+    lines.push(input.timelineText ?? "");
+  }
+  return {
+    system: "You choose event-length highlight moments for a streamer. Reply with one JSON object and nothing else. You have no tools.",
+    user: lines.join("\n").trim(),
+  };
+}
+
+/** Summarise one act of an over-budget timeline, so the span prompt can read it (#903B). */
+export function buildActSummaryPrompt(input: {
+  actText: string;
+  /** Zero-based act position. */
+  actIndex: number;
+  actCount: number;
+}): SelectionPrompt {
+  return {
+    system: "You summarise part of a stream recording for a clip-selection model. Reply in plain prose. You have no tools.",
+    user: [
+      `Summarise act ${input.actIndex + 1} of ${input.actCount} of a stream recording for another model that will choose highlight clips from your summary.`,
+      "Keep every concrete event, joke, story beat, reaction, and payoff, with rough clock times when the timeline gives them.",
+      "Do not invent anything the timeline does not support. Do not rate or choose clips; just say what happened.",
+      "Keep it under 200 words.",
+      "",
+      "Timeline of this act:",
+      input.actText,
+    ].join("\n").trim(),
+  };
+}
+
+/**
+ * The refinement prompt (#903B). It reads the word-level transcript around ONE
+ * proposed span — the words inside it plus 30 seconds each side — and asks the
+ * model to tighten the two boundaries against complete sentences.
+ *
+ * When the service supplies frame timestamps, they are included as text
+ * evidence only. The current call path carries text, never image parts, so the
+ * prompt says plainly that no image is attached.
+ */
+export function buildRefinementPrompt(input: {
+  span: { startSec: number; endSec: number };
+  words: readonly { start: number; end: number; word: string }[];
+  /** Extracted frame timestamps in seconds, nearest the span's start/end. */
+  frameTimes?: readonly number[];
+}): SelectionPrompt {
+  const from = Math.max(0, input.span.startSec - SPAN_REFINE_CONTEXT_SEC);
+  const to = input.span.endSec + SPAN_REFINE_CONTEXT_SEC;
+  const words = input.words
+    .filter((word) => Number.isFinite(word.start) && word.start >= from && word.start <= to)
+    .sort((a, b) => a.start - b.start);
+  const wordLines = formatWords(words);
+  const frames = input.frameTimes ?? [];
+  const frameLines: string[] = [];
+  if (frames.length > 0) {
+    const startFrame = nearestTime(frames, input.span.startSec);
+    const endFrame = nearestTime(frames, input.span.endSec);
+    const parts: string[] = [];
+    if (startFrame !== null) parts.push(`${preciseClock(startFrame)} near the proposed start`);
+    if (endFrame !== null) parts.push(`${preciseClock(endFrame)} near the proposed end`);
+    if (parts.length > 0) {
+      frameLines.push(`Extracted frames sit at ${parts.join(" and ")}. No image is attached to this request; these timestamps are text evidence only.`);
+    }
+  }
+  return {
+    system: "You refine the boundaries of one highlight clip. Reply with one JSON object and nothing else. You have no tools.",
+    user: [
+      "Refine the start and end of one highlight span so it opens and closes on complete sentences.",
+      `The proposed span is ${clock(input.span.startSec)}–${clock(input.span.endSec)} (${Math.round(input.span.endSec - input.span.startSec)}s).`,
+      "",
+      "Rules:",
+      "- Keep the same event. Do not switch to a different moment.",
+      "- Start at the beginning of a sentence and end at the end of a sentence.",
+      "- The refined span must stay inside the recording, be at least 10 seconds long, and overlap the proposed span.",
+      "- It may be shorter or longer than the proposal; the words and frames decide.",
+      ...(frameLines.length > 0 ? ["", ...frameLines] : []),
+      "",
+      "Reply with one JSON object and nothing else:",
+      '{"startSec":12,"endSec":345}',
+      "",
+      "Word-level transcript around the span (timestamps are word starts):",
+      wordLines || "(no word-level transcript here)",
+    ].join("\n").trim(),
+  };
+}
+
+function formatWords(words: readonly { start: number; word: string }[]): string {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of words) {
+    const text = word.word.replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    const token = `[${preciseClock(word.start)}] ${text}`;
+    if (line.length > 0 && line.length + token.length + 1 > 110) {
+      lines.push(line);
+      line = token;
+    } else {
+      line = line ? `${line} ${token}` : token;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.join("\n");
+}
+
+function nearestTime(times: readonly number[], atSec: number): number | null {
+  let best: number | null = null;
+  let bestGap = Number.POSITIVE_INFINITY;
+  for (const time of times) {
+    if (!Number.isFinite(time)) continue;
+    const gap = Math.abs(time - atSec);
+    if (gap < bestGap) {
+      best = time;
+      bestGap = gap;
+    }
+  }
+  return best;
+}
+
+function preciseClock(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const rest = whole % 60;
+  const tenths = Math.floor((seconds - Math.floor(seconds)) * 10);
+  if (hours > 0) return `${hours}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}.${tenths}`;
+  return `${minutes}:${String(rest).padStart(2, "0")}.${tenths}`;
 }
 
 /** The titling prompt. Pure, so its rules are testable without a provider. */

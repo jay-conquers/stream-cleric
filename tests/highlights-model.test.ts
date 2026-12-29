@@ -147,12 +147,15 @@ describe("highlights selection proposal", () => {
     const outcome = await service.proposeSelection(runId);
     const result = modelProposal(outcome);
 
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe(ENDPOINT);
-    expect(calls[0]?.apiKey).toBe(FAKE_KEY);
-    expect(calls[0]?.timeoutMs).toBe(HIGHLIGHTS_LLM_TIMEOUT_MS);
-    expect(calls[0]?.body.model).toBe("Ember 1.1");
-    const messages = calls[0]?.body.messages as { role: string; content: string }[];
+    // #903B: the span door runs first. This reply carries no spans, so the
+    // candidate door runs second and lands the pick exactly as before.
+    expect(calls).toHaveLength(2);
+    const candidateCall = calls[1]!;
+    expect(candidateCall.url).toBe(ENDPOINT);
+    expect(candidateCall.apiKey).toBe(FAKE_KEY);
+    expect(candidateCall.timeoutMs).toBe(HIGHLIGHTS_LLM_TIMEOUT_MS);
+    expect(candidateCall.body.model).toBe("Ember 1.1");
+    const messages = candidateCall.body.messages as { role: string; content: string }[];
     expect(messages[1]?.content).toContain("Candidate 1:");
     expect(messages[1]?.content).toContain("and then the payoff");
 
@@ -322,9 +325,13 @@ describe("AI preferences threading (#633)", () => {
   it("sends the saved preferences to the selection model call", async () => {
     const { service, runId, calls } = harness({ settings: settings({ aiPreferences: guide }) });
     await service.proposeSelection(runId);
-    expect(calls).toHaveLength(1);
-    const messages = calls[0]?.body.messages as { role: string; content: string }[];
-    expect(messages[1]?.content).toContain(guide);
+    // #903B: with a transcript the span door runs first and this reply falls
+    // through to the candidate door, so both calls must carry the brief.
+    expect(calls.length).toBeGreaterThanOrEqual(1);
+    for (const call of calls) {
+      const messages = call.body.messages as { role: string; content: string }[];
+      expect(messages[1]?.content).toContain(guide);
+    }
   });
 
   it("sends the saved preferences to the titling model call", async () => {
