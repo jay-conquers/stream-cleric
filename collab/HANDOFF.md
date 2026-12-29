@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-28 — Flash — #903 cap built on `fix/903-event-cap` (unmerged, awaiting audit)
+
+- **Branch `fix/903-event-cap` off main `5117b8d`; the code commit is `547a7a7` (this `collab/` bookkeeping sits on top of it). Not pushed and no PR** (coordinator audits first). Scope is `src/shared/highlights-shortlist.ts` plus its tests only.
+- **What changed:** `EVENT_MAX_SEC = 300` (fixed constant, Jay's Dec 28 ruling) now caps the *finished* event bounds, after sentence snapping and regardless of which signals bridged the cluster. An over-cap event splits at its quietest feasible 1s loudness second, snapped to the end of the containing/most-preceding transcript segment; recursion cuts a >600s range in the middle third first; every feasible window is clamped to ±`EVENT_MIN_SUBSTANCE_SEC` so no piece is a sliver. Each piece is its own candidate via the existing `buildEventCandidate` construction (own peak, own intersecting seeds, `eventParts` clipped to the piece) and pieces touch exactly so `mergeOverlapping`/`enforceMinGap` keep them. A piece with <30s of clipped cluster substance merges into the higher-substance neighbour; if that would breach the cap it is kept whole when it carries the event's peak, otherwise it merges anyway and the overage is accepted (never drop a piece). Both branches have tests.
+- **Verified:** typecheck, typecheck:packages clean; shortlist/candidates tests 33/33; full suite 4,180 passed / 1 failed — only the standing waived macOS `widget-registry` "checks, reviews, and confirms from the library in a browser" 30s Puppeteer timeout (also fails in isolation, unrelated to the shortlist); lint 135 warnings, 0 errors (ratchet 136).
+- **Booking note:** the older `fix/shortlist-natural-windows` WIP row for #902 is stale — #902 landed in v0.47.1 via PR #909. This branch is the #903 cap follow-on on the same files; the stale row can be cleared.
+
+---
+
 ## 2026-12-28 — Muse — v0.47.1 released (Dec 27 walkthrough fixes)
 
 - **Bump `590535f` on main, tag v0.47.1 on the bump commit.** Same six-file bump shape as v0.47.0 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.47.1). Cut from main @ `b8b3b66`, the walkthrough-fixes wave tip (PR #909).
