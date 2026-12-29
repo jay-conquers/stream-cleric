@@ -140,6 +140,15 @@ describe("span prompts (#903B)", () => {
     expect(prompt.user).toContain("NO 90-second limit");
   });
 
+  it("carries the standing brief into the act summary and refinement prompts", () => {
+    const summary = buildActSummaryPrompt({ actText: "0:10 a thing happened", actIndex: 0, actCount: 3, aiPreferences: guide });
+    expect(summary.user).toContain("The channel's own conventions — follow these as well:");
+    expect(summary.user).toContain(guide);
+    const refinement = buildRefinementPrompt({ span: { startSec: 20, endSec: 40 }, words: WORDS, aiPreferences: guide });
+    expect(refinement.user).toContain("The channel's own conventions — follow these as well:");
+    expect(refinement.user).toContain(guide);
+  });
+
   it("summarises one act with its text and position", () => {
     const prompt = buildActSummaryPrompt({ actText: "0:10 a thing happened", actIndex: 0, actCount: 3 });
     expect(prompt.user).toContain("act 1 of 3");

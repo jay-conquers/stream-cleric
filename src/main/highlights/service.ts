@@ -1341,7 +1341,7 @@ export class HighlightsService {
       }
       const input = this.timelineInput(dir, manifest, transcript, durationSec);
       const view = buildTimelineView(input, durationSec);
-      this.log(`span door: timeline for ${runId} is ${view.estTokens} estimated tokens (${view.overBudget ? "over" : "under"} budget)`);
+      this.log(`span door: attempting event spans for ${runId}, timeline ${view.estTokens} estimated tokens (${view.overBudget ? "over" : "under"} budget)`);
       const sourceName = sourceNameOf(primarySourceOf(manifest));
       const aiPreferences = this.settings().aiPreferences;
       const tasteExamples = this.tasteExamples(runId, manifest);
@@ -1354,6 +1354,7 @@ export class HighlightsService {
             actText: act.text,
             actIndex: act.index,
             actCount: act.count,
+            aiPreferences,
           }));
           summaries.push({
             index: act.index,
@@ -1371,7 +1372,8 @@ export class HighlightsService {
       }
       const reply = await this.callModel(target.connection, target.model, prompt);
       const checked = parseSpanReply(reply, durationSec, maxPicks);
-      this.log(`span door: ${checked.picks.length} span(s) accepted, ${checked.issues.length} refused for ${runId}`);
+      const proposed = checked.picks.length + checked.issues.length;
+      this.log(`span door: ${proposed} span(s) proposed, ${checked.picks.length} accepted, ${checked.issues.length} refused for ${runId}`);
       if (checked.picks.length === 0) return null;
 
       const words = transcript.flatMap((segment) => segment.words ?? []);
@@ -1389,6 +1391,7 @@ export class HighlightsService {
               span: original,
               words,
               frameTimes,
+              aiPreferences,
             }));
             const refined = parseRefinementReply(refinementReply, original, durationSec);
             if (refined) {
@@ -1475,7 +1478,10 @@ export class HighlightsService {
         const candidates = readCandidateList(priorDir);
         if (candidates.length === 0) continue;
         const picks = readSelection(priorDir).picks;
-        const segments = readTranscript(priorDir);
+        const clipTranscript = path.join(priorDir, "clip-transcript.json");
+        const segments = prior.sources[0]?.source.kind === "twitch-vod" && fs.existsSync(clipTranscript)
+          ? readTranscript(priorDir, "clip-transcript.json")
+          : readTranscript(priorDir);
         for (const candidate of candidates) {
           if (kept.length >= 3) break;
           if (picks.some((pick) => rangesShareMoreThanHalf(pick.startSec, pick.endSec, candidate.startSec, candidate.endSec))) {

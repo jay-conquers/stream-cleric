@@ -875,7 +875,10 @@ export function buildActSummaryPrompt(input: {
   /** Zero-based act position. */
   actIndex: number;
   actCount: number;
+  /** The channel's own style conventions (#633). Absent, empty, or whitespace-only adds nothing. */
+  aiPreferences?: string;
 }): SelectionPrompt {
+  const preferences = (input.aiPreferences ?? "").trim();
   return {
     system: "You summarise part of a stream recording for a clip-selection model. Reply in plain prose. You have no tools.",
     user: [
@@ -883,6 +886,7 @@ export function buildActSummaryPrompt(input: {
       "Keep every concrete event, joke, story beat, reaction, and payoff, with rough clock times when the timeline gives them.",
       "Do not invent anything the timeline does not support. Do not rate or choose clips; just say what happened.",
       "Keep it under 200 words.",
+      ...(preferences ? ["", "The channel's own conventions — follow these as well:", preferences] : []),
       "",
       "Timeline of this act:",
       input.actText,
@@ -904,7 +908,10 @@ export function buildRefinementPrompt(input: {
   words: readonly { start: number; end: number; word: string }[];
   /** Extracted frame timestamps in seconds, nearest the span's start/end. */
   frameTimes?: readonly number[];
+  /** The channel's own style conventions (#633). Absent, empty, or whitespace-only adds nothing. */
+  aiPreferences?: string;
 }): SelectionPrompt {
+  const preferences = (input.aiPreferences ?? "").trim();
   const from = Math.max(0, input.span.startSec - SPAN_REFINE_CONTEXT_SEC);
   const to = input.span.endSec + SPAN_REFINE_CONTEXT_SEC;
   const words = input.words
@@ -934,6 +941,7 @@ export function buildRefinementPrompt(input: {
       "- Start at the beginning of a sentence and end at the end of a sentence.",
       "- The refined span must stay inside the recording, be at least 10 seconds long, and overlap the proposed span.",
       "- It may be shorter or longer than the proposal; the words and frames decide.",
+      ...(preferences ? ["", "The channel's own conventions — follow these as well:", preferences] : []),
       ...(frameLines.length > 0 ? ["", ...frameLines] : []),
       "",
       "Reply with one JSON object and nothing else:",
