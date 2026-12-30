@@ -57,6 +57,7 @@ function readSettingsSource(): string {
     "src/renderer/components/settings/AccountsSection.tsx",
     "src/renderer/components/settings/ChatSection.tsx",
     "src/renderer/components/settings/HighlightsSection.tsx",
+    "src/renderer/components/settings/HostingSection.tsx",
     "src/renderer/components/settings/AppSection.tsx",
     "src/renderer/components/settings/IntegrationsSection.tsx",
     "src/renderer/components/settings/SupportSection.tsx",

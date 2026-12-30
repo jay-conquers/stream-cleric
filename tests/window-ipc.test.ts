@@ -283,6 +283,13 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:highlights-publish",
     "app:highlights-reveal",
   ],
+  cantrip: [
+    "app:cantrip-status",
+    "app:cantrip-begin-connect",
+    "app:cantrip-cancel-connect",
+    "app:cantrip-disconnect",
+    "app:cantrip-dismiss-notice",
+  ],
 };
 
 const WINDOW_CHANNELS = [
@@ -315,7 +322,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(245);
+    expect(seen.size).toBe(250);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

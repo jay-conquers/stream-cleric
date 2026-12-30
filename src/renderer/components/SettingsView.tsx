@@ -32,6 +32,7 @@ import { AccountsSection } from "./settings/AccountsSection";
 import { AppSection } from "./settings/AppSection";
 import { ChatSection } from "./settings/ChatSection";
 import { HighlightsSection } from "./settings/HighlightsSection";
+import { HostingSection } from "./settings/HostingSection";
 import { IntegrationsSection } from "./settings/IntegrationsSection";
 import { SupportSection } from "./settings/SupportSection";
 
@@ -679,6 +680,8 @@ export function SettingsView({
               <ChatSection />
 
               <HighlightsSection />
+
+              <HostingSection />
 
               <AppSection />
 

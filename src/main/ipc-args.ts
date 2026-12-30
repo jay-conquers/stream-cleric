@@ -46,6 +46,20 @@ export function asSettingsPatch(value: unknown): SettingsPatch {
   return patch;
 }
 
+/**
+ * Optional install label for `app:cantrip-begin-connect`. The window normally
+ * sends nothing and the service uses the machine's hostname. Anything else is
+ * dropped or refused here, before it reaches the control plane.
+ */
+export function asCantripInstallLabel(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw new Error("That install name cannot be used.");
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > 80) throw new Error("That install name is too long.");
+  return trimmed;
+}
+
 /** Arguments for `app:send-chat`. A missing object sends nowhere extra; the runtime then defaults Twitch on. */
 export function asDestinations(value: unknown): { twitch?: boolean; youtube?: boolean; kick?: boolean } | undefined {
   const row = asRecord(value);

@@ -92,6 +92,7 @@ const CHAT_SOCKET_PATHS = ["/ws", "/ws/chat"] as const;
 
 export class RuntimeCore {
   protected readonly fetchImpl: typeof fetch = fetch;
+  protected readonly openExternal?: (url: string) => Promise<void>;
   readonly settings: SettingsStore;
   readonly log: Logger;
   readonly version: string;
@@ -171,6 +172,7 @@ export class RuntimeCore {
   }) {
     this.version = deps.version ?? "0.34.0";
     this.fetchImpl = deps.fetchImpl ?? fetch;
+    this.openExternal = deps.openExternal;
     this.overlayRenderer = deps.overlayRenderer;
     this.log = new Logger(appLogPath(deps.dir));
     this.youtubeSend = youtubeDesk(deps.dir, { log: this.log, fetchImpl: deps.fetchImpl });

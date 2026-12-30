@@ -46,6 +46,7 @@ export const SECRET_FILE_NAMES = [
   "whisper-keys.json",
   "obs-websocket.json",
   "bot-link.json",
+  "cantrip-grant.json",
 ] as const;
 
 export interface SecretCipher {

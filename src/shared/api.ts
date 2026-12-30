@@ -45,6 +45,7 @@ import type { PoolCollection, PoolEntry, PoolMaterial, PoolRunState } from "./hi
 import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
 import type { DraftTitlesOutcome, HighlightsProposal, ProposeSelectionOutcome } from "./highlights-proposal";
 import type { HighlightsReviewView, HighlightsPublishResult } from "./highlights-review";
+import type { CantripStatus } from "./cantrip";
 import type {
   AppEvent,
   AppSnapshot,
@@ -537,4 +538,14 @@ export interface StreamClericApi {
   highlightsPublish(runId: string): Promise<HighlightsPublishResult>;
   /** Show one exported bundle (by its folder name) in the OS file manager. */
   highlightsReveal(runId: string, bundleName: string): Promise<void>;
+  /** Cantrip hosting connect state, and the plan when linked. */
+  cantripStatus(): Promise<CantripStatus>;
+  /** Start the device grant. The optional label is for tests and development. */
+  cantripBeginConnect(installLabel?: string): Promise<CantripStatus>;
+  /** Stop waiting for approval. Nothing is saved. */
+  cantripCancelConnect(): Promise<CantripStatus>;
+  /** Remove the local Cantrip grant. No server call. */
+  cantripDisconnect(): Promise<CantripStatus>;
+  /** Clear the one-shot notice. */
+  cantripDismissNotice(): Promise<CantripStatus>;
 }
