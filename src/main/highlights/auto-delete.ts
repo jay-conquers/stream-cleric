@@ -32,7 +32,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { CleanupDeleted, CleanupEvent, CleanupSkipped, HighlightsSettings, JobManifest } from "../../shared/highlights";
 import { parseReview, type HighlightsReview } from "../../shared/highlights-review";
-import { HighlightsJobStore } from "./job-store";
+import type { HighlightsJobStoreSeam } from "./job-store";
 import { readProtectedRecordingPaths } from "./pool";
 import { readReview, reviewPath } from "./review";
 import { canonicalRecordingPath } from "./source";
@@ -46,7 +46,7 @@ export interface SweepAutoDeleteOptions {
   /** The folder of run folders, read for the reference check. */
   runsRoot: string;
   /** The job store, for reading and durably writing manifests. */
-  store: HighlightsJobStore;
+  store: HighlightsJobStoreSeam;
   /** The settings the sweep acts on, read at sweep time. */
   settings: HighlightsSettings;
   /** The clock. */
