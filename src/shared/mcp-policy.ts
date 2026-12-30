@@ -285,9 +285,20 @@ export interface McpSceneMapInput {
   layoutId: string;
 }
 
+/**
+ * One span an agent proposes for a selection (#938), in the same shape a model
+ * reply's span has. The agent reads the transcript through
+ * `highlights_transcript_read` and submits these. Length is a prompt-level
+ * guide only: the planner never refuses a span for being outside 30–90s.
+ */
+export interface McpSelectionSpan {
+  startSec: number;
+  endSec: number;
+  reason: string;
+}
+
 export type McpCall =
-  | { tool: "sound_timer_test"; id: string }
-  | { tool: "tts_skip" }
+  | { tool: "sound_timer_test"; id: string }  | { tool: "tts_skip" }
   | { tool: "tts_pause" }
   | { tool: "tts_resume" }
   | { tool: "alert_skip" }
@@ -376,8 +387,10 @@ export type McpCall =
   | { tool: "highlights_titles_draft"; runId: string }
   | { tool: "highlights_export"; runId: string }
   | { tool: "highlights_proposal_submit"; runId: string; step: "selection"; candidateIds: string[] }
+  | { tool: "highlights_proposal_submit"; runId: string; step: "selection"; spans: McpSelectionSpan[] }
   | { tool: "highlights_proposal_submit"; runId: string; step: "titling"; titles: string[]; reelThumbnailLines: string[]; vodThumbnailLines: string[] }
   | { tool: "highlights_proposal_revise"; runId: string; step: "selection"; candidateIds: string[] }
+  | { tool: "highlights_proposal_revise"; runId: string; step: "selection"; spans: McpSelectionSpan[] }
   | { tool: "highlights_proposal_revise"; runId: string; step: "titling"; titles: string[]; reelThumbnailLines: string[]; vodThumbnailLines: string[] };
 
 /**
@@ -1077,6 +1090,29 @@ export function planHighlightsRunArgs(args: unknown): { ok: true; runId: string 
 }
 
 /**
+ * A transcript read (#938): the run id and an optional one-based page. No
+ * other key is accepted. A page that is not a whole number of at least 1 is
+ * refused rather than guessed; the desk clamps a page past the run's own
+ * count. The id rules are the run reads' own.
+ */
+export function planHighlightsTranscriptArgs(args: unknown): { ok: true; runId: string; page: number } | { ok: false; message: string } {
+  const row = asArgs(args);
+  if (!row || row === "refused") return { ok: false, message: "That run could not be found." };
+  if (Object.keys(row).some((key) => key !== "runId" && key !== "page")) return { ok: false, message: "That call is refused." };
+  const runId = safeId(row.runId);
+  if (runId === "refused") return { ok: false, message: "That call is refused." };
+  if (!runId) return { ok: false, message: "That run could not be found." };
+  let page = 1;
+  if (row.page !== undefined) {
+    if (typeof row.page !== "number" || !Number.isInteger(row.page) || row.page < 1) {
+      return { ok: false, message: "The transcript page must be a whole number from 1." };
+    }
+    page = row.page;
+  }
+  return { ok: true, runId, page };
+}
+
+/**
  * Display values resolved on the desk side for one call, from the same redacted
  * reads the read tools show. `name` is the rule name, redeem title, command or
  * timer name, or sound timer name for the tool being confirmed. `steps` is an
@@ -1567,7 +1603,7 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     case "highlights_proposal_submit": {
       const run = highlightRunPhrase(detail?.name, call.runId);
       if (call.step === "selection") {
-        const labels = detail?.pickLabels ?? call.candidateIds;
+        const labels = detail?.pickLabels ?? selectionProposalLabels(call);
         const named = labels.length > 0 ? ` ${labels.map((label) => `"${scrubPublicText(label, 40)}"`).join(", ")}` : "";
         return `${who} wants to submit the picks${named} for the highlights run "${run}" as your agent. You review them in the app, as with any picks.`;
       }
@@ -1581,7 +1617,7 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       // agent's landed work belong to the agent as such, not to one token, so
       // the token asking now may be a different one from the token that submitted.
       if (call.step === "selection") {
-        const labels = detail?.pickLabels ?? call.candidateIds;
+        const labels = detail?.pickLabels ?? selectionProposalLabels(call);
         const named = labels.length > 0 ? ` ${labels.map((label) => `"${scrubPublicText(label, 40)}"`).join(", ")}` : "";
         return `${who} wants to replace the picks${named} that your agent submitted for the highlights run "${run}" as your agent.`;
       }
@@ -2064,7 +2100,7 @@ function planHighlightsProposal(
 ): ActionPlan {
   const step = row.step === "selection" || row.step === "titling" ? row.step : null;
   const allowed = step === "selection"
-    ? ["runId", "step", "candidateIds"]
+    ? ["runId", "step", "candidateIds", "spans"]
     : step === "titling"
       ? ["runId", "step", "titles", "reelThumbnailLines", "vodThumbnailLines"]
       : ["runId", "step"];
@@ -2074,6 +2110,36 @@ function planHighlightsProposal(
   if (!runId) return incompleteAction("That run could not be found.");
   if (!step) return incompleteAction("Name the step: selection or titling.");
   if (step === "selection") {
+    const hasIds = row.candidateIds !== undefined;
+    const hasSpans = row.spans !== undefined;
+    if (hasIds === hasSpans) return incompleteAction("Name either candidate ids or spans, not both.");
+    if (hasSpans) {
+      // #938: an LLM-first agent's spans. They are shaped here and judged by
+      // the same shared span validator the service runs on a model's reply. No
+      // length rule lives here: 30–90s is a prompt-level guide.
+      if (!Array.isArray(row.spans)) return incompleteAction("Give the spans as a list.");
+      const spans: McpSelectionSpan[] = [];
+      for (const item of row.spans) {
+        const span = jsonObject(item);
+        if (!span) return incompleteAction("Give each span a start, an end, and a reason.");
+        const startSec = span.startSec;
+        const endSec = span.endSec;
+        if (typeof startSec !== "number" || !Number.isFinite(startSec)
+          || typeof endSec !== "number" || !Number.isFinite(endSec) || endSec <= startSec) {
+          return incompleteAction("Give each span a start and end in seconds, with the end after the start.");
+        }
+        if (typeof span.reason !== "string") return incompleteAction("Give each span a one-line reason.");
+        spans.push({ startSec, endSec, reason: scrubPublicText(span.reason, 200) });
+        if (spans.length > MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX) {
+          return incompleteAction(`A proposal keeps at most ${MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX} picks.`);
+        }
+      }
+      if (spans.length === 0) return incompleteAction("Name the moments to pick, in order.");
+      const call: McpCall = tool === "highlights_proposal_submit"
+        ? { tool: "highlights_proposal_submit", runId, step: "selection", spans }
+        : { tool: "highlights_proposal_revise", runId, step: "selection", spans };
+      return { ok: true, call };
+    }
     if (!Array.isArray(row.candidateIds)) return incompleteAction("Name the moments to pick, in order.");
     const candidateIds: string[] = [];
     for (const item of row.candidateIds) {
@@ -2084,7 +2150,10 @@ function planHighlightsProposal(
       candidateIds.push(item);
     }
     if (candidateIds.length === 0) return incompleteAction("Name the moments to pick, in order.");
-    return { ok: true, call: { tool, runId, step, candidateIds } };
+    const call: McpCall = tool === "highlights_proposal_submit"
+      ? { tool: "highlights_proposal_submit", runId, step: "selection", candidateIds }
+      : { tool: "highlights_proposal_revise", runId, step: "selection", candidateIds };
+    return { ok: true, call };
   }
   // Each list is capped by the lines that survive scrubbing, which are the lines the call carries on.
   const tooMany = (list: string): ActionPlan => incompleteAction(`A proposal keeps at most ${MCP_HIGHLIGHTS_PROPOSAL_LINES_MAX} ${list}.`);
@@ -2098,6 +2167,17 @@ function planHighlightsProposal(
   if (reelThumbnailLines.length > MCP_HIGHLIGHTS_PROPOSAL_LINES_MAX) return tooMany("reel thumbnail lines");
   if (vodThumbnailLines.length > MCP_HIGHLIGHTS_PROPOSAL_LINES_MAX) return tooMany("VOD thumbnail lines");
   return { ok: true, call: { tool, runId, step: "titling", titles, reelThumbnailLines, vodThumbnailLines } };
+}
+
+/**
+ * The labels a confirmation sentence shows for an agent's selection proposal
+ * (#938). Candidate ids keep their ids; a span names its range, so the sentence
+ * stays honest when there is no candidate list at all.
+ */
+function selectionProposalLabels(call: Extract<McpCall, { tool: "highlights_proposal_submit" | "highlights_proposal_revise" }>): string[] {
+  if (call.step !== "selection") return [];
+  if ("candidateIds" in call) return call.candidateIds;
+  return call.spans.map((span) => `${Math.round(span.startSec)}s–${Math.round(span.endSec)}s`);
 }
 
 /**

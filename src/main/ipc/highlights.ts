@@ -97,6 +97,7 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
   on("app:highlights-get", (id) => service.getRun(runId(id)));
   on("app:highlights-cancel", (id) => service.cancelRun(runId(id)));
   on("app:highlights-retry", (id) => service.retryStep(runId(id)));
+  on("app:highlights-run-script-picker", (id) => service.runScriptPicker(runId(id)));
   on("app:highlights-discard", (id) => service.discardRun(runId(id)));
   on("app:highlights-candidates", (id) => service.candidates(runId(id)));
   on("app:highlights-selection-get", (id) => service.readSelection(runId(id)));

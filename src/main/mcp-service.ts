@@ -190,6 +190,7 @@ export function boundDesk(read: () => McpReadDesk): McpReadDesk {
     highlightsSourceDurations: (paths) => forward(read().highlightsSourceDurations, paths),
     highlightsCandidateList: (runId) => forward(read().highlightsCandidateList, runId),
     highlightsCandidates: (runId) => forward(read().highlightsCandidates, runId),
+    highlightsTranscript: (runId, page) => forward(read().highlightsTranscript, runId, page),
     highlightsSelection: (runId) => forward(read().highlightsSelection, runId),
     highlightsProposal: (runId) => forward(read().highlightsProposal, runId),
     highlightsReview: (runId) => forward(read().highlightsReview, runId),

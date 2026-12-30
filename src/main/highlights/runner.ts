@@ -11,7 +11,7 @@ import path from "node:path";
 import { buildShortlist } from "../../shared/highlights-shortlist";
 import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence, ShortlistCandidate } from "../../shared/highlights-shortlist";
 import { mapSignalsToRecording, parseHighlightSignals, SIGNALS_BUCKET_MS, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
-import type { HighlightsSettings, JobManifest, JobSource, RunReport, RunSource } from "../../shared/highlights";
+import type { HighlightsSettings, JobManifest, JobSource, RunReport, RunSource, StepRecord } from "../../shared/highlights";
 import { concatList, intermediateArgs, normalizedIntermediateArgs, type RenderSpec, type RenderSpecSource } from "../../shared/highlights-render";
 import { snapPickRange } from "../../shared/highlights-snap";
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
@@ -25,6 +25,7 @@ import { readSelection } from "./selection";
 import { previewNameForPick, type HighlightPick } from "../../shared/highlights-selection";
 import { formatYmd, sourceDisplayName, sourceNameOf, sourceStartMsOf, sourceTitleOf, sourcesOf } from "./source";
 import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
+import { pickingDecisionLine, type HighlightsPickingDecision } from "../../shared/highlights-picking";
 import {
   CLIPS_CONFIRM_BUDGET_MS,
   CLIPS_DOWNLOAD_WINDOW_MS,
@@ -90,6 +91,12 @@ export interface HighlightsRunnerDeps {
   fetchImpl?: typeof fetch;
   /** A cancellable pause, used between clip confirm/download polls. Tests inject a fake. */
   delayMs?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /**
+   * The run's picker decision (#938). The service supplies it from the one
+   * shared decision function; the runner logs it and chooses whether the
+   * heuristic scan/shortlist steps run. Absent means today's script pipeline.
+   */
+  pickingDecision?: (manifest: JobManifest) => HighlightsPickingDecision;
 }
 
 const DEFAULT_STEP_TIMEOUT_MS = 30 * 60 * 1000;
@@ -131,6 +138,9 @@ const TRANSCRIPTION_UNAVAILABLE_CODES: ReadonlySet<WhisperCode> = new Set(["stal
 /** The done step's detail, and the run log line's sentence, for a signals-only run. */
 const SIGNALS_ONLY_DETAIL = "Skipped: transcription unavailable — signals only.";
 const SIGNALS_ONLY_SUMMARY = "The run finished without a transcript (transcription was unavailable), so candidates were built from activity signals alone.";
+
+/** The done step's detail for the two heuristic steps LLM-first mode stands down (#938). */
+export const LLM_SKIPPED_DETAIL = "Skipped: the model picks from the transcript.";
 
 /** The done step's detail when only some sources degraded: names them, never the whole run. */
 function someDegradedDetail(names: string[]): string {
@@ -179,6 +189,7 @@ export class HighlightsRunner {
   private readonly clips: ClipsProvider | undefined;
   private readonly fetchImpl: typeof fetch;
   private readonly delayMs: (ms: number, signal: AbortSignal) => Promise<void>;
+  private readonly pickingDecision: (manifest: JobManifest) => HighlightsPickingDecision;
   private readonly controllers = new Map<string, AbortController>();
   /**
    * Scheduled post-step sequences per run (#443 CP-5 Major 2 + SB2): the tail
@@ -206,6 +217,7 @@ export class HighlightsRunner {
     this.clips = deps.clips;
     this.fetchImpl = deps.fetchImpl ?? fetch;
     this.delayMs = deps.delayMs ?? defaultDelay;
+    this.pickingDecision = deps.pickingDecision ?? (() => ({ mode: "script", reason: "no-model-connected" }));
   }
 
   startRun(sourcePath: string): Promise<JobManifest> {
@@ -302,8 +314,35 @@ export class HighlightsRunner {
     });
   }
 
-  cancel(runId: string): Promise<JobManifest> {
-    this.controllers.get(runId)?.abort();
+  /**
+   * The explicit script-picker fallback (#938). Re-open the scan and shortlist
+   * steps that LLM-first mode skipped and run them, with the run's
+   * `scriptFallback` flag set so the shared decision reports
+   * `user-chose-script-after-failure`. Nothing calls this automatically; the
+   * page offers it only after a model failure, on the person's deliberate
+   * action.
+   */
+  runScriptPicker(runId: string): Promise<JobManifest> {
+    const manifest = this.store.read(runId);
+    if (!manifest) return Promise.reject(new Error("That run could not be found."));
+    const controller = new AbortController();
+    this.controllers.set(runId, controller);
+    const reopened: JobManifest = {
+      ...manifest,
+      report: undefined,
+      scriptFallback: true,
+      step: "scan",
+      steps: { ...manifest.steps, scan: { status: "pending" }, shortlist: { status: "pending" } },
+    };
+    this.log(`highlights script picker chosen for ${runId}`);
+    return this.store.write(reopened)
+      .then(() => this.execute(this.store.read(runId) ?? reopened, controller.signal))
+      .finally(() => {
+        this.controllers.delete(runId);
+      });
+  }
+
+  cancel(runId: string): Promise<JobManifest> {    this.controllers.get(runId)?.abort();
     const manifest = this.store.read(runId);
     if (!manifest) return Promise.reject(new Error("That run could not be found."));
     // A run is still live while prep is running (no report) or while a
@@ -493,7 +532,16 @@ export class HighlightsRunner {
   private async execute(manifest: JobManifest, signal: AbortSignal): Promise<JobManifest> {
     let current: JobManifest = { ...manifest };
     const artifacts: Record<string, string> = manifest.report?.artifacts ? { ...manifest.report.artifacts } : {};
-    const work: WorkStep[] = ["source", "transcribe", "scan", "shortlist"];
+    // #938: the run's picker is decided once, here, and logged with its
+    // reason. LLM-first runs never touch the heuristic picker: source and
+    // transcribe still run (the transcript is how the model reads the
+    // stream), while scan and shortlist stand down. A user's recorded script
+    // fallback always wins.
+    const decision = this.pickingDecision(current);
+    this.log(pickingDecisionLine(decision));
+    const work: WorkStep[] = decision.mode === "llm"
+      ? ["source", "transcribe"]
+      : ["source", "transcribe", "scan", "shortlist"];
     for (const step of work) {
       if (signal.aborted) return this.finish(current, artifacts, "cancelled", "This run was cancelled.", step, "Cancelled by the user.");
       if (current.steps[step].status === "done") continue;
@@ -509,13 +557,44 @@ export class HighlightsRunner {
         return current;
       }
     }
+    if (decision.mode === "llm") {
+      current = await this.closeHeuristicSteps(current);
+    }
     const quiet = readCandidates(path.join(this.store.dirOf(current.runId), "candidates.json")) === 0;
-    const summary = quiet
-      ? "The run finished. The stream was quiet, so there are no candidates."
-      : current.noTranscript
-        ? SIGNALS_ONLY_SUMMARY
-        : "The run finished and produced its shortlist.";
+    const summary = decision.mode === "llm"
+      ? "The run finished and is ready for the model to pick its clips from the transcript."
+      : quiet
+        ? "The run finished. The stream was quiet, so there are no candidates."
+        : current.noTranscript
+          ? SIGNALS_ONLY_SUMMARY
+          : "The run finished and produced its shortlist.";
     return this.finish(current, artifacts, "success", summary, undefined, "");
+  }
+
+  /**
+   * Record the two heuristic steps LLM-first mode skipped as done with an
+   * honest detail (#938). They stay retryable through the explicit script
+   * fallback, which resets them to pending.
+   */
+  private async closeHeuristicSteps(manifest: JobManifest): Promise<JobManifest> {
+    const now = this.now();
+    const done = (): StepRecord => ({
+      status: "done",
+      startedAt: now,
+      endedAt: now,
+      detail: LLM_SKIPPED_DETAIL,
+    });
+    const next: JobManifest = {
+      ...manifest,
+      heartbeat: now,
+      steps: {
+        ...manifest.steps,
+        scan: manifest.steps.scan.status === "done" ? manifest.steps.scan : done(),
+        shortlist: manifest.steps.shortlist.status === "done" ? manifest.steps.shortlist : done(),
+      },
+    };
+    await this.store.write(next);
+    return next;
   }
 
   private async runStep(manifest: JobManifest, step: WorkStep, runSignal: AbortSignal): Promise<{ manifest: JobManifest; artifact?: string; artifacts?: Record<string, string> }> {

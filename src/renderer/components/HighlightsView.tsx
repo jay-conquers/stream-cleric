@@ -23,6 +23,7 @@ import {
   type HighlightsSelection,
 } from "../../shared/highlights-selection";
 import { emptyProposal, type HighlightsProposal } from "../../shared/highlights-proposal";
+import { decideHighlightsPicking } from "../../shared/highlights-picking";
 import type { HighlightsAwaiting } from "../../shared/highlights-awaiting";
 import type { HighlightsReviewView } from "../../shared/highlights-review";
 import { plainIpcError } from "../../shared/ipc-error";
@@ -1822,6 +1823,7 @@ export function HighlightsView({
   const [tokenBusy, setTokenBusy] = useState(false);
   const [proposal, setProposal] = useState<HighlightsProposal | null>(null);
   const [proposeError, setProposeError] = useState("");
+  const [confirmScriptFallback, setConfirmScriptFallback] = useState(false);
   const [obs, setObs] = useState<ObsConnectionPublic | null>(null);
   // Door C (#753 MS-6): a multi-select layer over BOTH picker groups.
   const [multiSelect, setMultiSelect] = useState(false);
@@ -2514,6 +2516,15 @@ export function HighlightsView({
     selection: brainFor(highlights, connections ?? [], "selection"),
     titling: brainFor(highlights, connections ?? [], "titling"),
   };
+  // #938: the same shared decision the runner uses. In LLM-first mode the
+  // script candidate list is neither generated nor shown; the model's picks
+  // are the surface. A recorded script fallback switches this page back.
+  const picking = decideHighlightsPicking({
+    selectionBrain: brains.selection,
+    sourceCount: selectedRun?.sourceCount ?? 1,
+    scriptFallback: selectedRun?.scriptFallback === true,
+  });
+  const llmFirst = picking.mode === "llm";
   const obsNotice = highlightsObsNotice(obs);
 
   function proposeSelection(): void {
@@ -2533,6 +2544,28 @@ export function HighlightsView({
     }).catch((err: unknown) => {
       if (selectedRunRef.current !== runId) return;
       setProposeError(plainIpcError(err, "The picks could not be proposed."));
+    }).finally(() => {
+      setBusy("");
+    });
+  }
+
+  /**
+   * The explicit script-picker fallback (#938). It runs only after the person
+   * confirms; a failed model call never reaches for the script picker on its
+   * own.
+   */
+  function useScriptPicker(): void {
+    const bridge = api();
+    if (!bridge || !selectedRunId) return;
+    const runId = selectedRunId;
+    setConfirmScriptFallback(false);
+    setBusy("script-picker");
+    setProposeError("");
+    void bridge.highlightsRunScriptPicker(runId).then((view) => {
+      setRuns((current) => current ? current.map((run) => (run.runId === runId ? view : run)) : current);
+      loadShortlist(runId);
+    }).catch((err: unknown) => {
+      setError(plainIpcError(err, "The script picker could not run."));
     }).finally(() => {
       setBusy("");
     });
@@ -3125,7 +3158,7 @@ export function HighlightsView({
           </div>
         ) : activeCandidates === null ? (
           <p className="count">Loading the shortlist…</p>
-        ) : activeCandidates.candidates.length === 0 ? (
+        ) : !llmFirst && activeCandidates.candidates.length === 0 ? (
           <div className="alerts-empty" data-testid="highlights-quiet">
             <strong>This stream was quiet.</strong>
             <p className="form-note">No moments stood out enough to cut. That is a result, not an error — pick another recording or choose a different model and run it again.</p>
@@ -3155,10 +3188,32 @@ export function HighlightsView({
             ) : null}
             {brains.selection === "none" && connections !== null ? <p className="form-note" data-testid="highlights-selection-none">Selection is set to none: pick the moments by hand, or choose a model or your agent for it in Brains and model help.</p> : null}
             {proposeError ? <p className="form-error" data-testid="highlights-propose-error">{proposeError}</p> : null}
-            {picks.length === 0 ? (
-              <p className="form-note" data-testid="highlights-no-picks">No picks yet. Pick the moments worth cutting below.</p>
+            {llmFirst && proposeError ? (
+              <div className="banner" role="status" data-testid="highlights-script-fallback">
+                <p>
+                  The model did not pick, so the run is waiting and nothing was changed. Try the model again when
+                  the connection is back. If your provider is having problems, you can deliberately run the built-in
+                  script picker instead; it does not use your model.
+                </p>
+                <button
+                  type="button"
+                  className="ghost"
+                  data-testid="highlights-script-fallback-run"
+                  disabled={busy !== ""}
+                  onClick={() => setConfirmScriptFallback(true)}
+                >
+                  Run the script picker instead
+                </button>
+              </div>
             ) : null}
-            {activeCandidates?.groups && activeCandidates.groups.length > 1 ? (
+            {picks.length === 0 ? (
+              <p className="form-note" data-testid="highlights-no-picks">
+                {llmFirst
+                  ? "No picks yet. Ask the model to pull the moments straight from the transcript."
+                  : "No picks yet. Pick the moments worth cutting below."}
+              </p>
+            ) : null}
+            {!llmFirst && activeCandidates?.groups && activeCandidates.groups.length > 1 ? (
               activeCandidates.groups.map((group) => (
                 <CandidateGroupSection
                   key={group.key}
@@ -3188,7 +3243,7 @@ export function HighlightsView({
                 ))}
               </ul>
             )}
-            {activeCandidates?.groups && activeCandidates.groups.length > 1
+            {!llmFirst && activeCandidates?.groups && activeCandidates.groups.length > 1
               ? !activeCandidates.groups.some((group) => group.candidates.some((candidate) => !rejected.includes(candidateRejectionKey(candidate, multiSource))))
                 ? (
                   <div className="alerts-empty" data-testid="highlights-all-rejected">
@@ -3207,7 +3262,7 @@ export function HighlightsView({
                     </button>
                   </div>
                 ) : null
-              : visibleCandidates.length === 0 ? (
+              : !llmFirst && visibleCandidates.length === 0 ? (
                 <div className="alerts-empty" data-testid="highlights-all-rejected">
                   <p className="form-note">Every card was rejected.</p>
                   <button
@@ -3291,6 +3346,17 @@ export function HighlightsView({
           onRendered={noteReelRendered}
           onOpenThumbnailStyle={onOpenThumbnailStyle}
           thumbnailStyleActive={thumbnailStyleActive}
+        />
+      ) : null}
+
+      {confirmScriptFallback ? (
+        <ConfirmDialog
+          title="Run the script picker instead?"
+          message="The model did not pick. This runs the built-in script picker for this run: it makes the usual candidate list from audio and chat signals and does not use your model. Your current picks stay as they are until you choose from the candidates."
+          confirmLabel={busy === "script-picker" ? "Running…" : "Run the script picker"}
+          danger
+          onConfirm={useScriptPicker}
+          onCancel={() => setConfirmScriptFallback(false)}
         />
       ) : null}
 

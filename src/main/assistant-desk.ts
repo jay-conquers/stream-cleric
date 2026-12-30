@@ -235,6 +235,7 @@ export class AssistantDesk {
       highlightsSourceDurations: (paths) => this.highlightsService().sourceDurations(paths),
       highlightsCandidateList: (runId) => this.highlightsService().candidateList(runId),
       highlightsCandidates: (runId) => this.highlightsService().candidates(runId),
+      highlightsTranscript: (runId, page) => this.highlightsService().transcriptPage(runId, page),
       highlightsSelection: (runId) => this.highlightsService().readSelection(runId),
       highlightsProposal: (runId) => this.highlightsService().readProposal(runId),
       highlightsReview: (runId) => this.highlightsService().getReview(runId),

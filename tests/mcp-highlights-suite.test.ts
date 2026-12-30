@@ -14,6 +14,8 @@ import {
 import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import { defaultHighlights } from "../src/shared/highlights";
+import { HIGHLIGHTS_READ_TOOL_NAMES, HIGHLIGHTS_RUN_READ_TOOL_NAMES, READ_TOOL_NAMES } from "../src/shared/mcp-tools";
+import { toolClass } from "../src/shared/mcp-policy";
 import { defaultReview, type ReviewState } from "../src/shared/highlights-review";
 import type { ShortlistCandidate } from "../src/shared/highlights-shortlist";
 import { tempDir } from "./helpers/tmp";
@@ -223,6 +225,26 @@ function fake(over: { run?: RawRun | null; review?: RawReview | null } = {}): Fa
         thumbnail: { mime: "image/jpeg", bytes: new Uint8Array([1, 2, 3]) },
       })),
     }),
+    highlightsTranscript: (runId, page) => {
+      const rows = Array.from({ length: 70 }, (_, index) => ({
+        sourceKey: "s2",
+        sourceName: "Second /Users/alice/Recordings/secret.mp4",
+        startSec: index,
+        endSec: index + 1,
+        text: `line ${index} /Users/alice/Recordings/secret.txt`,
+      }));
+      const pageCount = 2;
+      const bounded = Math.min(Math.max(1, page), pageCount);
+      const start = (bounded - 1) * 60;
+      return {
+        runId,
+        page: bounded,
+        pageCount,
+        hasMore: bounded < pageCount,
+        durationSec: 70,
+        segments: rows.slice(start, start + 60),
+      };
+    },
     highlightsSelection: (runId) => selections.get(runId) ?? { version: 1, picks: [], updatedAt: 0 },
     highlightsProposal: () => ({
       version: 1,
@@ -392,6 +414,42 @@ describe("highlights reads", () => {
     expect(parsed.candidates[0]?.transcript).not.toContain("/Users/alice");
     expect(text).not.toContain("bytes");
     expect(text).not.toContain("/Users/alice");
+  });
+
+  it("reads the transcript in bounded pages with no path, and lists the tool as a read", async () => {
+    const f = fake();
+    const started = await start(f.desk);
+    const firstText = await call(started.port, started.token, "highlights_transcript_read", { runId: RUN });
+    const first = JSON.parse(firstText) as {
+      page: number;
+      pageCount: number;
+      hasMore: boolean;
+      segments: { sourceKey?: string; sourceName?: string; startSec: number; endSec: number; text: string }[];
+    };
+    expect(first.page).toBe(1);
+    expect(first.pageCount).toBe(2);
+    expect(first.hasMore).toBe(true);
+    expect(first.segments).toHaveLength(60);
+    expect(first.segments[0]?.sourceKey).toBe("s2");
+    expect(first.segments[0]?.text).not.toContain("/Users/alice");
+    expect(firstText).not.toContain("/Users/alice");
+
+    const secondText = await call(started.port, started.token, "highlights_transcript_read", { runId: RUN, page: 2 });
+    const second = JSON.parse(secondText) as { page: number; hasMore: boolean; segments: unknown[] };
+    expect(second.page).toBe(2);
+    expect(second.hasMore).toBe(false);
+    expect(second.segments).toHaveLength(10);
+
+    expect(await call(started.port, started.token, "highlights_transcript_read", { runId: RUN, page: 0 }))
+      .toBe("The transcript page must be a whole number from 1.");
+    expect(await call(started.port, started.token, "highlights_transcript_read", { runId: RUN, extra: 1 }))
+      .toBe("That call is refused.");
+
+    // The policy lists it as a read tool, and it is one any token may call.
+    expect(READ_TOOL_NAMES).toContain("highlights_transcript_read");
+    expect(HIGHLIGHTS_READ_TOOL_NAMES).toContain("highlights_transcript_read");
+    expect(HIGHLIGHTS_RUN_READ_TOOL_NAMES).toContain("highlights_transcript_read");
+    expect(toolClass("highlights_transcript_read")).toBe("read");
   });
 
   it("reads the saved selection as ordered ranges and nothing else", async () => {

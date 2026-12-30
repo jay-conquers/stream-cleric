@@ -24,6 +24,7 @@ import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
 import { ALERT_KINDS, type AlertKind, type AlertPlatforms } from "./alerts";
 import { HIGHLIGHT_STEPS, HIGHLIGHTS_AGENT_STEPS, HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_BRAINS, HIGHLIGHT_STEP_LABELS, HIGHLIGHTS_RUN_INDEX_REASON_MAX, type HighlightStepId, type HighlightsAgentStep, type HighlightsBrain, type RunStatus } from "./highlights";
 import { MAX_TITLE_OPTIONS, SELECTION_EXCERPT_MAX, TITLE_LINE_MAX } from "./highlights-proposal";
+import { HIGHLIGHTS_TRANSCRIPT_SEGMENT_MAX } from "./highlights-transcript";
 import type { ReviewState } from "./highlights-review";
 import type { CharacterVoiceStatus } from "./character-voice";
 import { normalizeCharacterVoiceId } from "./character-voice";
@@ -76,6 +77,7 @@ export const READ_TOOL_NAMES = [
   "highlights_run_read",
   "highlights_sources_read",
   "highlights_candidates_read",
+  "highlights_transcript_read",
   "highlights_selection_read",
   "highlights_proposal_read",
   "highlights_review_read",
@@ -85,15 +87,17 @@ export const READ_TOOL_NAMES = [
 ] as const;
 
 /**
- * The Highlights reads, and the five that name one run. The run reads take a
- * `runId`; the four that do not take no arguments. Kept here so the server,
- * the tests, and the docs agree on one list.
+ * The Highlights reads, and the six that name one run. The run reads take a
+ * `runId` (`highlights_transcript_read` also takes an optional page); the four
+ * that do not take no arguments. Kept here so the server, the tests, and the
+ * docs agree on one list.
  */
 export const HIGHLIGHTS_READ_TOOL_NAMES = [
   "highlights_runs_read",
   "highlights_run_read",
   "highlights_sources_read",
   "highlights_candidates_read",
+  "highlights_transcript_read",
   "highlights_selection_read",
   "highlights_proposal_read",
   "highlights_review_read",
@@ -104,6 +108,7 @@ export const HIGHLIGHTS_READ_TOOL_NAMES = [
 export const HIGHLIGHTS_RUN_READ_TOOL_NAMES = [
   "highlights_run_read",
   "highlights_candidates_read",
+  "highlights_transcript_read",
   "highlights_selection_read",
   "highlights_proposal_read",
   "highlights_review_read",
@@ -295,6 +300,7 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   highlights_run_read: "One highlights run's full view: id, status, source name, created time, current step, heartbeat, the delivery report with every artifact reduced to a file name, and, for a run waiting on the user's agent, which steps it waits on and since when. No file path.",
   highlights_sources_read: "The recordings folder listing and the archived sessions. Each recording carries its id, file name, size, recorded time, whether session signals sit beside it, and its compilation availability. Each session carries its id, start and end, bound VOD title and id when known, every run it belongs to, and its compilation availability. The listing's cannot-read note is included when present. The folder itself and every path stay in the app.",
   highlights_candidates_read: "One run's shortlist: candidate id, start, end, duration, score, signal reasons, seeds, a scrubbed transcript excerpt, whether a cached frame exists, and the candidate's source on a multi-source run. A multi-source run also summarizes each source in a group row — candidate count, duration, pick counts, and degraded state — never per-row pickable ids; the root candidate list is the only list selection picks resolve against. No frame bytes and no path.",
+  highlights_transcript_read: "One run's transcript in bounded pages: the recording's length, the page number and page count, whether another page follows, and each page's segments by start, end, and scrubbed text. A multi-stream run also labels each segment with its source's key and display name. The optional `page` argument starts at 1. No file path and no media bytes.",
   highlights_selection_read: "One run's current ordered picks, by start and end with each duration. No path.",
   highlights_proposal_read: "The run's proposal: proposed picks with reasons, drafted titles and thumbnail lines, and the connection label and model recorded with each. A half the user's agent submitted names the agent instead. No endpoint and no key.",
   highlights_review_read: "One run's review view: state, the two title lines, previews and the final reel by file name, the two thumbnail options by option, and, for a run waiting on the user's agent, which steps it waits on and since when. No media bytes and no path.",
@@ -2459,6 +2465,27 @@ export interface McpHighlightsCandidatesView {
   groups?: McpHighlightsCandidateGroup[];
 }
 
+/** One transcript segment, as the transcript read shows it. */
+export interface McpHighlightsTranscriptSegment {
+  /** Present on a multi-source run. */
+  sourceKey?: string;
+  /** Present on a multi-source run: the source's display name, never its path. */
+  sourceName?: string;
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+/** One bounded page of a run's transcript. */
+export interface McpHighlightsTranscriptPage {
+  runId: string;
+  page: number;
+  pageCount: number;
+  hasMore: boolean;
+  durationSec: number;
+  segments: McpHighlightsTranscriptSegment[];
+}
+
 /** One ordered pick, as the selection read shows it. */
 export interface McpHighlightsPickView {
   startSec: number;
@@ -2910,6 +2937,43 @@ export function redactHighlightsCandidates(input: unknown): McpHighlightsCandida
     durationSec: seconds(row.durationSec),
     candidates,
     ...(groups.length > 0 ? { groups } : {}),
+  };
+}
+
+/**
+ * One run's transcript page (#938). Each segment is rebuilt: its range, its
+ * scrubbed and capped text, and on a multi-stream run its source's key and
+ * display name. A segment with no usable range is dropped; nothing else from
+ * the desk's row is kept, so no path can ride along.
+ */
+export function redactHighlightsTranscript(input: unknown): McpHighlightsTranscriptPage {
+  const row = jsonObject(input) ?? {};
+  const runId = typeof row.runId === "string" ? row.runId.trim() : "";
+  const segments: McpHighlightsTranscriptSegment[] = [];
+  for (const item of arrayOf(row.segments)) {
+    const segment = jsonObject(item);
+    const startSec = seconds(segment?.startSec);
+    const endSec = seconds(segment?.endSec);
+    if (endSec <= startSec) continue;
+    const sourceKey = sourceKeyOf(segment?.sourceKey);
+    const sourceName = fileName(segment?.sourceName);
+    segments.push({
+      ...(sourceKey ? { sourceKey } : {}),
+      ...(sourceKey && sourceName ? { sourceName } : {}),
+      startSec,
+      endSec,
+      text: publicText(segment?.text, HIGHLIGHTS_TRANSCRIPT_SEGMENT_MAX),
+    });
+  }
+  const page = Math.max(1, wholeNumberOr(row.page, 1));
+  const pageCount = Math.max(1, wholeNumberOr(row.pageCount, 1));
+  return {
+    runId,
+    page: Math.min(page, pageCount),
+    pageCount,
+    hasMore: row.hasMore === true && page < pageCount,
+    durationSec: seconds(row.durationSec),
+    segments,
   };
 }
 

@@ -819,10 +819,13 @@ export interface SpanPromptInput {
 }
 
 /**
- * The event-span prompt (#903B). It reads a whole-run timeline (or, over
- * budget, a set of act summaries) and asks for complete events of ANY length
- * at least ten seconds. There is deliberately no 90-second ceiling and no
- * candidate-window rule; human review remains the guardrail.
+ * The event-span prompt (#903B, #938). It reads a whole-run timeline (or, over
+ * budget, a set of act summaries) and asks for spans pulled from the
+ * transcript. Thirty to ninety seconds is the strong default — the shape of a
+ * reel-ready clip — but it is a weighted guide, not an enforcement bound: a
+ * moment that needs less or more time may take it. Validation never rejects or
+ * force-refines a span for being outside that window; sentence snapping is the
+ * only mechanical change.
  *
  * The preferences block is the same block the existing prompts use, in the
  * same place, so a channel's standing brief shapes this door too. Taste
@@ -834,17 +837,17 @@ export function buildSpanPrompt(input: SpanPromptInput): SelectionPrompt {
   const acts = (input.actSummaries ?? []).filter((act) => act.summary.trim() !== "");
   const summaryMode = acts.length > 0;
   const lines = [
-    "Choose the event-length moments worth cutting from a stream recording.",
+    "Choose the moments worth cutting from a stream recording, reading the transcript itself.",
     input.sourceName ? `The recording is ${input.sourceName}.` : "",
     summaryMode
       ? "The recording is too long to read whole. Below are summaries of its half-hour acts, with each act's one-line stats. Use them to propose spans; the second pass will refine each boundary against the word-level transcript."
       : "Below is a timeline of the whole recording: one line per 30-second block with loudness, scenes, chat, and seed events, then that block's transcript.",
     "",
     "Rules:",
-    "- Prefer meaning over loudness. A joke, a story beat, a reaction, or a payoff beats a loud noise.",
-    "- Prefer complete events over fragments: a whole boss fight, a whole story, a whole argument and its resolution.",
-    "- A span may be any length of at least 10 seconds. There is NO 90-second limit on this door; an event may run for several minutes.",
-    "- The only bounds are the recording itself: start at or after 0, end at or before the recording's end.",
+    "- Pull clips straight from the transcript. Prefer meaning over loudness: a joke, a story beat, a reaction, or a payoff beats a loud noise.",
+    "- Aim for 30 to 90 seconds. That is the weighted guide, not a hard limit: it is the tight, reel-ready shape most moments take.",
+    "- If a moment is good but needs less or more time to land completely, take the time it needs. Go under 30 seconds or over 90 when the moment itself warrants it.",
+    "- Prefer complete moments over fragments: a whole story, a whole argument and its resolution, the setup and the payoff.",
     "- Start and end on sentence boundaries when one is close, so the clip opens and closes cleanly.",
     "- Build a story order: the hook first, the payoff last.",
     "- The reason is one short line, in plain language, without quotes.",
@@ -852,7 +855,7 @@ export function buildSpanPrompt(input: SpanPromptInput): SelectionPrompt {
     ...(examples.length > 0 ? ["", "Examples from earlier runs of this recording — kept moments were cut, cut moments were not:", ...examples] : []),
     "",
     "Reply with one JSON object and nothing else:",
-    '{"spans":[{"startSec":12,"endSec":345,"reason":"the whole boss fight"}]}',
+    '{"spans":[{"startSec":42,"endSec":118,"reason":"the story and its payoff"}]}',
     "",
     summaryMode ? "Act summaries:" : "Timeline:",
   ].filter(Boolean);
@@ -864,7 +867,7 @@ export function buildSpanPrompt(input: SpanPromptInput): SelectionPrompt {
     lines.push(input.timelineText ?? "");
   }
   return {
-    system: "You choose event-length highlight moments for a streamer. Reply with one JSON object and nothing else. You have no tools.",
+    system: "You choose highlight moments for a streamer by reading the recording's transcript. Reply with one JSON object and nothing else. You have no tools.",
     user: lines.join("\n").trim(),
   };
 }
