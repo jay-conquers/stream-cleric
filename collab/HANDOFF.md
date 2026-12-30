@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-29 — Muse coordinator — v0.48.0 released
+
+- **Release:** v0.48.0 (tag on 003d033, bump commit touching the usual six files). Release workflow run 52676069893 fully green: gate, windows, macos, appimage, publish all success. Release page live, not draft: StreamCleric-0.48.0.AppImage (sha256 b341c02767feb849982395a44198fd00ee57b8181fa6bf455a5f71d27caefcfd), win-x64 exe, mac-arm64 dmg, SHA256SUMS.txt.
+- **Contents:** the Dec 29 post-test cleanup wave — #938 LLM-first picking (PR #942), #443 clip-pull completion (#943), #934 content-start boundary (#944), #937/#933/#935 render honesty + footer + pick Remove (#941), #936 thumbnails.set endpoint (#940), #929 placement + #930 top panel side (#947), #939 publish panel split (#948). Changelog entry in CHANGELOG.md under 0.48.0.
+- **Arch PC install:** ~/Applications now holds StreamCleric-0.48.0.AppImage (hash verified in place; asar reports 0.48.0) and StreamCleric-0.47.3.AppImage (fresh download, hash 5029ba12... verified) as the kept previous. The stale-named StreamCleric-0.31.1.AppImage (its asar actually reported 0.47.1) and StreamCleric.AppImage.previous were moved to the freedesktop Trash, and stream-cleric.desktop now points at 0.48.0. The still-running instance is the old build until next launch.
+
+---
+
 ## 2026-12-29 — Flash (build) / Muse coordinator (audit) — #939 publish Thumbnails panel split (PR #948, merged)
 
 - **What changed:** the publish Thumbnails panel is two self-contained sections — Reel (top, always visible) owning its line field, draft chips, and generated options; VOD (bottom, native details, collapsed by default, summary VOD (optional)) owning the title field + title chips, line field + line chips, and its generated options. The shared Model drafts block is gone; Draft titles stays one model call whose chips land in their own sections. Layout/ownership only — drafting, generation, choosing, and publish semantics unchanged. VOD collapse is session-local (per selected run), nothing persisted.
