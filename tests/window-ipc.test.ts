@@ -294,6 +294,8 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:cantrip-abandon-hosted",
     "app:cantrip-convert-preview",
     "app:cantrip-convert-hosted",
+    "app:cantrip-pool-keep",
+    "app:cantrip-pool-sync",
   ],
 };
 
@@ -327,7 +329,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(255);
+    expect(seen.size).toBe(257);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

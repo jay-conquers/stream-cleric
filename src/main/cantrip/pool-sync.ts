@@ -339,6 +339,11 @@ export class CantripPoolSync {
     try {
       const view = await client.syncPool({ entries, deletedEntryRefs: deleted });
       this.adopt(view);
+      // A tombstoned or otherwise vanished entry is gone from the server view;
+      // drop its local record so the next sync does not re-send the tombstone.
+      for (const entryRef of Object.keys(this.ledger.entries)) {
+        if (!localRefs.has(entryRef)) delete this.ledger.entries[entryRef];
+      }
       this.ledger.deletedEntryRefs = [];
       this.ledger.adoptions = {};
       this.ledger.pending = false;
