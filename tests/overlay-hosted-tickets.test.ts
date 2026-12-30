@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   CLAIM_TICKET_MAX_TTL_S,
   createTicketSigner,
+  MAX_TICKET_TTL_S,
   TICKET_EXPIRY_LEEWAY_S,
   type TicketClaims,
   type TicketSigner,
@@ -195,10 +196,24 @@ describe("W3.1 claim tickets", () => {
     expect(h.signer.verifyClaimTicket(rawToken({ v: 1, scp: "doc", exp: NOW + 3600, tnt: TENANT, ep: 7 }, OTHER_KEY))).toBeNull();
   });
 
-  it("rejects an exp beyond the claim bound and one expired past the leeway", () => {
+  it("accepts the claim bound plus leeway and rejects one second beyond, and one expired past the leeway", () => {
     const h = hosted();
-    const tooLong = rawToken({ v: 1, scp: "doc", exp: NOW + CLAIM_TICKET_MAX_TTL_S + 1, tnt: TENANT, ep: 7 });
-    expect(h.signer.verifyClaimTicket(tooLong)).toBeNull();
+    const atBound = rawToken({
+      v: 1,
+      scp: "doc",
+      exp: NOW + CLAIM_TICKET_MAX_TTL_S + TICKET_EXPIRY_LEEWAY_S,
+      tnt: TENANT,
+      ep: 7,
+    });
+    expect(h.signer.verifyClaimTicket(atBound)).not.toBeNull();
+    const pastBound = rawToken({
+      v: 1,
+      scp: "doc",
+      exp: NOW + CLAIM_TICKET_MAX_TTL_S + TICKET_EXPIRY_LEEWAY_S + 1,
+      tnt: TENANT,
+      ep: 7,
+    });
+    expect(h.signer.verifyClaimTicket(pastBound)).toBeNull();
     const expired = rawToken({ v: 1, scp: "doc", exp: NOW - TICKET_EXPIRY_LEEWAY_S - 1, tnt: TENANT, ep: 7 });
     expect(h.signer.verifyClaimTicket(expired)).toBeNull();
   });
@@ -219,5 +234,37 @@ describe("W3.1 claim tickets", () => {
     const d = desktop();
     const token = rawToken({ v: 1, scp: "doc", exp: NOW + 3600, tnt: TENANT, ep: 7 });
     expect(d.signer.verifyClaimTicket(token)).toBeNull();
+  });
+});
+
+describe("W3.5 hosted maximum-lifetime ceiling (F8)", () => {
+  it("accepts a non-claim hosted ticket at MAX_TICKET_TTL_S + 30 and rejects one second beyond", () => {
+    const h = hosted();
+    const atBound = rawToken({
+      v: 1,
+      scp: "chat",
+      exp: NOW + MAX_TICKET_TTL_S + TICKET_EXPIRY_LEEWAY_S,
+      tnt: TENANT,
+      ep: 7,
+    });
+    expect(h.signer.verify(atBound)).not.toBeNull();
+    const pastBound = rawToken({
+      v: 1,
+      scp: "chat",
+      exp: NOW + MAX_TICKET_TTL_S + TICKET_EXPIRY_LEEWAY_S + 1,
+      tnt: TENANT,
+      ep: 7,
+    });
+    expect(h.signer.verify(pastBound)).toBeNull();
+  });
+
+  it("leaves the desktop verifier without a maximum-lifetime ceiling", () => {
+    const d = desktop();
+    // A desktop token has no tnt/ep, and the hosted-only ceiling does not apply.
+    const beyond = rawToken({ v: 1, scp: "chat", exp: NOW + MAX_TICKET_TTL_S + TICKET_EXPIRY_LEEWAY_S + 1 });
+    expect(d.signer.verify(beyond)).not.toBeNull();
+    // The strict expiry posture is still exactly as before.
+    const expired = rawToken({ v: 1, scp: "chat", exp: NOW - 1 });
+    expect(d.signer.verify(expired)).toBeNull();
   });
 });

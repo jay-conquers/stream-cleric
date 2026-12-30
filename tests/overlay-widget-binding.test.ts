@@ -81,7 +81,7 @@ function layoutFile(widgetId: string, secondId?: string): unknown {
   };
 }
 
-function writePackage(dir: string): void {
+function writePackage(dir: string, assets: string[] = []): void {
   const root = path.join(dir, "widgets", "example.goal-bar", "1.2.0");
   fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(path.join(root, "manifest.json"), JSON.stringify({
@@ -99,11 +99,16 @@ function writePackage(dir: string): void {
     entry: { html: "widget.html", css: "widget.css", js: "widget.js" },
     fields: [],
     permissions: [],
-    assets: [],
+    assets,
   }));
   fs.writeFileSync(path.join(root, "widget.html"), "<p>Goal</p>");
   fs.writeFileSync(path.join(root, "widget.css"), "p{}");
   fs.writeFileSync(path.join(root, "widget.js"), "console.log('goal');\n");
+  for (const asset of assets) {
+    const file = path.join(root, asset);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `asset:${asset}`);
+  }
 }
 
 interface Sent {
@@ -304,6 +309,61 @@ describe("SA-2 serve no-data verification", () => {
     const { host } = makeHost(dir);
     const granted = await host.serve(`/overlay/widget/${WIDGET_ID}`);
     expect(granted.status).toBe(401);
+  });
+});
+
+describe("W3.5 hosted widget asset credential (F7)", () => {
+  const ASSET = "assets/logo.png";
+  const ASSET_PATH = encodeURIComponent(ASSET);
+
+  it("requires the same instance/aud doc credential as the document when hosted", async () => {
+    const dir = tmpdir();
+    writePackage(dir, [ASSET]);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    const s = signer();
+    const { host } = makeHost(dir, { signer: () => s, hosted: true });
+    const pathname = `/overlay/widget/${WIDGET_ID}/asset/${ASSET_PATH}`;
+
+    expect((await host.serve(pathname)).status).toBe(401);
+    // A frame-stamp widget ticket never authorizes an asset.
+    expect((await host.serve(pathname, undefined, s.mintWidgetTicket(WIDGET_ID, "client"))).status).toBe(401);
+    // A doc credential bound to another widget document does not either.
+    expect((await host.serve(pathname, undefined, s.mintWidgetDocTicket(WIDGET_ID_B))).status).toBe(401);
+
+    const ok = await host.serve(pathname, undefined, s.mintWidgetDocTicket(WIDGET_ID));
+    expect(ok.status).toBe(200);
+    expect(ok.body.toString("utf8")).toBe(`asset:${ASSET}`);
+  });
+
+  it("serves desktop assets with no credential, exactly as before", async () => {
+    const dir = tmpdir();
+    writePackage(dir, [ASSET]);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    const { host } = makeHost(dir);
+    const res = await host.serve(`/overlay/widget/${WIDGET_ID}/asset/${ASSET_PATH}`);
+    expect(res.status).toBe(200);
+    expect(res.body.toString("utf8")).toBe(`asset:${ASSET}`);
+  });
+
+  it("puts the held doc credential on hosted widget-load asset URLs", async () => {
+    const dir = tmpdir();
+    writePackage(dir, [ASSET]);
+    await saveOverlayLayout(dir, layoutFile(WIDGET_ID));
+    const s = signer();
+    const { host, sent } = makeHost(dir, { signer: () => s, hosted: true });
+    host.mintTicketsFor("client");
+    const tickets = (sent.find((row) => row.event.type === "widget-tickets")?.event.tickets ?? []) as { ticket: string; doc: string }[];
+    const entry = tickets[0];
+    expect(entry?.doc).toBeTruthy();
+
+    host.handleText("client", widgetUp(WIDGET_ID, { v: 1, type: "ready" }, entry?.ticket, WIDGET_ID));
+    const load = widgetDownEvents(sent, "widget-load")[0];
+    const files = (load?.event.files ?? []) as { url: string }[];
+    const asset = files.find((file) => file.url.includes(`/asset/${ASSET_PATH}`));
+    expect(asset?.url).toBe(`/overlay/widget/${WIDGET_ID}/asset/${ASSET_PATH}?doc=${encodeURIComponent(entry?.doc ?? "")}`);
+
+    // The URL the shell fetches authorizes through the same asset path.
+    expect((await host.serve(`/overlay/widget/${WIDGET_ID}/asset/${ASSET_PATH}`, undefined, entry?.doc)).status).toBe(200);
   });
 });
 

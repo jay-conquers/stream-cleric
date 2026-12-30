@@ -3,7 +3,7 @@ import type { ConfigGuard } from "../shared/config-guard";
 import { overlayLayer } from "./redeems/combined-overlay";
 import { resolveLayout, type ResolvedLayout } from "../shared/overlay-layout";
 import { readOverlayLayout } from "./overlay-layout";
-import { PAGE_TICKETS_SENTINEL, type Scope, type TicketBindings, type TicketClaims, type TicketSigner } from "./overlay-tickets";
+import { hasClaimTicketShape, PAGE_TICKETS_SENTINEL, type Scope, type TicketBindings, type TicketClaims, type TicketSigner } from "./overlay-tickets";
 import type { OverlayServerAuth } from "./server";
 
 /**
@@ -194,21 +194,45 @@ export function applyPageTickets(html: string, tickets: Record<string, string>):
 }
 
 /**
- * Admit one redeem-media or shoutout-clip GET (W3.4). Hosted runtimes require
- * the `doc` credential the alerts page appends to those URLs: the hosted
- * signer verifies signature, `tnt`, `ep`, and expiry with its 30 s leeway, and
- * the claim's scope must be exactly `doc`. Missing or invalid is a refusal
- * before any media lookup, so a prober learns nothing about file existence.
+ * The page audiences the two media routes serve (W3.4/W3.5). The alerts script
+ * runs on the standalone alerts page and inside the combined page, so those are
+ * the only `aud` values a media credential may carry.
+ */
+const MEDIA_DOC_AUDIENCES: ReadonlySet<string> = new Set([
+  documentAudience("alerts"),
+  documentAudience("combined"),
+]);
+
+/**
+ * Admit one redeem-media or shoutout-clip GET (W3.4/W3.5). Hosted runtimes
+ * require the `doc` credential the alerts page appends to those URLs.
  *
- * Desktop wiring has no hosted flag, so every media request is admitted exactly
- * as before — no credential is read and no behavior changes.
+ * Two credential shapes are accepted, each through its own verifier:
+ * - a claim ticket (exact `{v, scp, tnt, ep, exp}` key set) is admitted only
+ *   through the hosted claim verifier, so a present-but-invalid claim ticket
+ *   cannot fall through to the ordinary doc check;
+ * - any other ticket must be a `doc` credential whose `aud` is one of the page
+ *   audiences the media routes serve. A foreign or missing `aud` is refused.
+ *
+ * Missing or invalid is a refusal before any media lookup, so a prober learns
+ * nothing about file existence. Desktop wiring has no hosted flag, so every
+ * media request is admitted exactly as before — no credential is read and no
+ * behavior changes.
  */
 export function mediaTicketAllowed(auth: OverlayServerAuth, url: URL): boolean {
   if (!auth.hosted) return true;
   const token = url.searchParams.get("doc");
   if (!token) return false;
+  if (hasClaimTicketShape(token)) {
+    if (!auth.verifyClaimTicket) return false;
+    const claims = auth.verifyClaimTicket(token);
+    return !!claims && claims.scp === "doc";
+  }
   const claims = auth.signer().verify(token);
-  return !!claims && claims.scp === "doc";
+  return !!claims
+    && claims.scp === "doc"
+    && typeof claims.aud === "string"
+    && MEDIA_DOC_AUDIENCES.has(claims.aud);
 }
 
 /**

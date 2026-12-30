@@ -265,6 +265,8 @@ export class RuntimeCore {
         {
           host: hosted.bind,
           guard: { mode: "hosted", publicHostname: hosted.hostname },
+          // A hosted tenant must never drift to another port behind the gateway.
+          strictPort: true,
           auth: {
             signer: () => hostedSigner,
             verifyClaimTicket: (token) => hostedSigner.verifyClaimTicket(token),

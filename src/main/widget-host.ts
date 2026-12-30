@@ -67,6 +67,12 @@ interface Session {
  */
 export interface WidgetAuth {
   signer: () => TicketSigner;
+  /**
+   * True only on a hosted runtime (W3.5/F7). Hosted package assets require the
+   * same per-instance `doc` credential the document branch requires; desktop
+   * construction omits this, so asset GETs stay uncredentialed as before.
+   */
+  hosted?: boolean;
 }
 
 interface Located {
@@ -297,7 +303,7 @@ export class WidgetHost {
     for (const session of this.sessionsFor(instanceId)) {
       const located = this.locate(instanceId, session.clientId);
       if (!located) continue;
-      const built = this.payload(located, "widget-settings");
+      const built = this.payload(located, "widget-settings", [], session.clientId);
       this.down(session.clientId, instanceId, built.message, built.files);
     }
   }
@@ -375,7 +381,7 @@ export class WidgetHost {
     } catch {
       return Promise.resolve(empty(404));
     }
-    return this.asset(asset[1].toLowerCase(), name);
+    return this.asset(asset[1].toLowerCase(), name, credential);
   }
 
   private dispatch(clientId: string, located: Located, command: WidgetCommand, refresh = false): void {
@@ -393,7 +399,7 @@ export class WidgetHost {
       const recents = allowed.includes("events") ? this.deps.recents().slice(-25) : [];
       const session: Session = { clientId, instanceId: located.id, seen: new Set(recents.map((event) => event.id)) };
       this.sessions.set(sessionKey(clientId, located.id), session);
-      const built = this.payload(located, "widget-load", recents);
+      const built = this.payload(located, "widget-load", recents, clientId);
       const fonts = this.fontGrant(located);
       this.down(clientId, located.id, built.message, built.files, fonts);
       this.postLive(session, allowed, this.currentLive(clientId));
@@ -443,13 +449,13 @@ export class WidgetHost {
     }
     if (command.type === "play-sound") {
       if (!allowed.includes("audio") || !this.allow(`${located.id}:audio`, 4)) return;
-      const target = this.soundTarget(located, command.asset);
+      const target = this.soundTarget(located, command.asset, clientId);
       if (!target) return;
       this.deps.send(clientId, { type: "widget-play", id: located.id, url: target.url, volume: target.volume });
     }
   }
 
-  private payload(located: Located, type: "widget-load" | "widget-settings", recents: StreamEvent[] = []): { message: Record<string, unknown>; files: ShellFile[] } {
+  private payload(located: Located, type: "widget-load" | "widget-settings", recents: StreamEvent[] = [], clientId = ""): { message: Record<string, unknown>; files: ShellFile[] } {
     const fieldData: Record<string, unknown> = {};
     const files: ShellFile[] = [];
     const seen = new Set<string>();
@@ -476,7 +482,7 @@ export class WidgetHost {
     const assets: Record<string, string> = {};
     for (const name of located.manifest.assets) {
       assets[name] = name;
-      files.push({ name, url: `/overlay/widget/${located.id}/asset/${encodeURIComponent(name)}`, mime: assetMime(name) });
+      files.push({ name, url: this.assetUrl(located.id, clientId, name), mime: assetMime(name) });
     }
     const message: Record<string, unknown> = {
       v: 1,
@@ -493,7 +499,7 @@ export class WidgetHost {
     return { message, files };
   }
 
-  private soundTarget(located: Located, asset: string): { url: string; volume: number } | null {
+  private soundTarget(located: Located, asset: string, clientId: string): { url: string; volume: number } | null {
     const volume = volumeOf(located.manifest.fields, located.settings, located.manifest.version);
     if (MEDIA_ID.test(asset)) {
       const field = located.manifest.fields.find((item) => item.type === "sound" && located.settings[item.id] === asset);
@@ -501,9 +507,21 @@ export class WidgetHost {
       return { url: `/overlay/layout-media/${asset}`, volume };
     }
     if (located.manifest.assets.includes(asset) && AUDIO.test(asset)) {
-      return { url: `/overlay/widget/${located.id}/asset/${encodeURIComponent(asset)}`, volume };
+      return { url: this.assetUrl(located.id, clientId, asset), volume };
     }
     return null;
+  }
+
+  /**
+   * A hosted asset URL carries the held per-instance `doc` credential so the
+   * parent shell's fetch presents it (W3.5/F7). Desktop has no hosted flag and
+   * no doc credential, so the URL is returned exactly as before.
+   */
+  private assetUrl(instanceId: string, clientId: string, name: string): string {
+    const path = `/overlay/widget/${instanceId}/asset/${encodeURIComponent(name)}`;
+    if (!this.deps.auth.hosted || !clientId) return path;
+    const doc = this.deliveredDocs.get(sessionKey(clientId, instanceId));
+    return doc ? `${path}?doc=${encodeURIComponent(doc)}` : path;
   }
 
   private async document(instanceId: string, credential?: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
@@ -522,7 +540,12 @@ export class WidgetHost {
     return { status: 200, headers: { ...widgetDocumentHeaders(), "Content-Length": String(body.length) }, body };
   }
 
-  private async asset(instanceId: string, name: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+  private async asset(instanceId: string, name: string, credential?: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+    // Hosted assets carry the same authority as the widget document (W3.5/F7):
+    // a `doc` credential bound to exactly this instance's document. The check
+    // runs before any layout/file lookup, so a refusal leaks no asset names.
+    // Desktop construction has no hosted flag and serves assets as before.
+    if (this.deps.auth.hosted && !this.documentAuthorized(instanceId, credential)) return empty(401);
     const located = this.locate(instanceId, null);
     if (!located || !located.manifest.assets.includes(name)) return empty(404);
     const bytes = await readPackageBytesAsync(this.deps.dir, located.packageId, located.version, name);

@@ -43,7 +43,7 @@ apply that table to the code:
 | 2 | GET | `/overlay/chat` | `src/main/stages/chat.ts` | same as `/overlay` | document |
 | 3 | GET | `/overlay/alerts` | `src/main/redeems/engine.ts` | same as `/overlay` | document |
 | 4 | GET | `/overlay/tts` | `src/main/stages/chat.ts` | same as `/overlay` | document |
-| 5 | GET | `/overlay/widget/` (prefix) | `src/main/stages/chat.ts` → `WidgetHost.serve` | `?ticket=`/`?doc=`; `WidgetHost` requires a `doc` ticket bound to `inst` + widget audience | document |
+| 5 | GET | `/overlay/widget/` (prefix) | `src/main/stages/chat.ts` → `WidgetHost.serve` | `?ticket=`/`?doc=`; `WidgetHost` requires a `doc` ticket bound to `inst` + widget audience; hosted also requires it on `/asset/` GETs (W3.5) | document |
 | 6 | GET | `/overlay/tts-audio/` (prefix) | `src/main/stages/chat.ts` | `?ticket=` with `scp === "tts"`, else empty 401 | credential-required media |
 | 7 | GET | `/overlay/tts-card` | `src/main/stages/chat.ts` | none (serves the configured TTS card image) | enumerated static |
 | 8 | GET | `/overlay/layout-media/` (prefix) | `src/main/stages/chat.ts` → `serveLayoutMedia` | none (128-bit layout media ids) | enumerated static |
@@ -52,8 +52,8 @@ apply that table to the code:
 | 11 | GET | `/overlay/timer-sound/` (prefix) | `src/main/sound-timers/engine.ts` | none (sound-timer media; id-keyed) | enumerated static |
 | 12 | GET | `/overlay/action-sound/` (prefix) | `src/main/actions/overlay-sound.ts` | none (held action audio; id + TTL) | enumerated static |
 | 13 | GET | `/overlay/action-clip/` (prefix) | `src/main/actions/overlay-sound.ts` | none (held action clip; id + TTL) | enumerated static |
-| 14 | GET | `/overlay/media/` (prefix) | `src/main/redeems/engine.ts` (`serveMedia`) | none on desktop (reward id; optional `?job=` binding); hosted requires `?doc=` for scope `doc` (W3.4) | credential-required media |
-| 15 | GET | `/overlay/shoutout-clip/` (prefix) | `src/main/shoutout-clips.ts` (`serve`) | none on desktop (128-bit random id, expiring); hosted requires `?doc=` for scope `doc` (W3.4) | credential-required media |
+| 14 | GET | `/overlay/media/` (prefix) | `src/main/redeems/engine.ts` (`serveMedia`) | none on desktop (reward id; optional `?job=` binding); hosted requires `?doc=` whose `aud` is `alerts` or `combined`, or a claim ticket verified through the claim path (W3.5; refreshed by the alerts socket's `doc` refresh) | credential-required media |
+| 15 | GET | `/overlay/shoutout-clip/` (prefix) | `src/main/shoutout-clips.ts` (`serve`) | none on desktop (128-bit random id, expiring); hosted requires the same `?doc=` audience binding or claim ticket (W3.5) | credential-required media |
 | 16 | GET | `/emote/` (prefix) | `src/main/runtime-core.ts` (`registerEmoteRoute`) | none (emote image hash) | enumerated static |
 | 17 | GET | `/overlay/socket-status` | `src/main/server.ts` (`handleSocketStatus`) | `?ticket=` scope ticket for `?path=`; per-path 30/min probe budget; 401/503/204 | socket |
 | 18 | GET/POST/DELETE | `/mcp` | `src/main/mcp-server.ts` (`syncMcpRoute`) | MCP bearer token + grants (not an overlay credential) | never-proxy |
