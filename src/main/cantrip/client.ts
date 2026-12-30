@@ -26,6 +26,15 @@ import type {
   CantripUploadDeclaration,
   CantripUploadTarget,
 } from "../../shared/cantrip";
+import type {
+  CantripPoolEntryView,
+  CantripPoolFingerprint,
+  CantripPoolKeepInput,
+  CantripPoolKeepTarget,
+  CantripPoolQuota,
+  CantripPoolSyncInput,
+  CantripPoolView,
+} from "../../shared/cantrip-pool";
 import type { WireManifest } from "../../shared/highlights-wire";
 
 /** The shipped control-plane host. Deployment owns this one constant. */
@@ -318,6 +327,80 @@ export class CantripClient {
   }
 
   /**
+   * `GET /pool` (pool:sync). The full pool view: every entry's server id,
+   * shelf, fingerprint, and the account's Cantrip-shelf quota.
+   */
+  async getPool(): Promise<CantripPoolView> {
+    return poolViewFrom(asRow(await this.requestValue("/pool", {
+      method: "GET",
+      bearer: await this.bearer(),
+    })));
+  }
+
+  /**
+   * `POST /pool/sync` (pool:sync). The body carries each local entry's
+   * path-free metadata, optional shelf/jobId adoption hints, and the entry
+   * refs deleted locally since the last sync. The answer is the full view.
+   */
+  async syncPool(input: CantripPoolSyncInput): Promise<CantripPoolView> {
+    const row = asRow(await this.requestValue("/pool/sync", {
+      method: "POST",
+      body: {
+        entries: input.entries.map((entry) => ({
+          entryRef: entry.entryRef,
+          metadata: entry.metadata as unknown as Record<string, unknown>,
+          ...(entry.shelf ? { shelf: entry.shelf } : {}),
+          ...(entry.jobId ? { jobId: entry.jobId } : {}),
+        })),
+        deletedEntryRefs: [...input.deletedEntryRefs],
+      },
+      bearer: await this.bearer(),
+    }));
+    return poolViewFrom(row);
+  }
+
+  /**
+   * `POST /pool/keep` (pool:sync). Quota is pre-checked: an over-quota keep is
+   * refused 413 `quota_exceeded` (with used/limit/declared extras) before any
+   * URL is issued.
+   */
+  async keepPool(input: CantripPoolKeepInput): Promise<CantripPoolKeepTarget> {
+    const row = asRow(await this.requestValue("/pool/keep", {
+      method: "POST",
+      body: {
+        entryRef: input.entryRef,
+        metadata: input.metadata as unknown as Record<string, unknown>,
+        fingerprint: { ...input.fingerprint },
+        sizeBytes: input.sizeBytes,
+        sha256: input.sha256,
+      },
+      bearer: await this.bearer(),
+    }));
+    return {
+      uploadUrl: stringField(row, "uploadUrl", "Cantrip did not send a pool upload URL."),
+      objectKey: stringField(row, "objectKey", "Cantrip did not send a pool object key."),
+    };
+  }
+
+  /** `POST /pool/keep/complete` (pool:sync). The server verifies size + sha256. */
+  async completePoolKeep(entryRef: string): Promise<CantripPoolView> {
+    const row = asRow(await this.requestValue("/pool/keep/complete", {
+      method: "POST",
+      body: { entryRef },
+      bearer: await this.bearer(),
+    }));
+    return poolViewFrom(row);
+  }
+
+  /** `DELETE /pool/:id` (pool:sync). `:id` is the server entry id, not the entryRef. */
+  async deletePoolEntry(serverId: string): Promise<void> {
+    await this.requestVoid(`/pool/${encodeURIComponent(serverId)}`, {
+      method: "DELETE",
+      bearer: await this.bearer(),
+    });
+  }
+
+  /**
    * GET a presigned URL and parse JSON. Presigned URLs carry NO Authorization
    * header and never touch the Cantrip base URL.
    */
@@ -414,7 +497,7 @@ export class CantripClient {
   /** Fetch a control-plane route; JSON body on success, `undefined` for an empty 2xx. */
   private async requestValue(
     route: string,
-    options: { method: "GET" | "POST"; body?: Record<string, unknown>; bearer?: string },
+    options: { method: "GET" | "POST" | "DELETE"; body?: Record<string, unknown>; bearer?: string },
   ): Promise<unknown> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (options.body) headers["Content-Type"] = "application/json";
@@ -443,7 +526,7 @@ export class CantripClient {
 
   private async requestVoid(
     route: string,
-    options: { method: "GET" | "POST"; body?: Record<string, unknown>; bearer?: string },
+    options: { method: "GET" | "POST" | "DELETE"; body?: Record<string, unknown>; bearer?: string },
   ): Promise<void> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (options.body) headers["Content-Type"] = "application/json";
@@ -570,6 +653,48 @@ function asRow(value: unknown): Record<string, unknown> {
     throw new Error("Cantrip sent an answer this app could not read.");
   }
   return value as Record<string, unknown>;
+}
+
+function poolViewFrom(row: Record<string, unknown>): CantripPoolView {
+  return {
+    entries: arrayOfRecords(row.entries).map(poolEntryFrom),
+    quota: poolQuotaFrom(row.quota),
+  };
+}
+
+function poolEntryFrom(row: Record<string, unknown>): CantripPoolEntryView {
+  const id = stringField(row, "id", "Cantrip did not send a pool entry id.");
+  return {
+    id,
+    entryRef: stringField(row, "entryRef", "Cantrip did not send a pool entry reference."),
+    metadata: row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata)
+      ? { ...(row.metadata as Record<string, unknown>) }
+      : {},
+    shelf: row.shelf === "cantrip" ? "cantrip" : "local",
+    sizeBytes: numberField(row, "sizeBytes", 0),
+    fingerprint: poolFingerprintFrom(row.fingerprint),
+    claimedShelf: row.claimedShelf === "cantrip" ? "cantrip" : "local",
+    createdAt: typeof row.createdAt === "string" ? row.createdAt : "",
+    updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : "",
+  };
+}
+
+function poolQuotaFrom(value: unknown): CantripPoolQuota {
+  const row = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  return {
+    usedBytes: typeof row.usedBytes === "number" && Number.isFinite(row.usedBytes) ? Math.max(0, row.usedBytes) : 0,
+    limitBytes: typeof row.limitBytes === "number" && Number.isFinite(row.limitBytes) ? Math.max(0, row.limitBytes) : 0,
+    tier: optionalString(row.tier),
+  };
+}
+
+function poolFingerprintFrom(value: unknown): CantripPoolFingerprint | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.sizeBytes !== "number" || !Number.isFinite(row.sizeBytes)) return null;
+  if (typeof row.probeHash !== "string" || !row.probeHash) return null;
+  if (typeof row.durationSec !== "number" || !Number.isFinite(row.durationSec)) return null;
+  return { sizeBytes: row.sizeBytes, probeHash: row.probeHash, durationSec: row.durationSec };
 }
 
 function stringField(row: Record<string, unknown>, key: string, message: string): string {
