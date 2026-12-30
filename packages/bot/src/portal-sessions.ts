@@ -70,6 +70,30 @@ export class PortalSessions {
     return session;
   }
 
+  /**
+   * The live logins as plain values, never the id hash, sorted by login then
+   * userId so callers and tests are deterministic. Expired rows are swept
+   * first, which also persists the sweep.
+   */
+  list(nowMs: number): PortalSession[] {
+    this.sweep(nowMs);
+    return [...this.sessions.values()]
+      .map((session) => ({ userId: session.userId, login: session.login, role: session.role, expiresAt: session.expiresAt }))
+      .sort((a, b) => (a.login === b.login ? compare(a.userId, b.userId) : compare(a.login, b.login)));
+  }
+
+  /** Drops every login held by one user and returns how many went. Zero is a normal outcome. */
+  deleteByUser(userId: string): number {
+    let removed = 0;
+    for (const [key, session] of this.sessions) {
+      if (session.userId !== userId) continue;
+      this.sessions.delete(key);
+      removed += 1;
+    }
+    if (removed > 0) this.remember();
+    return removed;
+  }
+
   delete(id: string): void {
     if (id.length < 32) return;
     if (!this.sessions.delete(hashSessionId(id))) return;
@@ -115,6 +139,11 @@ export class PortalSessions {
     });
     this.saving = this.saving.then(() => pending);
   }
+}
+
+/** Plain code-unit ordering, so the list does not depend on the host locale. */
+function compare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function sealSession(id: string, secret: string): string {
