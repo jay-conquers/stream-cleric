@@ -138,6 +138,50 @@ describe("profile-driven thumbnail generator (#913)", () => {
     }
   }, 180_000);
 
+  itWhenReady("generates a top-band VOD thumbnail over a real frame (#930)", async () => {
+    if (!canvas || !tools) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-thumb-top-"));
+    try {
+      const frame = path.join(dir, "frame.png");
+      const framed = await tools.media.run("ffmpeg", [
+        "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=1",
+        "-frames:v", "1", frame,
+      ]);
+      expect(framed.ok && framed.code === 0).toBe(true);
+
+      const logo = path.join(dir, "logo.png");
+      const logoResult = await tools.media.run("ffmpeg", [
+        "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "color=c=0xff3366:s=128x128",
+        "-frames:v", "1", logo,
+      ]);
+      expect(logoResult.ok && logoResult.code === 0).toBe(true);
+
+      const top = recreationProfile(logo);
+      top.vod.panel.side = "top";
+      top.vod.lines.title.position = "panel";
+      top.vod.lines.subtitle.position = "panel";
+      top.logo.anchor = "panel-top-center";
+      const out = path.join(dir, "top-vod.jpg");
+      const result = await renderStyledThumbnail(
+        tools.media, frame, 0, out, canvas.renderer, top, "vod", "Big play", "Full VOD",
+      );
+      expect(result.ok).toBe(true);
+      expect(fs.statSync(out).size).toBeGreaterThan(1_000);
+      expect(fs.readFileSync(out).subarray(0, 2).toString("hex")).toBe("ffd8");
+      const probe = await tools.media.probe(out);
+      expect(probe.ok).toBe(true);
+      if (probe.ok) {
+        expect(probe.info.width).toBe(1280);
+        expect(probe.info.height).toBe(720);
+        expect(probe.info.hasVideo).toBe(true);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
   itWhenReady("keeps a no-profile render on the exact legacy recipe", async () => {
     if (!tools) return;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-thumb-legacy-"));
