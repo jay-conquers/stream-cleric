@@ -93,7 +93,7 @@ import { fetchChatCompletion } from "../ask-service";
 import { parkStep, readAwaiting, unparkRun, unparkStep, unparkStepEverywhere } from "./awaiting";
 import { sweepAutoDelete } from "./auto-delete";
 import { candidateIdFor } from "./candidate-id";
-import { HighlightsJobStore, highlightsRoot, runsRoot, viewFromManifest } from "./job-store";
+import { HighlightsJobStore, highlightsRoot, runsRoot, viewFromManifest, type HighlightsJobStoreSeam } from "./job-store";
 import { fetchModelList } from "./models";
 import { HighlightsRunIndex } from "./run-index";
 import { HighlightsRunner, readScan, readSignals } from "./runner";
@@ -218,7 +218,7 @@ export interface HighlightsPendingRun {
 }
 
 export class HighlightsService {
-  private readonly store: HighlightsJobStore;
+  private readonly store: HighlightsJobStoreSeam;
   private readonly runner: HighlightsRunner;
   private readonly index: HighlightsRunIndex;
   private readonly sessions: SessionStore;

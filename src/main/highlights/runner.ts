@@ -22,7 +22,7 @@ import type { HighlightsSettings, JobManifest, JobSource, RunReport, RunSource, 
 import { concatList, intermediateArgs, normalizedIntermediateArgs, type RenderSpec, type RenderSpecSource } from "../../shared/highlights-render";
 import { snapPickRange } from "../../shared/highlights-snap";
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
-import { HEARTBEAT_MS, closeClipsForSources, type HighlightsJobStore } from "./job-store";
+import { HEARTBEAT_MS, closeClipsForSources, type HighlightsJobStoreSeam } from "./job-store";
 import type { MediaRunner } from "./media";
 import { transcriptionChunkArgs, transcriptionPrepArgs } from "./media";
 import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
@@ -77,7 +77,7 @@ export interface WhisperProvisioner {
 }
 
 export interface HighlightsRunnerDeps {
-  store: HighlightsJobStore;
+  store: HighlightsJobStoreSeam;
   media: MediaRunner;
   whisper: WhisperHelper;
   /** Provisions the Python environment before the transcribe step. */
@@ -187,7 +187,7 @@ export function signalsPathFor(sourcePath: string): string {
 }
 
 export class HighlightsRunner {
-  private readonly store: HighlightsJobStore;
+  private readonly store: HighlightsJobStoreSeam;
   private readonly media: MediaRunner;
   private readonly whisper: WhisperHelper;
   private readonly runtime: WhisperProvisioner | null;

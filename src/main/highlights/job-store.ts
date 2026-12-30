@@ -312,12 +312,45 @@ export interface HighlightsJobStoreOptions {
   index?: HighlightsRunIndex;
 }
 
+/** The shape `listRuns()` answers with: the readable runs and the ids it had to skip. */
+export interface HighlightsRunListing {
+  runs: HighlightsRunView[];
+  skipped: string[];
+}
+
+/**
+ * The job-store seam the desktop runner, service, and auto-delete sweep hold.
+ * The filesystem store implements it with the defaults; the object-backed store
+ * (Wave 4.1) answers `read`/`listRuns` with promises because both need network
+ * I/O, so it implements the same seam with the two result slots widened. The
+ * runner, service, and sweep keep the synchronous defaults, which is exactly
+ * the filesystem behavior they already had.
+ */
+export interface HighlightsJobStoreSeam<
+  ReadResult = JobManifest | null,
+  ListResult = HighlightsRunListing,
+> {
+  createRun(source: JobSource): Promise<JobManifest>;
+  createRunFromSources(sources: JobSource[]): Promise<JobManifest>;
+  write(manifest: JobManifest): Promise<void>;
+  read(runId: string): ReadResult;
+  listRuns(): ListResult;
+  discardRun(runId: string): Promise<void>;
+  reconcileInterruptedRuns(options?: { force?: boolean }): Promise<number>;
+  dirOf(runId: string): string;
+  isTombstoned(runId: string): boolean;
+  tombstone(runId: string): void;
+}
+
+/** The object-backed store's version of the seam: network reads answer with promises. */
+export type AsyncHighlightsJobStoreSeam = HighlightsJobStoreSeam<Promise<JobManifest | null>, Promise<HighlightsRunListing>>;
+
 /** Tombstones older than this are dropped on load (hygiene only; ids are UUIDs). */
 const TOMBSTONE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 /** The discarded-run tombstone file, beside the runs folder. */
 const TOMBSTONE_FILE = "discarded-runs.json";
 
-export class HighlightsJobStore {
+export class HighlightsJobStore implements HighlightsJobStoreSeam {
   private readonly root: string;
   private readonly now: () => number;
   private readonly log: (message: string) => void;
@@ -477,7 +510,7 @@ export class HighlightsJobStore {
   }
 
   /** List every run. A corrupted manifest is skipped and recorded, never thrown. */
-  listRuns(): { runs: HighlightsRunView[]; skipped: string[] } {
+  listRuns(): HighlightsRunListing {
     let names: string[] = [];
     try {
       names = fs.readdirSync(this.root);
@@ -576,7 +609,7 @@ export class HighlightsJobStore {
  * or a report where the snapshot had none, so the predicate fails and the
  * marking no-ops instead of clobbering the completion.
  */
-function sameInFlightState(current: JobManifest, snapshot: JobManifest): boolean {
+export function sameInFlightState(current: JobManifest, snapshot: JobManifest): boolean {
   if (current.heartbeat !== snapshot.heartbeat) return false;
   if ((current.report?.status ?? null) !== (snapshot.report?.status ?? null)) return false;
   return true;
