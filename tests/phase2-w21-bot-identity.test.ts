@@ -1,0 +1,297 @@
+import http from "node:http";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TwitchChatPlatform } from "../packages/bot/src/platform/twitch-adapter";
+import type { BotTokens } from "../packages/bot/src/store";
+import { BROADCASTER_ID, BOT_LOGIN, BOT_USER_ID, CHANNEL, CLIENT_ID, createBot, readJson, startHttp, type BotFixture } from "./helpers/bot";
+import { FakeSocket, welcomeFrame } from "./helpers/fake-socket";
+import { json, type FetchHandler } from "./helpers/fetch-router";
+
+const tokens: BotTokens = {
+  clientId: CLIENT_ID,
+  accessToken: "bot-access-TESTTOKEN",
+  refreshToken: "bot-refresh-TESTTOKEN",
+  expiresAt: Date.now() + 3_600_000,
+  scopes: ["user:read:chat", "user:write:chat", "user:bot"],
+  userId: BOT_USER_ID,
+  login: BOT_LOGIN,
+};
+
+// ---------------------------------------------------------------------------
+// A3a — POST /api/identity
+// ---------------------------------------------------------------------------
+
+interface Reply {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  text: string;
+  json: any;
+}
+
+function call(port: number, options: { method?: string; path: string; headers?: Record<string, string>; body?: unknown; host?: string }): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const payload = options.body === undefined ? undefined : typeof options.body === "string" ? options.body : JSON.stringify(options.body);
+    const headers: Record<string, string> = { Host: options.host ?? `localhost:${port}` };
+    Object.assign(headers, options.headers);
+    if (payload !== undefined) headers["Content-Type"] = "application/json";
+    const req = http.request(
+      {
+        host: "127.0.0.1",
+        port,
+        method: options.method ?? "GET",
+        path: options.path,
+        headers,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          let parsed: unknown = undefined;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            parsed = undefined;
+          }
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, text, json: parsed });
+        });
+      },
+    );
+    req.on("error", reject);
+    if (payload !== undefined) req.write(payload);
+    req.end();
+  });
+}
+
+const portalUser = { id: "8", login: "coolmod", display_name: "CoolMod" };
+
+/** Only what a portal login needs: the code exchange, the identity, and the mod-channels check. */
+const portalApis: FetchHandler = (request) => {
+  if (request.where === "id.twitch.tv/oauth2/token" && new URLSearchParams(request.body).get("grant_type") === "authorization_code") {
+    return json({ access_token: "portal-access-TESTTOKEN" });
+  }
+  if (request.where === "api.twitch.tv/helix/users" && !request.query.get("login")) return json({ data: [portalUser] });
+  if (request.where === "api.twitch.tv/helix/moderation/channels") {
+    return json({ data: request.query.get("user_id") === "8" ? [{ broadcaster_id: BROADCASTER_ID, broadcaster_login: CHANNEL }] : [] });
+  }
+  return undefined;
+};
+
+const servers: { close: () => Promise<void> }[] = [];
+const fixtures: BotFixture[] = [];
+
+async function serve() {
+  const fixture = createBot({ twitch: false, extra: portalApis });
+  fixtures.push(fixture);
+  const server = await startHttp(fixture.service, { host: "127.0.0.1", port: 0, clientId: () => CLIENT_ID, fetchImpl: fixture.fetchImpl });
+  servers.push(server);
+  const auth = { Authorization: `Bearer ${fixture.service.apiKey()}` };
+  return { ...fixture, port: server.port, auth };
+}
+
+async function portalCookie(port: number): Promise<string> {
+  const login = await call(port, { path: "/portal/login" });
+  const state = new URL(String(login.headers.location)).searchParams.get("state") ?? "";
+  const oauth = String(login.headers["set-cookie"]?.[0] ?? "").split(";")[0] ?? "";
+  const ok = await call(port, { path: `/portal/callback?code=c&state=${state}`, headers: { Cookie: oauth } });
+  return String(ok.headers["set-cookie"]?.[0] ?? "").split(";")[0] ?? "";
+}
+
+afterEach(async () => {
+  for (const server of servers) await server.close();
+  servers.length = 0;
+  for (const fixture of fixtures) fixture.stop();
+  fixtures.length = 0;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  FakeSocket.reset();
+});
+
+describe("bot identity endpoint", () => {
+  it("sets the channel login and YouTube channel id and answers with the snapshot", async () => {
+    const { port, auth, dir } = await serve();
+    const reply = await call(port, {
+      method: "POST",
+      path: "/api/identity",
+      headers: auth,
+      body: { channelLogin: " #NewChannel ", youtubeChannelId: "UCnewchannel000000000001" },
+    });
+    expect(reply.status).toBe(200);
+    // The snapshot carries the channel login and the broadcaster id; the bot
+    // snapshot has no YouTube channel field, so that half of the patch shows
+    // up in the saved config (asserted below) and in the adapter's channel.
+    expect(reply.json).toMatchObject({ channelLogin: "newchannel", broadcasterId: BROADCASTER_ID });
+    // The service sanitizes; the route passes the body through untouched.
+    expect(readJson(dir, "bot.json")).toMatchObject({ channelLogin: "newchannel", youtubeChannelId: "UCnewchannel000000000001" });
+
+    const invalid = await call(port, {
+      method: "POST",
+      path: "/api/identity",
+      headers: auth,
+      body: { broadcasterId: "not-digits", youtubeChannelId: "nope" },
+    });
+    expect(invalid.status).toBe(200);
+    expect(invalid.json).toMatchObject({ broadcasterId: BROADCASTER_ID });
+    expect(readJson(dir, "bot.json")).toMatchObject({ youtubeChannelId: "UCnewchannel000000000001" });
+
+    expect((await call(port, { path: "/api/identity", headers: auth })).status).toBe(404);
+  });
+
+  it("rejects a request without the bot API key the way every /api route does", async () => {
+    const { port, service } = await serve();
+    const before = service.snapshot(port).channelLogin;
+    for (const headers of [undefined, { Authorization: "Bearer wrong" }]) {
+      const reply = await call(port, { method: "POST", path: "/api/identity", headers, body: { channelLogin: "hijacked" } });
+      expect(reply).toMatchObject({ status: 401, json: { error: "Missing bot API key." } });
+    }
+    expect(service.snapshot(port).channelLogin).toBe(before);
+  });
+
+  it("is unreachable from a portal session, owner or moderator", async () => {
+    const { port, service } = await serve();
+    const cookie = await portalCookie(port);
+    expect(cookie).not.toBe("");
+    const before = service.snapshot(port).channelLogin;
+    // The session cookie rides the request; the exact /api path still has no
+    // portal branch, so the bot key gate refuses it.
+    expect((await call(port, { method: "POST", path: "/api/identity", headers: { Cookie: cookie }, body: { channelLogin: "hijacked" } })).status).toBe(401);
+    expect(service.snapshot(port).channelLogin).toBe(before);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A3b — broadcasterId auto-resolution on subscribe
+// ---------------------------------------------------------------------------
+
+describe("Twitch adapter broadcaster id resolution", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.reset();
+    vi.stubGlobal("WebSocket", FakeSocket);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  function platform(overrides: {
+    broadcasterId?: () => string;
+    botUserId?: () => string;
+    channelLogin?: () => string;
+    userByLogin?: (login: string) => Promise<{ id: string; login: string; name: string; createdAt: string } | null>;
+    fetchImpl?: typeof fetch;
+    log?: (level: "info" | "error", message: string, extra?: Record<string, string>) => void;
+  } = {}) {
+    const onBroadcasterId: string[] = [];
+    const lookups: string[] = [];
+    const bot = new TwitchChatPlatform({
+      helix: {
+        userByLogin: async (login: string) => {
+          lookups.push(login);
+          return overrides.userByLogin ? overrides.userByLogin(login) : null;
+        },
+      } as never,
+      clientId: () => "client",
+      accessToken: async () => "access",
+      broadcasterId: overrides.broadcasterId ?? (() => ""),
+      botUserId: overrides.botUserId ?? (() => "7"),
+      botLogin: () => "clericbot",
+      fetchImpl: overrides.fetchImpl ?? (async () => new Response("{}", { status: 202 })),
+      log: overrides.log ?? (() => undefined),
+      onBroadcasterId: (id) => onBroadcasterId.push(id),
+      session: () => tokens,
+      channelLogin: overrides.channelLogin ?? (() => "examplechannel"),
+      accountMode: () => "bot",
+    });
+    return { bot, onBroadcasterId, lookups };
+  }
+
+  async function welcome(bot: TwitchChatPlatform): Promise<FakeSocket> {
+    await bot.open();
+    const socket = FakeSocket.latest();
+    socket.receive(welcomeFrame("sess-1"));
+    await vi.advanceTimersByTimeAsync(1);
+    return socket;
+  }
+
+  it("resolves the channel id once from the login and subscribes with it", async () => {
+    const posts: unknown[] = [];
+    const logs: { level: string; message: string; extra?: Record<string, string> }[] = [];
+    const { bot, onBroadcasterId, lookups } = platform({
+      userByLogin: async (login) => ({ id: "4242", login, name: "Example Channel", createdAt: "2020-01-01T00:00:00Z" }),
+      fetchImpl: async (_input, init) => {
+        posts.push(JSON.parse(String(init?.body)));
+        return new Response("{}", { status: 202 });
+      },
+      log: (level, message, extra) => logs.push({ level, message, extra }),
+    });
+    await welcome(bot);
+    expect(lookups).toEqual(["examplechannel"]);
+    expect(onBroadcasterId).toEqual(["4242"]);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ condition: { broadcaster_user_id: "4242", user_id: "7" } });
+    expect(bot.liveStatus()).toMatchObject({ connected: true, detail: "Listening as clericbot." });
+    expect(logs).toContainEqual({ level: "info", message: "bot chat broadcaster id resolved", extra: { login: "examplechannel", id: "4242" } });
+    await bot.disconnect();
+  });
+
+  it("keeps today's status and makes no subscription when the login resolves to nobody", async () => {
+    const posts: unknown[] = [];
+    const logs: { level: string; message: string }[] = [];
+    const { bot, onBroadcasterId, lookups } = platform({
+      userByLogin: async () => null,
+      fetchImpl: async (_input, init) => {
+        posts.push(JSON.parse(String(init?.body)));
+        return new Response("{}", { status: 202 });
+      },
+      log: (level, message) => logs.push({ level, message }),
+    });
+    const socket = await welcome(bot);
+    expect(lookups).toEqual(["examplechannel"]);
+    expect(onBroadcasterId).toEqual([]);
+    expect(posts).toEqual([]);
+    expect(socket.closed).toBe(false);
+    expect(bot.liveStatus().detail).toBe("Set the channel, then connect the bot.");
+    expect(logs).toContainEqual({ level: "error", message: "bot chat broadcaster lookup failed" });
+    await bot.disconnect();
+  });
+
+  it("treats a throwing lookup the same way and logs it at error level", async () => {
+    const posts: unknown[] = [];
+    const logs: { level: string; message: string; extra?: Record<string, string> }[] = [];
+    const { bot, onBroadcasterId } = platform({
+      userByLogin: async () => {
+        throw new Error("helix is down");
+      },
+      fetchImpl: async (_input, init) => {
+        posts.push(JSON.parse(String(init?.body)));
+        return new Response("{}", { status: 202 });
+      },
+      log: (level, message, extra) => logs.push({ level, message, extra }),
+    });
+    const socket = await welcome(bot);
+    expect(onBroadcasterId).toEqual([]);
+    expect(posts).toEqual([]);
+    expect(socket.closed).toBe(false);
+    expect(bot.liveStatus().detail).toBe("Set the channel, then connect the bot.");
+    expect(logs).toContainEqual({ level: "error", message: "bot chat broadcaster lookup failed", extra: { login: "examplechannel", detail: "helix is down" } });
+    await bot.disconnect();
+  });
+
+  it("never calls the lookup when the channel id is already set", async () => {
+    const posts: unknown[] = [];
+    const { bot, lookups } = platform({
+      broadcasterId: () => "42",
+      userByLogin: async (login) => ({ id: "4242", login, name: "Example Channel", createdAt: "2020-01-01T00:00:00Z" }),
+      fetchImpl: async (_input, init) => {
+        posts.push(JSON.parse(String(init?.body)));
+        return new Response("{}", { status: 202 });
+      },
+    });
+    await welcome(bot);
+    expect(lookups).toEqual([]);
+    expect(posts[0]).toMatchObject({ condition: { broadcaster_user_id: "42", user_id: "7" } });
+    await bot.disconnect();
+  });
+});
