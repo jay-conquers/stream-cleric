@@ -3,7 +3,7 @@ import { normalizeYoutubeReaderMessage } from "../../../../src/shared/platform/n
 import { isChatClosedError, isQuotaError, isYoutubeNotLive, YoutubeDataApi } from "../../../../src/shared/platform/youtube-api.ts";
 import { YoutubeAuthError } from "../../../../src/shared/platform/youtube-oauth.ts";
 import { sharedQuotaMeter, YoutubeQuotaMeter, type QuotaSnapshot } from "../../../../src/shared/platform/youtube-quota.ts";
-import { describeYoutubeQuota, shouldUseYoutubeApiPoll } from "../../../../src/shared/platform/youtubei.ts";
+import { describeYoutubeQuota, shouldUseYoutubeApiPoll, YOUTUBE_READER_FAILURES_BEFORE_API } from "../../../../src/shared/platform/youtubei.ts";
 import type { NormalizedChatMessage, PlatformCapabilities, PlatformLiveStatus } from "../../../../src/shared/platform/types.ts";
 import { isAbort, sleep } from "../../../../src/shared/sleep.ts";
 import { YOUTUBE_NOT_LIVE, YoutubeLive, type PageReaderLog } from "../../../../src/shared/youtube/page-reader.ts";
@@ -210,15 +210,17 @@ export class YoutubeChatPlatform implements BotPlatform {
    * Whether the bot really holds a YouTube chat connection, from state this
    * adapter already keeps. A running Data API poll session is one. So is a
    * page reader reading a configured channel: the bot's own reader when it
-   * started one, or a desk reader that has reported live/offline. A reader
-   * whose last reported poll failed holds nothing. Nothing configured and
-   * nothing polling is not a connection, however healthy the code looks.
+   * started one, or a desk reader that has reported live/offline. The reader
+   * counts as failed at the adapter's existing fallback threshold
+   * (`YOUTUBE_READER_FAILURES_BEFORE_API` consecutive failures), not on any
+   * single failed poll. Nothing configured and nothing polling is not a
+   * connection, however healthy the code looks.
    */
   private connectionHeld(): boolean {
     if (this.apiRunning) return true;
     if (!this.deps.channelId().trim()) return false;
     const readerAttached = this.own !== null || this.liveKnown;
-    return readerAttached && this.readerFailures === 0;
+    return readerAttached && this.readerFailures < YOUTUBE_READER_FAILURES_BEFORE_API;
   }
 
   /** Page-reader lines. Message id and author channel id are kept for delete and ban. */

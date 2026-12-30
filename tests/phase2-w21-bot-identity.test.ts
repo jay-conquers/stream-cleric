@@ -2,6 +2,7 @@ import http from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TwitchChatPlatform } from "../packages/bot/src/platform/twitch-adapter";
 import { TwitchSession, type TwitchSessionDeps } from "../packages/bot/src/platform/twitch-session";
+import { YOUTUBE_READER_FAILURES_BEFORE_API } from "../src/shared/platform/youtubei";
 import { YoutubeChatPlatform } from "../packages/bot/src/platform/youtube-adapter";
 import type { BotTokens, YoutubeBotTokens } from "../packages/bot/src/store";
 import { BROADCASTER_ID, BOT_LOGIN, BOT_USER_ID, CHANNEL, CLIENT_ID, YT_CHANNEL, createBot, readJson, startHttp, type BotFixture } from "./helpers/bot";
@@ -399,10 +400,16 @@ describe("YouTube connection honesty", () => {
     await settle(30);
   });
 
-  it("is not connected once the page reader reports a failed poll", () => {
+  it("stays connected below the reader-failure threshold and drops at it", () => {
     const platform = youtubePlatform({ hasToken: false });
     platform.setLive({ live: true, known: true });
     expect(platform.liveStatus().connected).toBe(true);
+    // A failed poll below the adapter's fallback threshold is a transient the
+    // reader retries; it does not flip the desk to "not connected".
+    for (let i = 0; i < YOUTUBE_READER_FAILURES_BEFORE_API - 1; i += 1) platform.noteReader(false);
+    expect(platform.liveStatus()).toMatchObject({ connected: true, live: true, liveKnown: true });
+    // Reaching the threshold is where the adapter itself concludes the reader
+    // has failed (and would spend quota on the API fallback).
     platform.noteReader(false);
     expect(platform.liveStatus()).toMatchObject({ connected: false, live: true, liveKnown: true });
     platform.noteReader(true);
