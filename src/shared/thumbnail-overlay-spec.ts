@@ -12,6 +12,9 @@
 
 import { THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH } from "./highlights-render";
 import {
+  logoAnchorPosition,
+  logoAnchorSpace,
+  type AnchorPosition,
   type ThumbnailFont,
   type ThumbnailFormat,
   type ThumbnailFormatStyle,
@@ -26,6 +29,7 @@ export const OVERLAY_HEIGHT = THUMBNAIL_HEIGHT;
 export const TEXT_MARGIN = 64;
 export const LINE_GAP = 12;
 export const PANEL_SIDE_FRACTION = 0.38;
+/** Both horizontal bands (bottom #913, top #930) use this share of the height. */
 export const PANEL_BOTTOM_FRACTION = 0.34;
 export const PANEL_PADDING = 48;
 export const DIVIDER_THICKNESS = 6;
@@ -91,6 +95,11 @@ export interface OverlayTextOp {
   outlineWidth: number;
   shadow: boolean;
   align: "left" | "center";
+  /**
+   * A hard clip for this op (#929). Panel text sets it to the panel rectangle
+   * as the backstop; every other text op leaves it null.
+   */
+  clip: OverlayRect | null;
 }
 
 export interface OverlayLogoOp {
@@ -148,20 +157,76 @@ export interface FittedLine {
  * `fixed` keeps the configured size and word-wraps. `shrink-to-fit` lowers the
  * size until the whole line fits, then wraps at the minimum when it still does
  * not. An empty/whitespace line produces no draw op.
+ *
+ * `sizeCap` (#929) lets the panel fitter lower a line below its configured size
+ * to make the whole panel block fit the panel's inner height. The default is
+ * the line's own size, so every pre-#929 call behaves exactly as before.
  */
-export function fitText(text: string, font: ThumbnailFont, style: ThumbnailLineStyle, maxWidth: number, measure: MeasureText): FittedLine | null {
+export function fitText(
+  text: string,
+  font: ThumbnailFont,
+  style: ThumbnailLineStyle,
+  maxWidth: number,
+  measure: MeasureText,
+  sizeCap: number = style.size,
+): FittedLine | null {
   const trimmed = text.trim();
   if (!trimmed) return null;
   const lineHeight = (size: number): number => Math.max(1, Math.round(size * LINE_HEIGHT_RATIO));
+  const base = clampSize(Math.min(style.size, sizeCap));
   if (style.sizeMode === "fixed") {
-    const size = clampSize(style.size);
-    return { lines: wrapText(trimmed, font, size, maxWidth, measure), size, lineHeight: lineHeight(size) };
+    return { lines: wrapText(trimmed, font, base, maxWidth, measure), size: base, lineHeight: lineHeight(base) };
   }
-  let size = clampSize(style.size);
+  let size = base;
   while (size > MIN_TEXT_SIZE && measure(trimmed, font, size) > maxWidth) size -= 1;
   const width = measure(trimmed, font, size);
   if (width <= maxWidth) return { lines: [trimmed], size, lineHeight: lineHeight(size) };
   return { lines: wrapText(trimmed, font, size, maxWidth, measure), size, lineHeight: lineHeight(size) };
+}
+
+/** Pixel height of one fitted line block. */
+export function fittedHeight(line: FittedLine): number {
+  return line.lines.length * line.lineHeight;
+}
+
+/** Pixel height of a stack of fitted line blocks, including the gaps. */
+export function stackHeight(lines: readonly FittedLine[]): number {
+  return lines.reduce((sum, line) => sum + fittedHeight(line), 0) + LINE_GAP * Math.max(0, lines.length - 1);
+}
+
+/**
+ * Fit a stack of lines into a box (#929). Width fitting is per line as before;
+ * when the combined block is taller than `maxHeight`, every line is scaled down
+ * together (proportions kept) and re-wrapped until it fits. The floor is
+ * `MIN_TEXT_SIZE`; a block that still overflows at the floor is clipped by the
+ * panel rectangle backstop at draw time.
+ */
+export function fitStack(
+  font: ThumbnailFont,
+  entries: readonly { text: string; style: ThumbnailLineStyle }[],
+  maxWidth: number,
+  maxHeight: number,
+  measure: MeasureText,
+): FittedLine[] {
+  const fitAt = (scale: number): FittedLine[] => entries
+    .map((entry) => fitText(
+      entry.text,
+      font,
+      entry.style,
+      maxWidth,
+      measure,
+      Math.max(MIN_TEXT_SIZE, entry.style.size * scale),
+    ))
+    .filter((line): line is FittedLine => line !== null);
+  let fitted = fitAt(1);
+  let scale = 1;
+  // 2% steps hold the layout stable and bound the loop; the floor is a hard stop.
+  for (let attempt = 0; attempt < 64 && stackHeight(fitted) > maxHeight; attempt += 1) {
+    if (fitted.every((line) => line.size <= MIN_TEXT_SIZE)) break;
+    scale -= 0.02;
+    fitted = fitAt(scale);
+  }
+  return fitted;
 }
 
 /** Greedy word wrap. One over-wide word stays whole rather than being split mid-word. */
@@ -204,7 +269,7 @@ export function buildOverlaySpec(
 ): OverlaySpec {
   const style = profile[format];
   const panelRect = panelEnabled(style) ? panelRectangle(style) : null;
-  const inner = panelRect ? panelInnerRect(panelRect, style) : null;
+  const inner = panelRect ? panelInnerRect(panelRect) : null;
   const ops: OverlayOp[] = [];
 
   if (panelRect) {
@@ -226,8 +291,8 @@ export function buildOverlaySpec(
     if (fitted) visible.push({ role, text, style: lineStyle, fitted });
   }
 
-  ops.push(...textOps(profile.font, profile.text, visible, panelRect, inner));
-  const logoOp = buildLogoOp(profile, format, options.imageSize);
+  ops.push(...textOps(profile.font, profile.text, visible, panelRect, inner, options.measure));
+  const logoOp = buildLogoOp(profile, format, panelRect, options.imageSize);
   if (logoOp) ops.push(logoOp);
 
   return { width: OVERLAY_WIDTH, height: OVERLAY_HEIGHT, ops };
@@ -238,20 +303,17 @@ function panelEnabled(style: ThumbnailFormatStyle): boolean {
 }
 
 export function panelRectangle(style: ThumbnailFormatStyle): OverlayRect {
-  if (style.panel.side === "bottom") {
+  if (style.panel.side === "top" || style.panel.side === "bottom") {
     const height = Math.round(OVERLAY_HEIGHT * PANEL_BOTTOM_FRACTION);
-    return { x: 0, y: OVERLAY_HEIGHT - height, width: OVERLAY_WIDTH, height };
+    return { x: 0, y: style.panel.side === "top" ? 0 : OVERLAY_HEIGHT - height, width: OVERLAY_WIDTH, height };
   }
   const width = Math.round(OVERLAY_WIDTH * PANEL_SIDE_FRACTION);
   return { x: style.panel.side === "right" ? OVERLAY_WIDTH - width : 0, y: 0, width, height: OVERLAY_HEIGHT };
 }
 
-function panelInnerRect(panel: OverlayRect, style: ThumbnailFormatStyle): OverlayRect {
+function panelInnerRect(panel: OverlayRect): OverlayRect {
   const pad = PANEL_PADDING;
-  if (style.panel.side === "bottom") {
-    return { x: pad, y: panel.y + pad, width: panel.width - pad * 2, height: panel.height - pad * 2 };
-  }
-  return { x: panel.x + pad, y: pad, width: panel.width - pad * 2, height: panel.height - pad * 2 };
+  return { x: panel.x + pad, y: panel.y + pad, width: panel.width - pad * 2, height: panel.height - pad * 2 };
 }
 
 function panelFillOp(style: ThumbnailFormatStyle, rect: OverlayRect, imageSize?: ImageSize): OverlayFillOp | OverlayImageOp {
@@ -277,6 +339,10 @@ function dividerOp(style: ThumbnailFormatStyle, panel: OverlayRect): OverlayDivi
   if (style.panel.side === "right") {
     return { kind: "divider", rect: { x: panel.x, y: 0, width: t, height: OVERLAY_HEIGHT }, color: style.panel.divider.color };
   }
+  if (style.panel.side === "top") {
+    // The top band's divider sits on its inner (bottom) edge, mirroring the bottom band.
+    return { kind: "divider", rect: { x: 0, y: panel.height - t, width: OVERLAY_WIDTH, height: t }, color: style.panel.divider.color };
+  }
   return { kind: "divider", rect: { x: 0, y: panel.y, width: OVERLAY_WIDTH, height: t }, color: style.panel.divider.color };
 }
 
@@ -286,6 +352,7 @@ function textOps(
   visible: readonly VisibleLine[],
   panel: OverlayRect | null,
   inner: OverlayRect | null,
+  measure: MeasureText,
 ): OverlayTextOp[] {
   const panelLines: VisibleLine[] = [];
   const bottom: VisibleLine[] = [];
@@ -297,17 +364,66 @@ function textOps(
   }
 
   const ops: OverlayTextOp[] = [];
-  if (panelLines.length > 0 && inner) {
-    ops.push(...stackOps(font, text, panelLines, inner.x, inner.y, inner.width));
+  if (panelLines.length > 0 && inner && panel) {
+    ops.push(...panelStackOps(font, text, panelLines, inner, panel, measure));
   }
   if (bottom.length > 0) {
-    const total = bottom.reduce((sum, line) => sum + line.fitted.lines.length * line.fitted.lineHeight, 0)
+    const total = bottom.reduce((sum, line) => sum + fittedHeight(line.fitted), 0)
       + LINE_GAP * Math.max(0, bottom.length - 1);
     const startY = OVERLAY_HEIGHT - TEXT_MARGIN - total;
     ops.push(...stackOps(font, text, bottom, TEXT_MARGIN, startY, OVERLAY_WIDTH - TEXT_MARGIN * 2));
   }
   if (top.length > 0) {
     ops.push(...stackOps(font, text, top, TEXT_MARGIN, TEXT_MARGIN, OVERLAY_WIDTH - TEXT_MARGIN * 2));
+  }
+  return ops;
+}
+
+/** Keep a value inside `[min, max]` even when the box is smaller than the block. */
+function clampSpan(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(Math.max(min, max), value));
+}
+
+/**
+ * Panel text (#929). The block is fitted to the panel's inner rect on both
+ * axes — width by wrapping, height by shrinking the whole stack — and each op
+ * carries the panel rectangle as a hard clip backstop, so panel text can never
+ * spill onto the frame or past the divider. Per-line x/y offsets move a line
+ * from its stacked position but are clamped inside the inner rect.
+ */
+function panelStackOps(
+  font: ThumbnailFont,
+  text: ThumbnailTextStyle,
+  lines: readonly VisibleLine[],
+  inner: OverlayRect,
+  panel: OverlayRect,
+  measure: MeasureText,
+): OverlayTextOp[] {
+  const fitted = fitStack(font, lines.map((line) => ({ text: line.text, style: line.style })), inner.width, inner.height, measure);
+  const ops: OverlayTextOp[] = [];
+  let y = inner.y;
+  for (const [index, line] of lines.entries()) {
+    const block = fitted[index];
+    if (!block) continue;
+    const height = fittedHeight(block);
+    const widest = block.lines.reduce((max, value) => Math.max(max, measure(value, font, block.size)), 0);
+    const x = clampSpan(inner.x + line.style.offsetX, inner.x, inner.x + inner.width - widest);
+    const blockY = clampSpan(y + line.style.offsetY, inner.y, inner.y + inner.height - height);
+    ops.push({
+      kind: "text",
+      lines: block.lines,
+      rect: { x, y: blockY, width: inner.width, height },
+      font,
+      size: block.size,
+      lineHeight: block.lineHeight,
+      fill: line.role === "subtitle" && text.accent ? text.accent : text.fill,
+      outline: text.outline,
+      outlineWidth: text.outlineWidth,
+      shadow: text.shadow,
+      align: "left",
+      clip: panel,
+    });
+    y += height + LINE_GAP;
   }
   return ops;
 }
@@ -323,11 +439,13 @@ function stackOps(
   const ops: OverlayTextOp[] = [];
   let y = startY;
   for (const line of lines) {
-    const height = line.fitted.lines.length * line.fitted.lineHeight;
+    const height = fittedHeight(line.fitted);
     ops.push({
       kind: "text",
       lines: line.fitted.lines,
-      rect: { x, y, width, height },
+      // A zero offset is the preset position exactly; these lines are not
+      // panel-bound, so only the user's own nudge moves them (#929).
+      rect: { x: x + line.style.offsetX, y: y + line.style.offsetY, width, height },
       font,
       size: line.fitted.size,
       lineHeight: line.fitted.lineHeight,
@@ -336,30 +454,77 @@ function stackOps(
       outlineWidth: text.outlineWidth,
       shadow: text.shadow,
       align: "left",
+      clip: null,
     });
     y += height + LINE_GAP;
   }
   return ops;
 }
 
-function buildLogoOp(profile: ThumbnailStyleProfile, format: ThumbnailFormat, imageSize?: ImageSize): OverlayLogoOp | null {
+/**
+ * Resolve a 3×3 grid cell inside `box`, keeping `inset` pixels from every edge
+ * the cell touches (#929). Exported so the placement math is testable directly.
+ */
+export function anchorRect(
+  box: OverlayRect,
+  position: AnchorPosition,
+  width: number,
+  height: number,
+  inset: number,
+): OverlayRect {
+  const [row, column] = position.split("-") as [string, string];
+  const x = column === "left"
+    ? box.x + inset
+    : column === "right"
+      ? box.x + box.width - inset - width
+      : box.x + (box.width - width) / 2;
+  const y = row === "top"
+    ? box.y + inset
+    : row === "bottom"
+      ? box.y + box.height - inset - height
+      : box.y + (box.height - height) / 2;
+  return { x: Math.round(x), y: Math.round(y), width, height };
+}
+
+function buildLogoOp(
+  profile: ThumbnailStyleProfile,
+  format: ThumbnailFormat,
+  panel: OverlayRect | null,
+  imageSize?: ImageSize,
+): OverlayLogoOp | null {
   // The always-show toggle is a runtime gate in v1: a saved logo whose toggle
   // is off produces no logo op, for both formats.
   if (!profile.logo.alwaysShow) return null;
   const path = profile.logo.path;
   if (!path) return null;
-  const corner = profile[format].logoCorner ?? profile.logo.corner;
+  const style = profile[format];
+  const anchor = profile.logo.anchor;
   const inset = profile.logo.inset;
-  const availableWidth = Math.max(1, OVERLAY_WIDTH - inset * 2);
-  const availableHeight = Math.max(1, OVERLAY_HEIGHT - inset * 2);
+  // A panel anchor resolves against the panel box only while that format's
+  // panel is on; with no panel it uses the same cell on the canvas. A null
+  // anchor keeps the legacy corner placement untouched.
+  const box: OverlayRect = anchor && logoAnchorSpace(anchor) === "panel" && panel
+    ? panel
+    : { x: 0, y: 0, width: OVERLAY_WIDTH, height: OVERLAY_HEIGHT };
+  const availableWidth = Math.max(1, box.width - inset * 2);
+  const availableHeight = Math.max(1, box.height - inset * 2);
   let width = Math.max(1, Math.round((OVERLAY_WIDTH * profile.logo.sizePercent) / 100));
   const natural = imageSize?.(path) ?? null;
   let height = natural && natural.width > 0 ? Math.max(1, Math.round((width * natural.height) / natural.width)) : width;
   const scale = Math.min(1, availableWidth / width, availableHeight / height);
   width = Math.max(1, Math.round(width * scale));
   height = Math.max(1, Math.round(height * scale));
-  const x = corner.endsWith("right") ? OVERLAY_WIDTH - inset - width : inset;
-  const y = corner.startsWith("bottom") ? OVERLAY_HEIGHT - inset - height : inset;
+  let x: number;
+  let y: number;
+  if (anchor) {
+    const point = anchorRect(box, logoAnchorPosition(anchor), width, height, inset);
+    x = point.x + profile.logo.offsetX;
+    y = point.y + profile.logo.offsetY;
+  } else {
+    const corner = style.logoCorner ?? profile.logo.corner;
+    x = (corner.endsWith("right") ? OVERLAY_WIDTH - inset - width : inset) + profile.logo.offsetX;
+    y = (corner.startsWith("bottom") ? OVERLAY_HEIGHT - inset - height : inset) + profile.logo.offsetY;
+  }
   return {
     kind: "logo",
     rect: { x: Math.max(0, x), y: Math.max(0, y), width, height },

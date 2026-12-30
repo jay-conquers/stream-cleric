@@ -18,6 +18,7 @@ import { flushDurableWrites } from "../src/shared/durable-write";
 import { HighlightsSection } from "../src/renderer/components/settings/HighlightsSection";
 import { SettingsProvider, type SettingsViewModel } from "../src/renderer/components/settings/settings-context";
 import { transparentPng } from "./helpers/png";
+import { recreationProfile } from "./helpers/thumbnail-profiles";
 import { tempDir as makeTemp } from "./helpers/tmp";
 
 const tempDirs: string[] = [];
@@ -150,6 +151,17 @@ describe("thumbnail style designer (#913 PR 2)", () => {
   function setSelect(element: HTMLSelectElement, value: string): void {
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(element, value);
     element.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function numberInput(page: HTMLElement, testId: string): HTMLInputElement {
+    const found = page.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`);
+    if (!found) throw new Error(`missing ${testId}`);
+    return found;
+  }
+
+  function setInput(element: HTMLInputElement, value: string): void {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
   it("renders every control group with a saved profile", async () => {
@@ -491,5 +503,109 @@ describe("thumbnail style designer (#913 PR 2)", () => {
     expect(select(page, "thumbnail-logo-corner").disabled).toBe(false);
     expect(select(page, "thumbnail-format-logo-corner").disabled).toBe(false);
     expect(page.querySelector<HTMLInputElement>('[data-testid="thumbnail-logo-size"]')?.disabled).toBe(false);
+  });
+
+  it("offers the top panel side and saves it (#930)", async () => {
+    const preset = thumbnailStylePresets()[1]?.profile;
+    if (!preset) throw new Error("expected a panel preset");
+    window.streamCleric = bridge();
+    const page = await mount(await settingsWith(preset));
+
+    expect([...select(page, "thumbnail-panel-side").options].map((option) => option.value))
+      .toEqual(["left", "right", "top", "bottom"]);
+
+    await act(async () => {
+      setSelect(select(page, "thumbnail-panel-side"), "top");
+    });
+    await settle();
+    await act(async () => {
+      button(page, "unsaved-save").click();
+    });
+    await settle();
+
+    expect(saved).toHaveLength(1);
+    const patch = asSettingsPatch(saved[0]);
+    const style = patch.thumbnailStyle;
+    if (!style) throw new Error("expected a profile in the patch");
+    expect(style.reel.panel.side).toBe("top");
+    const persisted = await new SettingsStore(tempDir()).update(patch, { commit: true });
+    expect(persisted.thumbnailStyle?.reel.panel.side).toBe("top");
+  });
+
+  it("offers panel anchors and x/y nudges for the logo and lines (#929)", async () => {
+    const clean = thumbnailStylePresets()[0]?.profile;
+    if (!clean) throw new Error("expected a preset");
+    window.streamCleric = bridge({ pickMediaFile: async () => "/tmp/logo.png" });
+    const page = await mount(await settingsWith(clean));
+
+    await act(async () => {
+      button(page, "thumbnail-logo-file").click();
+    });
+    await settle();
+    const anchor = select(page, "thumbnail-logo-anchor");
+    expect(anchor.disabled).toBe(false);
+    expect([...anchor.options].map((option) => option.value)).toContain("panel-top-center");
+
+    await act(async () => {
+      setSelect(anchor, "panel-top-center");
+    });
+    await act(async () => {
+      checkbox(page, "thumbnail-logo-always").click();
+    });
+    await act(async () => {
+      checkbox(page, "thumbnail-panel-enabled").click();
+    });
+    await act(async () => {
+      setSelect(select(page, "thumbnail-panel-side"), "top");
+    });
+    await act(async () => {
+      setInput(numberInput(page, "thumbnail-logo-offset-x"), "40");
+    });
+    await act(async () => {
+      setInput(numberInput(page, "thumbnail-logo-offset-y"), "-10");
+    });
+    await act(async () => {
+      setInput(numberInput(page, "thumbnail-title-offset-y"), "-5");
+    });
+    await settle();
+    await act(async () => {
+      button(page, "unsaved-save").click();
+    });
+    await settle();
+
+    expect(saved).toHaveLength(1);
+    const patch = asSettingsPatch(saved[0]);
+    const style = patch.thumbnailStyle;
+    if (!style) throw new Error("expected a profile in the patch");
+    expect(style.logo.anchor).toBe("panel-top-center");
+    expect(style.logo.offsetX).toBe(40);
+    expect(style.logo.offsetY).toBe(-10);
+    expect(style.reel.panel.side).toBe("top");
+    expect(style.reel.lines.title.offsetY).toBe(-5);
+  });
+
+  it("re-renders the live preview when only an offset changes (#929)", async () => {
+    let calls = 0;
+    window.streamCleric = bridge({
+      runs: [RUN],
+      candidates: candidates([candidate()]),
+      preview: async () => {
+        calls += 1;
+        return { mime: "image/png", bytes: transparentPng(1280, 720) };
+      },
+    });
+    const profile = recreationProfile();
+    const page = await mount(await settingsWith(profile));
+    await settle(500);
+    expect(calls).toBe(1);
+
+    await act(async () => {
+      setInput(numberInput(page, "thumbnail-logo-offset-x"), "25");
+    });
+    await settle(500);
+
+    expect(calls).toBe(2);
+    expect(page.querySelector('[data-testid="thumbnail-preview-label"]')?.textContent).toBe("Preview — unsaved");
+    expect(page.querySelector('[data-testid="thumbnail-preview-image"]')).not.toBeNull();
   });
 });

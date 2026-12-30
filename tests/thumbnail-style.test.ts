@@ -44,7 +44,7 @@ describe("thumbnail style profile", () => {
       text: { fill: "red", accent: 123, outline: "#12345", outlineWidth: 99, shadow: "yes" },
       logo: { path: "   ", alwaysShow: "yes", corner: "middle", sizePercent: 0, opacity: 101, inset: -4 },
       reel: {
-        panel: { enabled: "yes", side: "top", fill: { kind: "color", color: "blue" }, divider: { enabled: true, color: "#abc" } },
+        panel: { enabled: "yes", side: "diagonal", fill: { kind: "color", color: "blue" }, divider: { enabled: true, color: "#abc" } },
         lines: { title: { show: "yes", position: "middle", sizeMode: "fit", size: 999 }, subtitle: {} },
         logoCorner: "nope",
         extra: 1,
@@ -57,14 +57,14 @@ describe("thumbnail style profile", () => {
     expect(kept.version).toBe(THUMBNAIL_STYLE_VERSION);
     expect(kept.font).toEqual(defaults.font);
     expect(kept.text).toEqual({ fill: "#ffffff", accent: null, outline: "#000000", outlineWidth: 20, shadow: true });
-    expect(kept.logo).toEqual({ path: null, alwaysShow: false, corner: "top-right", sizePercent: 1, opacity: 100, inset: 0 });
+    expect(kept.logo).toEqual({ path: null, alwaysShow: false, corner: "top-right", sizePercent: 1, opacity: 100, inset: 0, anchor: null, offsetX: 0, offsetY: 0 });
     expect(kept.reel.panel).toEqual({
       enabled: false,
       side: "right",
       fill: { kind: "color", color: "#0b1220" },
       divider: { enabled: true, color: "#ffd166" },
     });
-    expect(kept.reel.lines.title).toEqual({ show: true, position: "bottom-left", sizeMode: "fixed", size: 200 });
+    expect(kept.reel.lines.title).toEqual({ show: true, position: "bottom-left", sizeMode: "fixed", size: 200, offsetX: 0, offsetY: 0 });
     expect(kept.reel.logoCorner).toBe("top-right");
     expect(kept.vod).toEqual(defaults.vod);
     expect("unknown" in kept).toBe(false);
