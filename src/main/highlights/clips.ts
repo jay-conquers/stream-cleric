@@ -36,6 +36,23 @@ export const CLIPS_DOWNLOAD_WINDOW_MS = 180_000;
 /** The pause between confirm/download polls while Twitch reports not-ready. */
 export const CLIPS_POLL_INTERVAL_MS = 2_000;
 
+/**
+ * The minimum spacing between successive create calls in one ensure (#443
+ * GAP 1). The Dec 29, 2026 live spike drew a 429 from two creates about a
+ * second apart, while creates about a minute apart succeeded. Twitch's
+ * published rate-limit bucket does not explain a clip-create 429 that fast, so
+ * this paces to the observed successful spacing rather than the documented
+ * per-minute allowance. A later ensure creates only segments that still have
+ * no clip id, so this is a within-pass rule and never delays a resumed create.
+ */
+export const CLIPS_CREATE_INTERVAL_MS = 60_000;
+
+/** The first wait after a create 429 rejection; doubles for each bounded retry (#443 GAP 1). */
+export const CLIPS_CREATE_429_BACKOFF_MS = 5_000;
+
+/** How many times one create is retried in-step after a 429 rejection (#443 GAP 1). */
+export const CLIPS_CREATE_429_MAX_RETRIES = 3;
+
 export const CLIPS_MAP_FILE = "clips.json";
 
 /** The clips-provider surface the service wires to the broadcaster Helix session. */
@@ -124,6 +141,11 @@ export interface SegmentMap {
 /** A deterministic segment id from a tile's start and end (millisecond precision). */
 export function segmentIdFor(startSec: number, endSec: number): string {
   return `t${Math.round(startSec * 1000)}-${Math.round(endSec * 1000)}`;
+}
+
+/** Whether an error is Twitch's 429 rejection of a create (#443 GAP 1). */
+export function isClipRateLimitError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { status?: unknown }).status === 429;
 }
 
 /** `M:SS` on the VOD timeline, for a clip's padded fetch range. */

@@ -28,6 +28,9 @@ import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
 import { pickingDecisionLine, type HighlightsPickingDecision } from "../../shared/highlights-picking";
 import {
   CLIPS_CONFIRM_BUDGET_MS,
+  CLIPS_CREATE_429_BACKOFF_MS,
+  CLIPS_CREATE_429_MAX_RETRIES,
+  CLIPS_CREATE_INTERVAL_MS,
   CLIPS_DOWNLOAD_WINDOW_MS,
   CLIPS_POLL_INTERVAL_MS,
   clipMatchesTile,
@@ -35,6 +38,7 @@ import {
   downloadClipUrl,
   durationWithinTolerance,
   formatClipClock,
+  isClipRateLimitError,
   planPickMedia,
   planTiles,
   readSegmentMap,
@@ -1676,6 +1680,11 @@ export class HighlightsRunner {
     // the next ensure reconciles against the broadcaster's clips and adopts
     // the orphan instead of creating a duplicate.
     let index = 0;
+    // The start of the previous create attempt in this ensure, for the pacing
+    // rule (#443 GAP 1). Cleared each ensure: a later ensure creates only
+    // segments that still have no clip id, and pacing never applies across a
+    // resume.
+    const createClock: { lastStartedAtMs?: number } = {};
     for (const tile of tiles) {
       if (signal.aborted) return;
       const record = map.segments[tile.id];
@@ -1707,14 +1716,14 @@ export class HighlightsRunner {
       if (signal.aborted) return;
 
       try {
-        const created = await provider.createClipFromVod({
+        const created = await this.createClipWithRetry(provider, {
           broadcasterId: source.broadcasterId,
           editorId,
           vodId: source.vodId,
           vodOffsetSec: tile.vodOffsetSec,
           durationSec: tile.durationSec,
           title: tile.title,
-        }, signal);
+        }, signal, createClock);
         // The clip exists on Twitch; recheck the step before recording it. An
         // aborted create's outcome is unknown and is left for reconciliation.
         if (signal.aborted) return;
@@ -1727,7 +1736,11 @@ export class HighlightsRunner {
         if (signal.aborted) return;
         if (this.store.isTombstoned(runId)) return;
         record.state = "failed";
-        record.reason = err instanceof Error ? err.message : "The clip could not be created.";
+        // A rate-limit exhaustion is plain and actionable (#443 GAP 1); every
+        // other provider error keeps its own message.
+        record.reason = isClipRateLimitError(err)
+          ? "Twitch is rate limiting clip creation. Try again in a few minutes."
+          : err instanceof Error ? err.message : "The clip could not be created.";
         // Keep the marker: the clip may still exist (a 202 with no parseable id
         // throws after the clip exists); reconciliation adopts it next ensure.
       }
@@ -1736,6 +1749,42 @@ export class HighlightsRunner {
 
     await this.confirmClips(provider, tiles, map, dir, runId, signal);
     await this.downloadClips(provider, editorId, source, tiles, map, dir, runId, signal);
+  }
+
+  /**
+   * One create call with the #443 GAP 1 pacing and 429 rule.
+   *
+   * Pacing is time-based like the #835 poll pacing: measured from the previous
+   * create attempt's start, so no two create calls in one ensure are closer
+   * than {@link CLIPS_CREATE_INTERVAL_MS}. A 429 is safe to retry because Twitch
+   * rejected the create; the durable attempt marker stays set across the whole
+   * sequence, so an ambiguous outcome (any other error, or an abort) is still
+   * left to reconciliation exactly as before. After the bounded retries the
+   * last error is thrown and the caller records the plain rate-limit reason.
+   */
+  private async createClipWithRetry(
+    provider: ClipsProvider,
+    input: Parameters<ClipsProvider["createClipFromVod"]>[0],
+    signal: AbortSignal,
+    clock: { lastStartedAtMs?: number },
+  ): Promise<{ id: string; editUrl: string }> {
+    let retries = 0;
+    for (;;) {
+      if (signal.aborted) throw new Error("The clip creation was cancelled.");
+      if (clock.lastStartedAtMs !== undefined) {
+        const elapsed = this.now() - clock.lastStartedAtMs;
+        if (elapsed < CLIPS_CREATE_INTERVAL_MS) await this.delayMs(CLIPS_CREATE_INTERVAL_MS - elapsed, signal);
+        if (signal.aborted) throw new Error("The clip creation was cancelled.");
+      }
+      clock.lastStartedAtMs = this.now();
+      try {
+        return await provider.createClipFromVod(input, signal);
+      } catch (err) {
+        if (signal.aborted || !isClipRateLimitError(err) || retries >= CLIPS_CREATE_429_MAX_RETRIES) throw err;
+        await this.delayMs(CLIPS_CREATE_429_BACKOFF_MS * 2 ** retries, signal);
+        retries += 1;
+      }
+    }
   }
 
   /**

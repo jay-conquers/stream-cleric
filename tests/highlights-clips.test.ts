@@ -8,6 +8,8 @@ import { HighlightsRunIndex } from "../src/main/highlights/run-index";
 import { readActiveJob } from "../src/main/highlights/job-state";
 import { HighlightsService, type ClipsProvider } from "../src/main/highlights/service";
 import {
+  CLIPS_CREATE_429_MAX_RETRIES,
+  CLIPS_CREATE_INTERVAL_MS,
   CLIPS_DOWNLOAD_WINDOW_MS,
   CLIPS_MAP_FILE,
   CLIPS_POLL_INTERVAL_MS,
@@ -186,6 +188,101 @@ describe("clips step state machine", () => {
     const map = readSegmentMap(store.dirOf(manifest.runId));
     expect(Object.values(map.segments)[0]).toMatchObject({ clipId: "clip-1", state: "failed", reason: "The clip is still processing." });
     expect(clips.createCount()).toBe(1);
+  });
+
+  it("paces successive creates at least the create interval apart (#443 GAP 1)", async () => {
+    const root = tempDir();
+    const picks = [{ startSec: 10, endSec: 30 }, { startSec: 100, endSec: 120 }];
+    const { store, manifest } = await writeTwitchRun(root, VOD_SOURCE, picks);
+    const clips = fakeClips();
+    let clock = BASE;
+    const createTimes: number[] = [];
+    clips.provider.createClipFromVod = async () => {
+      createTimes.push(clock);
+      return { id: `clip-${createTimes.length}`, editUrl: `https://clips.twitch.tv/edit/clip-${createTimes.length}` };
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => clock,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+      delayMs: async (ms) => {
+        clock += ms;
+      },
+    });
+    await runner.startReview(manifest.runId);
+    expect(createTimes).toHaveLength(2);
+    expect((createTimes[1] as number) - (createTimes[0] as number)).toBeGreaterThanOrEqual(CLIPS_CREATE_INTERVAL_MS);
+  });
+
+  it("retries a create after a 429 and ends created (#443 GAP 1)", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    let clock = BASE;
+    let createCalls = 0;
+    clips.provider.createClipFromVod = async () => {
+      createCalls += 1;
+      if (createCalls === 1) throw Object.assign(new Error("Too Many Requests"), { status: 429 });
+      return { id: "clip-after-429", editUrl: "https://clips.twitch.tv/edit/clip-after-429" };
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => clock,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+      delayMs: async (ms) => {
+        clock += ms;
+      },
+    });
+    const final = await runner.startReview(manifest.runId);
+    expect(final.steps.clips.status).toBe("done");
+    expect(createCalls).toBe(2);
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    const record = Object.values(map.segments)[0];
+    expect(record).toMatchObject({ clipId: "clip-after-429", state: "ready" });
+    expect(record?.createAttemptedAtMs).toBeUndefined();
+  });
+
+  it("fails plainly and keeps the attempt marker when 429s outlast the bounded retries (#443 GAP 1)", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    let clock = BASE;
+    let createCalls = 0;
+    clips.provider.createClipFromVod = async () => {
+      createCalls += 1;
+      throw Object.assign(new Error("Too Many Requests"), { status: 429 });
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => clock,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+      delayMs: async (ms) => {
+        clock += ms;
+      },
+    });
+    const final = await runner.startReview(manifest.runId);
+    expect(final.steps.clips.status).toBe("done");
+    expect(createCalls).toBe(1 + CLIPS_CREATE_429_MAX_RETRIES);
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    const record = Object.values(map.segments)[0];
+    expect(record).toMatchObject({
+      state: "failed",
+      reason: "Twitch is rate limiting clip creation. Try again in a few minutes.",
+    });
+    expect(record?.clipId).toBeUndefined();
+    expect(record?.createAttemptedAtMs).toBe(BASE);
   });
 
   it("retries null download URLs inside the window, then downloads", async () => {
@@ -903,6 +1000,8 @@ describe("clips step SB1 fixes", () => {
       now: () => BASE,
       clips: provider,
       fetchImpl: fakeFetch(),
+      // Pacing (#443 GAP 1) is not this test's subject; keep it instant.
+      delayMs: async () => undefined,
     });
     const final = await runner.startReview(manifest.runId);
     expect(final.steps.clips.status).toBe("done");
@@ -1461,6 +1560,8 @@ describe("clip media render (#443 CP-6)", () => {
       now: () => BASE,
       clips: fakeClips().provider,
       fetchImpl: fakeFetch(),
+      // Pacing (#443 GAP 1) is not this test's subject; keep it instant.
+      delayMs: async () => undefined,
     });
     const final = await runner.renderFinal(manifest.runId);
     expect(final.steps.render.status, final.steps.render.detail).toBe("done");
