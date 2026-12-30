@@ -215,7 +215,7 @@ describe("§7.2 both multi-source concat sites use the normalized recipe", () =>
       [{ startSec: 10, endSec: 110 }, { startSec: 10, endSec: 110, sourceKey: "s2" }],
     );
     const { media, calls } = fakeMedia({ probe: { width: 1280, height: 720, fps: 30, durationMs: 60_000 } });
-    const runner = new HighlightsRunner({ store, media, whisper: fakeWhisper(), settings: () => defaultHighlights(), now: () => BASE, clips: fakeClips(), fetchImpl: fakeFetch() });
+    const runner = new HighlightsRunner({ store, media, whisper: fakeWhisper(), settings: () => defaultHighlights(), now: () => BASE, clips: fakeClips(), fetchImpl: fakeFetch(), delayMs: async () => undefined });
 
     const reviewed = await runner.startReview(manifest.runId);
     expect(reviewed.steps.review.status).toBe("done");

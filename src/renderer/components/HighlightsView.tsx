@@ -1503,6 +1503,33 @@ function HighlightReviewSection({
         </button>
       ) : null}
 
+      {(review.state === "rendered" || review.state === "published") && review.createdClips && review.createdClips.length > 0 ? (
+        <div data-testid="highlight-created-clips">
+          <strong>Clips on your channel</strong>
+          <ul className="hits">
+            {review.createdClips.map((clip) => (
+              <li key={clip.url} data-testid={`highlight-created-clip-${clip.sourceKey ?? "s1"}-${clip.startSec}`}>
+                <a
+                  href={clip.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(event) => {
+                    const bridge = api();
+                    if (!bridge) return;
+                    event.preventDefault();
+                    void bridge.openExternal(clip.url);
+                  }}
+                >
+                  {clip.title}
+                </a>
+                <span className="count"> {formatClock(clip.startSec)}–{formatClock(clip.endSec)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="form-note">These clips are public on your Twitch channel and stay there.</p>
+        </div>
+      ) : null}
+
       {(review.state === "rendered" || review.state === "published") && review.outputs ? (
         <div data-testid="highlight-review-outputs">
           <strong>Final outputs</strong>
@@ -2349,7 +2376,8 @@ export function HighlightsView({
   /**
    * The Door C start: one confirmation states the scope plainly — stream
    * count, total footage, and, when past streams are included, that picked
-   * moments create real public clips the app cannot delete.
+   * moments become public clips on the user's channel that stay there and
+   * that the app cannot delete.
    */
   function startCompilation(): void {
     const bridge = api();
@@ -3098,7 +3126,7 @@ export function HighlightsView({
           <button type="button" className="ghost" data-testid="highlights-refresh-sessions" onClick={loadSessions}>Refresh</button>
         </header>
         <p className="form-note" data-testid="highlights-past-streams-limits">
-          Highlights from past streams are made by creating public clips on your channel. The app can&apos;t delete clips once they&apos;re made, and only landscape streams work for now.
+          Running highlights from a past stream creates public clips on your Twitch channel. Those clips stay on your channel — they&apos;re yours, and most people keep them. The app can&apos;t delete clips once they&apos;re made, and only landscape streams work for now.
         </p>
         {sessionsError ? (
           <p className="form-note" data-testid="highlights-past-streams-error">{sessionsError}</p>
@@ -3400,7 +3428,7 @@ export function HighlightsView({
       {compilationConfirm ? (
         <ConfirmDialog
           title="Start this compilation?"
-          message={`${selectedStreamCount} stream${selectedStreamCount === 1 ? "" : "s"} · about ${formatFootage(selectedFootageSec)} of footage.${selectedSessionIds.length > 0 ? " Picked moments from past streams create real, public Twitch clips that the app cannot delete." : ""}${duplicateVodSelected ? " This stream appears twice; confirm to include both copies." : ""}`}
+          message={`${selectedStreamCount} stream${selectedStreamCount === 1 ? "" : "s"} · about ${formatFootage(selectedFootageSec)} of footage.${selectedSessionIds.length > 0 ? " Picked moments from past streams create public clips on your Twitch channel. They stay there — they're yours, and most people keep them. The app can't delete them once they're made, and only landscape streams work for now." : ""}${duplicateVodSelected ? " This stream appears twice; confirm to include both copies." : ""}`}
           confirmLabel={startingCompilation ? "Starting…" : "Start compilation"}
           onConfirm={startCompilation}
           onCancel={() => setCompilationConfirm(false)}

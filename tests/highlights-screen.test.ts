@@ -1437,6 +1437,7 @@ describe("Highlights view", () => {
     // All three hard-limit facts are readable without hovering.
     const limits = page.querySelector('[data-testid="highlights-past-streams-limits"]')?.textContent ?? "";
     expect(limits).toContain("public clips");
+    expect(limits).toContain("stay on your channel");
     expect(limits).toContain("delete");
     expect(limits).toContain("landscape");
   });
@@ -1713,6 +1714,32 @@ describe("Highlights view", () => {
     expect(page.querySelector('[data-testid="highlights-published-id"]')?.textContent).toContain("vid-123");
   });
 
+  it("links a completed VOD run's created clips in the publish/completion flow (#443 GAP 2)", async () => {
+    const rendered = reviewView({
+      state: "rendered",
+      outputs: { reel: "/runs/run-1/reel.mp4" },
+      createdClips: [
+        { url: "https://clips.twitch.tv/clip-1", title: "Holiday highlight · 2026-12-25 · 0:05–0:35", startSec: 5, endSec: 35 },
+      ],
+    });
+    window.streamCleric = reviewBridge(() => rendered);
+    const page = await mountReview();
+
+    const block = page.querySelector('[data-testid="highlight-created-clips"]');
+    expect(block?.textContent).toContain("Clips on your channel");
+    expect(block?.textContent).toContain("These clips are public on your Twitch channel and stay there.");
+    const link = block?.querySelector("a");
+    expect(link?.getAttribute("href")).toBe("https://clips.twitch.tv/clip-1");
+    expect(link?.textContent).toContain("Holiday highlight");
+    expect(block?.textContent).toContain("0:05–0:35");
+  });
+
+  it("does not show the created-clips block until the clips phase has created one (#443 GAP 2)", async () => {
+    window.streamCleric = reviewBridge(() => reviewView({ state: "in-review" }));
+    const page = await mountReview();
+    expect(page.querySelector('[data-testid="highlight-created-clips"]')).toBeNull();
+  });
+
   it("surfaces a typed publish refusal through the error line unchanged", async () => {
     const rendered = reviewView({ state: "rendered", outputs: { reel: "/runs/run-1/reel.mp4" } });
     window.streamCleric = reviewBridge(() => rendered, {
@@ -1800,6 +1827,32 @@ describe("Highlights view", () => {
     expect(footer).toContain("2 streams selected");
     expect(footer).toContain("about 0:02 of footage");
     expect(page.querySelector('[data-testid="highlights-start-compilation"]')).not.toBeNull();
+  });
+
+  it("states the clip deliverable plainly in the compilation start confirmation (#443 GAP 3)", async () => {
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [],
+      highlightsSessions: async () => ({
+        clipsReady: true,
+        sessions: [{ sessionId: "s1", startedAtMs: Date.now(), endedAtMs: Date.now(), state: "bound", title: "Stream one", durationSec: 600 }],
+      }),
+    });
+    const page = await mount();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-multi-select-toggle"]')?.click();
+    });
+    await act(async () => {
+      page.querySelector<HTMLInputElement>('[data-testid="highlight-session-s1"] input')?.click();
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-start-compilation"]')?.click();
+    });
+    const dialog = page.querySelector('[role="dialog"]')?.textContent ?? "";
+    expect(dialog).toContain("Start this compilation?");
+    expect(dialog).toContain("create public clips on your Twitch channel");
+    expect(dialog).toContain("They stay there");
+    expect(dialog).toContain("can't delete them");
+    expect(dialog).toContain("only landscape streams work");
   });
 
   it("shows the Door A checkbox, Save again, and asks before removing copied media", async () => {

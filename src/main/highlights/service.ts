@@ -99,7 +99,7 @@ import { HighlightsRunIndex } from "./run-index";
 import { HighlightsRunner, readScan, readSignals } from "./runner";
 import { MediaRunner, type MediaFailure } from "./media";
 import { readCandidates, resolveVodFrame } from "./candidates";
-import { canonicalRecordingPath, primarySourceOf, sourceDisplayName, sourceNameOf, sourcePathOf, sourceStartMsOf } from "./source";
+import { canonicalRecordingPath, formatYmd, primarySourceOf, sourceDisplayName, sourceNameOf, sourcePathOf, sourceStartMsOf, sourceTitleOf } from "./source";
 import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
 import type { HighlightsConnection, HighlightsConnections } from "./connections";
 import { copyRunBundle, findRunBundle, HIGHLIGHTS_EXPORT_REEL, HIGHLIGHTS_EXPORT_THUMBNAILS, HIGHLIGHTS_EXPORT_TITLES } from "./export";
@@ -133,8 +133,8 @@ import { readHfToken, writeHfToken } from "./whisper-keys";
 import { matchVod, recheckBound, SessionStore, type SessionRow } from "./sessions";
 import { mapSignalsToRecording, SIGNALS_BUCKET_MS, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
 import type { ArchivedVideo } from "../twitch/helix";
-import { clipPickStates, clipReadinessRefusal, pickOverlapsMuted, planPickMedia, planTiles, readSegmentMap, resolveClipEditor, type ClipTile, type ClipsProvider, type PickMediaPlan, type SegmentMap } from "./clips";
-import type { ClipPickState } from "../../shared/highlights-review";
+import { clipPickStates, clipPublicUrl, clipReadinessRefusal, pickOverlapsMuted, planPickMedia, planTiles, readSegmentMap, resolveClipEditor, type ClipTile, type ClipsProvider, type PickMediaPlan, type SegmentMap } from "./clips";
+import type { ClipPickState, HighlightsCreatedClip } from "../../shared/highlights-review";
 import { HighlightsPoolStore } from "./pool";
 import { seedSourceFromPool as seedSourceSegments } from "./assembly";
 
@@ -3365,6 +3365,31 @@ export class HighlightsService {
       if (multi || manifest.sources.some((runSource) => runSource.source.kind === "twitch-vod")) {
         view.picks = this.reviewPicks(manifest, dir, view.previews);
       }
+      // The created clips are a deliverable of the clips phase (#443 GAP 2):
+      // derive them from each VOD source's durable segment map, so reopening a
+      // completed run still shows them. Public page URLs only.
+      const createdClips: HighlightsCreatedClip[] = [];
+      for (const runSource of manifest.sources) {
+        if (runSource.source.kind !== "twitch-vod") continue;
+        const source = runSource.source;
+        const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
+        const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
+        if (sourcePicks.length === 0) continue;
+        const tiles = planTiles(sourcePicks, source.vodDurationSec, sourceTitleOf(source), formatYmd(source.vodCreatedAtMs));
+        const map = readSegmentMap(sourceDir);
+        for (const tile of tiles) {
+          const record = map.segments[tile.id];
+          if (!record?.clipId) continue;
+          createdClips.push({
+            url: clipPublicUrl(record.clipId, record.url),
+            title: tile.title,
+            startSec: tile.startSec,
+            endSec: tile.endSec,
+            ...(multi ? { sourceKey: runSource.key } : {}),
+          });
+        }
+      }
+      if (createdClips.length > 0) view.createdClips = createdClips;
       view.pickedDurationSec = roundSeconds(picks.reduce((total, pick) => total + Math.max(0, pick.endSec - pick.startSec), 0));
       view.sourceSummaries = manifest.sources.map((runSource): HighlightsReviewSourceSummary => {
         const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === runSource.key);
