@@ -134,8 +134,25 @@ describe("secret handling", () => {
     expect(() => assertAllowedExternal("https://github.com/other/stream-cleric/releases/tag/v0.18.0")).toThrow(/cannot be opened/);
   });
 
-  it("opens YouTube Studio for a known broadcast, channel, or the Studio home", () => {
-    const channel = `UC${"a".repeat(22)}`;
+  it("opens the Cantrip verification page on the configured origin only", () => {
+    expect(assertAllowedExternal("https://api.cantriplabs.com/activate?code=ABCD")).toContain(
+      "api.cantriplabs.com/activate",
+    );
+    expect(() => assertAllowedExternal("https://api.cantriplabs.com.evil.example/activate")).toThrow(/cannot be opened/);
+    expect(() => assertAllowedExternal("http://api.cantriplabs.com/activate")).toThrow(/cannot be opened/);
+
+    const before = process.env.CANTRIP_API_URL;
+    process.env.CANTRIP_API_URL = "http://127.0.0.1:8787";
+    try {
+      expect(assertAllowedExternal("http://127.0.0.1:8787/activate")).toBe("http://127.0.0.1:8787/activate");
+      expect(() => assertAllowedExternal("http://127.0.0.1:8788/activate")).toThrow(/cannot be opened/);
+    } finally {
+      if (before === undefined) delete process.env.CANTRIP_API_URL;
+      else process.env.CANTRIP_API_URL = before;
+    }
+  });
+
+  it("opens YouTube Studio for a known broadcast, channel, or the Studio home", () => {    const channel = `UC${"a".repeat(22)}`;
     const broadcast = youtubeStudioUrl({ broadcastId: "abcdefghijk", channelId: channel });
     const channelOnly = youtubeStudioUrl({ broadcastId: "not-an-id", channelId: channel });
     const home = youtubeStudioUrl({ broadcastId: "../watch", channelId: "channel" });

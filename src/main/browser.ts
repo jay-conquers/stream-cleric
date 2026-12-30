@@ -1,3 +1,6 @@
+import { verificationUrlProblem } from "../shared/cantrip";
+import { cantripBaseUrl } from "./cantrip/client";
+
 const ALLOWED_EXTERNAL = [
   /^https:\/\/www\.twitch\.tv\/activate(?:[/?#]|$)/,
   /^https:\/\/dev\.twitch\.tv\/console\/apps\/?(?:[?#]|$)/,
@@ -27,7 +30,12 @@ export function assertAllowedExternal(url: string): string {
     throw new Error("That link cannot be opened.");
   }
   const href = parsed.toString();
-  if (!ALLOWED_EXTERNAL.some((pattern) => pattern.test(href))) {
+  const allowed =
+    ALLOWED_EXTERNAL.some((pattern) => pattern.test(href)) ||
+    // The Cantrip connect service validates the page against the configured API
+    // origin with this same rule before it asks the opener to open it.
+    verificationUrlProblem(href, cantripBaseUrl()) === null;
+  if (!allowed) {
     throw new Error("That link cannot be opened.");
   }
   return href;

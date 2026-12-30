@@ -16,7 +16,7 @@
  */
 
 import os from "node:os";
-import type { CantripStatus, CantripSubscription } from "../../shared/cantrip";
+import { verificationUrlProblem, type CantripStatus, type CantripSubscription } from "../../shared/cantrip";
 import { redactError } from "../../shared/redact";
 import type { ConfigGuard } from "../../shared/config-guard";
 import { CantripApiError, CantripClient, CantripTokenManager, cantripBaseUrl, type CantripDeviceToken } from "./client";
@@ -113,10 +113,11 @@ export class CantripService {
     if (problem) throw new Error(problem);
     this.installLabel = label;
     this.cancelled = false;
+    const lifetimeMs = Math.min(code.expiresIn, 600) * 1000;
     this.state = {
       state: "awaiting-approval",
       userCode: code.userCode,
-      expiresAt: this.now() + code.expiresIn * 1000,
+      expiresAt: this.now() + lifetimeMs,
       verificationUrl: code.verificationUrl,
       notice: null,
     };
@@ -308,33 +309,4 @@ export class CantripService {
   }
 }
 
-/**
- * The verification page may open only when it is https and its origin equals
- * the configured API origin. A loopback API origin may use http so a local
- * development control plane works without TLS.
- */
-export function verificationUrlProblem(verificationUrl: string, baseUrl: string): string | null {
-  let page: URL;
-  let base: URL;
-  try {
-    page = new URL(verificationUrl);
-    base = new URL(baseUrl);
-  } catch {
-    return "Cantrip sent a verification page this app will not open.";
-  }
-  if (page.protocol !== "https:" && page.protocol !== "http:") {
-    return "Cantrip sent a verification page this app will not open.";
-  }
-  if (page.protocol === "http:" && !isLoopback(base)) {
-    return "Cantrip sent an insecure verification page. This app will not open it.";
-  }
-  if (page.origin !== base.origin) {
-    return "Cantrip sent a verification page for another site. This app will not open it.";
-  }
-  return null;
-}
-
-function isLoopback(url: URL): boolean {
-  if (url.protocol !== "http:") return false;
-  return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "::1" || url.hostname === "[::1]";
-}
+export { verificationUrlProblem };

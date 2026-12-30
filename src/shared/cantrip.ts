@@ -54,3 +54,39 @@ export type CantripStatus =
       reachable: boolean;
       notice: string | null;
     };
+
+/**
+ * The verification page may open only when it is https and its origin equals
+ * the configured API origin. A loopback API origin may use http so a local
+ * development control plane works without TLS. Returns the refusal sentence,
+ * or null when the page is safe to open.
+ *
+ * This is the one rule: the connect service refuses the page before opening it,
+ * and the desktop's external-link allowlist accepts exactly the pages this
+ * returns null for.
+ */
+export function verificationUrlProblem(verificationUrl: string, baseUrl: string): string | null {
+  let page: URL;
+  let base: URL;
+  try {
+    page = new URL(verificationUrl);
+    base = new URL(baseUrl);
+  } catch {
+    return "Cantrip sent a verification page this app will not open.";
+  }
+  if (page.protocol !== "https:" && page.protocol !== "http:") {
+    return "Cantrip sent a verification page this app will not open.";
+  }
+  if (page.protocol === "http:" && !isLoopback(base)) {
+    return "Cantrip sent an insecure verification page. This app will not open it.";
+  }
+  if (page.origin !== base.origin) {
+    return "Cantrip sent a verification page for another site. This app will not open it.";
+  }
+  return null;
+}
+
+function isLoopback(url: URL): boolean {
+  if (url.protocol !== "http:") return false;
+  return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "::1" || url.hostname === "[::1]";
+}
