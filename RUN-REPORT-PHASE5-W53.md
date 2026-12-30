@@ -187,7 +187,7 @@ Run on this machine, branch tip after the last WIP commit and test-stub fix:
 | `npm run typecheck:packages` | exit 0 |
 | `npm run lint` | exit 0 — **136 warnings / 0 errors** (ratchet held at 136) |
 | `npm test` (run 1) | **4,458 passed / 0 failed** across 378 files |
-| `npm test` (run 2, repeat) | 4,456 passed / 2 failed across 378 files — only the two known macOS flakes: `tests/rvc-runtime.test.ts` “surfaces received and total bytes …” (download-progress timeout; passes alone) and `tests/widget-registry.test.ts` browser 30 s Puppeteer timeout (standing waiver). |
+| `npm test` (runs 2 and 3) | 4,456 passed / 2 failed across 378 files — only the two known macOS flakes: `tests/rvc-runtime.test.ts` “surfaces received and total bytes …” (download-progress timeout; passes alone, 28/28) and `tests/widget-registry.test.ts` browser 30 s Puppeteer timeout (standing waiver). |
 
 New tests added: 42 (client 14, prep 8, translation 8, orchestrator 6,
 renderer 6), plus the existing card/window-ipc updates. The suite grew from the
