@@ -65,19 +65,23 @@ export function asCantripInstallLabel(value: unknown): string | undefined {
  * archived session ids, in the order the person chose them. Anything else is
  * refused here, before the orchestrator or the control plane sees it.
  */
-export function asHostedPrepareInput(value: unknown): { recordings: string[]; sessions: string[]; confirmDuplicateVod: boolean } {
+export function asHostedPrepareInput(value: unknown): { recordings: string[]; sessions: string[]; poolEntryIds?: string[]; confirmDuplicateVod: boolean } {
   const row = asRecord(value);
   const recordings = row?.recordings;
   const sessions = row?.sessions;
+  const poolEntryIds = row?.poolEntryIds;
   if (recordings !== undefined && !Array.isArray(recordings)) throw new Error("That recording cannot be used for a hosted run.");
   if (sessions !== undefined && !Array.isArray(sessions)) throw new Error("That past stream cannot be used for a hosted run.");
+  if (poolEntryIds !== undefined && !Array.isArray(poolEntryIds)) throw new Error("Those saved moments cannot be used for a hosted run.");
   const paths = stringList(recordings, "That recording cannot be used for a hosted run.");
   const sessionIds = stringList(sessions, "That past stream cannot be used for a hosted run.");
-  if (paths.length === 0 && sessionIds.length === 0) throw new Error("Choose at least one stream to process on Cantrip.");
-  if (paths.length + sessionIds.length > 24) throw new Error("A hosted run can process at most 24 streams.");
+  const entryIds = stringList(poolEntryIds, "Those saved moments cannot be used for a hosted run.");
+  if (paths.length === 0 && sessionIds.length === 0 && entryIds.length === 0) throw new Error("Choose at least one stream to process on Cantrip.");
+  if (paths.length + sessionIds.length + entryIds.length > 24) throw new Error("A hosted run can process at most 24 streams.");
   return {
     recordings: paths,
     sessions: sessionIds,
+    ...(entryIds.length > 0 ? { poolEntryIds: entryIds } : {}),
     confirmDuplicateVod: row?.confirmDuplicateVod === true,
   };
 }

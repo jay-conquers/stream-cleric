@@ -46,6 +46,7 @@ import type { HighlightPick, HighlightsSelection } from "./highlights-selection"
 import type { DraftTitlesOutcome, HighlightsProposal, ProposeSelectionOutcome } from "./highlights-proposal";
 import type { HighlightsReviewView, HighlightsPublishResult } from "./highlights-review";
 import type { CantripStatus, HostedConvertPreview, HostedPrepareInput, HostedQuoteView } from "./cantrip";
+import type { CantripPoolKeepResult } from "./cantrip-pool";
 import type {
   AppEvent,
   AppSnapshot,
@@ -558,4 +559,8 @@ export interface StreamClericApi {
   cantripConvertPreview(runId: string): Promise<HostedConvertPreview>;
   /** Convert a hosted run to a local one and resume it through the local runner. */
   cantripConvertHosted(runId: string): Promise<HighlightsRunView>;
+  /** Wave 5.6: keep a saved pool moment on the Cantrip shelf, idempotently. */
+  cantripPoolKeep(entryRef: string): Promise<CantripPoolKeepResult>;
+  /** Wave 5.6: run a pool metadata sync now. */
+  cantripPoolSync(): Promise<void>;
 }

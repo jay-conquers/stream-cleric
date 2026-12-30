@@ -21,6 +21,7 @@ import { redactError } from "../../shared/redact";
 import type { ConfigGuard } from "../../shared/config-guard";
 import { CantripApiError, CantripClient, CantripTokenManager, cantripBaseUrl, type CantripDeviceToken } from "./client";
 import { CantripGrantStore, type CantripGrant } from "./grant-store";
+import type { CantripPoolSync } from "./pool-sync";
 
 /** The one sentence the card shows after a server-side disconnect. */
 export const CANTRIP_REVOKED_NOTICE = "This install was disconnected from the Cantrip account.";
@@ -64,6 +65,7 @@ export class CantripService {
   private installLabel = "";
   private cancelled = false;
   private state: CantripStatus = { state: "unlinked", notice: null };
+  private poolSyncEngine: CantripPoolSync | null = null;
 
   constructor(options: CantripServiceOptions) {
     this.baseUrl = (options.baseUrl?.trim() || cantripBaseUrl(options.env)).replace(/\/+$/, "");
@@ -188,6 +190,25 @@ export class CantripService {
     return this.client;
   }
 
+  /** The linked grant's id, for the per-account pool-sync ledger. */
+  grantId(): string | null {
+    return this.grant?.grantId ?? null;
+  }
+
+  /**
+   * Attach the pool-sync engine (Wave 5.6). Attaching while linked is the
+   * service-start trigger: a grant loaded from the vault syncs immediately.
+   */
+  attachPoolSync(engine: CantripPoolSync | null): void {
+    this.poolSyncEngine = engine;
+    if (engine && this.isLinked()) engine.requestSync("service-start");
+  }
+
+  /** The attached pool-sync engine, if any. */
+  poolSync(): CantripPoolSync | null {
+    return this.poolSyncEngine;
+  }
+
   private loadGrant(): void {
     const grant = this.store.load();
     const notice = this.store.notice();
@@ -278,6 +299,7 @@ export class CantripService {
       reachable: true,
       notice: null,
     };
+    this.poolSyncEngine?.requestSync("connect");
   }
 
   private finishWithNotice(notice: string): void {

@@ -35,9 +35,10 @@ import type { HighlightsCandidatesView } from "../../shared/highlights-candidate
 import { formatClock, transcriptExcerptFor } from "../../shared/highlights-candidates";
 import { parsePicks, previewNameForPick, type HighlightsSelection, type HighlightPick } from "../../shared/highlights-selection";
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
-import type { PoolAvailability, PoolCollection, PoolEntry, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
+import type { PoolAvailability, PoolCantripState, PoolCollection, PoolEntry, PoolEntryState, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
+import type { CantripPoolFingerprint, CantripPoolQuota, PoolShelf } from "../../shared/cantrip-pool";
 import { foldTitleLine, transitionReview, vodThumbnailOptionFileName, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView, type VodThumbnailResult } from "../../shared/highlights-review";
-import { intermediateArgs, thumbnailOptionMidpoints, thumbnailOptionMidpointsBySource, thumbnailOptionMidpointsQuad } from "../../shared/highlights-render";
+import { intermediateArgs, concatList, thumbnailOptionMidpoints, thumbnailOptionMidpointsBySource, thumbnailOptionMidpointsQuad } from "../../shared/highlights-render";
 import { snapSpanToSentences, type ShortlistCandidate, type ShortlistInput, type ShortlistSegment, type ShortlistWord } from "../../shared/highlights-shortlist";
 import {
   clipTranscriptAtContentStart,
@@ -124,7 +125,8 @@ import {
   type VodIdentification,
 } from "./upload";
 import type { YoutubeUploadIdentityGuard } from "../../shared/platform/youtube-upload";
-import { renderThumbnail } from "./render";
+import { renderThumbnail, concatReel } from "./render";
+import { sha256File } from "../cantrip/prep";
 import { thumbnailFontPath } from "./thumbnail-font";
 import { renderStyledThumbnail, type ThumbnailOverlayRenderer } from "./thumbnail-overlay";
 import { sanitizeThumbnailStyleProfile, type ThumbnailFormat, type ThumbnailStyleProfile } from "../../shared/thumbnail-style";
@@ -241,6 +243,34 @@ export interface HighlightsPendingRun {
   awaiting: HighlightsAwaiting[];
 }
 
+/**
+ * The Cantrip pool-sync bridge the runtime attaches (Wave 5.6). The highlights
+ * service owns the pool and its media; the sync engine owns the server truth.
+ * These hooks are the only crossing: shelf/per-entry state into the view model,
+ * pool mutations into the debounced sync, and the pre-delete Cantrip removal.
+ */
+export interface HighlightsPoolSyncBridge {
+  /** Run the on-view sync (never throws for a network failure). */
+  syncOnView?: () => Promise<void>;
+  markMutated?: () => void;
+  beforeDelete?: (entryRef: string) => Promise<void>;
+  shelfFor?: (entryRef: string, localMediaPresent: boolean) => PoolShelf;
+  isKeeping?: (entryRef: string) => boolean;
+  keepError?: (entryRef: string) => string | null;
+  serverIdFor?: (entryRef: string) => string | null;
+  linked?: () => boolean;
+  quota?: () => CantripPoolQuota | null;
+  pending?: () => boolean;
+  notice?: () => string | null;
+}
+
+/** The media object an explicit pool keep uploads, with its fingerprint. */
+export interface PoolEntryMedia {
+  file: string;
+  fingerprint: CantripPoolFingerprint;
+  sha256: string;
+}
+
 export class HighlightsService {
   private readonly store: HighlightsJobStore;
   private readonly runner: HighlightsRunner;
@@ -279,6 +309,8 @@ export class HighlightsService {
   private readonly publishing = new Set<string>();
   /** The shared log, for sweep failures and the like. */
   private readonly log: (message: string) => void;
+  /** The Cantrip pool-sync bridge, attached by the runtime (Wave 5.6). */
+  private poolSyncBridge: HighlightsPoolSyncBridge | null = null;
 
   constructor(options: HighlightsServiceOptions) {
     // One index for the runner and the job store: a run ends in the runner, or
@@ -318,6 +350,19 @@ export class HighlightsService {
 
   startRun(sourcePath: string): Promise<HighlightsRunView> {
     return this.runner.startRun(sourcePath).then(viewFromManifest);
+  }
+
+  /**
+   * Attach the Cantrip pool-sync bridge (Wave 5.6). The runtime calls this once
+   * after both services exist; tests may attach a stub.
+   */
+  setPoolSyncBridge(bridge: HighlightsPoolSyncBridge | null): void {
+    this.poolSyncBridge = bridge;
+  }
+
+  /** The attached pool-sync bridge, if any. */
+  poolSync(): HighlightsPoolSyncBridge | null {
+    return this.poolSyncBridge;
   }
 
   /** Start a run and resolve with its id as soon as it exists (see `runner.startRunId`). */
@@ -466,6 +511,72 @@ export class HighlightsService {
   /** One archived session's recorded signals, for hosted VOD prep. */
   hostedSessionSignals(sessionId: string): HighlightSignals | null {
     return this.sessions.readSignals(sessionId);
+  }
+
+  /**
+   * Create a hosted run from saved pool moments (Wave 5.6), without starting
+   * the local runner. The sources, their order, and their picks follow the
+   * assembly door; the returned map names the entryRef behind each run source
+   * key so a completed job's artifacts can be adopted back.
+   */
+  async createHostedRunFromPool(poolEntryIds: readonly string[]): Promise<{ manifest: JobManifest; poolEntries: Record<string, string> }> {
+    const ids = [...new Set(poolEntryIds.filter((id) => typeof id === "string" && id !== ""))];
+    if (ids.length === 0) throw new Error("Choose at least one saved moment to process on Cantrip.");
+    const { entries, collections } = this.pool.list();
+    const byId = new Map(entries.map((entry, index) => [entry.poolId, { entry, index }]));
+    const selected: { entry: PoolEntry; index: number }[] = [];
+    for (const id of ids) {
+      const found = byId.get(id);
+      if (!found) throw new Error("One of those saved moments could not be found.");
+      const state = this.entryState(found.entry);
+      if (state.availability === "unavailable") {
+        throw new Error(state.reason ? `That saved moment cannot be used: ${state.reason}` : "That saved moment is unavailable.");
+      }
+      selected.push(found);
+    }
+    const collectionOrder = new Map(collections.map((collection, index) => [collection.collectionId, index]));
+    selected.sort((a, b) => firstCollectionOrder(a.entry, collectionOrder) - firstCollectionOrder(b.entry, collectionOrder) || a.index - b.index);
+    const sourceOf = (entry: PoolEntry): { source: JobSource; identity: string; rebased: boolean } => {
+      const copied = this.selfContainedCopyPath(entry);
+      if (copied) {
+        const source = { ...entry.origin.source, path: copied };
+        return { source, identity: sourceIdentityKey(source), rebased: true };
+      }
+      return { source: entry.origin.source, identity: sourceIdentityKey(entry.origin.source), rebased: false };
+    };
+    const distinct: { source: JobSource; identity: string }[] = [];
+    for (const { entry } of selected) {
+      const { source, identity } = sourceOf(entry);
+      if (distinct.some((item) => item.identity === identity)) continue;
+      distinct.push({ source, identity });
+    }
+    const keyByIdentity = new Map(distinct.map((item, index) => [item.identity, `s${index + 1}`]));
+    const manifest = await this.store.createRunFromSources(distinct.map((item) => item.source));
+    const dir = this.store.dirOf(manifest.runId);
+    const picks: HighlightPick[] = selected.map(({ entry }) => {
+      const { identity, rebased } = sourceOf(entry);
+      const key = keyByIdentity.get(identity);
+      const canonical = canonicalSourceKey(key);
+      return {
+        startSec: rebased ? 0 : entry.origin.startSec,
+        endSec: rebased ? entry.origin.endSec - entry.origin.startSec : entry.origin.endSec,
+        ...(canonical ? { sourceKey: canonical } : {}),
+      };
+    });
+    await writeSelection(dir, picks, this.now());
+    for (const { entry } of selected) {
+      if (entry.origin.source.kind === "twitch-vod") await this.seedSourceFromPool(manifest.runId, entry);
+    }
+    for (const item of distinct) {
+      if (item.source.kind === "twitch-vod") await this.sessions.updateRunId(String(item.source.sessionStartedAtMs), manifest.runId);
+    }
+    const poolEntries: Record<string, string> = {};
+    for (const item of distinct) {
+      const chosen = selected.find((candidate) => sourceOf(candidate.entry).identity === item.identity);
+      const key = keyByIdentity.get(item.identity);
+      if (chosen && key) poolEntries[key] = chosen.entry.poolId;
+    }
+    return { manifest, poolEntries };
   }
 
   /** The shipped clip machinery as a prep seam; the local runner owns the Twitch calls. */
@@ -701,6 +812,7 @@ export class HighlightsService {
       await this.pool.removeEntriesByIds(entries.map((entry) => entry.poolId));
       return { saved: 0 };
     }
+    this.poolSyncBridge?.markMutated?.();
     return { saved: entries.length };
   }
 
@@ -734,18 +846,25 @@ export class HighlightsService {
 
   /** Remove every pool entry saved from a run (copied media deleted, pins decremented). */
   async removeRunFromPool(runId: string): Promise<void> {
-    for (const entry of this.pool.entriesForRun(runId)) {
+    const entries = this.pool.entriesForRun(runId);
+    for (const entry of entries) {
       const reason = this.pendingCompilationBlockReason(entry.poolId);
       if (reason) throw new Error(reason);
     }
+    for (const entry of entries) {
+      await this.poolSyncBridge?.beforeDelete?.(entry.poolId);
+    }
     await this.pool.removeEntriesForRun(runId);
+    this.poolSyncBridge?.markMutated?.();
   }
 
   /** Remove one pool entry (copied media deleted, pin decremented). */
   async removePoolEntry(poolId: string): Promise<void> {
     const reason = this.pendingCompilationBlockReason(poolId);
     if (reason) throw new Error(reason);
+    await this.poolSyncBridge?.beforeDelete?.(poolId);
     await this.pool.removeEntry(poolId);
+    this.poolSyncBridge?.markMutated?.();
   }
 
   /** The brief's Door A name for removing one pool entry. */
@@ -755,23 +874,28 @@ export class HighlightsService {
 
   /** Create a named collection (a multi-membership tag, per the Q2 ruling). */
   async createPoolCollection(name: unknown): Promise<PoolCollection> {
-    return this.pool.createCollection(collectionName(name));
+    const collection = await this.pool.createCollection(collectionName(name));
+    this.poolSyncBridge?.markMutated?.();
+    return collection;
   }
 
   /** Rename a collection. A missing id is a no-op, as in the store. */
   async renamePoolCollection(collectionId: string, name: unknown): Promise<void> {
     await this.pool.renameCollection(collectionId, collectionName(name));
+    this.poolSyncBridge?.markMutated?.();
   }
 
   /** Delete a collection; its entries keep their media and become Unsorted. */
   async deletePoolCollection(collectionId: string): Promise<void> {
     await this.pool.deleteCollection(collectionId);
+    this.poolSyncBridge?.markMutated?.();
   }
 
   /** Replace one entry's collection tags. */
   async setPoolEntryCollections(poolId: string, collectionIds: unknown): Promise<void> {
     const ids = Array.isArray(collectionIds) ? collectionIds.filter((id): id is string => typeof id === "string" && id !== "") : [];
     await this.pool.setEntryCollections(poolId, [...new Set(ids)]);
+    this.poolSyncBridge?.markMutated?.();
   }
 
   /** The store's own collection names, exposed on the service for older callers. */
@@ -824,12 +948,73 @@ export class HighlightsService {
     await this.pool.setEntryMediaFile(poolId, mediaFile);
     const updated = this.pool.list().entries.find((item) => item.poolId === poolId);
     if (!updated) throw new Error("That saved moment could not be found.");
+    this.poolSyncBridge?.markMutated?.();
     return updated;
   }
 
   /** The brief's shorter name for the same Door A action. */
   makeSelfContained(poolId: string): Promise<PoolEntry> {
     return this.makePoolEntrySelfContained(poolId);
+  }
+
+  /**
+   * Build the media object an explicit Cantrip keep uploads (Wave 5.6): the
+   * [startSec, endSec] cut of a file recording, or a VOD entry's copied tiles
+   * stitched in coverage order. The fingerprint is the size, the hex sha256 of
+   * the built bytes, and the media duration. The local path is returned only to
+   * the uploader and never enters a sync payload.
+   */
+  async buildPoolEntryMedia(poolId: string): Promise<PoolEntryMedia> {
+    const { entries } = this.pool.list();
+    const entry = entries.find((item) => item.poolId === poolId);
+    if (!entry) throw new Error("That saved moment could not be found.");
+    const mediaDir = path.join(this.pool.mediaRoot, poolId);
+    let file: string;
+    if (entry.origin.source.kind === "file") {
+      const copied = entry.mediaFile ? path.join(mediaDir, entry.mediaFile) : "";
+      if (copied && fs.existsSync(copied)) {
+        file = copied;
+      } else {
+        const updated = await this.makePoolEntrySelfContained(poolId);
+        file = path.join(mediaDir, updated.mediaFile ?? "self-contained.mp4");
+        if (!fs.existsSync(file)) throw new Error("The moment's copied media is missing, so it cannot be kept.");
+      }
+    } else {
+      if (!entry.tiles || entry.tiles.length === 0) {
+        // The pool's own completion path may still land the tiles from a run.
+        await this.completePoolMedia(entry.origin.runId);
+        const refreshed = this.pool.list().entries.find((item) => item.poolId === poolId);
+        if (!refreshed?.tiles || refreshed.tiles.length === 0) {
+          throw new Error("The clip media for this moment is not on this PC yet, so it cannot be kept.");
+        }
+        return this.buildPoolEntryMedia(poolId);
+      }
+      const files: string[] = [];
+      for (const tile of entry.tiles) {
+        const tileFile = path.join(mediaDir, tile.poolFile);
+        if (!fs.existsSync(tileFile)) {
+          throw new Error("Some of the clip media for this moment is missing, so it cannot be kept.");
+        }
+        files.push(tileFile);
+      }
+      const out = path.join(mediaDir, "cantrip-keep.mp4");
+      const listPath = path.join(mediaDir, "cantrip-keep.txt");
+      fs.writeFileSync(listPath, concatList(files));
+      try {
+        const joined = await concatReel(this.media, listPath, out);
+        if (!joined.ok) throw new Error(joined.message);
+      } finally {
+        fs.rmSync(listPath, { force: true });
+      }
+      file = out;
+    }
+    const sizeBytes = fs.statSync(file).size;
+    const sha256 = await sha256File(file);
+    const probe = await this.media.probe(file);
+    const durationSec = probe.ok && probe.info.durationMs > 0
+      ? probe.info.durationMs / 1000
+      : Math.max(0, entry.origin.endSec - entry.origin.startSec);
+    return { file, fingerprint: { sizeBytes, probeHash: sha256, durationSec }, sha256 };
   }
 
   /**
@@ -1087,9 +1272,26 @@ export class HighlightsService {
     });
   }
 
+  /** The live pool entries, for the sync engine's ledger and metadata. */
+  poolSyncEntries(): PoolEntry[] {
+    return this.pool.list().entries;
+  }
+
+  /** Whether one entry's media is present locally right now, for the shelf view. */
+  poolEntryMediaPresent(poolId: string): boolean {
+    const entry = this.pool.list().entries.find((item) => item.poolId === poolId);
+    if (!entry) return false;
+    const state = this.entryState(entry);
+    return state.availability === "ready" || state.availability === "ready-copied";
+  }
+
   async listPoolMaterial(): Promise<PoolMaterial> {
+    // The on-view trigger: a sync starts when the browser loads, so the shelf
+    // is as fresh as the network allows. A failure leaves the model's pending
+    // flag set; the view says so rather than showing a stale shelf silently.
+    await this.poolSyncBridge?.syncOnView?.();
     const { entries, collections } = this.pool.list();
-    const entryStates = entries.map((entry) => this.entryState(entry));
+    const entryStates = entries.map((entry) => this.withCantripState(this.entryState(entry)));
 
     const runs: PoolMaterial["runs"] = [];
     for (const view of this.store.listRuns().runs) {
@@ -1115,7 +1317,37 @@ export class HighlightsService {
       sessions.push({ sessionId: row.sessionId, startedAtMs: row.startedAtMs, startable: true });
     }
 
-    return { entries: entryStates, collections, runs, sessions };
+    const cantrip = this.poolCantripState();
+    return { entries: entryStates, collections, runs, sessions, ...(cantrip ? { cantrip } : {}) };
+  }
+
+  /** Add the ledger's shelf state to one live entry, when the bridge is attached. */
+  private withCantripState(state: { entry: PoolEntry; availability: PoolAvailability; reason?: string }): PoolEntryState {
+    const bridge = this.poolSyncBridge;
+    if (!bridge?.shelfFor) return state;
+    const local = state.availability === "ready-copied" || state.availability === "ready";
+    const error = bridge.keepError?.(state.entry.poolId) ?? null;
+    return {
+      ...state,
+      cantrip: {
+        shelf: bridge.shelfFor(state.entry.poolId, local),
+        keeping: bridge.isKeeping?.(state.entry.poolId) ?? false,
+        ...(error ? { error } : {}),
+        serverId: bridge.serverIdFor?.(state.entry.poolId) ?? null,
+      },
+    };
+  }
+
+  /** The pool view's Cantrip sync state, or undefined when no sync is attached. */
+  private poolCantripState(): PoolCantripState | undefined {
+    const bridge = this.poolSyncBridge;
+    if (!bridge) return undefined;
+    return {
+      linked: bridge.linked?.() ?? false,
+      quota: bridge.quota?.() ?? null,
+      pending: bridge.pending?.() ?? false,
+      notice: bridge.notice?.() ?? null,
+    };
   }
 
   /** Step-level retry for a failed or interrupted run. Completed steps are skipped. */

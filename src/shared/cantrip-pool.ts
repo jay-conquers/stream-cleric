@@ -103,6 +103,14 @@ export interface CantripPoolKeepTarget {
   objectKey: string;
 }
 
+/** The desktop's result of one explicit keep. */
+export interface CantripPoolKeepResult {
+  entryRef: string;
+  shelf: PoolShelf;
+  fingerprint: CantripPoolFingerprint;
+  alreadyKept: boolean;
+}
+
 /** The desktop shelf vocabulary the pool view shows. */
 export type PoolShelf = "pc" | "cantrip" | "both";
 
@@ -220,7 +228,8 @@ export function computeKeptKeys(
   const keys = new Set<string>();
   for (const source of sources) {
     if (source.source.kind === "twitch-vod") {
-      if (verified.some((record) => record.vodId !== null && record.vodId === source.source.vodId)) keys.add(source.key);
+      const vodId = source.source.vodId;
+      if (verified.some((record) => record.vodId !== null && record.vodId === vodId)) keys.add(source.key);
       continue;
     }
     const fingerprint = fingerprints.get(source.key);

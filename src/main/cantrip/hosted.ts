@@ -102,6 +102,21 @@ export interface HostedOrchestratorOptions {
    * this wave passes it through empty.
    */
   keptKeys?: ReadonlySet<string>;
+  /**
+   * Compute the kept source keys from prep fingerprints and the verified pool
+   * ledger (Wave 5.6). Takes precedence over the static `keptKeys`.
+   */
+  keptKeysFor?: (input: {
+    sources: readonly RunSource[];
+    fingerprints: ReadonlyMap<string, SourceFingerprint>;
+  }) => ReadonlySet<string>;
+  /** A completed hosted job whose sources came from pool entries. */
+  onJobCompleted?: (input: { jobId: string; poolEntries: Record<string, string> }) => void;
+  /**
+   * Create a hosted run from saved pool moments (Wave 5.6). Returns the run's
+   * manifest and the entryRef behind each source key.
+   */
+  createRunFromPool?: (entryIds: readonly string[]) => Promise<{ manifest: JobManifest; poolEntries: Record<string, string> }>;
   now?: () => number;
   log?: (message: string) => void;
   pollIntervalMs?: number;
@@ -123,6 +138,9 @@ export class HostedRunOrchestrator {
   private readonly sessionSignals: ((sessionId: string) => HighlightSignals | null) | undefined;
   private readonly resumeLocal: ((runId: string) => Promise<JobManifest>) | undefined;
   private readonly keptKeys: ReadonlySet<string>;
+  private readonly keptKeysFor: ((input: { sources: readonly RunSource[]; fingerprints: ReadonlyMap<string, SourceFingerprint> }) => ReadonlySet<string>) | undefined;
+  private readonly onJobCompleted: ((input: { jobId: string; poolEntries: Record<string, string> }) => void) | undefined;
+  private readonly createRunFromPool: ((entryIds: readonly string[]) => Promise<{ manifest: JobManifest; poolEntries: Record<string, string> }>) | undefined;
   private readonly settings: () => { leadInSkipSec: number };
   private readonly now: () => number;
   private readonly log: (message: string) => void;
@@ -143,6 +161,9 @@ export class HostedRunOrchestrator {
     this.sessionSignals = options.sessionSignals;
     this.resumeLocal = options.resumeLocal;
     this.keptKeys = options.keptKeys ?? new Set();
+    this.keptKeysFor = options.keptKeysFor;
+    this.onJobCompleted = options.onJobCompleted;
+    this.createRunFromPool = options.createRunFromPool;
     this.settings = options.settings;
     this.now = options.now ?? (() => Date.now());
     this.log = options.log ?? (() => undefined);
@@ -166,7 +187,16 @@ export class HostedRunOrchestrator {
    */
   async prepareHostedRun(input: HostedPrepareInput): Promise<HostedQuoteView> {
     const createInput = normalizeHostedInput(input);
-    const manifest = await this.createRun(createInput);
+    let poolEntries: Record<string, string> = {};
+    let manifest: JobManifest;
+    if (createInput.poolEntryIds && createInput.poolEntryIds.length > 0) {
+      if (!this.createRunFromPool) throw new Error("Starting a hosted run from saved moments is not available in this version.");
+      const created = await this.createRunFromPool(createInput.poolEntryIds);
+      manifest = created.manifest;
+      poolEntries = { ...created.poolEntries };
+    } else {
+      manifest = await this.createRun(createInput);
+    }
     const dir = this.store.dirOf(manifest.runId);
     let sidecar: HostedSidecar = {
       version: 1,
@@ -176,6 +206,7 @@ export class HostedRunOrchestrator {
       quote: null,
       sources: {},
       detail: "Preparing segments",
+      ...(Object.keys(poolEntries).length > 0 ? { poolEntries } : {}),
     };
     await writeHostedSidecar(dir, sidecar);
     try {
@@ -682,7 +713,15 @@ export class HostedRunOrchestrator {
     for (const result of active) {
       if (result.fingerprint) fingerprints.set(result.key, result.fingerprint);
     }
-    const wire = toWireManifest({ ...manifest, sources: activeSources }, { fingerprints, keptKeys: this.keptKeys });
+    const wire = toWireManifest(
+      { ...manifest, sources: activeSources },
+      {
+        fingerprints,
+        keptKeys: this.keptKeysFor
+          ? this.keptKeysFor({ sources: activeSources, fingerprints })
+          : this.keptKeys,
+      },
+    );
     sidecar.detail = "Asking Cantrip for a quote";
     await writeHostedSidecar(dir, sidecar);
     const quote = await this.client.preflight(wire);
@@ -925,6 +964,10 @@ export class HostedRunOrchestrator {
           ? "expired"
           : "failed";
     if (stage === "completed") {
+      // The job completed; if it was seeded from saved pool moments, hand its
+      // artifacts to the pool-sync adoption now (Wave 5.6). An unverified
+      // adoption leaves the entry local without an error.
+      this.notifyPoolAdoption(sidecar, job.id);
       // A server-completed job is only a local success once the reel is on
       // disk. Wave 5.4 downloads and assembles here; a job with no local picks
       // or no submitted render leg keeps 5.3's parked completed stage.
@@ -969,6 +1012,17 @@ export class HostedRunOrchestrator {
       });
     }
     await writeHostedSidecar(dir, { ...sidecar, stage, detail: reason });
+  }
+
+  /**
+   * Hand a completed job's pool adoption to the sync engine, once. The sidecar
+   * carries the entryRef behind each source key; the engine pushes
+   * `{ shelf: "cantrip", jobId }` and adopts only what the server verifies.
+   */
+  private notifyPoolAdoption(sidecar: HostedSidecar, jobId: string): void {
+    if (sidecar.poolAdopted || !sidecar.poolEntries || !this.onJobCompleted) return;
+    sidecar.poolAdopted = true;
+    this.onJobCompleted({ jobId, poolEntries: { ...sidecar.poolEntries } });
   }
 
   /**
@@ -1275,12 +1329,14 @@ export class HostedRunOrchestrator {
 function normalizeHostedInput(input: HostedPrepareInput): HostedCreateInput {
   const recordings = dedupeInput(input.recordings);
   const sessions = dedupeInput(input.sessions ?? []);
-  if (recordings.length === 0 && sessions.length === 0) {
+  const poolEntryIds = dedupeInput(input.poolEntryIds ?? []);
+  if (recordings.length === 0 && sessions.length === 0 && poolEntryIds.length === 0) {
     throw new Error("Choose at least one stream to process on Cantrip.");
   }
   return {
     recordings,
     sessions,
+    ...(poolEntryIds.length > 0 ? { poolEntryIds } : {}),
     confirmDuplicateVod: input.confirmDuplicateVod === true,
   };
 }

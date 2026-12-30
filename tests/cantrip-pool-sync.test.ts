@@ -188,6 +188,30 @@ describe("pool sync engine", () => {
     expect(sync.isPending()).toBe(false);
   });
 
+  it("sends no local path anywhere in a synced file entry's metadata", async () => {
+    const dir = makeDir();
+    const client = new FakePoolClient();
+    const secret = "/Users/alice/Recordings/secret stream.mkv";
+    const fileEntry = entry("pool-file", { kind: "file", path: secret, startMs: 10 });
+    const { sync } = makeSync(client, [fileEntry], dir);
+    await sync.syncNow("initial");
+    const text = JSON.stringify(client.syncCalls[0]);
+    expect(text).not.toContain("/Users/alice");
+    expect(text).not.toContain("Recordings");
+    expect(text).not.toContain("secret stream");
+    expect(text).toContain("\"kind\":\"file\"");
+  });
+
+  it("carries a VOD entry's vodId and never its broadcaster id in the sync body", async () => {
+    const dir = makeDir();
+    const client = new FakePoolClient();
+    const { sync } = makeSync(client, [entry("pool-vod")], dir);
+    await sync.syncNow("initial");
+    const text = JSON.stringify(client.syncCalls[0]);
+    expect(text).toContain("\"vodId\":\"vod-9\"");
+    expect(text).not.toContain("broadcaster-1");
+  });
+
   it("adopts the response shelves and quota as truth", async () => {
     const dir = makeDir();
     const client = new FakePoolClient();

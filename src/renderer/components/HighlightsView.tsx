@@ -12,7 +12,8 @@ import {
   type HighlightsCandidateView,
   type HighlightsCandidatesView,
 } from "../../shared/highlights-candidates";
-import type { PoolCollection, PoolEntryState, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
+import type { PoolCollection, PoolEntryCantripState, PoolEntryState, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
+import { POOL_SHELF_LABELS, poolQuotaLine } from "../../shared/cantrip-pool";
 import { normalizeSourceKey } from "../../shared/highlights-source-key";
 import {
   nudgePick,
@@ -925,6 +926,7 @@ function PoolEntryRow({
   onToggle,
   onDelete,
   onSelfContained,
+  onKeep,
   busy,
 }: {
   state: PoolEntryState;
@@ -932,10 +934,13 @@ function PoolEntryRow({
   onToggle: () => void;
   onDelete: () => void;
   onSelfContained: () => void;
+  onKeep: () => void;
   busy: boolean;
 }) {
   const { entry, availability, reason } = state;
+  const cantrip: PoolEntryCantripState | undefined = state.cantrip;
   const duration = entry.origin.endSec - entry.origin.startSec;
+  const onCantrip = cantrip?.shelf === "cantrip" || cantrip?.shelf === "both";
   return (
     <li data-testid={`highlights-pool-entry-${entry.poolId}`}>
       <label className="check-row">
@@ -947,14 +952,28 @@ function PoolEntryRow({
       </label>
       <span className="chips">
         <span className="chip" data-testid={`highlights-pool-availability-${entry.poolId}`}>{availability}</span>
+        {cantrip ? (
+          <span className="chip" data-testid={`highlights-pool-shelf-${entry.poolId}`}>{POOL_SHELF_LABELS[cantrip.shelf]}</span>
+        ) : null}
         {entry.origin.source.kind === "file" ? <span className="chip">{formatDuration(duration)}</span> : null}
       </span>
       {reason ? <span className="form-note">{reason}</span> : null}
+      {cantrip?.error ? (
+        <span className="form-note" data-testid={`highlights-pool-keep-error-${entry.poolId}`}>Couldn&apos;t keep it on Cantrip: {cantrip.error}</span>
+      ) : null}
       <div className="tts-item-actions">
         {entry.origin.source.kind === "file" && availability !== "ready-copied" ? (
           <button type="button" className="ghost" data-testid={`highlights-pool-self-contained-${entry.poolId}`} disabled={busy} onClick={onSelfContained}>
             Make self-contained
           </button>
+        ) : null}
+        {cantrip && !onCantrip ? (
+          <button type="button" className="ghost" data-testid={`highlights-pool-keep-${entry.poolId}`} disabled={busy || cantrip.keeping} onClick={onKeep}>
+            {cantrip.keeping ? "Keeping…" : "Keep on Cantrip"}
+          </button>
+        ) : null}
+        {cantrip && onCantrip ? (
+          <span className="chip" data-testid={`highlights-pool-kept-${entry.poolId}`}>On Cantrip</span>
         ) : null}
         <button type="button" className="ghost" data-testid={`highlights-pool-delete-${entry.poolId}`} disabled={busy} onClick={onDelete}>
           Remove
@@ -979,6 +998,7 @@ function PoolBrowser({
   onStart,
   onDelete,
   onSelfContained,
+  onKeep,
   onCreateCollection,
   onRenameCollection,
   onDeleteCollection,
@@ -993,6 +1013,7 @@ function PoolBrowser({
   onStart: () => void;
   onDelete: (poolId: string) => void;
   onSelfContained: (poolId: string) => void;
+  onKeep: (poolId: string) => void;
   onCreateCollection: (name: string) => void;
   onRenameCollection: (collectionId: string, name: string) => void;
   onDeleteCollection: (collectionId: string) => void;
@@ -1001,6 +1022,8 @@ function PoolBrowser({
   const [newCollection, setNewCollection] = useState("");
   const collections = material?.collections ?? [];
   const entries = material?.entries ?? [];
+  const cantrip = material?.cantrip;
+  const quotaLine = poolQuotaLine(cantrip?.quota ?? null, cantrip?.linked === true);
   const checkedEntries = entries.filter((state) => checked.includes(state.entry.poolId));
   const unavailable = checkedEntries.find((state) => state.availability === "unavailable");
   const groups: { id: string; name: string; entries: PoolEntryState[] }[] = [
@@ -1017,6 +1040,14 @@ function PoolBrowser({
         <h3>Saved moments</h3>
         <button type="button" className="ghost" data-testid="highlights-pool-refresh" onClick={onRefresh}>Refresh</button>
       </header>
+      {quotaLine ? (
+        <p className="form-note" data-testid="highlights-pool-quota">{quotaLine}</p>
+      ) : null}
+      {cantrip?.pending ? (
+        <p className="form-note" data-testid="highlights-pool-sync-pending">
+          {cantrip.notice ?? "Cantrip could not be reached, so the pool sync is waiting to retry."}
+        </p>
+      ) : null}
       {error ? <p className="form-note" data-testid="highlights-pool-error">{error}</p> : null}
       <div className="tts-item-actions">
         <input
@@ -1079,6 +1110,7 @@ function PoolBrowser({
                     onToggle={() => onToggle(state.entry.poolId)}
                     onDelete={() => onDelete(state.entry.poolId)}
                     onSelfContained={() => onSelfContained(state.entry.poolId)}
+                    onKeep={() => onKeep(state.entry.poolId)}
                     busy={busy === state.entry.poolId}
                   />
                   {collections.length > 0 ? (
@@ -2722,12 +2754,28 @@ export function HighlightsView({
   function deletePoolEntry(poolId: string): void {
     const bridge = api();
     if (!bridge?.highlightsPoolDeleteEntry) return;
+    const entryState = poolMaterial?.entries.find((state) => state.entry.poolId === poolId);
+    const onCantrip = entryState?.cantrip?.shelf === "cantrip" || entryState?.cantrip?.shelf === "both";
+    if (onCantrip && !window.confirm("This also removes it from Cantrip. Remove this saved moment?")) return;
     setPoolBusyId(poolId);
     void bridge.highlightsPoolDeleteEntry(poolId).then(() => {
       setPoolChecked((current) => current.filter((id) => id !== poolId));
       setPoolVersion((value) => value + 1);
     }).catch((err: unknown) => {
       setPoolError(plainIpcError(err, "That saved moment could not be removed."));
+    }).finally(() => setPoolBusyId(""));
+  }
+
+  function keepPoolEntry(poolId: string): void {
+    const bridge = api();
+    if (!bridge?.cantripPoolKeep) return;
+    setPoolBusyId(poolId);
+    setPoolError("");
+    void bridge.cantripPoolKeep(poolId).then(() => {
+      setPoolVersion((value) => value + 1);
+    }).catch((err: unknown) => {
+      setPoolError(plainIpcError(err, "That moment could not be kept on Cantrip."));
+      setPoolVersion((value) => value + 1);
     }).finally(() => setPoolBusyId(""));
   }
 
@@ -3522,6 +3570,7 @@ export function HighlightsView({
         onStart={startPoolCompilation}
         onDelete={deletePoolEntry}
         onSelfContained={makePoolEntrySelfContained}
+        onKeep={keepPoolEntry}
         onCreateCollection={createPoolCollection}
         onRenameCollection={renamePoolCollection}
         onDeleteCollection={deletePoolCollection}

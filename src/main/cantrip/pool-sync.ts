@@ -25,6 +25,7 @@ import {
   sameFingerprint,
   type CantripKeptRecord,
   type CantripPoolFingerprint,
+  type CantripPoolKeepResult,
   type CantripPoolKeepTarget,
   type CantripPoolMetadata,
   type CantripPoolQuota,
@@ -131,12 +132,7 @@ export interface PoolSyncOptions {
 }
 
 /** The result of one explicit keep. */
-export interface PoolKeepResult {
-  entryRef: string;
-  shelf: PoolShelf;
-  fingerprint: CantripPoolFingerprint;
-  alreadyKept: boolean;
-}
+export type PoolKeepResult = CantripPoolKeepResult;
 
 /**
  * The named reason for a refused keep. A 413 `quota_exceeded` names the used,
