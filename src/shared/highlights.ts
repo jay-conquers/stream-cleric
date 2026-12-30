@@ -526,6 +526,40 @@ export interface RunReport {
   reason?: string;
   /** Last heartbeat seen when the run was reconciled to `interrupted`. */
   lastHeartbeat?: number;
+  /**
+   * The hosted job's own record, mapped for the report (Wave 5.4). Absent on a
+   * local run. Additive only: the local fields keep their meaning.
+   */
+  hosted?: HostedReport;
+}
+
+/** One source's line in a hosted run's report, from the server's result record. */
+export interface HostedReportSource {
+  sourceKey: string;
+  /** The source's display name, so the report never asks a reader to decode a key. */
+  name: string;
+  /** The server's outcome word for the source, verbatim. */
+  outcome: string;
+  /** Counts charged for this source, from the result line. */
+  countsCharged: Record<string, number> | null;
+  /** True when the source's segment is in the reel. */
+  inReel: boolean;
+}
+
+/** The hosted job's report record (Wave 5.4). */
+export interface HostedReport {
+  jobId: string;
+  sources: HostedReportSource[];
+  /** Sources the server left out of the reel, named with the server's own reason. */
+  gaps: { sourceKey: string; name: string; reason: string }[];
+  /** Counts the server released back at the end of the job. */
+  releasedCounts: number;
+  /** Counts the server charged (the job view's total). */
+  countsCharged: number;
+  /** When Cantrip removes the working files, as the server states it. */
+  materialExpiresAt: string | null;
+  /** True when grouping picks by recording changed the approved order. */
+  groupedBySource: boolean;
 }
 
 /**

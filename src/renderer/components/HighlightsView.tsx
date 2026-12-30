@@ -27,7 +27,7 @@ import { decideHighlightsPicking } from "../../shared/highlights-picking";
 import type { HighlightsAwaiting } from "../../shared/highlights-awaiting";
 import type { HighlightsReviewView } from "../../shared/highlights-review";
 import { plainIpcError } from "../../shared/ipc-error";
-import { HOSTED_STAGE_LABELS, type CantripStatus, type HostedQuoteView } from "../../shared/cantrip";
+import { HOSTED_STAGE_LABELS, type CantripStatus, type HostedConvertPreview, type HostedQuoteView } from "../../shared/cantrip";
 import { api } from "../api";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Modal } from "./Modal";
@@ -554,6 +554,53 @@ export function HostedQuotePanel({
   );
 }
 
+/** The convert-to-local confirm (Wave 5.4). Names the counts already debited. */
+function HostedConvertPanel({
+  preview,
+  busy,
+  error,
+  onConfirm,
+  onCancel,
+}: {
+  preview: HostedConvertPreview;
+  busy: boolean;
+  error: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Modal labelledBy="hosted-convert-title" testId="hosted-convert">
+      <h2 id="hosted-convert-title">Move this run back to this PC?</h2>
+      <p className="form-note">
+        Cantrip stops the hosted job. Any counts already debited stay debited; the undispatched reservation releases.
+      </p>
+      {preview.unsubmitted ? (
+        <p className="count" data-testid="hosted-convert-counts">Nothing was submitted to Cantrip, so nothing is debited.</p>
+      ) : (
+        <p className="count" data-testid="hosted-convert-counts">
+          {preview.debitedCounts} count{preview.debitedCounts === 1 ? " is" : "s are"} already debited and stay debited.
+        </p>
+      )}
+      {preview.chargedSources.length > 0 ? (
+        <ul className="hits" data-testid="hosted-convert-sources">
+          {preview.chargedSources.map((source) => (
+            <li key={source.sourceKey}>
+              <span><strong>{source.sourceKey}</strong> · charged {Object.entries(source.counts ?? {}).map(([kind, count]) => `${count} ${kind}`).join(", ") || "counts"}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {error ? <p className="form-error" data-testid="hosted-convert-error">{error}</p> : null}
+      <div className="form-actions">
+        <button type="button" className="ghost" onClick={onCancel} disabled={busy}>Keep it on Cantrip</button>
+        <button type="button" className="primary" data-testid="hosted-convert-confirm" onClick={onConfirm} disabled={busy}>
+          {busy ? "Moving…" : "Move to this PC"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 /** One run. The main area selects it; Cancel, Retry, and Discard sit beside it, never inside it. */
 export function HighlightRunCard({
   run,
@@ -564,6 +611,7 @@ export function HighlightRunCard({
   onCancel,
   onRetry,
   onDiscard,
+  onConvert,
 }: {
   run: HighlightsRunView;
   selected: boolean;
@@ -573,6 +621,7 @@ export function HighlightRunCard({
   onCancel: () => void;
   onRetry: () => void;
   onDiscard: () => void;
+  onConvert: () => void;
 }) {
   const running = run.status === "running";
   const stalled = running && now - run.heartbeat > HIGHLIGHT_HEARTBEAT_STALE_MS;
@@ -608,6 +657,23 @@ export function HighlightRunCard({
         ) : null}
         {run.report ? (
           <span className="form-note" data-testid={`highlight-report-${run.runId}`}>{run.report.summary}</span>
+        ) : null}
+        {run.report?.hosted ? (
+          <span className="form-note" data-testid={`highlight-hosted-report-${run.runId}`}>
+            {run.report.hosted.sources.map((source, index) => (
+              <span key={source.sourceKey}>
+                {index > 0 ? <br /> : null}
+                {source.name}: {source.outcome}
+                {source.countsCharged ? ` · charged ${Object.values(source.countsCharged).reduce((total, count) => total + count, 0)}` : ""}
+              </span>
+            ))}
+            {run.report.hosted.releasedCounts > 0 ? (
+              <span>
+                <br />
+                Released {run.report.hosted.releasedCounts} count{run.report.hosted.releasedCounts === 1 ? "" : "s"}
+              </span>
+            ) : null}
+          </span>
         ) : null}
         {run.cleanup && run.cleanup.length > 0 ? (
           <span className="form-note" data-testid={`highlights-cleanup-${run.runId}`}>
@@ -654,6 +720,17 @@ export function HighlightRunCard({
             onClick={onRetry}
           >
             Retry
+          </button>
+        ) : null}
+        {run.hosted && run.hosted.stage !== "failed" && run.hosted.stage !== "cancelled" && run.hosted.stage !== "expired" ? (
+          <button
+            type="button"
+            className="ghost"
+            data-testid={`highlight-convert-${run.runId}`}
+            disabled={busy}
+            onClick={onConvert}
+          >
+            Convert to local
           </button>
         ) : null}
         <button
@@ -1952,6 +2029,9 @@ export function HighlightsView({
   const [hostedPreparing, setHostedPreparing] = useState(false);
   const [hostedBusy, setHostedBusy] = useState(false);
   const [hostedError, setHostedError] = useState("");
+  const [convertPreview, setConvertPreview] = useState<HostedConvertPreview | null>(null);
+  const [convertBusy, setConvertBusy] = useState(false);
+  const [convertError, setConvertError] = useState("");
   const [discardRunId, setDiscardRunId] = useState<string | null>(null);
   const [confirmSourceDelete, setConfirmSourceDelete] = useState(false);
   const [autoOfferOpen, setAutoOfferOpen] = useState(() => !highlights.autoPrepare && !highlights.autoPrepareOfferSeen);
@@ -2715,6 +2795,33 @@ export function HighlightsView({
     }).finally(() => setBusy(""));
   }
 
+  /** Ask for the convert confirm's debited-counts data before showing the panel. */
+  function openConvert(runId: string): void {
+    const bridge = api();
+    if (!bridge?.cantripConvertPreview) return;
+    setConvertError("");
+    setConvertBusy(true);
+    void bridge.cantripConvertPreview(runId).then((preview) => {
+      setConvertPreview(preview);
+    }).catch((err: unknown) => {
+      setError(plainIpcError(err, "That hosted run could not be converted."));
+    }).finally(() => setConvertBusy(false));
+  }
+
+  function confirmConvert(): void {
+    const bridge = api();
+    const preview = convertPreview;
+    if (!bridge?.cantripConvertHosted || !preview) return;
+    setConvertBusy(true);
+    setConvertError("");
+    void bridge.cantripConvertHosted(preview.runId).then((run) => {
+      setRuns((current) => current ? current.map((item) => (item.runId === run.runId ? run : item)) : current);
+      setConvertPreview(null);
+    }).catch((err: unknown) => {
+      setConvertError(plainIpcError(err, "That hosted run could not be converted."));
+    }).finally(() => setConvertBusy(false));
+  }
+
   function retryRun(runId: string): void {
     const bridge = api();
     if (!bridge) return;
@@ -3247,6 +3354,7 @@ export function HighlightsView({
                 onCancel={() => cancelRun(run.runId)}
                 onRetry={() => retryRun(run.runId)}
                 onDiscard={() => setDiscardRunId(run.runId)}
+                onConvert={() => openConvert(run.runId)}
               />
             ))}
           </ul>
@@ -3676,6 +3784,18 @@ export function HighlightsView({
           error={hostedError}
           onStart={confirmHosted}
           onCancel={cancelHosted}
+        />
+      ) : null}
+      {convertPreview ? (
+        <HostedConvertPanel
+          preview={convertPreview}
+          busy={convertBusy}
+          error={convertError}
+          onConfirm={confirmConvert}
+          onCancel={() => {
+            setConvertPreview(null);
+            setConvertError("");
+          }}
         />
       ) : null}
       {confirmSourceDelete ? (

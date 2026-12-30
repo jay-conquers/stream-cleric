@@ -95,6 +95,7 @@ import { sweepAutoDelete } from "./auto-delete";
 import { candidateIdFor } from "./candidate-id";
 import { HighlightsJobStore, highlightsRoot, runsRoot, viewFromManifest } from "./job-store";
 import { hostedRunIsResumable, readHostedSidecar } from "../cantrip/hosted-sidecar";
+import type { HostedConvertPreview } from "../../shared/cantrip";
 import { fetchModelList } from "./models";
 import { HighlightsRunIndex } from "./run-index";
 import { HighlightsRunner, readScan, readSignals } from "./runner";
@@ -180,6 +181,19 @@ export interface HighlightsServiceOptions {
    * orchestrator, not the local reconcile, owns their fate.
    */
   hostedResumable?: () => boolean;
+  /**
+   * The hosted render door (Wave 5.4). Present only when Cantrip hosting is
+   * composed; a hosted run's render goes to the orchestrator, never the local
+   * runner. It returns the manifest after picks are submitted and the render
+   * drive is armed; the review lands `rendered` when the reel is on disk.
+   */
+  hostedRender?: (runId: string) => Promise<JobManifest>;
+  /** Cancel a hosted run on Cantrip, then land the run cancelled. */
+  hostedCancel?: (runId: string) => Promise<JobManifest>;
+  /** Convert a hosted run to a local one and resume it through the local runner. */
+  hostedConvert?: (runId: string) => Promise<JobManifest>;
+  /** The convert confirm's data: the current job view's already-debited counts. */
+  hostedConvertPreview?: (runId: string) => Promise<HostedConvertPreview>;
   now?: () => number;
   log?: (message: string) => void;
 }
@@ -244,6 +258,10 @@ export class HighlightsService {
   private readonly uploads?: UploadsProvider;
   private readonly clipsScope: () => boolean;
   private readonly hostedResumable: () => boolean;
+  private readonly hostedRender: ((runId: string) => Promise<JobManifest>) | undefined;
+  private readonly hostedCancel: ((runId: string) => Promise<JobManifest>) | undefined;
+  private readonly hostedConvert: ((runId: string) => Promise<JobManifest>) | undefined;
+  private readonly hostedConvertPreview: ((runId: string) => Promise<HostedConvertPreview>) | undefined;
   /** Each connection's model IDs, read once a session (#456). */
   private readonly modelLists = new Map<string, Promise<string[]>>();
   private readonly now: () => number;
@@ -286,6 +304,10 @@ export class HighlightsService {
     this.uploads = options.uploads;
     this.clipsScope = options.clipsScope ?? (() => options.clips !== undefined);
     this.hostedResumable = options.hostedResumable ?? (() => false);
+    this.hostedRender = options.hostedRender;
+    this.hostedCancel = options.hostedCancel;
+    this.hostedConvert = options.hostedConvert;
+    this.hostedConvertPreview = options.hostedConvertPreview;
     this.log = options.log ?? (() => undefined);
   }
 
@@ -368,7 +390,7 @@ export class HighlightsService {
    */
   private withHosted(run: HighlightsRunView): HighlightsRunView {
     const sidecar = readHostedSidecar(this.store.dirOf(run.runId));
-    if (!sidecar) return run;
+    if (!sidecar || sidecar.converted === true) return run;
     return {
       ...run,
       hosted: {
@@ -377,6 +399,35 @@ export class HighlightsService {
         detail: sidecar.detail,
       },
     };
+  }
+
+  /** Whether a run still belongs to the hosted orchestrator (not converted). */
+  private isHostedActive(runId: string): boolean {
+    const sidecar = readHostedSidecar(this.store.dirOf(runId));
+    return sidecar !== null && sidecar.converted !== true;
+  }
+
+  /** The convert confirm data for a hosted run. */
+  hostedConvertView(runId: string): Promise<HostedConvertPreview> {
+    this.requireRun(runId);
+    if (!this.hostedConvertPreview) return Promise.reject(new Error("Cantrip hosting is not available."));
+    return this.hostedConvertPreview(runId);
+  }
+
+  /** Convert a hosted run to a local one. */
+  async convertHostedRun(runId: string): Promise<HighlightsRunView> {
+    this.requireRun(runId);
+    if (!this.hostedConvert) throw new Error("Cantrip hosting is not available.");
+    const manifest = await this.hostedConvert(runId);
+    return this.withAwaiting(viewFromManifest(manifest), this.brains());
+  }
+
+  /**
+   * The local runner's existing resume/retry door, used when a converted
+   * hosted run has no local candidates yet. No forked executor.
+   */
+  resumeLocalRun(runId: string): Promise<JobManifest> {
+    return this.runner.retryStep(runId);
   }
 
   /** The store the hosted orchestrator writes through (same runs, same manifests). */
@@ -475,6 +526,12 @@ export class HighlightsService {
 
   /** Cancel a running run. A park dies with the run it was waiting in, whether or not the run was still going. */
   cancelRun(runId: string): Promise<HighlightsRunView> {
+    if (this.isHostedActive(runId) && this.hostedCancel) {
+      return this.hostedCancel(runId).then(async (manifest) => {
+        await unparkRun(this.store.dirOf(runId));
+        return this.withAwaiting(viewFromManifest(manifest), this.brains());
+      });
+    }
     return this.runner.cancel(runId).then(async (manifest) => {
       await unparkRun(this.store.dirOf(runId));
       return this.withAwaiting(viewFromManifest(manifest), this.brains());
@@ -1976,6 +2033,9 @@ export class HighlightsService {
    * clip media, naming the picks. File runs are unaffected.
    */
   private assertClipsReady(runId: string): void {
+    // A hosted run's media readiness is the server's uploaded state, not local
+    // clip tiles. This gate is a twitch-vod gate; a hosted file run has neither.
+    if (this.isHostedActive(runId)) return;
     const manifest = this.store.read(runId);
     if (!manifest || !manifest.sources.some((runSource) => runSource.source.kind === "twitch-vod")) return;
     const states = this.clipMediaState(manifest);
@@ -2305,6 +2365,13 @@ export class HighlightsService {
     const dir = this.store.dirOf(runId);
     const review = readReview(dir);
     const next = transitionReview(review.state, "render");
+    // Hosted runs replace the local runner with the orchestrator's render door.
+    // The review stays `approved` here; the drive lands `rendered` only after
+    // the reel is assembled on disk locally.
+    if (this.isHostedActive(runId) && this.hostedRender) {
+      const hostedManifest = await this.hostedRender(runId);
+      return this.reviewView(runId, dir, hostedManifest.steps.review.detail, hostedManifest.steps.render.detail);
+    }
     const manifest = await this.runner.renderFinal(runId);
     if (manifest.steps.render.status === "done") {
       await updateReview(dir, (current) => ({ ...current, state: next }));

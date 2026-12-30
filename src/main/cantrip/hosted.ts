@@ -22,20 +22,29 @@ import {
   hostedUploadMinutes,
   type CantripCandidatesEnvelope,
   type CantripCandidatesListing,
+  type CantripCancelResult,
+  type CantripJobResult,
   type CantripJobView,
+  type CantripPick,
   type CantripPreflightQuote,
   type CantripUploadTarget,
+  type HostedConvertPreview,
   type HostedPrepareInput,
   type HostedQuoteSource,
   type HostedQuoteView,
   type HostedStage,
 } from "../../shared/cantrip";
 import type { EnvelopeCandidate, EnvelopeTranscriptSegment } from "../../shared/cantrip";
-import type { HighlightStepId, JobManifest, RunReport, RunSource, StepRecord } from "../../shared/highlights";
+import type { HighlightStepId, HostedReport, HostedReportSource, JobManifest, RunReport, RunSource, StepRecord } from "../../shared/highlights";
+import type { HighlightsSelection } from "../../shared/highlights-selection";
 import { toWireManifest, type SourceFingerprint, type WireManifest } from "../../shared/highlights-wire";
-import { canonicalSourceKey } from "../../shared/highlights-source-key";
+import { concatList } from "../../shared/highlights-render";
+import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import { sourceArtifactDir } from "../highlights/source-artifacts";
 import { sourceDisplayName } from "../highlights/source";
+import { readSelection } from "../highlights/selection";
+import { updateReview } from "../highlights/review";
+import { concatReel } from "../highlights/render";
 import type { HighlightsJobStore } from "../highlights/job-store";
 import type { MediaRunner } from "../highlights/media";
 import { CantripApiError, CantripNetworkError } from "./client";
@@ -57,7 +66,11 @@ export interface HostedJobClient {
   completeUpload(jobId: string, sourceKey: string): Promise<void>;
   getJob(jobId: string): Promise<CantripJobView>;
   getCandidates(jobId: string): Promise<CantripCandidatesListing>;
+  submitPicks(jobId: string, picks: readonly CantripPick[]): Promise<CantripJobView>;
+  cancelJob(jobId: string): Promise<CantripCancelResult>;
+  getResult(jobId: string): Promise<CantripJobResult>;
   downloadJson<T>(url: string): Promise<T>;
+  downloadFile(url: string, filePath: string): Promise<void>;
   uploadFile(url: string, filePath: string, sizeBytes: number): Promise<void>;
 }
 
@@ -71,6 +84,11 @@ export interface HostedOrchestratorOptions {
    */
   createRun: (sourcePaths: string[]) => Promise<JobManifest>;
   settings: () => { leadInSkipSec: number };
+  /**
+   * Hand a converted run to the local runner's existing resume/retry door.
+   * The orchestrator never runs local steps itself.
+   */
+  resumeLocal?: (runId: string) => Promise<JobManifest>;
   /**
    * Source keys the run's review kept. Pool sync (Wave 5.6) supplies this;
    * this wave passes it through empty.
@@ -93,6 +111,7 @@ export class HostedRunOrchestrator {
   private readonly media: MediaRunner;
   private readonly client: HostedJobClient;
   private readonly createRun: (sourcePaths: string[]) => Promise<JobManifest>;
+  private readonly resumeLocal: ((runId: string) => Promise<JobManifest>) | undefined;
   private readonly keptKeys: ReadonlySet<string>;
   private readonly settings: () => { leadInSkipSec: number };
   private readonly now: () => number;
@@ -110,6 +129,7 @@ export class HostedRunOrchestrator {
     this.media = options.media;
     this.client = options.client;
     this.createRun = options.createRun;
+    this.resumeLocal = options.resumeLocal;
     this.keptKeys = options.keptKeys ?? new Set();
     this.settings = options.settings;
     this.now = options.now ?? (() => Date.now());
@@ -203,6 +223,203 @@ export class HostedRunOrchestrator {
   }
 
   /**
+   * The render door for a hosted run (Wave 5.4). Read the approved selection,
+   * translate every pick from source time to media-object time through the
+   * sidecar's segment map, refuse an uncovered pick by name BEFORE any server
+   * call, submit the picks once, then arm the render drive.
+   *
+   * A recovery that finds the job already rendering or completed never
+   * re-submits: the server's status is the proof the picks landed. The 409
+   * `already_approved` answer is treated the same way.
+   */
+  async submitPicksAndDrive(runId: string): Promise<JobManifest> {
+    const dir = this.store.dirOf(runId);
+    const sidecar = readHostedSidecar(dir);
+    if (!sidecar || sidecar.converted === true) throw new Error("This run is not a hosted run.");
+    if (isHostedStageTerminal(sidecar.stage)) return this.requireManifest(runId);
+    if (!sidecar.jobId) throw new Error("This hosted run has not been submitted yet.");
+    const manifest = this.requireManifest(runId);
+
+    // Translation and coverage happen first. A refusal here never reaches the
+    // control plane, so nothing is submitted and nothing is charged.
+    const picks = this.translateSelection(runId, manifest, sidecar);
+
+    const job = await this.client.getJob(sidecar.jobId);
+    if (job.status === "awaiting_selection" && sidecar.picksSubmitted !== true) {
+      try {
+        await this.client.submitPicks(sidecar.jobId, picks);
+      } catch (err) {
+        // Identical re-send is success; different picks after approval is the
+        // server telling us they already landed. Neither is a run error.
+        if (!(err instanceof CantripApiError && err.code === "already_approved")) throw err;
+        this.log(`hosted: picks for ${sidecar.jobId} were already approved`);
+      }
+    }
+    // A recovery never re-submits. If the flag is already set, the server's
+    // status is the proof the picks landed; the drive just waits for rendering.
+
+    const prepared: HostedSidecar = {
+      ...sidecar,
+      picksSubmitted: true,
+      stage: "rendering",
+      detail: "Rendering on Cantrip",
+    };
+    await writeHostedSidecar(dir, prepared);
+    await this.markClipsDone(manifest);
+    // Do not hand the pre-pick job (awaiting_selection) to the drive: the drive
+    // would rightly ingest candidates and stop. Let it re-read the job, which
+    // now reports rendering, and continue the render leg.
+    void this.startDrive(runId, prepared);
+    return this.requireManifest(runId);
+  }
+
+  /**
+   * The convert-to-local confirm's data: the current job view's already-debited
+   * counts. Those stay debited when the job is cancelled; the undebited
+   * reservation releases. Nothing is cancelled here.
+   */
+  async convertPreview(runId: string): Promise<HostedConvertPreview> {
+    const dir = this.store.dirOf(runId);
+    const sidecar = readHostedSidecar(dir);
+    if (!sidecar) throw new Error("This run is not a hosted run.");
+    if (!sidecar.jobId) {
+      return { runId, jobId: "", debitedCounts: 0, chargedSources: [], unsubmitted: true };
+    }
+    const job = await this.client.getJob(sidecar.jobId);
+    const chargedSources = job.sources.flatMap((source) => source.chargedCounts
+      ? [{ sourceKey: source.key, counts: source.chargedCounts }]
+      : []);
+    const debited = chargedSources.reduce((total, source) => total + sumCounts(source.counts), 0);
+    return {
+      runId,
+      jobId: sidecar.jobId,
+      debitedCounts: debited > 0 ? debited : job.countsCharged,
+      chargedSources,
+      unsubmitted: false,
+    };
+  }
+
+  /**
+   * Convert a hosted run back to a local one. Cancel the server job (when it
+   * was submitted), mark the sidecar converted so the hosted block leaves the
+   * run view, then hand the run to the local runner's own resume/retry door.
+   * Candidates already ingested leave the run ready at the local review hand-
+   * off; otherwise the local pipeline resumes from the first missing step.
+   */
+  async convertHostedToLocal(runId: string): Promise<JobManifest> {
+    const dir = this.store.dirOf(runId);
+    let sidecar = readHostedSidecar(dir);
+    if (!sidecar) throw new Error("This run is not a hosted run.");
+    if (sidecar.converted === true) return this.requireManifest(runId);
+    const manifest = this.requireManifest(runId);
+    const ingested = await localArtifactsPresent(dir, manifest, sidecar);
+
+    // Stop the drive first and let it quiesce, so a download cannot land after
+    // the sidecar is converted.
+    this.controllers.get(runId)?.abort();
+    this.controllers.delete(runId);
+    await this.drives.get(runId)?.catch(() => undefined);
+
+    if (sidecar.jobId) {
+      const job = await this.client.getJob(sidecar.jobId);
+      if (!isTerminalStatus(job.status)) {
+        await this.client.cancelJob(sidecar.jobId);
+      }
+    }
+
+    sidecar = { ...sidecar, converted: true, detail: "Converted to a local run" };
+    await writeHostedSidecar(dir, sidecar);
+
+    if (ingested) {
+      // The run already has the local artifacts the shortlist step writes, so
+      // it is at the local review hand-off. Keep its success report and step.
+      return this.requireManifest(runId);
+    }
+
+    // No local candidates: start the local pipeline from its first incomplete
+    // work step through the runner's existing resume door. Never a fork.
+    const current = this.requireManifest(runId);
+    const firstMissing = (["source", "transcribe", "scan", "shortlist"] as const)
+      .find((step) => current.steps[step].status !== "done") ?? "source";
+    await this.store.write({ ...current, report: undefined, step: firstMissing, heartbeat: this.now() });
+    if (!this.resumeLocal) return this.requireManifest(runId);
+    return this.resumeLocal(runId);
+  }
+
+  /**
+   * Cancel a hosted run. A submitted job is cancelled on Cantrip and lands a
+   * cancelled report carrying the server's charged/released counts. A purely
+   * local prepared-but-unsubmitted run takes 5.3's abandon path exactly.
+   */
+  async cancelHostedRun(runId: string): Promise<JobManifest> {
+    const dir = this.store.dirOf(runId);
+    const sidecar = readHostedSidecar(dir);
+    const manifest = this.store.read(runId);
+    if (!sidecar || !manifest) throw new Error("That run could not be found.");
+    if (!sidecar.jobId) {
+      // Exactly 5.3's abandon path: land a cancelled report, then discard.
+      const cancelled: JobManifest = {
+        ...manifest,
+        heartbeat: this.now(),
+        report: manifest.report ?? {
+          status: "cancelled",
+          summary: "This hosted run was abandoned before it was submitted.",
+          artifacts: {},
+          finishedAt: this.now(),
+          failedStep: manifest.step,
+          reason: "Abandoned before it was submitted.",
+        },
+      };
+      await writeHostedSidecar(dir, { ...sidecar, stage: "cancelled", detail: "Abandoned before it was submitted" });
+      if (!manifest.report) await this.store.write(cancelled);
+      await this.store.discardRun(runId);
+      return cancelled;
+    }
+    this.controllers.get(runId)?.abort();
+    this.controllers.delete(runId);
+    await this.drives.get(runId)?.catch(() => undefined);
+    let result: CantripCancelResult;
+    try {
+      result = await this.client.cancelJob(sidecar.jobId);
+    } catch (err) {
+      // A job the server already finished needs no cancel; its own record is
+      // the truth and the run is not made worse by leaving it as it stands.
+      if (err instanceof CantripApiError && (err.status === 409 || err.code === "already_terminal")) {
+        return this.requireManifest(runId);
+      }
+      throw err;
+    }
+    const job = result.job;
+    const released = result.releasedCounts;
+    const hosted = hostedReportFromJob(sidecar.jobId, job, released, manifest);
+    const refunded = job.sources.filter((source) => source.state === "refunded");
+    const refundLine = refunded.length > 0
+      ? ` Cantrip refunded ${refunded.map((source) => displayNameFor(manifest, source.key)).join(", ")}.`
+      : "";
+    const summary = `${released > 0
+      ? `The hosted run was cancelled on Cantrip. Cantrip released ${released} count${released === 1 ? "" : "s"}.`
+      : "The hosted run was cancelled on Cantrip."}${refundLine}`;
+    const report: RunReport = {
+      status: "cancelled",
+      summary,
+      artifacts: manifest.report?.artifacts ? { ...manifest.report.artifacts } : {},
+      finishedAt: this.now(),
+      failedStep: manifest.step,
+      reason: job.reportLines.length > 0 ? job.reportLines.join(" ") : "Cancelled on Cantrip.",
+      hosted,
+    };
+    const current = this.requireManifest(runId);
+    await this.store.write({ ...current, heartbeat: this.now(), report });
+    await writeHostedSidecar(dir, {
+      ...sidecar,
+      stage: "cancelled",
+      detail: released > 0 ? `Cancelled; ${released} count${released === 1 ? "" : "s"} released` : "Cancelled on Cantrip",
+    });
+    return this.requireManifest(runId);
+  }
+
+
+  /**
    * Abandon a prepared hosted run: stop any poll, land a cancelled report, and
    * remove the run through the store's existing discard path.
    */
@@ -239,7 +456,8 @@ export class HostedRunOrchestrator {
     for (const run of this.store.listRuns().runs) {
       const dir = this.store.dirOf(run.runId);
       const sidecar = readHostedSidecar(dir);
-      if (!sidecar || isHostedStageTerminal(sidecar.stage)) continue;
+      if (!sidecar || sidecar.converted === true) continue;
+      if (isHostedStageTerminal(sidecar.stage) && !this.returnPending(run.runId, dir, sidecar)) continue;
       count += 1;
       void this.resumeHostedRun(run.runId).catch((err: unknown) => {
         this.log(`hosted: could not re-attach run ${run.runId}: ${err instanceof Error ? err.message : String(err)}`);
@@ -253,7 +471,8 @@ export class HostedRunOrchestrator {
     if (this.ingesting.has(runId) || this.controllers.has(runId)) return;
     const dir = this.store.dirOf(runId);
     let sidecar = readHostedSidecar(dir);
-    if (!sidecar || isHostedStageTerminal(sidecar.stage)) return;
+    if (!sidecar || sidecar.converted === true) return;
+    if (isHostedStageTerminal(sidecar.stage) && !this.returnPending(runId, dir, sidecar)) return;
     const manifest = this.store.read(runId);
     if (!manifest) return;
 
@@ -284,11 +503,19 @@ export class HostedRunOrchestrator {
       this.log(`hosted: re-attach deferred for ${runId}: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
+    const picksExist = selectionHasPicks(dir);
+    const renderLeg = sidecar.picksSubmitted === true || job.status === "rendering" || job.status === "downloading" || job.status === "returning" || job.status === "awaiting_ledger";
+    if (job.status === "completed" && (renderLeg || picksExist)) {
+      // Post-selection recovery: download + assemble (or reassemble from what
+      // is on disk). Never re-submit picks; the job view is the truth.
+      await this.startDrive(runId, sidecar, job);
+      return;
+    }
     if (isTerminalStatus(job.status)) {
       await this.finishHostedRun(runId, sidecar, job);
       return;
     }
-    if (job.status === "awaiting_selection" && await localArtifactsPresent(dir, manifest, sidecar)) {
+    if (job.status === "awaiting_selection" && !renderLeg && await localArtifactsPresent(dir, manifest, sidecar)) {
       await writeHostedSidecar(dir, { ...sidecar, stage: "awaiting-selection", detail: sidecar.detail || "Candidates are ready to review." });
       return;
     }
@@ -334,8 +561,19 @@ export class HostedRunOrchestrator {
         this.log(`hosted: could not read job ${sidecar.jobId} yet; resuming uploads`);
       }
     }
-    if (job && job.status === "awaiting_selection") {
+    const renderLeg = sidecar.picksSubmitted === true
+      || job?.status === "rendering"
+      || job?.status === "downloading"
+      || job?.status === "returning"
+      || job?.status === "awaiting_ledger";
+    if (job && job.status === "awaiting_selection" && !renderLeg) {
       await this.ingestCandidates(runId, sidecar, signal);
+      return;
+    }
+    if (job && renderLeg && !isTerminalStatus(job.status)) {
+      // Picks already landed; resume the poll/render leg without touching
+      // uploads and without re-submitting picks.
+      await this.pollHostedRun(runId, sidecar, sidecar.jobId ?? job.id, signal);
       return;
     }
     if (job && isTerminalStatus(job.status)) {
@@ -501,6 +739,12 @@ export class HostedRunOrchestrator {
         return this.requireManifest(runId);
       }
       if (job.status === "awaiting_selection") {
+        if (sidecar.picksSubmitted === true) {
+          // A recovery must not re-submit. Wait for the server to move on.
+          this.log(`hosted: job ${jobId} still reports awaiting_selection after picks landed; waiting`);
+          await this.sleep(this.pollIntervalMs);
+          continue;
+        }
         try {
           await this.ingestCandidates(runId, sidecar, signal);
           return this.requireManifest(runId);
@@ -519,8 +763,13 @@ export class HostedRunOrchestrator {
 
   private async applyJobStage(dir: string, sidecar: HostedSidecar, job: CantripJobView): Promise<void> {
     sidecar.jobId = job.id;
-    sidecar.stage = stageForJobStatus(job.status);
-    sidecar.detail = detailForJob(job);
+    if (sidecar.picksSubmitted === true && job.status === "awaiting_selection") {
+      sidecar.stage = "rendering";
+      sidecar.detail = "Cantrip is accepting the picks";
+    } else {
+      sidecar.stage = stageForJobStatus(job.status);
+      sidecar.detail = detailForJob(job);
+    }
     await writeHostedSidecar(dir, sidecar);
   }
 
@@ -604,10 +853,13 @@ export class HostedRunOrchestrator {
           ? "expired"
           : "failed";
     if (stage === "completed") {
-      // Wave 5.4 owns result download. A server-completed job is not a local
-      // success: leave the manifest where it is (not past the shortlist step)
-      // and land only the hosted stage, so the run never presents as a
-      // finished local render.
+      // A server-completed job is only a local success once the reel is on
+      // disk. Wave 5.4 downloads and assembles here; a job with no local picks
+      // or no submitted render leg keeps 5.3's parked completed stage.
+      if (sidecar.picksSubmitted === true || selectionHasPicks(dir)) {
+        await this.completeHostedRender(runId, sidecar, job);
+        return;
+      }
       await writeHostedSidecar(dir, {
         ...sidecar,
         stage: "completed",
@@ -622,26 +874,219 @@ export class HostedRunOrchestrator {
         : stage === "expired"
           ? "The hosted job expired before its results were returned."
           : "Cantrip reported the job failed.";
-    if (!manifest.report) {
+    if (!manifest.report || manifest.report.status === "success") {
       const status: RunReport["status"] = stage === "cancelled" ? "cancelled" : "failed";
+      const released = job.releasedCounts;
+      const refunded = job.sources.filter((source) => source.state === "refunded");
+      const refundLine = refunded.length > 0
+        ? ` Cantrip refunded ${refunded.map((source) => displayNameFor(manifest, source.key)).join(", ")}.`
+        : "";
+      const summary = `${stage === "cancelled" ? "The hosted job was cancelled on Cantrip." : "The hosted job did not finish on Cantrip."}${released > 0 ? ` Cantrip released ${released} count${released === 1 ? "" : "s"}.` : ""}${refundLine}`;
       await this.store.write({
         ...manifest,
         heartbeat: this.now(),
         report: {
           status,
-          summary: stage === "cancelled"
-            ? "The hosted job was cancelled on Cantrip."
-            : "The hosted job did not finish on Cantrip.",
-          artifacts: {},
+          summary,
+          artifacts: manifest.report?.artifacts ? { ...manifest.report.artifacts } : {},
           finishedAt: this.now(),
           failedStep: manifest.step,
           reason,
+          hosted: hostedReportFromJob(job.id, job, released, manifest),
         },
       });
     }
     await writeHostedSidecar(dir, { ...sidecar, stage, detail: reason });
   }
 
+  /**
+   * After a job is completed, read its result record, download every rendered
+   * source's segment, concatenate them in the approved selection's first-pick
+   * order, and leave `<runDir>/reel.mp4` exactly where a local render does.
+   *
+   * A source the server put in `gaps` is never in the reel; the report names it
+   * with the server's own outcome. If every source is a gap the render fails
+   * honestly and no reel is written.
+   */
+  private async completeHostedRender(runId: string, sidecar: HostedSidecar, job: CantripJobView): Promise<void> {
+    const dir = this.store.dirOf(runId);
+    const manifest = this.requireManifest(runId);
+    let result: CantripJobResult;
+    try {
+      result = sidecar.result ?? await this.client.getResult(job.id);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "Cantrip did not return the job result.";
+      await this.failHostedRender(runId, sidecar, job, null, reason);
+      return;
+    }
+    const gapKeys = new Set(result.gaps.map((key) => normalizeSourceKey(key)));
+    const renderedLines = result.sources.filter((line) => Boolean(line.downloadUrl) && !gapKeys.has(normalizeSourceKey(line.sourceKey)));
+    if (renderedLines.length === 0) {
+      const reason = result.sources.length > 0
+        ? result.sources.map((line) => `${line.sourceKey}: ${line.outcome || "left out"}`).join("; ")
+        : "Cantrip returned no rendered segments for this job.";
+      await this.failHostedRender(runId, sidecar, job, result, reason);
+      return;
+    }
+
+    const selection = readSelection(dir);
+    const order = assemblyOrder(selection, renderedLines);
+    const groupedBySource = selectionGroupsSources(selection, new Set(renderedLines.map((line) => normalizeSourceKey(line.sourceKey))));
+    const reelPath = path.join(dir, "reel.mp4");
+    const reelDir = path.join(dir, "reel");
+    const segmentFiles: Record<string, string> = { ...sidecar.segmentFiles };
+    let working: HostedSidecar = { ...sidecar, result };
+
+    if (!fs.existsSync(reelPath)) {
+      fs.mkdirSync(reelDir, { recursive: true });
+      const concatFiles: string[] = [];
+      for (const key of order) {
+        const lines = renderedLines.filter((line) => normalizeSourceKey(line.sourceKey) === key);
+        for (let index = 0; index < lines.length; index += 1) {
+          const line = lines[index]!;
+          if (!line.downloadUrl) continue;
+          const cacheKey = `${key}:${index}`;
+          const cached = segmentFiles[cacheKey];
+          if (cached && fs.existsSync(cached)) {
+            concatFiles.push(cached);
+            continue;
+          }
+          const target = path.join(reelDir, `hosted-${safeFilePart(key)}-${index}.mp4`);
+          working = { ...working, stage: "downloading", detail: `Downloading your reel · ${concatFiles.length + 1} of ${renderedLines.length}` };
+          await writeHostedSidecar(dir, working);
+          await this.client.downloadFile(line.downloadUrl, target);
+          segmentFiles[cacheKey] = target;
+          concatFiles.push(target);
+          working = { ...working, segmentFiles };
+          await writeHostedSidecar(dir, working);
+        }
+      }
+      const listPath = path.join(reelDir, "hosted-concat.txt");
+      fs.writeFileSync(listPath, concatList(concatFiles));
+      const assembled = await concatReel(this.media, listPath, reelPath);
+      if (!assembled.ok) {
+        await this.failHostedRender(runId, working, job, result, assembled.message);
+        return;
+      }
+    }
+
+    const now = this.now();
+    const inReel = new Set(order);
+    const hosted = hostedReportFromResult(job.id, result, job, manifest, inReel, groupedBySource);
+    const summaryParts = ["The hosted run finished and rendered its reel."];
+    if (groupedBySource) {
+      summaryParts.push("Cantrip renders each recording's picks together, so this reel groups picks by recording.");
+    }
+    for (const gap of hosted.gaps) {
+      summaryParts.push(`Cantrip left ${gap.name} out of the reel (${gap.reason}).`);
+    }
+    if (result.releasedCounts > 0) {
+      summaryParts.push(`Cantrip released ${result.releasedCounts} count${result.releasedCounts === 1 ? "" : "s"}.`);
+    }
+    if (job.materialExpiresAt) {
+      summaryParts.push(`Cantrip keeps the working files until ${formatDay(job.materialExpiresAt)}.`);
+    }
+    const current = this.requireManifest(runId);
+    const done: StepRecord = { status: "done", startedAt: current.steps.render.startedAt ?? now, endedAt: now };
+    await this.store.write({
+      ...current,
+      step: "render" satisfies HighlightStepId,
+      heartbeat: now,
+      steps: { ...current.steps, render: done },
+      report: {
+        status: "success",
+        summary: summaryParts.join(" "),
+        artifacts: { ...current.report?.artifacts, reel: reelPath },
+        finishedAt: now,
+        hosted,
+      },
+    });
+    await writeHostedSidecar(dir, { ...working, result, segmentFiles, stage: "completed", detail: "Your reel is ready." });
+    await updateReview(dir, (review) => (review.state === "published" ? review : { ...review, state: "rendered" }));
+    this.log(`hosted: reel assembled for run ${runId}`);
+  }
+
+  /** Land an honest failed render: no reel, the render step failed, review un-rendered. */
+  private async failHostedRender(
+    runId: string,
+    sidecar: HostedSidecar,
+    job: CantripJobView,
+    result: CantripJobResult | null,
+    reason: string,
+  ): Promise<void> {
+    const dir = this.store.dirOf(runId);
+    const manifest = this.requireManifest(runId);
+    const now = this.now();
+    const hosted = result
+      ? hostedReportFromResult(job.id, result, job, manifest, new Set(), false)
+      : hostedReportFromJob(job.id, job, job.releasedCounts, manifest);
+    const gaps = hosted.gaps.length > 0
+      ? ` Cantrip left every recording out: ${hosted.gaps.map((gap) => `${gap.name} (${gap.reason})`).join("; ")}.`
+      : "";
+    await this.store.write({
+      ...manifest,
+      heartbeat: now,
+      steps: { ...manifest.steps, render: { status: "failed", startedAt: manifest.steps.render.startedAt ?? now, endedAt: now, detail: reason } },
+      report: {
+        status: "failed",
+        summary: `Cantrip could not render this reel.${gaps}`.trim(),
+        artifacts: manifest.report?.artifacts ? { ...manifest.report.artifacts } : {},
+        finishedAt: now,
+        failedStep: "render",
+        reason,
+        hosted,
+      },
+    });
+    await writeHostedSidecar(dir, { ...sidecar, result, stage: "failed", detail: reason });
+    this.log(`hosted: render failed for run ${runId}: ${reason}`);
+  }
+
+  /** Mark the manifest's clips step done, the way the local review flow does. */
+  private async markClipsDone(manifest: JobManifest): Promise<void> {
+    const current = this.store.read(manifest.runId);
+    if (!current) return;
+    const now = this.now();
+    await this.store.write({
+      ...current,
+      heartbeat: now,
+      steps: {
+        ...current.steps,
+        clips: current.steps.clips.status === "done"
+          ? current.steps.clips
+          : { status: "done", startedAt: current.steps.clips.startedAt ?? now, endedAt: now, detail: "Picks sent to Cantrip" },
+      },
+    });
+  }
+
+  /**
+   * Translate the approved selection from source time to media-object time and
+   * refuse any pick the uploaded bundle does not fully cover, naming the source
+   * and the pick's range. No server call happens before this returns.
+   */
+  private translateSelection(runId: string, manifest: JobManifest, sidecar: HostedSidecar): CantripPick[] {
+    const dir = this.store.dirOf(runId);
+    const picks = readSelection(dir).picks;
+    if (picks.length === 0) throw new Error("Pick the moments to cut before reviewing.");
+    const translated: CantripPick[] = [];
+    for (const pick of picks) {
+      const key = normalizeSourceKey(pick.sourceKey);
+      const runSource = manifest.sources.find((source) => source.key === key);
+      if (!runSource) throw new Error(`The pick names a source that is not part of this run: ${key}.`);
+      const name = sourceDisplayName(runSource.source);
+      const source = sidecar.sources[key];
+      if (!source || source.quiet || source.segmentMap.length === 0) {
+        throw new Error(`The pick from ${formatSec(pick.startSec)} to ${formatSec(pick.endSec)} in ${name} has no uploaded material on Cantrip, so nothing was submitted.`);
+      }
+      const mapped = translatePickToObject(pick, source.segmentMap);
+      if (!mapped) {
+        throw new Error(`The pick from ${formatSec(pick.startSec)} to ${formatSec(pick.endSec)} in ${name} is not fully inside the material uploaded to Cantrip, so nothing was submitted.`);
+      }
+      translated.push({ sourceKey: key, startSec: mapped.startSec, endSec: mapped.endSec });
+    }
+    return translated;
+  }
+
+  /** Land a prepared-but-unsubmitted run as cancelled, leaving it discardable. */
   private async failPreparedRun(manifest: JobManifest, err: unknown): Promise<void> {
     const dir = this.store.dirOf(manifest.runId);
     const sidecar = readHostedSidecar(dir);
@@ -739,6 +1184,17 @@ export class HostedRunOrchestrator {
     return manifest;
   }
 
+  /**
+   * A completed hosted job still owes the local return when its reel is not on
+   * disk, or when the reel is on disk but the manifest's render step never
+   * persisted. A finished run is not re-attached.
+   */
+  private returnPending(runId: string, dir: string, sidecar: HostedSidecar): boolean {
+    if (sidecar.stage !== "completed" || sidecar.picksSubmitted !== true) return false;
+    if (!fs.existsSync(path.join(dir, "reel.mp4"))) return true;
+    return this.store.read(runId)?.steps.render.status !== "done";
+  }
+
   private isNetworkFailure(err: unknown): boolean {
     return err instanceof CantripNetworkError;
   }
@@ -774,8 +1230,11 @@ function stageForJobStatus(status: string): HostedStage {
     case "awaiting_media":
       return "uploading";
     case "transcribing":
-    case "rendering":
       return "transcribing";
+    case "rendering":
+      return "rendering";
+    case "downloading":
+      return "downloading";
     case "awaiting_selection":
       return "awaiting-selection";
     case "awaiting_ledger":
@@ -803,6 +1262,10 @@ function detailForJob(job: CantripJobView): string {
       return "Cantrip is transcribing";
     case "awaiting-selection":
       return "Candidates are ready to review";
+    case "rendering":
+      return "Rendering on Cantrip";
+    case "downloading":
+      return "Downloading your reel";
     case "awaiting-ledger":
       return "Cantrip is waiting on the ledger";
     case "returning":
@@ -962,4 +1425,157 @@ async function localArtifactsPresent(runDir: string, manifest: JobManifest, side
     }
   }
   return true;
+}
+
+function selectionHasPicks(runDir: string): boolean {
+  return readSelection(runDir).picks.length > 0;
+}
+
+/**
+ * Map one source-time range into media-object time. A pick is covered only
+ * when the uploaded segment map's source ranges cover it end to end with no
+ * gap. A range crossing seams returns the union of its mapped object range,
+ * which is exactly the contiguous bytes the bundle holds for that pick.
+ */
+export function translatePickToObject(
+  range: { startSec: number; endSec: number },
+  segmentMap: readonly HostedSegmentMapEntry[],
+): { startSec: number; endSec: number } | null {
+  if (range.endSec <= range.startSec) return null;
+  const epsilon = 0.01;
+  const entries = segmentMap
+    .filter((entry) => entry.sourceEndSec > range.startSec + epsilon && entry.sourceStartSec < range.endSec - epsilon)
+    .sort((a, b) => a.sourceStartSec - b.sourceStartSec);
+  if (entries.length === 0) return null;
+  const first = entries[0]!;
+  const last = entries[entries.length - 1]!;
+  if (first.sourceStartSec > range.startSec + epsilon) return null;
+  if (last.sourceEndSec < range.endSec - epsilon) return null;
+  for (let index = 1; index < entries.length; index += 1) {
+    if (entries[index]!.sourceStartSec > entries[index - 1]!.sourceEndSec + epsilon) return null;
+  }
+  const start = clamp(first.objectStartSec + (range.startSec - first.sourceStartSec), first.objectStartSec, first.objectEndSec);
+  const end = clamp(last.objectStartSec + (range.endSec - last.sourceStartSec), last.objectStartSec, last.objectEndSec);
+  if (end <= start) return null;
+  return { startSec: round(start), endSec: round(end) };
+}
+
+/** Source keys in first-pick order, then any rendered source the selection did not name. */
+function assemblyOrder(
+  selection: HighlightsSelection,
+  renderedLines: readonly CantripJobResult["sources"][number][],
+): string[] {
+  const available = new Set(renderedLines.map((line) => normalizeSourceKey(line.sourceKey)));
+  const order: string[] = [];
+  for (const pick of selection.picks) {
+    const key = normalizeSourceKey(pick.sourceKey);
+    if (available.has(key) && !order.includes(key)) order.push(key);
+  }
+  for (const line of renderedLines) {
+    const key = normalizeSourceKey(line.sourceKey);
+    if (!order.includes(key)) order.push(key);
+  }
+  return order;
+}
+
+/**
+ * True when the approved selection visits a recording, leaves it, and comes
+ * back. Grouping picks by recording then changes the audible order, so the
+ * report must say so rather than let the order change silently.
+ */
+function selectionGroupsSources(selection: HighlightsSelection, renderedKeys: ReadonlySet<string>): boolean {
+  const seen = new Set<string>();
+  let last = "";
+  for (const pick of selection.picks) {
+    const key = normalizeSourceKey(pick.sourceKey);
+    if (!renderedKeys.has(key) || key === last) continue;
+    if (seen.has(key)) return true;
+    seen.add(key);
+    last = key;
+  }
+  return false;
+}
+
+/** The hosted result record, mapped to the run report's additive shape. */
+function hostedReportFromResult(
+  jobId: string,
+  result: CantripJobResult,
+  job: CantripJobView,
+  manifest: JobManifest,
+  inReel: ReadonlySet<string>,
+  groupedBySource: boolean,
+): HostedReport {
+  const names = new Map(manifest.sources.map((runSource) => [runSource.key, sourceDisplayName(runSource.source)]));
+  const nameFor = (key: string): string => names.get(normalizeSourceKey(key)) ?? key;
+  const sources: HostedReportSource[] = result.sources.map((line) => ({
+    sourceKey: line.sourceKey,
+    name: nameFor(line.sourceKey),
+    outcome: line.outcome,
+    countsCharged: line.counts,
+    inReel: inReel.has(normalizeSourceKey(line.sourceKey)) && Boolean(line.downloadUrl),
+  }));
+  const gaps = result.gaps.map((key) => {
+    const line = result.sources.find((candidate) => normalizeSourceKey(candidate.sourceKey) === normalizeSourceKey(key));
+    return {
+      sourceKey: key,
+      name: nameFor(key),
+      reason: line && line.outcome ? line.outcome : "Cantrip returned no rendered segment",
+    };
+  });
+  return {
+    jobId,
+    sources,
+    gaps,
+    releasedCounts: result.releasedCounts,
+    countsCharged: job.countsCharged,
+    materialExpiresAt: job.materialExpiresAt,
+    groupedBySource,
+  };
+}
+
+/** The job view's own per-source state, mapped for a terminal failure/cancel report. */
+function hostedReportFromJob(jobId: string, job: CantripJobView, releasedCounts: number, manifest?: JobManifest): HostedReport {
+  return {
+    jobId,
+    sources: job.sources.map((source) => ({
+      sourceKey: source.key,
+      name: manifest ? displayNameFor(manifest, source.key) : source.key,
+      outcome: source.state,
+      countsCharged: source.chargedCounts ?? source.counts,
+      inReel: false,
+    })),
+    gaps: [],
+    releasedCounts,
+    countsCharged: job.countsCharged,
+    materialExpiresAt: job.materialExpiresAt,
+    groupedBySource: false,
+  };
+}
+
+function displayNameFor(manifest: JobManifest, key: string): string {
+  const runSource = manifest.sources.find((source) => source.key === normalizeSourceKey(key));
+  return runSource ? sourceDisplayName(runSource.source) : key;
+}
+
+function sumCounts(counts: Record<string, number> | null): number {
+  if (!counts) return 0;
+  return Object.values(counts).reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0);
+}
+
+function formatSec(seconds: number): string {
+  const rounded = Math.round(seconds * 10) / 10;
+  return `${rounded} s`;
+}
+
+function formatDay(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toISOString().slice(0, 10);
+}
+
+function safeFilePart(key: string): string {
+  return key.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
+function round(value: number): number {
+  return Math.round(value * 1000) / 1000;
 }

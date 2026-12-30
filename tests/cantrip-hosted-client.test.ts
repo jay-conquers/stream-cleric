@@ -100,6 +100,51 @@ describe("cantrip job client", () => {
     ]);
   });
 
+  it("posts picks in the exact body and reads the job view", async () => {
+    const { fetchImpl, calls } = fetchRouter(() => json({ id: "job-1", status: "rendering", sources: [], countsCharged: 0, releasedCounts: 0, resultPrefix: null, materialExpiresAt: null, reportLines: [] }));
+    const job = await clientFor(fetchImpl).submitPicks("job-1", [
+      { sourceKey: "s1", startSec: 1.5, endSec: 4 },
+      { sourceKey: "s2", startSec: 9, endSec: 12 },
+    ]);
+    expect(job.status).toBe("rendering");
+    expect(calls[0]?.where).toBe("api.cantriplabs.com/jobs/job-1/picks");
+    expect(calls[0]?.headers.authorization).toBe("Bearer access-1");
+    expect(bodyOf(calls[0])).toEqual({ picks: [{ sourceKey: "s1", startSec: 1.5, endSec: 4 }, { sourceKey: "s2", startSec: 9, endSec: 12 }] });
+  });
+
+  it("reads cancel with charged sources and released counts", async () => {
+    const { fetchImpl, calls } = fetchRouter(() => json({
+      job: { id: "job-1", status: "cancelled", sources: [{ key: "s1", state: "cancelled", counts: null, chargedCounts: { render: 1 } }], countsCharged: 1, releasedCounts: 2, resultPrefix: null, materialExpiresAt: null, reportLines: [] },
+      chargedSources: [{ sourceKey: "s1", counts: { render: 1 } }],
+      releasedCounts: 2,
+    }));
+    const result = await clientFor(fetchImpl).cancelJob("job-1");
+    expect(result.job.status).toBe("cancelled");
+    expect(result.chargedSources).toEqual([{ sourceKey: "s1", counts: { render: 1 } }]);
+    expect(result.releasedCounts).toBe(2);
+    expect(calls[0]?.where).toBe("api.cantriplabs.com/jobs/job-1/cancel");
+    expect(bodyOf(calls[0])).toEqual({});
+  });
+
+  it("reads the result record, including gap lines and absent download URLs", async () => {
+    const { fetchImpl, calls } = fetchRouter(() => json({
+      jobId: "job-1",
+      status: "completed",
+      resultPrefix: "results/job-1/",
+      releasedCounts: 1,
+      sources: [
+        { sourceKey: "s1", outcome: "rendered", counts: { render: 1 }, resultRef: "results/s1.mp4", downloadUrl: "https://objects.example/seg/s1" },
+        { sourceKey: "s2", outcome: "refunded", counts: null, resultRef: null },
+      ],
+      gaps: ["s2"],
+    }));
+    const result = await clientFor(fetchImpl).getResult("job-1");
+    expect(result.sources[0]).toEqual({ sourceKey: "s1", outcome: "rendered", counts: { render: 1 }, resultRef: "results/s1.mp4", downloadUrl: "https://objects.example/seg/s1" });
+    expect(result.sources[1]?.downloadUrl).toBeNull();
+    expect(result.gaps).toEqual(["s2"]);
+    expect(calls[0]?.where).toBe("api.cantriplabs.com/jobs/job-1/result");
+  });
+
   it("carries the server's refusal code and extras verbatim", async () => {
     const { fetchImpl } = fetchRouter(() => json({ error: "insufficient_counts", shortfall: { jobs: 2 }, message: "Need 2 more." }, 402));
     const error = await clientFor(fetchImpl)
@@ -143,6 +188,18 @@ describe("cantrip presigned transfer", () => {
     expect(calls[0]?.url).toBe("https://objects.example/get/envelope.json?signature=1");
     expect(calls[0]?.headers.authorization).toBeUndefined();
     expect(new URL(calls[0]!.url).origin).not.toBe(new URL(BASE).origin);
+  });
+
+  it("GETs a presigned segment to disk with no Authorization header", async () => {
+    const dir = tempDir("cleric-cantrip-download-");
+    dirs.push(dir);
+    const file = `${dir}/segment.mp4`;
+    const { fetchImpl, calls } = fetchRouter(() => new Response(Buffer.from("segment-bytes"), { status: 200 }));
+    await clientFor(fetchImpl).downloadFile("https://objects.example/seg/s1?signature=1", file);
+    expect(fs.readFileSync(file, "utf8")).toBe("segment-bytes");
+    expect(calls[0]?.method).toBe("GET");
+    expect(calls[0]?.url).toBe("https://objects.example/seg/s1?signature=1");
+    expect(calls[0]?.headers.authorization).toBeUndefined();
   });
 
   it("refuses to upload bytes that no longer match the fingerprint size", async () => {

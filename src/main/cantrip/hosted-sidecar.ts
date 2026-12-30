@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { enqueueDurableWrite } from "../../shared/durable-write";
-import { HOSTED_STAGES, type HostedStage, type CantripPreflightQuote } from "../../shared/cantrip";
+import { HOSTED_STAGES, type HostedStage, type CantripJobResult, type CantripPreflightQuote } from "../../shared/cantrip";
 import type { SourceFingerprint } from "../../shared/highlights-wire";
 
 export const HOSTED_SIDECAR_FILE = "hosted.json";
@@ -51,6 +51,14 @@ export interface HostedSidecar {
   sources: Record<string, HostedSidecarSource>;
   /** The line the run card shows for the current stage. */
   detail: string;
+  /** Picks reached the server (or a 409 proved they already had). */
+  picksSubmitted?: boolean;
+  /** The run was handed back to the local pipeline; the hosted block is gone. */
+  converted?: boolean;
+  /** The server's result record, kept so a recovery never re-reads for assembly. */
+  result?: CantripJobResult | null;
+  /** Downloaded rendered segment per source key, absolute local paths (never sent). */
+  segmentFiles?: Record<string, string>;
 }
 
 export function hostedSidecarPath(runDir: string): string {
@@ -72,6 +80,8 @@ export function readHostedSidecar(runDir: string): HostedSidecar | null {
         if (source) sources[key] = source;
       }
     }
+    const result = resultFrom(row.result);
+    const segmentFiles = segmentFilesFrom(row.segmentFiles);
     return {
       version: 1,
       jobId: typeof row.jobId === "string" && row.jobId ? row.jobId : null,
@@ -80,6 +90,10 @@ export function readHostedSidecar(runDir: string): HostedSidecar | null {
       quote: quoteFrom(row.quote),
       sources,
       detail: typeof row.detail === "string" ? row.detail : "",
+      ...(row.picksSubmitted === true ? { picksSubmitted: true } : {}),
+      ...(row.converted === true ? { converted: true } : {}),
+      ...(result ? { result } : {}),
+      ...(segmentFiles ? { segmentFiles } : {}),
     };
   } catch {
     return null;
@@ -103,7 +117,7 @@ export function isHostedStageTerminal(stage: HostedStage): boolean {
  */
 export function hostedRunIsResumable(runDir: string): boolean {
   const sidecar = readHostedSidecar(runDir);
-  return sidecar !== null && !isHostedStageTerminal(sidecar.stage);
+  return sidecar !== null && sidecar.converted !== true && !isHostedStageTerminal(sidecar.stage);
 }
 
 function sidecarSourceFrom(value: unknown): HostedSidecarSource | null {
@@ -167,4 +181,48 @@ function quoteFrom(value: unknown): CantripPreflightQuote | null {
     sources,
     expiresAt: typeof row.expiresAt === "string" ? row.expiresAt : null,
   };
+}
+
+function resultFrom(value: unknown): CantripJobResult | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.jobId !== "string" || !Array.isArray(row.sources)) return null;
+  const sources = row.sources.flatMap((source) => {
+    if (!source || typeof source !== "object" || Array.isArray(source)) return [];
+    const item = source as Record<string, unknown>;
+    if (typeof item.sourceKey !== "string") return [];
+    return [{
+      sourceKey: item.sourceKey,
+      outcome: typeof item.outcome === "string" ? item.outcome : "",
+      counts: countsFrom(item.counts),
+      resultRef: typeof item.resultRef === "string" ? item.resultRef : null,
+      downloadUrl: typeof item.downloadUrl === "string" ? item.downloadUrl : null,
+    }];
+  });
+  return {
+    jobId: row.jobId,
+    status: typeof row.status === "string" ? row.status : "",
+    resultPrefix: typeof row.resultPrefix === "string" ? row.resultPrefix : null,
+    releasedCounts: typeof row.releasedCounts === "number" ? row.releasedCounts : 0,
+    sources,
+    gaps: Array.isArray(row.gaps) ? row.gaps.filter((item): item is string => typeof item === "string") : [],
+  };
+}
+
+function countsFrom(value: unknown): Record<string, number> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const counts: Record<string, number> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "number" && Number.isFinite(item)) counts[key] = item;
+  }
+  return Object.keys(counts).length > 0 ? counts : null;
+}
+
+function segmentFilesFrom(value: unknown): Record<string, string> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const files: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof item === "string" && item) files[key] = item;
+  }
+  return Object.keys(files).length > 0 ? files : null;
 }
