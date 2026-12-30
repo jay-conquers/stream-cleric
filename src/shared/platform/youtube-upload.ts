@@ -192,7 +192,9 @@ export class YoutubeUploadClient {
   async setThumbnail(input: { videoId: string; bytes: Uint8Array; contentType: string }): Promise<void> {
     this.deps.meter?.add(YOUTUBE_QUOTA_COSTS.thumbnailsSet);
     const token = await this.deps.token();
-    const url = new URL("https://www.googleapis.com/youtube/v3/thumbnails/set");
+    // thumbnails.set carries raw image bytes, so it goes to the media-upload
+    // host (`/upload/...`); the plain data host only serves JSON requests (#936).
+    const url = new URL("https://www.googleapis.com/upload/youtube/v3/thumbnails/set");
     url.searchParams.set("videoId", input.videoId);
     const fetchImpl = this.deps.fetchImpl ?? fetch;
     let response: Response;
