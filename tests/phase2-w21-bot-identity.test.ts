@@ -1,10 +1,11 @@
 import http from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TwitchChatPlatform } from "../packages/bot/src/platform/twitch-adapter";
-import type { BotTokens } from "../packages/bot/src/store";
-import { BROADCASTER_ID, BOT_LOGIN, BOT_USER_ID, CHANNEL, CLIENT_ID, createBot, readJson, startHttp, type BotFixture } from "./helpers/bot";
+import { YoutubeChatPlatform } from "../packages/bot/src/platform/youtube-adapter";
+import type { BotTokens, YoutubeBotTokens } from "../packages/bot/src/store";
+import { BROADCASTER_ID, BOT_LOGIN, BOT_USER_ID, CHANNEL, CLIENT_ID, YT_CHANNEL, createBot, readJson, startHttp, type BotFixture } from "./helpers/bot";
 import { FakeSocket, welcomeFrame } from "./helpers/fake-socket";
-import { json, type FetchHandler } from "./helpers/fetch-router";
+import { json, settle, type FetchHandler } from "./helpers/fetch-router";
 
 const tokens: BotTokens = {
   clientId: CLIENT_ID,
@@ -293,5 +294,127 @@ describe("Twitch adapter broadcaster id resolution", () => {
     expect(lookups).toEqual([]);
     expect(posts[0]).toMatchObject({ condition: { broadcaster_user_id: "42", user_id: "7" } });
     await bot.disconnect();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// E2 — YouTube liveStatus().connected honesty
+// ---------------------------------------------------------------------------
+
+const youtubeSession: YoutubeBotTokens = {
+  clientId: "google-client.apps.googleusercontent.com",
+  accessToken: "ya29.YTBOTTOKEN",
+  refreshToken: "yt-refresh-TESTTOKEN",
+  expiresAt: Date.now() + 24 * 3600_000,
+  scopes: ["https://www.googleapis.com/auth/youtube.force-ssl"],
+  channelId: "UCclericbotchannel000001",
+  title: "Cleric Bot",
+};
+
+function youtubePlatform(options: {
+  channelId?: string;
+  hasToken?: boolean;
+  ownReader?: boolean;
+  optIn?: boolean;
+  session?: YoutubeBotTokens | null;
+  accountMode?: () => "bot" | "channel";
+  fetchImpl?: typeof fetch;
+  log?: (level: "info" | "error", message: string, extra?: Record<string, string>) => void;
+} = {}) {
+  return new YoutubeChatPlatform({
+    ownReader: options.ownReader ?? false,
+    hasToken: () => options.hasToken ?? true,
+    optIn: () => options.optIn ?? false,
+    accessToken: async () => "token",
+    channelId: () => options.channelId ?? YT_CHANNEL,
+    fetchImpl: options.fetchImpl ?? (async () => json({}, 500)),
+    discoverVideo: async () => null,
+    log: options.log ?? (() => undefined),
+    session: () => options.session ?? null,
+    accountMode: options.accountMode ?? (() => "bot"),
+  });
+}
+
+describe("YouTube connection honesty", () => {
+  it("is not connected with no channel configured and no API session", () => {
+    expect(youtubePlatform({ channelId: "" }).liveStatus().connected).toBe(false);
+    expect(youtubePlatform({ channelId: "   " }).liveStatus().connected).toBe(false);
+    expect(youtubePlatform({ channelId: "", hasToken: false }).liveStatus().connected).toBe(false);
+    // The desk note and the account card cannot dress up a channel that is not
+    // configured: the bot has nothing to read.
+    const withTokens = youtubePlatform({ channelId: "", session: youtubeSession });
+    expect(withTokens.accountCard().connected).toBe(false);
+  });
+
+  it("counts a healthy page reader reading the configured channel as a connection", () => {
+    // An account alone is not a reader: with no reader report and no API
+    // session the bot holds nothing yet.
+    expect(youtubePlatform({ session: youtubeSession }).accountCard().connected).toBe(false);
+    const desk = youtubePlatform();
+    // The desk's reader reported a status for this channel: it is attached.
+    desk.setLive({ live: false, known: true });
+    expect(desk.liveStatus()).toMatchObject({ connected: true, live: false, liveKnown: true });
+    desk.setLive({ live: true, known: true, title: "Ranked" });
+    expect(desk.liveStatus()).toMatchObject({ connected: true, live: true });
+  });
+
+  it("counts a standalone bot's own running reader as a connection", async () => {
+    let release: (response: Response) => void = () => undefined;
+    const held = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const platform = youtubePlatform({ ownReader: true, channelId: YT_CHANNEL, fetchImpl: () => held });
+    await platform.connect();
+    expect(platform.liveStatus().connected).toBe(true);
+    await platform.disconnect();
+    expect(platform.liveStatus().connected).toBe(false);
+    release(json({}, 500));
+    await settle(30);
+  });
+
+  it("is not connected once the page reader reports a failed poll", () => {
+    const platform = youtubePlatform({ hasToken: false });
+    platform.setLive({ live: true, known: true });
+    expect(platform.liveStatus().connected).toBe(true);
+    platform.noteReader(false);
+    expect(platform.liveStatus()).toMatchObject({ connected: false, live: true, liveKnown: true });
+    platform.noteReader(true);
+    expect(platform.liveStatus().connected).toBe(true);
+  });
+
+  it("is connected while a Data API session is polling", async () => {
+    const platform = youtubePlatform({ optIn: true, hasToken: true });
+    expect(platform.liveStatus().connected).toBe(false);
+    await platform.connect();
+    expect(platform.liveStatus().connected).toBe(true);
+    await platform.disconnect();
+    expect(platform.liveStatus().connected).toBe(false);
+  });
+
+  it("prefers the API fallback session when the reader has failed and chat is still being read", async () => {
+    // The overlap between "reader failed" and "an API session is present": the
+    // fallback only starts because the reader failed, and it is genuinely
+    // reading chat, so the adapter reports the connection it holds.
+    const platform = youtubePlatform({ hasToken: true, optIn: false });
+    for (let i = 0; i < 3; i += 1) platform.noteReader(false);
+    await settle(30);
+    expect(platform.liveStatus().connected).toBe(true);
+    await platform.disconnect();
+  });
+
+  it("keeps the desk account card honest for both account modes", () => {
+    const botMode = youtubePlatform({ session: youtubeSession, accountMode: () => "bot" });
+    botMode.setLive({ live: false, known: true });
+    expect(botMode.accountCard()).toMatchObject({ connected: true, account: "Cleric Bot", accountMode: "bot" });
+
+    const channelMode = youtubePlatform({ session: youtubeSession, accountMode: () => "channel" });
+    channelMode.setLive({ live: false, known: true });
+    expect(channelMode.accountCard()).toMatchObject({ connected: true, account: "Cleric Bot", accountMode: "channel" });
+
+    // No session: the same connected reader cannot make an account card say
+    // connected, because there is no account to post as.
+    const noTokens = youtubePlatform({ session: null });
+    noTokens.setLive({ live: false, known: true });
+    expect(noTokens.accountCard().connected).toBe(false);
   });
 });

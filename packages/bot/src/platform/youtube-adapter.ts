@@ -197,13 +197,28 @@ export class YoutubeChatPlatform implements BotPlatform {
 
   liveStatus(): PlatformLiveStatus {
     return {
-      connected: true,
+      connected: this.connectionHeld(),
       live: this.live,
       liveKnown: this.liveKnown,
       detail: this.status,
       title: this.title || undefined,
       liveChatId: this.liveChatId || undefined,
     };
+  }
+
+  /**
+   * Whether the bot really holds a YouTube chat connection, from state this
+   * adapter already keeps. A running Data API poll session is one. So is a
+   * page reader reading a configured channel: the bot's own reader when it
+   * started one, or a desk reader that has reported live/offline. A reader
+   * whose last reported poll failed holds nothing. Nothing configured and
+   * nothing polling is not a connection, however healthy the code looks.
+   */
+  private connectionHeld(): boolean {
+    if (this.apiRunning) return true;
+    if (!this.deps.channelId().trim()) return false;
+    const readerAttached = this.own !== null || this.liveKnown;
+    return readerAttached && this.readerFailures === 0;
   }
 
   /** Page-reader lines. Message id and author channel id are kept for delete and ban. */
