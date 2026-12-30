@@ -51,12 +51,16 @@ export function logicalPage(pathname: string, url: URL, alertsAvailable: boolean
 /**
  * The socket scopes a logical page can use: the union of its layers' scopes,
  * minus `events`, which is minted for nobody (design §3/§4).
+ *
+ * Hosted mode adds `doc` for the pages that carry the alerts script — the
+ * standalone alerts document and the combined document that embeds it — because
+ * that script appends the credential to redeem-media and shoutout-clip URLs
+ * (W3.4). Desktop maps stay exactly as they were.
  */
-export function pageScopes(page: LogicalOverlayPage): Scope[] {
-  if (page === "chat") return ["chat"];
-  if (page === "alerts") return ["alerts"];
-  if (page === "tts") return ["tts"];
-  return ["chat", "alerts", "tts", "polls", "layout"];
+export function pageScopes(page: LogicalOverlayPage, hosted = false): Scope[] {
+  const scopes: Scope[] = page === "chat" ? ["chat"] : page === "alerts" ? ["alerts"] : page === "tts" ? ["tts"] : ["chat", "alerts", "tts", "polls", "layout"];
+  if (hosted && (page === "alerts" || page === "combined")) scopes.push("doc");
+  return scopes;
 }
 
 /** The resolved layout id the page build binds: requested if resolvable, else default/active. */
@@ -109,10 +113,16 @@ export function mintPageTickets(
   signer: TicketSigner,
   page: LogicalOverlayPage,
   bindings: TicketBindings,
+  hosted = false,
 ): Record<string, string> {
   const tickets: Record<string, string> = {};
-  for (const scope of pageScopes(page)) {
-    tickets[scope] = signer.mintSocketTicket(scope, bindings);
+  for (const scope of pageScopes(page, hosted)) {
+    // `doc` is the page's media credential (W3.4), so it is minted as a document
+    // ticket (audience = the logical page) rather than a socket ticket. The other
+    // scopes stay socket tickets, exactly as before.
+    tickets[scope] = scope === "doc"
+      ? signer.mintDocTicket(documentAudience(page), bindings)
+      : signer.mintSocketTicket(scope, bindings);
   }
   return tickets;
 }
@@ -143,7 +153,7 @@ export function authenticateDocument(input: {
       // A verified claim substitutes exactly the key-verified fetch's ticket
       // set and bindings.
       const bindings = keyBindings(input.url, input.dir, input.guard);
-      return { ok: true, tickets: mintPageTickets(auth.signer(), input.page, bindings), bindings };
+      return { ok: true, tickets: mintPageTickets(auth.signer(), input.page, bindings, auth.hosted === true), bindings };
     }
   }
 
@@ -151,7 +161,7 @@ export function authenticateDocument(input: {
   if (key !== null) {
     if (!auth.verifyRootKey?.(key)) return DENIED;
     const bindings = keyBindings(input.url, input.dir, input.guard);
-    return { ok: true, tickets: mintPageTickets(auth.signer(), input.page, bindings), bindings };
+    return { ok: true, tickets: mintPageTickets(auth.signer(), input.page, bindings, auth.hosted === true), bindings };
   }
 
   const doc = input.url.searchParams.get("doc");
@@ -164,7 +174,7 @@ export function authenticateDocument(input: {
   if (claims.preset !== undefined) bindings.preset = claims.preset;
   if (claims.layout !== undefined) bindings.layout = claims.layout;
   if (claims.ed !== undefined) bindings.ed = claims.ed;
-  return { ok: true, tickets: mintPageTickets(auth.signer(), input.page, bindings), bindings };
+  return { ok: true, tickets: mintPageTickets(auth.signer(), input.page, bindings, auth.hosted === true), bindings };
 }
 
 /** A doc fetch may not assert an identity the ticket did not carry. */
@@ -181,6 +191,39 @@ function contradictsTicket(url: URL, claims: TicketClaims): boolean {
 /** Replace the builder's sentinel with one JSON ticket set. */
 export function applyPageTickets(html: string, tickets: Record<string, string>): string {
   return html.replaceAll(PAGE_TICKETS_SENTINEL, JSON.stringify(tickets));
+}
+
+/**
+ * Admit one redeem-media or shoutout-clip GET (W3.4). Hosted runtimes require
+ * the `doc` credential the alerts page appends to those URLs: the hosted
+ * signer verifies signature, `tnt`, `ep`, and expiry with its 30 s leeway, and
+ * the claim's scope must be exactly `doc`. Missing or invalid is a refusal
+ * before any media lookup, so a prober learns nothing about file existence.
+ *
+ * Desktop wiring has no hosted flag, so every media request is admitted exactly
+ * as before — no credential is read and no behavior changes.
+ */
+export function mediaTicketAllowed(auth: OverlayServerAuth, url: URL): boolean {
+  if (!auth.hosted) return true;
+  const token = url.searchParams.get("doc");
+  if (!token) return false;
+  const claims = auth.signer().verify(token);
+  return !!claims && claims.scp === "doc";
+}
+
+/**
+ * The one refusal every hosted media route returns: 401, no file bytes, and no
+ * difference between an id that exists and one that does not.
+ */
+export function sendMediaRefusal(res: ServerResponse): void {
+  const body = JSON.stringify({ error: "Unauthorized" });
+  res.writeHead(401, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": String(Buffer.byteLength(body)),
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(body);
 }
 
 /** The inline backstop the refusal page carries (design §4). */

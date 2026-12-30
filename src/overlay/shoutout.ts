@@ -8,6 +8,8 @@
  */
 
 import { CLIP_LIMITER_CEILING_DB, cachedClipGain, loadClipGain, type ClipPcm } from "../shared/clip-loudness.ts";
+import { withDocTicket } from "../shared/media-ticket.ts";
+import type { PageTicketSet } from "../shared/page-tickets.ts";
 import { CLIP_SPEECH_WAIT_MS } from "../shared/presentation-lock.ts";
 import { readClipPlacement, type ClipPlacement } from "../shared/shoutout-box.ts";
 
@@ -56,6 +58,8 @@ export function installShoutoutPlayer(options: {
   donePath: string;
   /** The current alerts ticket, for the DONE side door (design §8). */
   ticket?: () => string;
+  /** The page's ticket set; its `doc` entry credentials clean-video media (W3.4). */
+  tickets?: () => PageTicketSet;
   onIdle: () => void;
 }): { handle(message: PlayMessage): boolean; setVolume(volume: number): void } {
   const stage = document.createElement("div");
@@ -407,7 +411,7 @@ export function installShoutoutPlayer(options: {
     };
     if (message.mode === "video" && /^[a-f0-9]{32}$/.test(id)) {
       clipSlug = typeof message.slug === "string" ? message.slug.trim() : "";
-      clipUrl = options.clipPrefix + id;
+      clipUrl = withDocTicket(options.clipPrefix + id, options.tickets ? options.tickets() : null);
       frame.style.display = "none";
       video.style.display = "block";
       video.onended = finish;

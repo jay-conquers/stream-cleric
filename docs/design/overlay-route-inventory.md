@@ -52,8 +52,8 @@ apply that table to the code:
 | 11 | GET | `/overlay/timer-sound/` (prefix) | `src/main/sound-timers/engine.ts` | none (sound-timer media; id-keyed) | enumerated static |
 | 12 | GET | `/overlay/action-sound/` (prefix) | `src/main/actions/overlay-sound.ts` | none (held action audio; id + TTL) | enumerated static |
 | 13 | GET | `/overlay/action-clip/` (prefix) | `src/main/actions/overlay-sound.ts` | none (held action clip; id + TTL) | enumerated static |
-| 14 | GET | `/overlay/media/` (prefix) | `src/main/redeems/engine.ts` (`serveMedia`) | none on desktop (reward id; optional `?job=` binding); hosted requires an overlay credential through the gateway | credential-required media |
-| 15 | GET | `/overlay/shoutout-clip/` (prefix) | `src/main/shoutout-clips.ts` (`serve`) | none on desktop (128-bit random id, expiring); hosted requires an overlay credential through the gateway | credential-required media |
+| 14 | GET | `/overlay/media/` (prefix) | `src/main/redeems/engine.ts` (`serveMedia`) | none on desktop (reward id; optional `?job=` binding); hosted requires `?doc=` for scope `doc` (W3.4) | credential-required media |
+| 15 | GET | `/overlay/shoutout-clip/` (prefix) | `src/main/shoutout-clips.ts` (`serve`) | none on desktop (128-bit random id, expiring); hosted requires `?doc=` for scope `doc` (W3.4) | credential-required media |
 | 16 | GET | `/emote/` (prefix) | `src/main/runtime-core.ts` (`registerEmoteRoute`) | none (emote image hash) | enumerated static |
 | 17 | GET | `/overlay/socket-status` | `src/main/server.ts` (`handleSocketStatus`) | `?ticket=` scope ticket for `?path=`; per-path 30/min probe budget; 401/503/204 | socket |
 | 18 | GET/POST/DELETE | `/mcp` | `src/main/mcp-server.ts` (`syncMcpRoute`) | MCP bearer token + grants (not an overlay credential) | never-proxy |

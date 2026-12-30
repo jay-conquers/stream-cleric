@@ -31,7 +31,7 @@ import { redeemSpeechText } from "../../shared/tts-builtin";
 import { EventSubClient, type EventSubRedemption } from "./eventsub";
 import { registerAlertOverlayConnection } from "../alert-overlay-log";
 import { buildAlertsPage, overlayHelloMessage } from "./overlay-page";
-import { applyPageTickets, authenticateDocument, documentResponseHeaders, sendDocumentRefusal } from "../overlay-documents";
+import { applyPageTickets, authenticateDocument, documentResponseHeaders, mediaTicketAllowed, sendDocumentRefusal, sendMediaRefusal } from "../overlay-documents";
 import { AlertQueue, type AlertJob } from "./queue";
 import { defaultSoundFolder, loadRedeemFile, normalizeMapping, saveRedeemFile, type RedeemFile } from "./store";
 import { OverlayAudio } from "../overlay-audio";
@@ -149,6 +149,13 @@ export class RedeemEngine {
       res.end();
     });
     server.registerPrefix("GET", "/overlay/media/", (req, res, url) => {
+      // W3.4: hosted mode requires the page's `doc` credential before any media
+      // lookup, so a missing/invalid ticket is the same refusal whether or not
+      // the reward exists. Desktop wiring admits every request as before.
+      if (!mediaTicketAllowed(server.overlayAuth, url)) {
+        sendMediaRefusal(res);
+        return;
+      }
       const rewardId = decodeURIComponent(url.pathname.slice("/overlay/media/".length));
       // The page already sends ?job=. That id is the play that chose a file. The path stays /overlay/media/<rewardId>.
       this.serveMedia(req, res, rewardId, url.searchParams.get("job") ?? "");

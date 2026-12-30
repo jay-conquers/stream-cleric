@@ -11,6 +11,7 @@ import {
 import { scLoadFaces, scPaint } from "./fonts.ts";
 import { installShoutoutPlayer } from "./shoutout.ts";
 import { applyTicketRefresh, socketStatusProbePath, ticketFor, withSocketTicket } from "../shared/page-tickets.ts";
+import { withDocTicket } from "../shared/media-ticket.ts";
 import { socketFailureAction, authFailedMessageTrusted } from "../shared/overlay-auth-recovery.ts";
 
 declare const scTokenFontList: string;
@@ -226,7 +227,7 @@ function play(job: AlertJob): void {
   hide();
   window.__scAlertBusy = true;
   jobId = job.id as string;
-  const url = scTokenMediaPath + encodeURIComponent(job.rewardId as string) + "?job=" + encodeURIComponent(job.id as string);
+  const url = withDocTicket(scTokenMediaPath + encodeURIComponent(job.rewardId as string) + "?job=" + encodeURIComponent(job.id as string), scTickets);
   const volume = Math.max(0, Math.min(1, Number(job.volume) || 0));
   const el = job.media === "audio" ? audio : job.media === "image" ? image : video;
   if (el !== audio) {
@@ -477,6 +478,7 @@ const shoutout = installShoutoutPlayer({
   clipPrefix: scTokenShoutoutPrefix,
   donePath: scTokenShoutoutDone,
   ticket: function () { return ticketFor(scTickets, "alerts"); },
+  tickets: function () { return scTickets; },
   onIdle: function () {
     const held = window.__scAlertHeld;
     window.__scAlertHeld = undefined;
