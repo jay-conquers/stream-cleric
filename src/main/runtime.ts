@@ -293,7 +293,7 @@ export class Runtime extends RuntimeBot {
         store: highlights.hostedStore(),
         media: highlights.hostedMedia(),
         client: this.cantrip().jobClient(),
-        fileSourceFor: (sourcePath) => highlights.hostedFileSource(sourcePath),
+        createRun: (sourcePaths) => highlights.createHostedRun(sourcePaths),
         settings: () => this.settings.load().highlights,
         log: (message) => this.log.warn(message),
       });

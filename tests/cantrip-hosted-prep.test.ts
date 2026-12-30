@@ -56,6 +56,13 @@ function stubMedia(options: StubOptions = {}): { media: MediaRunner; calls: stri
     run: async (_binary: string, args: string[]) => {
       calls.push(args);
       const out = args[args.length - 1] ?? "";
+      if (args.some((arg) => arg.includes("silencedetect") || arg.includes("showinfo"))) {
+        return { ok: true as const, code: 0, stdout: "", stderr: "" };
+      }
+      if (args.includes("-vn") && args.includes("16000")) {
+        fs.writeFileSync(out, Buffer.from("wav"));
+        return { ok: true as const, code: 0, stdout: "", stderr: "" };
+      }
       if (args.includes("concat")) {
         if (options.tooLarge) {
           fs.writeFileSync(out, Buffer.alloc(1));

@@ -389,9 +389,14 @@ export class HighlightsService {
     return this.media;
   }
 
-  /** The one derivation a local start door uses for a recording's start time. */
-  hostedFileSource(sourcePath: string): JobSource {
-    return this.runner.fileSourceFor(sourcePath);
+  /**
+   * Create a hosted run's manifest through the SAME store path the local start
+   * doors use, WITHOUT starting the local runner. The hosted orchestrator then
+   * preps the sources and drives the job. File sources only in this wave.
+   */
+  createHostedRun(sourcePaths: string[]): Promise<JobManifest> {
+    if (sourcePaths.length === 0) return Promise.reject(new Error("Choose at least one recording to process on Cantrip."));
+    return this.store.createRunFromSources(sourcePaths.map((sourcePath) => this.runner.fileSourceFor(sourcePath)));
   }
 
   /** The brain each judgment step uses right now. */

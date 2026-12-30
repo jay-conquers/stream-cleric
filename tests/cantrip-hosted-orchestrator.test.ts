@@ -68,7 +68,7 @@ function stubMedia(loud = true): { media: MediaRunner; cuts: number } {
     }),
     run: async (_binary: string, args: string[]) => {
       const out = args[args.length - 1] ?? "";
-      if (args.includes("silencedetect") || args.includes("showinfo")) {
+      if (args.some((arg) => arg.includes("silencedetect") || arg.includes("showinfo"))) {
         return { ok: true as const, code: 0, stdout: "", stderr: "" };
       }
       if (args.includes("-vn") && args.includes("16000")) {
@@ -167,7 +167,7 @@ function orchestratorFor(root: string, fetchImpl: typeof fetch, media: MediaRunn
     store,
     media,
     client,
-    fileSourceFor: (sourcePath) => ({ kind: "file", path: sourcePath, startMs: 0 }),
+    createRun: async (sourcePaths) => store.createRunFromSources(sourcePaths.map((sourcePath) => ({ kind: "file", path: sourcePath, startMs: 0 }))),
     settings: () => ({ leadInSkipSec: 0 }),
     pollIntervalMs: 1,
     sleep: async () => undefined,

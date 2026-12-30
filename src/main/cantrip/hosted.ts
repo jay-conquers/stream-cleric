@@ -31,7 +31,7 @@ import {
   type HostedStage,
 } from "../../shared/cantrip";
 import type { EnvelopeCandidate, EnvelopeTranscriptSegment } from "../../shared/cantrip";
-import type { HighlightStepId, JobManifest, JobSource, RunReport, RunSource, StepRecord } from "../../shared/highlights";
+import type { HighlightStepId, JobManifest, RunReport, RunSource, StepRecord } from "../../shared/highlights";
 import { toWireManifest, type SourceFingerprint, type WireManifest } from "../../shared/highlights-wire";
 import { canonicalSourceKey } from "../../shared/highlights-source-key";
 import { sourceArtifactDir } from "../highlights/source-artifacts";
@@ -65,9 +65,17 @@ export interface HostedOrchestratorOptions {
   store: HighlightsJobStore;
   media: MediaRunner;
   client: HostedJobClient;
-  /** The one derivation a local start door uses for a recording's start time. */
-  fileSourceFor: (sourcePath: string) => JobSource;
+  /**
+   * The service-level create-without-starting path: it builds the same
+   * manifest the local doors build, then returns without running a step.
+   */
+  createRun: (sourcePaths: string[]) => Promise<JobManifest>;
   settings: () => { leadInSkipSec: number };
+  /**
+   * Source keys the run's review kept. Pool sync (Wave 5.6) supplies this;
+   * this wave passes it through empty.
+   */
+  keptKeys?: ReadonlySet<string>;
   now?: () => number;
   log?: (message: string) => void;
   pollIntervalMs?: number;
@@ -84,7 +92,8 @@ export class HostedRunOrchestrator {
   private readonly store: HighlightsJobStore;
   private readonly media: MediaRunner;
   private readonly client: HostedJobClient;
-  private readonly fileSourceFor: (sourcePath: string) => JobSource;
+  private readonly createRun: (sourcePaths: string[]) => Promise<JobManifest>;
+  private readonly keptKeys: ReadonlySet<string>;
   private readonly settings: () => { leadInSkipSec: number };
   private readonly now: () => number;
   private readonly log: (message: string) => void;
@@ -99,7 +108,8 @@ export class HostedRunOrchestrator {
     this.store = options.store;
     this.media = options.media;
     this.client = options.client;
-    this.fileSourceFor = options.fileSourceFor;
+    this.createRun = options.createRun;
+    this.keptKeys = options.keptKeys ?? new Set();
     this.settings = options.settings;
     this.now = options.now ?? (() => Date.now());
     this.log = options.log ?? (() => undefined);
@@ -123,8 +133,7 @@ export class HostedRunOrchestrator {
    */
   async prepareHostedRun(input: HostedPrepareInput): Promise<HostedQuoteView> {
     const paths = normalizeRecordings(input);
-    const sources = paths.map((sourcePath) => this.fileSourceFor(sourcePath));
-    const manifest = await this.store.createRunFromSources(sources);
+    const manifest = await this.createRun(paths);
     const dir = this.store.dirOf(manifest.runId);
     let sidecar: HostedSidecar = {
       version: 1,
@@ -258,7 +267,7 @@ export class HostedRunOrchestrator {
     const manifest = this.store.read(runId);
     if (!manifest) return;
 
-    if (sidecar.stage === "awaiting-confirmation") return;
+    if (sidecar.stage === "awaiting-confirmation" && !sidecar.jobId) return;
     if (!sidecar.jobId) {
       // A crash during prep or before the quote landed: prep is idempotent, so
       // re-run it and ask for the quote again.
@@ -343,7 +352,7 @@ export class HostedRunOrchestrator {
     for (const result of active) {
       if (result.fingerprint) fingerprints.set(result.key, result.fingerprint);
     }
-    const wire = toWireManifest({ ...manifest, sources: activeSources }, { fingerprints, keptKeys: new Set() });
+    const wire = toWireManifest({ ...manifest, sources: activeSources }, { fingerprints, keptKeys: this.keptKeys });
     sidecar.detail = "Asking Cantrip for a quote";
     await writeHostedSidecar(dir, sidecar);
     const quote = await this.client.preflight(wire);
@@ -388,7 +397,11 @@ export class HostedRunOrchestrator {
       const source = sidecar.sources[runSource.key];
       return Boolean(source && !source.quiet && !source.uploaded);
     });
-    let uploadedCount = manifest.sources.filter((runSource) => sidecar.sources[runSource.key]?.uploaded).length;
+    const activeSources = manifest.sources.filter((runSource) => {
+      const source = sidecar.sources[runSource.key];
+      return Boolean(source && !source.quiet);
+    });
+    let uploadedCount = activeSources.filter((runSource) => sidecar.sources[runSource.key]?.uploaded).length;
     let remainingBytes = pending.reduce((total, runSource) => total + (sidecar.sources[runSource.key]?.fingerprint?.sizeBytes ?? 0), 0);
     for (const runSource of pending) {
       if (signal.aborted) throw new Error("The hosted run was stopped.");
@@ -397,14 +410,14 @@ export class HostedRunOrchestrator {
       const target = byKey.get(runSource.key);
       if (!target) throw new Error(`Cantrip did not return an upload URL for ${sourceDisplayName(runSource.source)}.`);
       sidecar.stage = "uploading";
-      sidecar.detail = `Uploading ${uploadedCount} of ${manifest.sources.length} sources · ${formatMegabytes(remainingBytes)} left`;
+      sidecar.detail = `Uploading ${uploadedCount} of ${activeSources.length} sources · ${formatMegabytes(remainingBytes)} left`;
       await writeHostedSidecar(dir, sidecar);
       await this.uploadWithRetry(target, source.bundleFile, source.fingerprint.sizeBytes);
       await this.client.completeUpload(jobId, { key: target.key, objectKey: target.objectKey });
       source.uploaded = true;
       uploadedCount += 1;
       remainingBytes = Math.max(0, remainingBytes - source.fingerprint.sizeBytes);
-      sidecar.detail = `Uploaded ${uploadedCount} of ${manifest.sources.length} sources${remainingBytes > 0 ? ` · ${formatMegabytes(remainingBytes)} left` : ""}`;
+      sidecar.detail = `Uploaded ${uploadedCount} of ${activeSources.length} sources${remainingBytes > 0 ? ` · ${formatMegabytes(remainingBytes)} left` : ""}`;
       await writeHostedSidecar(dir, sidecar);
     }
     sidecar.stage = "transcribing";
@@ -554,11 +567,13 @@ export class HostedRunOrchestrator {
           : "failed";
     const reason = job.reportLines.length > 0
       ? job.reportLines.join(" ")
-      : stage === "cancelled"
-        ? "Cantrip reported the job was cancelled."
-        : stage === "expired"
-          ? "The hosted job expired before its results were returned."
-          : "Cantrip reported the job failed.";
+      : stage === "completed"
+        ? "Cantrip finished the job."
+        : stage === "cancelled"
+          ? "Cantrip reported the job was cancelled."
+          : stage === "expired"
+            ? "The hosted job expired before its results were returned."
+            : "Cantrip reported the job failed.";
     if (!manifest.report) {
       const status: RunReport["status"] = stage === "cancelled" ? "cancelled" : stage === "completed" ? "success" : "failed";
       await this.store.write({
