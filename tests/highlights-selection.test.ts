@@ -87,23 +87,29 @@ describe("highlights selection", () => {
     expect(nudgePick(original, "end", 5, 200)).toEqual(pick(20, 55));
   });
 
-  it("clamps nudges to the 10–90 s bounds and the recording length", () => {
+  it("clamps nudges to the 10 s minimum and the recording length, with no 90 s ceiling", () => {
     // Push the in point past the minimum length: it stops at end - 10.
     expect(nudgePick(pick(20, 30), "start", 5, 200)).toEqual(pick(20, 30));
     // Push the out point before the minimum length: it stops at start + 10.
     expect(nudgePick(pick(20, 30), "end", -5, 200)).toEqual(pick(20, 30));
     // The out point cannot pass the recording's end.
     expect(nudgePick(pick(20, 80), "end", 5, 82)).toEqual(pick(20, 82));
-    // A long pick stops growing at 90 s.
-    const long = pick(0, 85);
-    expect(nudgePick(long, "end", 5, 500).endSec - long.startSec).toBe(90);
+    // A pick past 90 s keeps growing; only the recording bounds the edge.
+    expect(nudgePick(pick(20, 300), "end", 50, 500)).toEqual(pick(20, 350));
+    expect(nudgePick(pick(200, 500), "start", -100, 600)).toEqual(pick(100, 500));
   });
 
-  it("clamps a new pick into the recording and the clip bounds", () => {
+  it("clamps a new pick into the recording and the minimum length only", () => {
     expect(clampPick(0, 5, 200)).toEqual(pick(0, 10));
-    expect(clampPick(0, 200, 200)).toEqual(pick(0, 90));
+    expect(clampPick(0, 200, 200)).toEqual(pick(0, 200));
+    expect(clampPick(0, 326, 500)).toEqual(pick(0, 326));
     expect(clampPick(-10, 30, 200)).toEqual(pick(0, 30));
     expect(clampPick(30, 60, 40)).toEqual(pick(30, 40));
+  });
+
+  it("keeps an event-length candidate whole when it is picked", () => {
+    const event = candidate(0, 326);
+    expect(toggleCandidate(event, [], 500)).toEqual([pick(0, 326)]);
   });
 
   it("starts a run with no picks", () => {

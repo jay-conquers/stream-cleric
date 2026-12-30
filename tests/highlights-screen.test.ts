@@ -642,6 +642,47 @@ describe("Highlights view", () => {
     });
     expect(saves.at(-1)).toEqual([{ startSec: 30, endSec: 65 }]);
     expect(page.querySelector('[data-testid="highlight-pick-0"]')?.textContent).toContain("0:30 – 1:05");
+    // #933: the footer keeps the save promise and drops the stale length claim.
+    expect(page.textContent).toContain("Picks save as you change them.");
+    expect(page.textContent).not.toContain("10 and 90 seconds");
+  });
+
+  it("offers Remove on every pick row and saves exactly that pick's removal", async () => {
+    const saves: { startSec: number; endSec: number }[][] = [];
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({
+        status: "success",
+        report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: Date.now() },
+      })],
+      highlightsCandidates: async () => candidates([
+        candidate({ startSec: 30, endSec: 60 }),
+        candidate({ startSec: 100, endSec: 140 }),
+      ]),
+      highlightsSaveSelection: async (_runId: string, input: { picks: { startSec: number; endSec: number }[] }) => {
+        saves.push(input.picks);
+        return { version: 1, picks: input.picks, updatedAt: 2 };
+      },
+    });
+    const page = await mount();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="candidate-pick-30"]')?.click();
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="candidate-pick-100"]')?.click();
+    });
+    expect(saves.at(-1)).toEqual([{ startSec: 30, endSec: 60 }, { startSec: 100, endSec: 140 }]);
+    expect(page.querySelector('[data-testid="highlight-pick-remove-0"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="highlight-pick-remove-1"]')).not.toBeNull();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlight-pick-remove-0"]')?.click();
+    });
+    // Exactly the first pick goes, even though its candidate overlaps it.
+    expect(saves.at(-1)).toEqual([{ startSec: 100, endSec: 140 }]);
+    expect(page.querySelector('[data-testid="highlight-pick-0"]')?.textContent).toContain("1:40 – 2:20");
+    expect(page.querySelector('[data-testid="highlight-pick-1"]')).toBeNull();
+    // The candidate-card control keeps its own overlap-based Unpick behavior.
+    expect(page.querySelector('[data-testid="candidate-pick-30"]')?.textContent).toBe("Pick");
+    expect(page.querySelector('[data-testid="candidate-pick-100"]')?.textContent).toBe("Unpick");
   });
 
   it("states plainly when no model connection exists, with no propose button", async () => {
