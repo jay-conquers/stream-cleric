@@ -403,6 +403,23 @@ describe("stream-gated session operations (#443 CP-2)", () => {
     expect(readSignals(signalsPathFor(path.join(dir, "recordings", "capture2.mkv")))?.buckets).toEqual([1]);
   });
 
+  it("records the OBS stream-live edge once per session and persists it (#934)", async () => {
+    const dir = configDir();
+    const recorder = new SessionSignalsRecorder({ configDir: dir, now: () => 1_000 });
+    recorder.startSession(1_000);
+    recorder.noteStreamLive(91_000);
+    recorder.noteStreamLive(95_000);
+    expect(recorder.snapshotSignals()?.streamStartedAtMs).toBe(91_000);
+
+    await recorder.snapshotToFile(path.join(dir, "recordings", "capture.mkv"));
+    const target = signalsPathFor(path.join(dir, "recordings", "capture.mkv"));
+    expect(readSignals(target)?.streamStartedAtMs).toBe(91_000);
+
+    // A new session starts without a live edge again.
+    recorder.startSession(100_000);
+    expect(recorder.snapshotSignals()?.streamStartedAtMs).toBeUndefined();
+  });
+
   it("snapshotSignals copies the session without closing it", () => {
     const dir = configDir();
     const recorder = new SessionSignalsRecorder({ configDir: dir, now: () => 1_000 });

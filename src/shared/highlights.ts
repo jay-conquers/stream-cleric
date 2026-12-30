@@ -7,6 +7,7 @@
  */
 
 import type { HighlightsAwaiting } from "./highlights-awaiting";
+import type { ContentStartRecord } from "./highlights-content-start";
 import type { WhisperModelName } from "./whisper-release";
 
 /**
@@ -195,6 +196,13 @@ export interface HighlightsSettings {
    * the review header only: nothing ever refuses a pick for length.
    */
   targetDurationMinutes: number;
+  /**
+   * How many seconds to skip at the head of a recording when the app has no
+   * observed stream-start boundary (#934). Zero — the default — changes
+   * nothing. A positive value makes everything before it ineligible for the
+   * script shortlist and the model/agent proposal doors.
+   */
+  leadInSkipSec: number;
 }
 
 /** The longest AI preferences document the app stores. The merge enforces it on every write path. */
@@ -205,6 +213,9 @@ export const HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX = 365;
 
 /** The largest soft target duration the app stores, in minutes (#753 MS-6). */
 export const HIGHLIGHTS_TARGET_DURATION_MAX = 24 * 60;
+
+/** The largest lead-in skip the app stores, in seconds (#934). */
+export const HIGHLIGHTS_LEAD_IN_SKIP_MAX = 60 * 60;
 
 /**
  * What one Highlights control changed. A field left out keeps its saved
@@ -229,6 +240,7 @@ export function defaultHighlights(): HighlightsSettings {
     autoDeleteSource: false,
     autoDeleteSourceRetentionDays: 7,
     targetDurationMinutes: 0,
+    leadInSkipSec: 0,
   };
 }
 
@@ -258,6 +270,9 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
   // The soft duration target (#753 MS-6): a whole minute count, clamped. A
   // malformed value keeps the saved number; zero means no target.
   const targetDurationMinutes = targetMinutesFromPatch(row.targetDurationMinutes, base.targetDurationMinutes, fallback.targetDurationMinutes);
+  // The #934 lead-in skip: whole seconds, clamped, default zero. A malformed
+  // value keeps the saved number.
+  const leadInSkipSec = leadInSkipFromPatch(row.leadInSkipSec, base.leadInSkipSec, fallback.leadInSkipSec);
   // A brain is kept only when the patch or the saved value names one of the
   // three. Absence is kept too: it is how a file from before agent mode
   // says "the default", and only `highlightsBrainFor` can settle that.
@@ -277,6 +292,7 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
     autoDeleteSource,
     autoDeleteSourceRetentionDays,
     targetDurationMinutes,
+    leadInSkipSec,
     ...(selectionBrain ? { selectionBrain } : {}),
     ...(titlingBrain ? { titlingBrain } : {}),
   };
@@ -299,6 +315,13 @@ function targetMinutesFromPatch(value: unknown, saved: number, fallback: number)
   const base = typeof saved === "number" && Number.isFinite(saved) ? saved : fallback;
   const chosen = typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : base;
   return Math.min(HIGHLIGHTS_TARGET_DURATION_MAX, Math.max(0, chosen));
+}
+
+/** The lead-in skip in whole seconds, clamped to 0..3600. A non-number keeps the saved value. */
+function leadInSkipFromPatch(value: unknown, saved: number, fallback: number): number {
+  const base = typeof saved === "number" && Number.isFinite(saved) ? saved : fallback;
+  const chosen = typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : base;
+  return Math.min(HIGHLIGHTS_LEAD_IN_SKIP_MAX, Math.max(0, chosen));
 }
 
 /**
@@ -604,6 +627,11 @@ export interface JobManifest {
    * the explicit fallback action; the run never falls back on its own.
    */
   scriptFallback?: true;
+  /**
+   * Where stream content starts for this run (#934). Written once, before
+   * prep, and kept on retry so the picks never move under a changed setting.
+   */
+  contentStart?: ContentStartRecord;
   report?: RunReport;
   /** Auto-delete records, one per sweep that acted on this run (#444). */
   cleanup?: CleanupEvent[];

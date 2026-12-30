@@ -108,6 +108,7 @@ export function parseManifest(text: string): JobManifest | null {
     }
     noTranscriptSources = keys;
   }
+  const contentStart = parseContentStart(row.contentStart);
   return {
     version: 3,
     runId: row.runId,
@@ -120,9 +121,19 @@ export function parseManifest(text: string): JobManifest | null {
     ...(row.noTranscript === true ? { noTranscript: true } : {}),
     ...(noTranscriptSources ? { noTranscriptSources } : {}),
     ...(row.scriptFallback === true ? { scriptFallback: true as const } : {}),
+    ...(contentStart ? { contentStart } : {}),
     report,
     ...(cleanup ? { cleanup } : {}),
   };
+}
+
+/** The #934 boundary record, or null when absent/malformed (an old manifest is valid without it). */
+function parseContentStart(value: unknown): JobManifest["contentStart"] | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (row.source !== "observed" && row.source !== "configured" && row.source !== "none") return null;
+  if (typeof row.startSec !== "number" || !Number.isFinite(row.startSec) || row.startSec < 0) return null;
+  return { source: row.source, startSec: row.startSec };
 }
 
 /**

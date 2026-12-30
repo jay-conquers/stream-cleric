@@ -402,11 +402,12 @@ export interface SpanValidation {
 /**
  * The span validator (#903B): the sibling of `validateSelectionPicks` for the
  * event-length door. A span passes when it has a usable range inside the
- * recording, is at least `MIN_CLIP_SEC` long, does not overlap an earlier
- * accepted span by more than half of the shorter span, and fits under
- * `maxPicks`. There is no maximum length: a boss fight or a whole story may
- * run for minutes. The caller passes the same cap today's proposal uses
- * (`proposalPickCap` semantics), so a single reel keeps the handful rule.
+ * recording, starts at or after the run's content boundary (#934), is at least
+ * `MIN_CLIP_SEC` long, does not overlap an earlier accepted span by more than
+ * half of the shorter span, and fits under `maxPicks`. There is no maximum
+ * length: a boss fight or a whole story may run for minutes. The caller passes
+ * the same cap today's proposal uses (`proposalPickCap` semantics), so a
+ * single reel keeps the handful rule.
  *
  * Every row is either kept or named in `issues`; nothing is silently dropped
  * or rewritten. Accepted ranges are rounded to milliseconds like today's
@@ -416,6 +417,7 @@ export function validateProposedSpans(
   rows: readonly SpanInput[],
   durationSec: number,
   maxPicks = MAX_PROPOSED_PICKS,
+  minStartSec = 0,
 ): SpanValidation {
   const picks: ProposedPick[] = [];
   const issues: SpanIssue[] = [];
@@ -425,7 +427,7 @@ export function validateProposedSpans(
     const startSec = row.startSec;
     const endSec = row.endSec;
     if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec
-      || startSec < 0 || endSec > durationSec) {
+      || startSec < 0 || endSec > durationSec || startSec < minStartSec - 1e-9) {
       issues.push({ at, fault: "range" });
       continue;
     }
@@ -458,12 +460,13 @@ function overlapsMoreThanHalf(aStart: number, aEnd: number, bStart: number, bEnd
  * Parse the model's span reply. Tolerant in the house style: fences are
  * stripped, a bare array or a `spans` list is accepted, and a bad row is
  * named in `issues` rather than inventing a pick. A reply with nothing usable
- * returns an empty `picks` list.
+ * returns an empty `picks` list. A positive `minStartSec` is the run's content
+ * boundary (#934): a span that starts before it is refused.
  */
-export function parseSpanReply(text: string, durationSec: number, maxPicks = MAX_PROPOSED_PICKS): SpanValidation {
+export function parseSpanReply(text: string, durationSec: number, maxPicks = MAX_PROPOSED_PICKS, minStartSec = 0): SpanValidation {
   const rows = spanReplyRows(text);
   if (!rows) return { picks: [], issues: [] };
-  return validateProposedSpans(rows.map(spanInput), durationSec, maxPicks);
+  return validateProposedSpans(rows.map(spanInput), durationSec, maxPicks, minStartSec);
 }
 
 function spanReplyRows(text: string): unknown[] | null {
@@ -505,11 +508,12 @@ export function validateRefinedSpan(
   refined: RefinedSpanInput,
   original: RefinedSpanInput,
   durationSec: number,
+  minStartSec = 0,
 ): { startSec: number; endSec: number } | null {
   const startSec = refined.startSec;
   const endSec = refined.endSec;
   if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) return null;
-  if (startSec < 0 || endSec > durationSec) return null;
+  if (startSec < 0 || endSec > durationSec || startSec < minStartSec - 1e-9) return null;
   if (endSec - startSec < MIN_CLIP_SEC) return null;
   const overlaps = startSec < original.endSec - 1e-9 && endSec > original.startSec + 1e-9;
   if (!overlaps) return null;
@@ -521,6 +525,7 @@ export function parseRefinementReply(
   text: string,
   original: RefinedSpanInput,
   durationSec: number,
+  minStartSec = 0,
 ): { startSec: number; endSec: number } | null {
   const root = parseJson(text);
   if (!root || typeof root !== "object" || Array.isArray(root)) return null;
@@ -528,7 +533,7 @@ export function parseRefinementReply(
   const startSec = numberField(row, "startSec", "start");
   const endSec = numberField(row, "endSec", "end");
   if (startSec === null || endSec === null) return null;
-  return validateRefinedSpan({ startSec, endSec }, original, durationSec);
+  return validateRefinedSpan({ startSec, endSec }, original, durationSec, minStartSec);
 }
 
 /**

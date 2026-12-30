@@ -10,6 +10,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildShortlist } from "../../shared/highlights-shortlist";
 import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence, ShortlistCandidate } from "../../shared/highlights-shortlist";
+import {
+  clipShortlistInputAtContentStart,
+  contentStartAt,
+  contentStartLine,
+  excludeCandidatesBeforeContentStart,
+  type ContentStartRecord,
+} from "../../shared/highlights-content-start";
 import { mapSignalsToRecording, parseHighlightSignals, SIGNALS_BUCKET_MS, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
 import type { HighlightsSettings, JobManifest, JobSource, RunReport, RunSource, StepRecord } from "../../shared/highlights";
 import { concatList, intermediateArgs, normalizedIntermediateArgs, type RenderSpec, type RenderSpecSource } from "../../shared/highlights-render";
@@ -23,7 +30,8 @@ import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
 import { previewNameForPick, type HighlightPick } from "../../shared/highlights-selection";
-import { formatYmd, sourceDisplayName, sourceNameOf, sourceStartMsOf, sourceTitleOf, sourcesOf } from "./source";
+import { formatYmd, primarySourceOf, sourceDisplayName, sourceNameOf, sourceStartMsOf, sourceTitleOf, sourcesOf } from "./source";
+import { contentStartForSource } from "./content-start";
 import { sourceArtifactDir, sourceForKey } from "./source-artifacts";
 import { pickingDecisionLine, type HighlightsPickingDecision } from "../../shared/highlights-picking";
 import {
@@ -533,6 +541,10 @@ export class HighlightsRunner {
   private async execute(manifest: JobManifest, signal: AbortSignal): Promise<JobManifest> {
     let current: JobManifest = { ...manifest };
     const artifacts: Record<string, string> = manifest.report?.artifacts ? { ...manifest.report.artifacts } : {};
+    // #934: one content-start boundary per run, recorded before any picker
+    // sees the material. A retry keeps the recorded boundary so picks cannot
+    // move under a setting changed after the run began.
+    current = await this.recordContentStart(current);
     // #938: the run's picker is decided once, here, and logged with its
     // reason. LLM-first runs never touch the heuristic picker: source and
     // transcribe still run (the transcript is how the model reads the
@@ -570,6 +582,31 @@ export class HighlightsRunner {
           ? SIGNALS_ONLY_SUMMARY
           : "The run finished and produced its shortlist.";
     return this.finish(current, artifacts, "success", summary, undefined, "");
+  }
+
+  /**
+   * Resolve and record this run's #934 content-start boundary. The observed
+   * session start (when the recording began before the stream went live) wins;
+   * otherwise the saved lead-in skip applies; otherwise none. The value is
+   * written on the manifest and logged with its source and value. A manifest
+   * that already carries one keeps it unchanged.
+   */
+  private async recordContentStart(manifest: JobManifest): Promise<JobManifest> {
+    if (manifest.contentStart) {
+      this.log(contentStartLine(manifest.contentStart));
+      return manifest;
+    }
+    const primary = primarySourceOf(manifest);
+    const primarySource = manifest.sources[0];
+    const sourceDir = sourceArtifactDir(this.store.dirOf(manifest.runId), manifest.sources, primarySource?.key ?? "s1");
+    const durationSec = primary.kind === "twitch-vod"
+      ? primary.vodDurationSec
+      : readDuration(path.join(sourceDir, "probe.json"));
+    const record = contentStartForSource(primary, durationSec, this.settings().leadInSkipSec ?? 0);
+    this.log(contentStartLine(record));
+    const next: JobManifest = { ...manifest, contentStart: record };
+    await this.store.write(next);
+    return next;
   }
 
   /**
@@ -866,7 +903,7 @@ export class HighlightsRunner {
       // and has the candidate array, like the sibling steps' artifacts. A
       // truncated file is re-derived from the source's intact inputs on resume.
       (_runSource, sourceDir) => multi && candidateFileIsValid(path.join(sourceDir, "candidates.json")),
-      (runSource, sourceDir) => Promise.resolve(this.buildSourceCandidates(runSource, sourceDir)).catch((err: unknown) => {
+      (runSource, sourceDir) => Promise.resolve(this.buildSourceCandidates(runSource, sourceDir, manifest)).catch((err: unknown) => {
         throw this.namedSourceFailure(runSource, err);
       }),
     );
@@ -924,7 +961,7 @@ export class HighlightsRunner {
     return { artifact: path.join(dir, "candidates.json") };
   }
 
-  private buildSourceCandidates(runSource: RunSource, sourceDir: string): ShortlistCandidate[] {
+  private buildSourceCandidates(runSource: RunSource, sourceDir: string, manifest: JobManifest): ShortlistCandidate[] {
     const source = runSource.source;
     const transcript = readSegments(path.join(sourceDir, "transcript.json"));
     const scan = readScan(path.join(sourceDir, "scan.json"));
@@ -932,15 +969,30 @@ export class HighlightsRunner {
     const signals = source.kind === "twitch-vod"
       ? this.mappedSessionSignals(source, durationMs / 1000)
       : readSignals(source.path, sourceStartMsOf(source), durationMs);
-    const candidates = buildShortlist({
+    const durationSec = durationMs / 1000;
+    const record = this.contentStartForRunSource(manifest, runSource, durationSec);
+    const contentStartSec = contentStartAt(record, durationSec);
+    const input = clipShortlistInputAtContentStart({
       loudness: scan?.peaks ?? [],
       silence: scan?.silence ?? [],
       scenes: scan?.scenes ?? [],
       transcript,
-      signals,
-    });
+      ...(signals ? { signals } : {}),
+    }, contentStartSec);
+    const candidates = excludeCandidatesBeforeContentStart(buildShortlist(input), contentStartSec);
     const key = canonicalSourceKey(runSource.key);
     return key ? candidates.map((candidate) => ({ ...candidate, sourceKey: key })) : candidates;
+  }
+
+  /**
+   * The boundary a source's candidates must respect. The primary source keeps
+   * the run's recorded boundary; another source in a compilation resolves its
+   * own from its signals and the saved lead-in, so each recording's head is
+   * handled on its own clock.
+   */
+  private contentStartForRunSource(manifest: JobManifest, runSource: RunSource, durationSec: number): ContentStartRecord {
+    if (runSource.key === manifest.sources[0]?.key && manifest.contentStart) return manifest.contentStart;
+    return contentStartForSource(runSource.source, durationSec, this.settings().leadInSkipSec ?? 0);
   }
 
   private async performStep(step: WorkStep, runId: string, signal: AbortSignal): Promise<StepOutcome> {
