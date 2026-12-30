@@ -135,17 +135,16 @@ describe("secret handling", () => {
   });
 
   it("opens the Cantrip verification page on the configured origin only", () => {
-    expect(assertAllowedExternal("https://api.cantriplabs.com/activate?code=ABCD")).toContain(
-      "api.cantriplabs.com/activate",
-    );
-    expect(() => assertAllowedExternal("https://api.cantriplabs.com.evil.example/activate")).toThrow(/cannot be opened/);
-    expect(() => assertAllowedExternal("http://api.cantriplabs.com/activate")).toThrow(/cannot be opened/);
+    expect(assertAllowedExternal("https://api.cantriplabs.com/device")).toBe("https://api.cantriplabs.com/device");
+    expect(() => assertAllowedExternal("https://api.cantriplabs.com/account")).toThrow(/cannot be opened/);
+    expect(() => assertAllowedExternal("https://api.cantriplabs.com.evil.example/device")).toThrow(/cannot be opened/);
+    expect(() => assertAllowedExternal("http://api.cantriplabs.com/device")).toThrow(/cannot be opened/);
 
     const before = process.env.CANTRIP_API_URL;
     process.env.CANTRIP_API_URL = "http://127.0.0.1:8787";
     try {
-      expect(assertAllowedExternal("http://127.0.0.1:8787/activate")).toBe("http://127.0.0.1:8787/activate");
-      expect(() => assertAllowedExternal("http://127.0.0.1:8788/activate")).toThrow(/cannot be opened/);
+      expect(assertAllowedExternal("http://127.0.0.1:8787/device")).toBe("http://127.0.0.1:8787/device");
+      expect(() => assertAllowedExternal("http://127.0.0.1:8788/device")).toThrow(/cannot be opened/);
     } finally {
       if (before === undefined) delete process.env.CANTRIP_API_URL;
       else process.env.CANTRIP_API_URL = before;

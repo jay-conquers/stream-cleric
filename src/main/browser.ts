@@ -32,11 +32,22 @@ export function assertAllowedExternal(url: string): string {
   const href = parsed.toString();
   const allowed =
     ALLOWED_EXTERNAL.some((pattern) => pattern.test(href)) ||
-    // The Cantrip connect service validates the page against the configured API
-    // origin with this same rule before it asks the opener to open it.
-    verificationUrlProblem(href, cantripBaseUrl()) === null;
+    // The one Cantrip page the opener may open: the device-approval page on
+    // the configured API origin, validated by the same rule the connect
+    // service checks before it asks the opener to open it.
+    isCantripVerificationPage(href);
   if (!allowed) {
     throw new Error("That link cannot be opened.");
   }
   return href;
+}
+
+/** The Cantrip device-approval page (`<base>/device`) on the configured API origin, and nothing else on that origin. */
+function isCantripVerificationPage(href: string): boolean {
+  const baseUrl = cantripBaseUrl();
+  if (verificationUrlProblem(href, baseUrl) !== null) return false;
+  const page = new URL(href);
+  const base = new URL(baseUrl);
+  const basePath = base.pathname.replace(/\/+$/, "");
+  return page.pathname === `${basePath}/device`;
 }
