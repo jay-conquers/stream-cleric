@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-29 — Flash (build) / Muse coordinator (audit) — #937 render honesty + #933 footer + #935 pick Remove (PR #941, merged)
+
+- **What changed:** the silent 90s ceiling is gone from the render/pick path — `snapPickRange`/`applyClipBounds` no longer truncate a pick to `start + 90`, and `clampPick`/`nudgePick` no longer clamp picks or nudges at 90s. Sentence snapping, the 10s floor, and recording clamps stay; the 300s event ceiling remains only where picks are made (#903). Review footer no longer claims "Clip length stays between 10 and 90 seconds" (#933). Every pick row has a Remove control that saves through the normal selection path, independent of candidate overlap (#935); candidate-card Unpick unchanged.
+- **Verified:** new fixture test renders run 6ab8783d four spans (19/119/326/465s) untruncated at 931s vs the review 929s; updated/new tests fail 8x on pre-change main with the bug values. Coordinator gates: typecheck x2 clean, lint 135 warnings / 0 errors, suite 4,237 passed / 1 failed (widget-registry flake). CI: all green except the macOS job, whose sole failure was the rvc-runtime download-progress timeout (job-log verified, standing waiver, disclosed on the PR).
+- **Do not undo:** no render-side or pick-side maximum may come back; length discipline lives at pick-making (#938: 30-90s is a prompt-level weighted guide per Jay Dec 29 18:10 — never validation enforcement).
+
+---
+
 ## 2026-12-29 — Flash (build) / Muse coordinator (audit) — #936 thumbnails.set endpoint fixed (PR #940, merged)
 
 - **What changed:** `YoutubeUploadClient.setThumbnail()` now posts to the media-upload host `https://www.googleapis.com/upload/youtube/v3/thumbnails/set` instead of the plain data host, which refuses raw image bodies — the reason every publish thumbnail set failed with "The request does not include the image content." One URL + comment; auth, content type, body, videoId param, and #917 error surfacing unchanged. Proving test in `tests/youtube-upload.test.ts` asserts the exact URL/method/content-type/bytes through a fake fetch and fails on the unfixed code.
