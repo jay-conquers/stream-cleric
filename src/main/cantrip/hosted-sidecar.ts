@@ -61,6 +61,14 @@ export interface HostedSidecar {
   result?: CantripJobResult | null;
   /** Downloaded rendered segment per source key, absolute local paths (never sent). */
   segmentFiles?: Record<string, string>;
+  /**
+   * The pool entry ref behind each manifest source key, when the hosted run was
+   * created from saved moments (Wave 5.6). The completed job's artifacts are
+   * adopted back through this map.
+   */
+  poolEntries?: Record<string, string>;
+  /** The adoption sync has been handed to the pool engine. */
+  poolAdopted?: boolean;
 }
 
 export function hostedSidecarPath(runDir: string): string {
@@ -84,6 +92,7 @@ export function readHostedSidecar(runDir: string): HostedSidecar | null {
     }
     const result = resultFrom(row.result);
     const segmentFiles = segmentFilesFrom(row.segmentFiles);
+    const poolEntries = poolEntriesFrom(row.poolEntries);
     return {
       version: 1,
       jobId: typeof row.jobId === "string" && row.jobId ? row.jobId : null,
@@ -96,6 +105,8 @@ export function readHostedSidecar(runDir: string): HostedSidecar | null {
       ...(row.converted === true ? { converted: true } : {}),
       ...(result ? { result } : {}),
       ...(segmentFiles ? { segmentFiles } : {}),
+      ...(poolEntries ? { poolEntries } : {}),
+      ...(row.poolAdopted === true ? { poolAdopted: true } : {}),
     };
   } catch {
     return null;
@@ -228,4 +239,13 @@ function segmentFilesFrom(value: unknown): Record<string, string> | null {
     if (typeof item === "string" && item) files[key] = item;
   }
   return Object.keys(files).length > 0 ? files : null;
+}
+
+function poolEntriesFrom(value: unknown): Record<string, string> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entries: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (key && typeof item === "string" && item) entries[key] = item;
+  }
+  return Object.keys(entries).length > 0 ? entries : null;
 }

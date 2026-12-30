@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CantripClient } from "../src/main/cantrip/client";
 import { HostedRunOrchestrator } from "../src/main/cantrip/hosted";
-import { readHostedSidecar } from "../src/main/cantrip/hosted-sidecar";
+import { readHostedSidecar, writeHostedSidecar } from "../src/main/cantrip/hosted-sidecar";
 import { HighlightsJobStore, runsRoot } from "../src/main/highlights/job-store";
 import { HighlightsService } from "../src/main/highlights/service";
 import { defaultHighlights } from "../src/shared/highlights";
@@ -389,5 +389,42 @@ describe("hosted run orchestrator", () => {
     const view = new HighlightsService({ configDir, settings: () => defaultHighlights() }).getRun(quote.runId);
     expect(view.status).not.toBe("success");
     expect(view.hosted).toMatchObject({ stage: "completed" });
+  });
+
+  it("hands a completed pool-seeded job's entry map to the adoption sync, once", async () => {
+    const configDir = makeDir();
+    const root = runsRoot(configDir);
+    fs.mkdirSync(root, { recursive: true });
+    const file = recording(configDir);
+    const state = newServerState();
+    state.status = "completed";
+    const { fetchImpl } = server(state);
+    const { media } = stubMedia();
+    const store = new HighlightsJobStore({ root });
+    const client = new CantripClient({ baseUrl: BASE, fetchImpl, accessToken: async () => "access-1" });
+    const adopted: { jobId: string; poolEntries: Record<string, string> }[] = [];
+    const orchestrator = new HostedRunOrchestrator({
+      store,
+      media,
+      client,
+      createRun: async (input) => store.createRunFromSources(input.recordings.map((sourcePath) => ({ kind: "file", path: sourcePath, startMs: 0 }))),
+      settings: () => ({ leadInSkipSec: 0 }),
+      pollIntervalMs: 1,
+      sleep: async () => undefined,
+      onJobCompleted: (input) => adopted.push(input),
+    });
+    const quote = await orchestrator.prepareHostedRun({ recordings: [file] });
+    // The pool-seeded path records the entryRef behind each source key; write
+    // the map the way `createRunFromPool` would have left it.
+    const sidecar = readHostedSidecar(path.join(root, quote.runId));
+    expect(sidecar).toBeTruthy();
+    await writeHostedSidecar(path.join(root, quote.runId), { ...sidecar!, poolEntries: { s1: "pool-1" } });
+    await orchestrator.confirmHostedRun(quote.runId);
+    await orchestrator.awaitHostedRun(quote.runId);
+
+    expect(adopted).toEqual([{ jobId: "job-1", poolEntries: { s1: "pool-1" } }]);
+    // A second resume must not hand the same adoption over again.
+    await orchestrator.resumeHostedRun(quote.runId);
+    expect(adopted).toHaveLength(1);
   });
 });

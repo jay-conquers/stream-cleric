@@ -11,6 +11,7 @@
  */
 
 import type { JobSource } from "./highlights";
+import type { CantripPoolQuota, PoolShelf } from "./cantrip-pool";
 
 /** One saved moment. `mediaFile` is reserved for the file-copy action (not built here). */
 export interface PoolEntry {
@@ -83,6 +84,29 @@ export interface PoolEntryState {
   availability: PoolAvailability;
   /** The reason, when the entry is `unavailable`. */
   reason?: string;
+  /** The Cantrip shelf state, when pool sync is attached (Wave 5.6). */
+  cantrip?: PoolEntryCantripState;
+}
+
+/** One entry's Cantrip shelf, keep progress, and the last named refusal. */
+export interface PoolEntryCantripState {
+  shelf: PoolShelf;
+  /** An explicit keep is in flight. */
+  keeping: boolean;
+  /** The last named keep refusal, when one was recorded. */
+  error?: string;
+  /** The server's entry id, when the ledger has one. */
+  serverId?: string | null;
+}
+
+/** The pool view's Cantrip sync state: linked or not, quota, and pending retry. */
+export interface PoolCantripState {
+  linked: boolean;
+  quota: CantripPoolQuota | null;
+  /** The last sync could not reach Cantrip and will retry on the next trigger. */
+  pending: boolean;
+  /** The sync's own sentence when it is pending or the last attempt failed. */
+  notice: string | null;
 }
 
 /** One retained run in the pool browser read (design §4.4). */
@@ -112,6 +136,8 @@ export interface PoolMaterial {
   collections: PoolCollection[];
   runs: PoolRunRow[];
   sessions: PoolSessionRow[];
+  /** Cantrip pool sync state, when the install is linked or the ledger exists. */
+  cantrip?: PoolCantripState;
 }
 
 /** The Door A checkbox's derived state for one run (#753 MS-6): the flag IS "this run has live pool entries". */

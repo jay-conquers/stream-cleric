@@ -27,7 +27,9 @@ import { RuntimeBot } from "./runtime-bot";
 import { listInstalledPackages } from "./widget-packages";
 import { HighlightsService } from "./highlights/service";
 import { CantripService } from "./cantrip/service";
+import { CantripPoolSync, POOL_SYNC_LEDGER_FILE } from "./cantrip/pool-sync";
 import { HostedRunOrchestrator } from "./cantrip/hosted";
+import { highlightsRoot } from "./highlights/job-store";
 import { askHighlightsConnections } from "./highlights/connections";
 import { uploadsProvider } from "./highlights/upload";
 import { CLIPS_SCOPE } from "../shared/scopes";
@@ -182,6 +184,8 @@ export class Runtime extends RuntimeBot {
   private highlightsService: HighlightsService | null = null;
   private cantripService: CantripService | null = null;
   private hostedOrchestrator: HostedRunOrchestrator | null = null;
+  private poolSyncEngine: CantripPoolSync | null = null;
+  private poolSyncAccountId: string | null = null;
   /** The updater's own session, attached once index.ts builds it. Reads and the auto-check write only. */
   private updateSession: { screen(): UpdateScreen; setAutoCheck(on: boolean, source?: "ui" | "mcp" | "app"): Promise<UpdateScreen> } | null = null;
 
@@ -287,6 +291,47 @@ export class Runtime extends RuntimeBot {
   }
 
   /**
+   * The per-account pool-sync engine (Wave 5.6), built lazily from the linked
+   * grant's id. It is the desktop half of the pool: metadata sync, explicit
+   * keep, delete discipline, and the kept-claim ledger. The ledger holds no
+   * secret and lives beside the pool store.
+   */
+  poolSync(): CantripPoolSync | null {
+    const cantrip = this.cantrip();
+    const accountId = cantrip.grantId();
+    if (!accountId) return null;
+    if (this.poolSyncEngine && this.poolSyncAccountId === accountId) return this.poolSyncEngine;
+    const highlights = this.highlights();
+    const configDir = path.dirname(this.settings.file);
+    const engine = new CantripPoolSync({
+      ledgerFile: path.join(highlightsRoot(configDir), "pool", POOL_SYNC_LEDGER_FILE),
+      accountId,
+      client: () => (cantrip.isLinked() ? cantrip.jobClient() : null),
+      listEntries: () => highlights.poolSyncEntries(),
+      localMediaPresent: (entry) => highlights.poolEntryMediaPresent(entry.poolId),
+      buildMedia: (entry) => highlights.buildPoolEntryMedia(entry.poolId),
+      log: (message) => this.log.warn(message),
+    });
+    cantrip.attachPoolSync(engine);
+    highlights.setPoolSyncBridge({
+      syncOnView: () => engine.syncNow("pool-view"),
+      markMutated: () => engine.markPoolMutated(),
+      beforeDelete: (entryRef) => engine.beforeLocalDelete(entryRef),
+      shelfFor: (entryRef) => engine.shelfFor(entryRef),
+      isKeeping: (entryRef) => engine.isKeeping(entryRef),
+      keepError: (entryRef) => engine.keepError(entryRef),
+      serverIdFor: (entryRef) => engine.serverIdFor(entryRef),
+      linked: () => cantrip.isLinked(),
+      quota: () => engine.quota(),
+      pending: () => engine.isPending(),
+      notice: () => engine.lastError(),
+    });
+    this.poolSyncEngine = engine;
+    this.poolSyncAccountId = accountId;
+    return engine;
+  }
+
+  /**
    * The hosted highlights orchestrator: it creates ordinary runs through the
    * highlights store, drives the Cantrip job routes through the connect
    * service's typed client, and parks progress in `hosted.json`.
@@ -299,9 +344,12 @@ export class Runtime extends RuntimeBot {
         media: highlights.hostedMedia(),
         client: this.cantrip().jobClient(),
         createRun: (input) => highlights.createHostedRun(input),
+        createRunFromPool: (entryIds) => highlights.createHostedRunFromPool(entryIds),
         clips: highlights.hostedClipDriver(),
         sessionSignals: (sessionId) => highlights.hostedSessionSignals(sessionId),
         resumeLocal: (runId) => highlights.resumeLocalRun(runId),
+        keptKeysFor: ({ sources, fingerprints }) => this.poolSync()?.keptKeysForRun(sources, fingerprints) ?? new Set<string>(),
+        onJobCompleted: ({ jobId, poolEntries }) => this.poolSync()?.markSidecarJobCompleted(poolEntries, jobId),
         settings: () => this.settings.load().highlights,
         log: (message) => this.log.warn(message),
       });
@@ -372,6 +420,14 @@ export class Runtime extends RuntimeBot {
     void this.hosted().reattachHostedRuns().catch((err: unknown) => {
       this.log.warn(`hosted: re-attach failed: ${redactError(err)}`);
     });
+    // A grant loaded from the vault is the pool-sync service-start trigger.
+    // Building the engine is cheap; the sync itself is debounced and offline
+    // failures stay pending for the next trigger.
+    try {
+      this.poolSync();
+    } catch (err) {
+      this.log.warn(`pool sync: could not start: ${redactError(err)}`);
+    }
     this.log.info(`${brand.slug} started`, {
       version: this.version,
       overlayPort: port,

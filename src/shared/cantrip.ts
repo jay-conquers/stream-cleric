@@ -272,6 +272,8 @@ export function hostedUploadMinutes(bytes: number): number {
 export interface HostedPrepareInput {
   recordings: string[];
   sessions?: string[];
+  /** Pool entry ids, when the hosted run is created from saved moments (Wave 5.6). */
+  poolEntryIds?: string[];
   /** Confirm two selected sessions that bind the same VOD (design §8.3). */
   confirmDuplicateVod?: boolean;
 }
@@ -280,6 +282,8 @@ export interface HostedPrepareInput {
 export interface HostedCreateInput {
   recordings: string[];
   sessions: string[];
+  /** Pool entry ids, when the run is created from saved moments. */
+  poolEntryIds?: string[];
   confirmDuplicateVod: boolean;
 }
 
