@@ -219,6 +219,9 @@ export class ObjectHighlightsJobStore implements AsyncHighlightsJobStoreSeam {
       if (this.tombstones.has(runId)) continue;
       const manifest = await this.read(runId);
       if (!manifest) {
+        // A discard that landed while this listing was reading is not a
+        // corrupt run, so it is ignored rather than reported as skipped.
+        if (this.tombstones.has(runId)) continue;
         skipped.push(runId);
         this.log(`skipped an unreadable highlights run manifest (${runId})`);
         continue;
