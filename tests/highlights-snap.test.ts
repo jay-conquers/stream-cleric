@@ -66,17 +66,18 @@ describe("sentence snap", () => {
     expect(snapped.endSec).toBe(60);
   });
 
-  it("trims OUT back to the latest sentence end inside the 90-second limit", () => {
-    const transcript = [segment(0, 50), segment(50, 80), segment(90, 110)];
+  it("moves OUT to its sentence end past 90 seconds instead of truncating the pick", () => {
+    const transcript = [segment(0, 50), segment(50, 80), segment(90, 97)];
     const snapped = snapPickRange({ startSec: 0, endSec: 95 }, transcript, [], 120);
     expect(snapped.startSec).toBe(0);
-    expect(snapped.endSec).toBe(80);
+    expect(snapped.endSec).toBe(97 + SENTENCE_SNAP_PAD_SEC);
+    expect(snapped.endSec - snapped.startSec).toBeGreaterThan(90);
   });
 
-  it("hard-clamps OUT only when no sentence end exists inside the limit", () => {
-    const snapped = snapPickRange({ startSec: 0, endSec: 95 }, [segment(0, 110)], [], 120);
+  it("keeps an unsnapped range past 90 seconds when no sentence boundary exists", () => {
+    const snapped = snapPickRange({ startSec: 0, endSec: 95 }, [], [], 120);
     expect(snapped.startSec).toBe(0);
-    expect(snapped.endSec).toBe(90);
+    expect(snapped.endSec).toBe(95 + SENTENCE_SNAP_PAD_SEC);
   });
 
   it("extends a too-short clip at the next sentence boundary", () => {
@@ -84,6 +85,38 @@ describe("sentence snap", () => {
     const snapped = snapPickRange({ startSec: 5, endSec: 5.5 }, transcript, [], 60);
     expect(snapped.startSec).toBe(4 - SENTENCE_SNAP_PAD_SEC);
     expect(snapped.endSec).toBe(30);
+  });
+
+  it("renders run 6ab8783d's four spans untruncated at about the review total (15m 29s)", () => {
+    // Same four picks as the live Dec 29 failure: 19 s + 119 s + 326 s + 465 s.
+    // Each sentence is the pick itself, so the only change is the 0.25 s pad.
+    const picks = [
+      { startSec: 5, endSec: 24 },
+      { startSec: 40, endSec: 159 },
+      { startSec: 200, endSec: 526 },
+      { startSec: 600, endSec: 1065 },
+    ];
+    const transcript = picks.map((pick) => segment(pick.startSec, pick.endSec));
+    const ranges = snapPicksForRender(picks, transcript, [], 1200);
+    const reviewTotal = picks.reduce((total, pick) => total + (pick.endSec - pick.startSec), 0);
+    expect(reviewTotal).toBe(929);
+    expect(ranges).toEqual([
+      { startSec: 5 - SENTENCE_SNAP_PAD_SEC, endSec: 24 + SENTENCE_SNAP_PAD_SEC },
+      { startSec: 40 - SENTENCE_SNAP_PAD_SEC, endSec: 159 + SENTENCE_SNAP_PAD_SEC },
+      { startSec: 200 - SENTENCE_SNAP_PAD_SEC, endSec: 526 + SENTENCE_SNAP_PAD_SEC },
+      { startSec: 600 - SENTENCE_SNAP_PAD_SEC, endSec: 1065 + SENTENCE_SNAP_PAD_SEC },
+    ]);
+    const renderTotal = ranges.reduce((total, range) => total + (range.endSec - range.startSec), 0);
+    // 929 s review + one 0.25 s pad at each end: 15m 31s, within a few seconds of the review total.
+    expect(renderTotal).toBe(931);
+    expect(Math.abs(renderTotal - reviewTotal)).toBeLessThanOrEqual(5);
+    // Longer picks are not silently capped at 90 s.
+    expect(ranges[2]!.endSec - ranges[2]!.startSec).toBeGreaterThan(300);
+    expect(ranges[3]!.endSec - ranges[3]!.startSec).toBeGreaterThan(400);
+    for (let index = 0; index < picks.length; index += 1) {
+      expect(ranges[index]!.startSec).toBeLessThanOrEqual(picks[index]!.startSec);
+      expect(ranges[index]!.endSec).toBeGreaterThanOrEqual(picks[index]!.endSec);
+    }
   });
 
   it("maps every pick through the same render-input snap", () => {

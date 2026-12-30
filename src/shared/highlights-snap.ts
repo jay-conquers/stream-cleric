@@ -7,7 +7,8 @@
  *   - a sentence boundary farther than `SENTENCE_SNAP_LIMIT_SEC` falls back to
  *     the nearest silence-span edge inside the limit, then to the proposal;
  *   - both ends get `SENTENCE_SNAP_PAD_SEC` of pad, clamped to the recording;
- *   - the shortlist's 10–90 s clip bounds are re-applied afterwards.
+ *   - only the minimum clip length is re-applied; there is no render-side
+ *     maximum (#937). Whatever range the picks list shows is what renders.
  *
  * Sentence boundaries come from whisper: segment edges first, then word
  * timestamps plus terminal punctuation for a segment that spans more than one
@@ -15,7 +16,7 @@
  */
 
 import type { HighlightPick } from "./highlights-selection";
-import { MAX_CLIP_SEC, MIN_CLIP_SEC, type ShortlistSegment, type ShortlistSilence } from "./highlights-shortlist";
+import { MIN_CLIP_SEC, type ShortlistSegment, type ShortlistSilence } from "./highlights-shortlist";
 
 /** How far a snap may move a point before it falls back to silence. */
 export const SENTENCE_SNAP_LIMIT_SEC = 4;
@@ -124,16 +125,6 @@ function boundedSnap(proposed: number, boundary: number | null, silence: readonl
   return nearestSilenceEdge(proposed, silence, direction) ?? proposed;
 }
 
-/** The latest sentence end inside the max-clip limit, or null when none is usable. */
-function latestSentenceEndInside(spans: readonly SentenceSpan[], start: number, limit: number): number | null {
-  let best: number | null = null;
-  for (const span of spans) {
-    if (span.end < start + MIN_CLIP_SEC - EPS || span.end > limit + EPS) continue;
-    if (best === null || span.end > best) best = span.end;
-  }
-  return best;
-}
-
 /** The earliest sentence end at or after `target`, for extending a too-short clip. */
 function nextSentenceEndAtLeast(spans: readonly SentenceSpan[], target: number): number | null {
   let best: number | null = null;
@@ -159,10 +150,7 @@ function applyClipBounds(range: SnapRange, spans: readonly SentenceSpan[], durat
   let end = range.endSec;
   const ceiling = durationSec > 0 ? durationSec : Number.POSITIVE_INFINITY;
 
-  if (end - start > MAX_CLIP_SEC + EPS) {
-    const limit = start + MAX_CLIP_SEC;
-    end = latestSentenceEndInside(spans, start, limit) ?? Math.min(ceiling, limit);
-  }
+  // No render-side maximum (#937): the pick span the review shows is honoured.
   if (end - start < MIN_CLIP_SEC - EPS) {
     const target = start + MIN_CLIP_SEC;
     const forward = nextSentenceEndAtLeast(spans, target);
@@ -185,7 +173,7 @@ function round(value: number): number {
   return Math.round(value * 1000) / 1000;
 }
 
-/** Snap one proposed range to sentence boundaries, pad it, then re-apply the clip bounds. */
+/** Snap one proposed range to sentence boundaries, pad it, then apply only the minimum-length floor. */
 export function snapPickRange(
   proposed: SnapRange,
   transcript: readonly ShortlistSegment[],

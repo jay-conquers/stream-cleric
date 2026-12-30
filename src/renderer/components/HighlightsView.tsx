@@ -2573,6 +2573,12 @@ export function HighlightsView({
     if (at >= 0) savePicks(runId, picks.filter((_, index) => index !== at));
   }
 
+  /** Remove exactly this pick; candidate-card Unpick keeps its overlap matching. */
+  function removePick(index: number): void {
+    if (!selectedRunId || index < 0 || index >= picks.length) return;
+    savePicks(selectedRunId, picks.filter((_, at) => at !== index));
+  }
+
   function movePick(index: number, direction: -1 | 1): void {
     if (!selectedRunId) return;
     savePicks(selectedRunId, reorderPick(picks, index, direction));
@@ -2639,6 +2645,7 @@ export function HighlightsView({
             <button type="button" className="ghost" data-testid={`highlight-pick-in-later-${index}`} onClick={() => nudge(index, "start", 5)}>In +5s</button>
             <button type="button" className="ghost" data-testid={`highlight-pick-out-earlier-${index}`} onClick={() => nudge(index, "end", -5)}>Out −5s</button>
             <button type="button" className="ghost" data-testid={`highlight-pick-out-later-${index}`} onClick={() => nudge(index, "end", 5)}>Out +5s</button>
+            <button type="button" className="ghost" data-testid={`highlight-pick-remove-${index}`} onClick={() => removePick(index)}>Remove</button>
           </div>
         </details>
       </li>
@@ -3265,7 +3272,7 @@ export function HighlightsView({
                 )}
               </div>
             ) : null}
-            <p className="form-note">Clip length stays between 10 and 90 seconds. Picks save as you change them.</p>
+            <p className="form-note">Picks save as you change them.</p>
           </>
         )}
       </section>

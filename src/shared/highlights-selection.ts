@@ -4,7 +4,7 @@
  * pure pick/nudge/reorder rules live here, shared by the desk and the tests.
  */
 
-import { MAX_CLIP_SEC, MIN_CLIP_SEC, type ShortlistCandidate } from "./highlights-shortlist";
+import { MIN_CLIP_SEC, type ShortlistCandidate } from "./highlights-shortlist";
 import { canonicalSourceKey, normalizeSourceKey } from "./highlights-source-key";
 
 export const HIGHLIGHTS_SELECTION_VERSION = 1;
@@ -85,15 +85,16 @@ function clamp(value: number, low: number, high: number): number {
 }
 
 /**
- * Put a range inside the recording and the shortlist's 10–90 s clip bounds.
- * A recording shorter than the minimum keeps its own length; that is the only
- * range the file can honestly offer.
+ * Put a range inside the recording and above the minimum clip length. There is
+ * no maximum here (#937): a candidate's own ceiling (the #903 event cap) was
+ * already applied where the candidate was made. A recording shorter than the
+ * minimum keeps its own length; that is the only range the file can honestly
+ * offer.
  */
 export function clampPick(startSec: number, endSec: number, durationSec: number, sourceKey?: string): HighlightPick {
   const ceiling = maxEnd(durationSec);
   let start = clamp(startSec, 0, ceiling);
   let end = clamp(endSec, start, ceiling);
-  if (end - start > MAX_CLIP_SEC) end = start + MAX_CLIP_SEC;
   if (end - start < MIN_CLIP_SEC) {
     const short = start + MIN_CLIP_SEC;
     if (short <= ceiling) end = short;
@@ -165,17 +166,17 @@ export type PickEdge = "start" | "end";
 
 /**
  * Nudge one edge of a pick. The other edge stays put; the moved edge is
- * clamped to the recording and to the shortlist's clip bounds, so an in/out
- * nudge can never make a pick shorter than 10 s or longer than 90 s.
+ * clamped to the recording and to the minimum clip length. There is no 90 s
+ * maximum (#937), so a nudge can extend a pick to whatever the review shows.
  */
 export function nudgePick(pick: HighlightPick, edge: PickEdge, deltaSec: number, durationSec: number): HighlightPick {
   const ceiling = maxEnd(durationSec);
   if (edge === "start") {
-    const low = Math.max(0, pick.endSec - MAX_CLIP_SEC);
+    const low = 0;
     const high = Math.max(low, pick.endSec - MIN_CLIP_SEC);
     return { startSec: round(clamp(pick.startSec + deltaSec, low, high)), endSec: round(pick.endSec), ...(pick.sourceKey ? { sourceKey: pick.sourceKey } : {}) };
   }
   const low = Math.min(ceiling, pick.startSec + MIN_CLIP_SEC);
-  const high = Math.min(ceiling, pick.startSec + MAX_CLIP_SEC);
+  const high = ceiling;
   return { startSec: round(pick.startSec), endSec: round(clamp(pick.endSec + deltaSec, low, high)), ...(pick.sourceKey ? { sourceKey: pick.sourceKey } : {}) };
 }
