@@ -54,7 +54,7 @@ export interface HostedJobClient {
   preflight(manifest: WireManifest): Promise<CantripPreflightQuote>;
   submitJob(input: { quoteId: string; clientReference: string }): Promise<CantripJobView>;
   requestUploads(jobId: string): Promise<CantripUploadTarget[]>;
-  completeUpload(jobId: string, object: { key: string; objectKey: string }): Promise<void>;
+  completeUpload(jobId: string, sourceKey: string): Promise<void>;
   getJob(jobId: string): Promise<CantripJobView>;
   getCandidates(jobId: string): Promise<CantripCandidatesListing>;
   downloadJson<T>(url: string): Promise<T>;
@@ -102,6 +102,7 @@ export class HostedRunOrchestrator {
   private readonly uploadRetries: number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly controllers = new Map<string, AbortController>();
+  private readonly drives = new Map<string, Promise<void>>();
   private readonly ingesting = new Set<string>();
 
   constructor(options: HostedOrchestratorOptions) {
@@ -165,10 +166,12 @@ export class HostedRunOrchestrator {
   }
 
   /**
-   * Submit, upload every bundle, complete each object, and poll until the job
-   * reaches `awaiting_selection` (then ingest) or a terminal state. A repeat
-   * call resumes the same job; `clientReference = runId` makes a lost submit
-   * safe to replay.
+   * Submit the job (if it has not been submitted yet), arm the background
+   * drive, and resolve as soon as the job exists. The drive — uploads, poll,
+   * and candidates ingest — is owned by this service, so the quote panel does
+   * not wait through upload and transcription; the run card's hosted block is
+   * the progress surface. A repeat call resumes the same job;
+   * `clientReference = runId` makes a lost submit safe to replay.
    */
   async confirmHostedRun(runId: string): Promise<JobManifest> {
     const dir = this.store.dirOf(runId);
@@ -177,39 +180,26 @@ export class HostedRunOrchestrator {
     if (sidecar.stage === "awaiting-selection" || isHostedStageTerminal(sidecar.stage)) {
       return this.requireManifest(runId);
     }
-    const controller = new AbortController();
-    this.controllers.set(runId, controller);
-    try {
-      let job: CantripJobView | null = null;
-      if (sidecar.jobId) {
-        try {
-          job = await this.client.getJob(sidecar.jobId);
-        } catch (err) {
-          if (!this.isNetworkFailure(err)) throw err;
-          this.log(`hosted: could not read job ${sidecar.jobId} yet; resuming uploads`);
-        }
-      } else {
-        if (!sidecar.quote) throw new Error("This hosted run has no quote to submit.");
-        job = await this.client.submitJob({ quoteId: sidecar.quote.quoteId, clientReference: sidecar.clientReference });
-        sidecar.jobId = job.id;
-        await writeHostedSidecar(dir, sidecar);
-        this.log(`hosted: submitted job ${job.id} for run ${runId}`);
-      }
-
-      if (job && job.status === "awaiting_selection") {
-        await this.ingestCandidates(runId, sidecar, controller.signal);
-        return this.requireManifest(runId);
-      }
-      if (job && isTerminalStatus(job.status)) {
-        await this.finishHostedRun(runId, sidecar, job);
-        return this.requireManifest(runId);
-      }
-      if (!sidecar.jobId) throw new Error("Cantrip did not return a job id.");
-      await this.uploadAll(runId, sidecar, sidecar.jobId, controller.signal);
-      return await this.pollHostedRun(runId, sidecar, sidecar.jobId, controller.signal);
-    } finally {
-      if (this.controllers.get(runId) === controller) this.controllers.delete(runId);
+    let submitted: CantripJobView | null = null;
+    if (!sidecar.jobId) {
+      if (!sidecar.quote) throw new Error("This hosted run has no quote to submit.");
+      submitted = await this.client.submitJob({ quoteId: sidecar.quote.quoteId, clientReference: sidecar.clientReference });
+      sidecar.jobId = submitted.id;
+      await writeHostedSidecar(dir, sidecar);
+      this.log(`hosted: submitted job ${submitted.id} for run ${runId}`);
     }
+    void this.startDrive(runId, sidecar, submitted ?? undefined);
+    return this.requireManifest(runId);
+  }
+
+  /** The in-flight drive for a run, or undefined when none is running. */
+  hostedDrive(runId: string): Promise<void> | undefined {
+    return this.drives.get(runId);
+  }
+
+  /** Resolve when the run's current drive has finished, if one is running. */
+  async awaitHostedRun(runId: string): Promise<void> {
+    await this.drives.get(runId);
   }
 
   /**
@@ -298,15 +288,63 @@ export class HostedRunOrchestrator {
       await this.finishHostedRun(runId, sidecar, job);
       return;
     }
-    if (job.status === "awaiting_selection") {
-      if (await localArtifactsPresent(dir, manifest, sidecar)) {
-        await writeHostedSidecar(dir, { ...sidecar, stage: "awaiting-selection", detail: sidecar.detail || "Candidates are ready to review." });
-        return;
-      }
-      await this.ingestCandidates(runId, sidecar, new AbortController().signal);
+    if (job.status === "awaiting_selection" && await localArtifactsPresent(dir, manifest, sidecar)) {
+      await writeHostedSidecar(dir, { ...sidecar, stage: "awaiting-selection", detail: sidecar.detail || "Candidates are ready to review." });
       return;
     }
-    await this.confirmHostedRun(runId);
+    // Re-attach through the same drive the confirm path arms, so uploads,
+    // polling, and ingest have exactly one implementation.
+    await this.startDrive(runId, sidecar, job);
+  }
+
+  /**
+   * Arm the run's background drive. One drive per run: a repeat call joins the
+   * running one instead of uploading or polling twice.
+   */
+  private startDrive(runId: string, sidecar: HostedSidecar, initialJob?: CantripJobView): Promise<void> {
+    const existing = this.drives.get(runId);
+    if (existing) return existing;
+    const controller = new AbortController();
+    this.controllers.set(runId, controller);
+    const drive = this.driveHostedRun(runId, sidecar, controller.signal, initialJob)
+      .catch((err: unknown) => {
+        this.log(`hosted: run ${runId} drive stopped: ${err instanceof Error ? err.message : String(err)}`);
+      })
+      .finally(() => {
+        if (this.controllers.get(runId) === controller) this.controllers.delete(runId);
+        if (this.drives.get(runId) === drive) this.drives.delete(runId);
+      });
+    this.drives.set(runId, drive);
+    return drive;
+  }
+
+  /** The one drive sequence: uploads (with retries), poll, then ingest. */
+  private async driveHostedRun(
+    runId: string,
+    sidecar: HostedSidecar,
+    signal: AbortSignal,
+    initialJob?: CantripJobView,
+  ): Promise<void> {
+    let job: CantripJobView | null = initialJob ?? null;
+    if (!job && sidecar.jobId) {
+      try {
+        job = await this.client.getJob(sidecar.jobId);
+      } catch (err) {
+        if (!this.isNetworkFailure(err)) throw err;
+        this.log(`hosted: could not read job ${sidecar.jobId} yet; resuming uploads`);
+      }
+    }
+    if (job && job.status === "awaiting_selection") {
+      await this.ingestCandidates(runId, sidecar, signal);
+      return;
+    }
+    if (job && isTerminalStatus(job.status)) {
+      await this.finishHostedRun(runId, sidecar, job);
+      return;
+    }
+    if (!sidecar.jobId) throw new Error("Cantrip did not return a job id.");
+    await this.uploadAll(runId, sidecar, sidecar.jobId, signal);
+    await this.pollHostedRun(runId, sidecar, sidecar.jobId, signal);
   }
 
   private async prepareSources(
@@ -413,7 +451,7 @@ export class HostedRunOrchestrator {
       sidecar.detail = `Uploading ${uploadedCount} of ${activeSources.length} sources · ${formatMegabytes(remainingBytes)} left`;
       await writeHostedSidecar(dir, sidecar);
       await this.uploadWithRetry(target, source.bundleFile, source.fingerprint.sizeBytes);
-      await this.client.completeUpload(jobId, { key: target.key, objectKey: target.objectKey });
+      await this.client.completeUpload(jobId, target.key);
       source.uploaded = true;
       uploadedCount += 1;
       remainingBytes = Math.max(0, remainingBytes - source.fingerprint.sizeBytes);
@@ -565,17 +603,27 @@ export class HostedRunOrchestrator {
         : job.status === "expired"
           ? "expired"
           : "failed";
+    if (stage === "completed") {
+      // Wave 5.4 owns result download. A server-completed job is not a local
+      // success: leave the manifest where it is (not past the shortlist step)
+      // and land only the hosted stage, so the run never presents as a
+      // finished local render.
+      await writeHostedSidecar(dir, {
+        ...sidecar,
+        stage: "completed",
+        detail: "Finished on Cantrip — the reel download is the next step.",
+      });
+      return;
+    }
     const reason = job.reportLines.length > 0
       ? job.reportLines.join(" ")
-      : stage === "completed"
-        ? "Cantrip finished the job."
-        : stage === "cancelled"
-          ? "Cantrip reported the job was cancelled."
-          : stage === "expired"
-            ? "The hosted job expired before its results were returned."
-            : "Cantrip reported the job failed.";
+      : stage === "cancelled"
+        ? "Cantrip reported the job was cancelled."
+        : stage === "expired"
+          ? "The hosted job expired before its results were returned."
+          : "Cantrip reported the job failed.";
     if (!manifest.report) {
-      const status: RunReport["status"] = stage === "cancelled" ? "cancelled" : stage === "completed" ? "success" : "failed";
+      const status: RunReport["status"] = stage === "cancelled" ? "cancelled" : "failed";
       await this.store.write({
         ...manifest,
         heartbeat: this.now(),
@@ -583,13 +631,11 @@ export class HostedRunOrchestrator {
           status,
           summary: stage === "cancelled"
             ? "The hosted job was cancelled on Cantrip."
-            : stage === "completed"
-              ? "The hosted job finished on Cantrip."
-              : "The hosted job did not finish on Cantrip.",
+            : "The hosted job did not finish on Cantrip.",
           artifacts: {},
           finishedAt: this.now(),
-          ...(status === "failed" || status === "cancelled" ? { failedStep: manifest.step } : {}),
-          ...(status === "success" ? {} : { reason }),
+          failedStep: manifest.step,
+          reason,
         },
       });
     }

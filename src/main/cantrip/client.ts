@@ -204,11 +204,11 @@ export class CantripClient {
     }));
   }
 
-  /** `POST /jobs/:id/uploads/complete` (jobs:submit), one object at a time. */
-  async completeUpload(jobId: string, object: { key: string; objectKey: string }): Promise<void> {
+  /** `POST /jobs/:id/uploads/complete` (jobs:submit), one source key at a time. */
+  async completeUpload(jobId: string, sourceKey: string): Promise<void> {
     await this.requestVoid(`/jobs/${encodeURIComponent(jobId)}/uploads/complete`, {
       method: "POST",
-      body: { key: object.key, objectKey: object.objectKey },
+      body: { sourceKey },
       bearer: await this.bearer(),
     });
   }

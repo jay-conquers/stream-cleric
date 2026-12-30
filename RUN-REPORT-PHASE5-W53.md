@@ -211,3 +211,58 @@ brief’s 4,416 baseline to 4,458.
   (avoids a lint warning).
 - **Sidecar contents**: no token, no platform credential, no model key. It holds
   a local bundle path, which never enters a request body.
+
+---
+
+## Sendback 1
+
+Coordinator audit fixes on `wave/phase5-53-hosted-file-job`. Everything else in
+the wave was accepted as built and is unchanged.
+
+**1. `completeUpload` posts `{ sourceKey }`.**
+
+`CantripClient.completeUpload(jobId, sourceKey)` now sends exactly
+`{ sourceKey }` to `POST /jobs/:id/uploads/complete`, one call per uploaded
+object as before. `HostedJobClient` carries the same signature and the upload
+loop passes the presigned target's source key (`target.key`).
+`tests/cantrip-hosted-client.test.ts` pins the exact body. The uploads request
+body stays `{}` — the handler reads optional `body.declarations`, so file-only
+jobs need nothing there.
+
+**2. Confirm no longer blocks through upload and transcription.**
+
+`confirmHostedRun(runId)` submits the job when needed, persists the job id, arms
+a service-owned background drive, and resolves as soon as the job exists. The
+drive is the existing sequence — uploads with retries and sidecar flags → poll
+→ candidates ingest — unchanged in behaviour, now held in a per-run drive map.
+`reattachHostedRuns()`/`resumeHostedRun()` resume through the same
+`startDrive` entry point. `hostedDrive(runId)` exposes the in-flight promise and
+`awaitHostedRun(runId)` waits for it; those are the test/diagnostic handles.
+
+The quote panel already closes on confirm resolution and the run card's hosted
+block remains the progress surface. The orchestrator suite now holds the PUT,
+asserts `confirmHostedRun` resolves while the drive is still running, releases
+the upload, awaits the drive, and then verifies the full leg landed its
+artifacts, steps, report, and candidate/transcript translation.
+
+**3. A server-`completed` job is not a local success.**
+
+`finishHostedRun` now special-cases `completed`: it writes only the hosted
+stage (`completed`) with the detail “Finished on Cantrip — the reel download is
+the next step.” It writes no success report and does not advance the manifest
+past the shortlist step, so the run does not present as a finished local
+render. Wave 5.4 owns result download. A new orchestrator test covers this:
+the manifest has no report, transcribe/shortlist are not marked done, and the
+run view reports `hosted.stage === "completed"` with a non-success status.
+
+**Gates (sendback tip)**
+
+| Gate | Result |
+| --- | --- |
+| `npm run build` | exit 0 (existing large-chunk advisory only) |
+| `npm run typecheck` | exit 0 |
+| `npm run typecheck:packages` | exit 0 |
+| `npm run lint` | exit 0 — **136 warnings / 0 errors** (ratchet held at 136) |
+| `npm test` | **4,459 passed / 0 failed** across 378 files — no flakes on this run; the two known macOS flakes (rvc-runtime, widget-registry) are waived and did not fail here |
+
+The suite grew by one test (the completed-job regression), from 4,458 to 4,459.

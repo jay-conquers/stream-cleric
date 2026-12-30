@@ -76,9 +76,9 @@ describe("cantrip job client", () => {
 
   it("completes one object per request and accepts an empty answer", async () => {
     const { fetchImpl, calls } = fetchRouter(() => new Response(null, { status: 204 }));
-    await clientFor(fetchImpl).completeUpload("job-1", { key: "s1", objectKey: "objects/s1" });
+    await clientFor(fetchImpl).completeUpload("job-1", "s1");
     expect(calls[0]?.where).toBe("api.cantriplabs.com/jobs/job-1/uploads/complete");
-    expect(bodyOf(calls[0])).toEqual({ key: "s1", objectKey: "objects/s1" });
+    expect(bodyOf(calls[0])).toEqual({ sourceKey: "s1" });
   });
 
   it("reads /jobs/:id and /jobs/:id/candidates", async () => {

@@ -9,7 +9,7 @@ import { HighlightsService } from "../src/main/highlights/service";
 import { defaultHighlights } from "../src/shared/highlights";
 import type { MediaRunner } from "../src/main/highlights/media";
 import type { WireManifest } from "../src/shared/highlights-wire";
-import { fetchRouter, json } from "./helpers/fetch-router";
+import { fetchRouter, json, until } from "./helpers/fetch-router";
 import { tempDir } from "./helpers/tmp";
 
 const BASE = "https://api.cantriplabs.com";
@@ -96,11 +96,13 @@ interface ServerState {
   statusCalls: number;
   failFirstPut?: boolean;
   status?: string;
+  /** When set, the PUT handler waits on it before answering. */
+  holdUpload?: Promise<void>;
   authHeaders: (string | undefined)[];
 }
 
 function server(state: ServerState) {
-  return fetchRouter((request) => {
+  return fetchRouter(async (request) => {
     if (request.where === "api.cantriplabs.com/jobs/preflight") {
       const manifest = JSON.parse(request.body) as WireManifest;
       return json({
@@ -121,6 +123,7 @@ function server(state: ServerState) {
       state.putCalls += 1;
       state.authHeaders.push(request.headers.authorization);
       if (state.failFirstPut && state.putCalls === 1) throw new TypeError("network down");
+      if (state.holdUpload) await state.holdUpload;
       return new Response(null, { status: 200 });
     }
     if (request.where === "api.cantriplabs.com/jobs/job-1/uploads/complete") {
@@ -206,14 +209,34 @@ describe("hosted run orchestrator", () => {
     expect(prepared?.sources.s1?.fingerprint?.sizeBytes).toBe(quote.totalUploadBytes);
     expect(state.jobCreations).toBe(0);
 
-    const manifest = await orchestrator.confirmHostedRun(quote.runId);
+    // Hold the upload so the drive cannot finish while we check that confirm
+    // itself resolves as soon as the job exists and the drive is armed.
+    let releaseUpload!: () => void;
+    state.holdUpload = new Promise<void>((resolve) => {
+      releaseUpload = resolve;
+    });
+    const confirmed = await orchestrator.confirmHostedRun(quote.runId);
+    const drive = orchestrator.hostedDrive(quote.runId);
+    expect(drive).toBeInstanceOf(Promise);
+    expect(confirmed.runId).toBe(quote.runId);
     expect(state.jobCreations).toBe(1);
+    // The drive is still running: it has not reached awaiting_selection yet.
+    await until(() => state.putCalls === 1, "the upload to start");
+    expect(readHostedSidecar(path.join(root, quote.runId))?.stage).not.toBe("awaiting-selection");
+    releaseUpload();
+    await drive;
+
     expect(state.putCalls).toBe(1);
     expect(state.authHeaders).toEqual([undefined]);
     const sidecar = readHostedSidecar(path.join(root, quote.runId));
     expect(sidecar).toMatchObject({ jobId: "job-1", stage: "awaiting-selection" });
     expect(sidecar?.sources.s1?.uploaded).toBe(true);
 
+    // A second confirm is the same job: no second submit and no second upload.
+    const manifest = await orchestrator.confirmHostedRun(quote.runId);
+    expect(state.jobCreations).toBe(1);
+    expect(state.putCalls).toBe(1);
+    expect(calls.filter((call) => call.where === "api.cantriplabs.com/jobs").length).toBe(1);
     expect(manifest.steps.source.status).toBe("done");
     expect(manifest.steps.transcribe.status).toBe("done");
     expect(manifest.steps.scan.status).toBe("done");
@@ -228,12 +251,6 @@ describe("hosted run orchestrator", () => {
     expect(candidates.candidates[0]?.endSec).toBeCloseTo(firstRange.sourceStartSec + 1, 6);
     expect(transcript.segments[0]?.start).toBeCloseTo(firstRange.sourceStartSec, 6);
     expect(fs.existsSync(path.join(root, quote.runId, "scan.json"))).toBe(true);
-
-    // A second confirm is the same job: no second submit and no second upload.
-    await orchestrator.confirmHostedRun(quote.runId);
-    expect(state.jobCreations).toBe(1);
-    expect(state.putCalls).toBe(1);
-    expect(calls.filter((call) => call.where === "api.cantriplabs.com/jobs").length).toBe(1);
   });
 
   it("retries a presigned upload after a network failure", async () => {
@@ -249,6 +266,7 @@ describe("hosted run orchestrator", () => {
 
     const quote = await orchestrator.prepareHostedRun({ recordings: [file] });
     await orchestrator.confirmHostedRun(quote.runId);
+    await orchestrator.awaitHostedRun(quote.runId);
     expect(state.putCalls).toBe(2);
     expect(readHostedSidecar(path.join(root, quote.runId))?.sources.s1?.uploaded).toBe(true);
   });
@@ -264,6 +282,7 @@ describe("hosted run orchestrator", () => {
     const first = orchestratorFor(root, fetchImpl, media);
     const quote = await first.prepareHostedRun({ recordings: [file] });
     await first.confirmHostedRun(quote.runId);
+    await first.awaitHostedRun(quote.runId);
     const putCalls = state.putCalls;
     expect(putCalls).toBe(1);
 
@@ -335,10 +354,40 @@ describe("hosted run orchestrator", () => {
     const { media } = stubMedia();
     const orchestrator = orchestratorFor(root, fetchImpl, media);
     const quote = await orchestrator.prepareHostedRun({ recordings: [file] });
+    await orchestrator.confirmHostedRun(quote.runId);
+    await orchestrator.awaitHostedRun(quote.runId);
     const manifest = await orchestrator.confirmHostedRun(quote.runId);
     expect(manifest.report?.status).toBe("failed");
     expect(manifest.report?.reason).toContain("Cantrip");
     expect(state.statusCalls).toBe(1);
     expect(readHostedSidecar(path.join(root, quote.runId))?.stage).toBe("failed");
+  });
+
+  it("lands a server-completed job as completed, not as a finished local render", async () => {
+    const configDir = makeDir();
+    const root = runsRoot(configDir);
+    fs.mkdirSync(root, { recursive: true });
+    const file = recording(configDir);
+    const state = newServerState();
+    state.status = "completed";
+    const { fetchImpl } = server(state);
+    const { media } = stubMedia();
+    const orchestrator = orchestratorFor(root, fetchImpl, media);
+    const quote = await orchestrator.prepareHostedRun({ recordings: [file] });
+    await orchestrator.confirmHostedRun(quote.runId);
+    await orchestrator.awaitHostedRun(quote.runId);
+
+    const sidecar = readHostedSidecar(path.join(root, quote.runId));
+    expect(sidecar?.stage).toBe("completed");
+    expect(sidecar?.detail).toContain("reel download is the next step");
+
+    const manifest = new HighlightsJobStore({ root }).read(quote.runId);
+    expect(manifest?.report).toBeUndefined();
+    expect(manifest?.steps.transcribe.status).not.toBe("done");
+    expect(manifest?.steps.shortlist.status).not.toBe("done");
+
+    const view = new HighlightsService({ configDir, settings: () => defaultHighlights() }).getRun(quote.runId);
+    expect(view.status).not.toBe("success");
+    expect(view.hosted).toMatchObject({ stage: "completed" });
   });
 });
