@@ -258,6 +258,12 @@ describe("W3.4 hosted media credential", () => {
     const reordered = await fetch(`http://127.0.0.1:${port}/overlay/media/reward-1?doc=${encodeURIComponent(doc)}&job=job-1`);
     expect(reordered.status).toBe(200);
 
+    // Both page audiences the media routes serve are accepted: the standalone
+    // alerts page and the combined page that embeds it.
+    const combinedDoc = signer.mintDocTicket("combined");
+    const combined = await fetch(`http://127.0.0.1:${port}/overlay/media/reward-1?doc=${encodeURIComponent(combinedDoc)}`);
+    expect(combined.status).toBe(200);
+
     const now = Math.floor(Date.now() / 1000);
     const refused = {
       missing: "",
@@ -265,6 +271,12 @@ describe("W3.4 hosted media credential", () => {
       otherTenant: createHostedSigner(hostedConfig({ tenantId: "tenant-beta" })).mintDocTicket("alerts"),
       expired: createHostedSigner(config, { nowSeconds: () => now - 7200 }).mintDocTicket("alerts"),
       socketScope: signer.mintSocketTicket("alerts"),
+      // W3.5/F7: a doc ticket minted for another page's audience is foreign.
+      foreignAudience: signer.mintDocTicket("chat"),
+      // A doc ticket with no audience at all is not a media credential. The
+      // binding keeps it out of the claim-ticket shape, so it reaches the doc
+      // branch and fails the audience check rather than verifying as a claim.
+      missingAudience: signer.mint({ v: 1, scp: "doc", exp: now + 600, preset: "default" }),
     };
     const bodies = new Set<string>();
     for (const [label, ticket] of Object.entries(refused)) {
@@ -278,6 +290,39 @@ describe("W3.4 hosted media credential", () => {
     const missingId = await fetch(`http://127.0.0.1:${port}/overlay/media/no-such-reward`);
     expect(missingId.status).toBe(401);
     bodies.add(await missingId.text());
+    expect(bodies.size).toBe(1);
+  });
+
+  it("admits a valid claim ticket as ?doc= and routes claim-shaped tokens through the claim verifier", async () => {
+    const config = hostedConfig();
+    const signer = createHostedSigner(config);
+    const server = hostedServer(config);
+    const dir = tmpdir();
+    const port = await startRedeemMedia(server, dir);
+    const now = Math.floor(Date.now() / 1000);
+
+    // A claim ticket presented as the media credential verifies through
+    // verifyClaimTicket, not the ordinary doc branch.
+    const claim = claimFor(config);
+    const ok = await fetch(`http://127.0.0.1:${port}/overlay/media/reward-1?doc=${encodeURIComponent(claim)}`);
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toBe("RIFF....WAVE");
+
+    const refused = {
+      // Claim-shaped, but another tenant: the claim verifier refuses it, and it
+      // cannot fall through to the doc branch (no aud).
+      wrongTenant: createHostedSigner(hostedConfig({ tenantId: "tenant-beta" })).mint({ v: 1, scp: "doc", exp: now + 3600 }),
+      // Claim-shaped with the wrong scope: verifyClaimTicket refuses it.
+      wrongScope: signer.mint({ v: 1, scp: "chat", exp: now + 3600 }),
+      // Claim-shaped, expired beyond the leeway.
+      expired: createHostedSigner(config, { nowSeconds: () => now - 100 }).mint({ v: 1, scp: "doc", exp: now - 50 }),
+    };
+    const bodies = new Set<string>();
+    for (const [label, ticket] of Object.entries(refused)) {
+      const res = await fetch(`http://127.0.0.1:${port}/overlay/media/reward-1?doc=${encodeURIComponent(ticket)}`);
+      expect(res.status, label).toBe(401);
+      bodies.add(await res.text());
+    }
     expect(bodies.size).toBe(1);
   });
 
@@ -328,6 +373,8 @@ describe("W3.4 hosted media credential", () => {
       otherTenant: createHostedSigner(hostedConfig({ tenantId: "tenant-beta" })).mintDocTicket("alerts"),
       expired: createHostedSigner(config, { nowSeconds: () => now - 7200 }).mintDocTicket("alerts"),
       socketScope: signer.mintSocketTicket("alerts"),
+      foreignAudience: signer.mintDocTicket("chat"),
+      missingAudience: signer.mint({ v: 1, scp: "doc", exp: now + 600, preset: "default" }),
     };
     for (const [label, ticket] of Object.entries(refused)) {
       const res = await fetch(`http://127.0.0.1:${harness.port}/overlay/shoutout-clip/${id}?doc=${encodeURIComponent(ticket)}`);

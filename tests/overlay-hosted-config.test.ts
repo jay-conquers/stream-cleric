@@ -86,6 +86,12 @@ describe("W3.1 hosted config loader", () => {
     { suffix: "CLAIM_EPOCH", value: "-1" },
     { suffix: "CLAIM_EPOCH", value: "abc" },
     { suffix: "CLAIM_EPOCH", value: "9007199254740992" },
+    // W3.5/F14: the bind must be an IP literal, not any non-empty string.
+    { suffix: "OVERLAY_BIND", value: "localhost" },
+    { suffix: "OVERLAY_BIND", value: "tenant.example.com" },
+    { suffix: "OVERLAY_BIND", value: "127.0.0.1:4777" },
+    { suffix: "OVERLAY_BIND", value: "0.0.0.0 " },
+    { suffix: "OVERLAY_BIND", value: "fd00::1/64" },
     { suffix: "OVERLAY_HOSTNAME", value: "https://tenant.example.com" },
     { suffix: "OVERLAY_HOSTNAME", value: "Tenant.Example.com" },
     { suffix: "OVERLAY_HOSTNAME", value: "tenant.example.com:443" },
@@ -103,6 +109,13 @@ describe("W3.1 hosted config loader", () => {
     for (const row of malformed) {
       setEnv({ [row.suffix]: row.value });
       expect(() => loadHostedOverlayConfig(), `${row.suffix}=${row.value}`).toThrow(new RegExp(`${PREFIX}${row.suffix}`));
+    }
+  });
+
+  it("accepts an IPv4 or IPv6 bind literal, including ::", () => {
+    for (const bind of ["0.0.0.0", "127.0.0.1", "::", "::1", "fd00::1"]) {
+      setEnv({ OVERLAY_BIND: bind });
+      expect(loadHostedOverlayConfig()?.bind, bind).toBe(bind);
     }
   });
 

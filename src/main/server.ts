@@ -11,6 +11,7 @@ import type { Logger } from "./logger";
 import { isAllowedOverlayOrigin, isLoopbackHost } from "./loopback-guard";
 import { widgetNavigationAllowed } from "../shared/widget-sandbox";
 import { PATH_SCOPE, SOCKET_SESSION_CAP_S, SOCKET_TICKET_TTL_S, type Scope, type TicketClaims, type TicketSigner } from "./overlay-tickets";
+import { documentAudience } from "./overlay-documents";
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 /**
@@ -125,19 +126,26 @@ export class OverlayServer {
   private readonly nowMs: () => number;
   private readonly auth: OverlayServerAuth;
   private readonly guard: OverlayGuard;
+  /**
+   * Hosted mode binds exactly the configured port (W3.5/F14): a busy port is a
+   * startup throw, never a silent fall-through to the next one. Desktop keeps
+   * the `port … port+10` fallback so an existing OBS source keeps working.
+   */
+  private readonly strictPort: boolean;
   /** Probe timestamps per path, for the `/overlay/socket-status` budget (#848). */
   private readonly probeHits = new Map<string, number[]>();
 
   constructor(
     private readonly recent: () => ChatMessage[],
     private readonly log: Logger,
-    options: { livenessMs?: number; nowMs?: () => number; auth: OverlayServerAuth; host?: string; guard?: OverlayGuard },
+    options: { livenessMs?: number; nowMs?: () => number; auth: OverlayServerAuth; host?: string; guard?: OverlayGuard; strictPort?: boolean },
   ) {
     this.livenessMs = options.livenessMs ?? LIVENESS_PING_MS;
     this.nowMs = options.nowMs ?? (() => Date.now());
     this.auth = options.auth;
     this.host = options.host ?? "127.0.0.1";
     this.guard = options.guard ?? { mode: "loopback" };
+    this.strictPort = options.strictPort === true;
   }
 
   registerRoute(method: string, pathname: string, handler: RouteHandler): void {
@@ -225,7 +233,9 @@ export class OverlayServer {
       void this.handle(req, res);
     });
     server.on("upgrade", (req, socket, head) => this.upgrade(req, socket, head));
-    const ports = [preferredPort, ...Array.from({ length: 10 }, (_, index) => preferredPort + 1 + index)];
+    const ports = this.strictPort
+      ? [preferredPort]
+      : [preferredPort, ...Array.from({ length: 10 }, (_, index) => preferredPort + 1 + index)];
     let lastError: unknown;
     for (const port of ports) {
       try {
@@ -355,6 +365,20 @@ export class OverlayServer {
       client.send(JSON.stringify({ type: "ticket-refresh", scope: client.scope, ticket: fresh, exp: verified.exp }));
       client.ticketExp = verified.exp;
       client.refreshSentForExp = forExp;
+      // W3.5/F15: a hosted alerts page's ticket set also carries the media `doc`
+      // credential (the standalone alerts page and the combined page both embed
+      // the alerts script). Refresh it on the same cadence and under the same
+      // session cap as the socket ticket, so an overlay open past the doc TTL
+      // keeps serving redeem media and shoutout clips. The page-side
+      // `applyTicketRefresh` is scope-generic and swaps `doc` like any other.
+      // Desktop has no doc ticket in the map, so nothing new is sent there.
+      if (this.auth.hosted === true && client.scope === "alerts") {
+        const doc = this.auth.signer().mintDocTicket(documentAudience("alerts"));
+        const docClaims = this.auth.signer().verify(doc);
+        if (docClaims && docClaims.scp === "doc") {
+          client.send(JSON.stringify({ type: "ticket-refresh", scope: "doc", ticket: doc, exp: docClaims.exp }));
+        }
+      }
     }
   }
 

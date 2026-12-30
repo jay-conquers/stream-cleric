@@ -408,6 +408,38 @@ function verifyToken(
   return validateClaims(row, nowSeconds, hosted);
 }
 
+/** The exact claim-ticket key set (design §3.2), sorted for comparison. */
+const CLAIM_TICKET_KEYS = ["ep", "exp", "scp", "tnt", "v"] as const;
+
+/** True when a decoded payload carries exactly the claim-ticket key set. */
+function isClaimTicketShape(row: Record<string, unknown>): boolean {
+  const keys = Object.keys(row).sort();
+  return keys.length === CLAIM_TICKET_KEYS.length && CLAIM_TICKET_KEYS.every((key, index) => keys[index] === key);
+}
+
+/**
+ * True when the presented token's payload has the exact claim-ticket key set.
+ *
+ * This is a DISPATCH HINT ONLY: it decodes the payload without checking the
+ * signature and never admits a ticket. A caller that routes on it must still
+ * verify the token through `verifyClaimTicket`.
+ */
+export function hasClaimTicketShape(token: string): boolean {
+  if (typeof token !== "string" || token.length > TOKEN_MAX_LENGTH) return false;
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts[0] !== VERSION) return false;
+  const payload = parts[1] ?? "";
+  if (!PAYLOAD_SHAPE.test(payload)) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  return isClaimTicketShape(parsed as Record<string, unknown>);
+}
+
 /**
  * Verify a long-lived claim ticket (design §3.2/§3.3). After the shared token
  * checks, the claim keys must be EXACTLY `{v, scp, exp, tnt, ep}` (no `aud`, no
@@ -422,17 +454,17 @@ function verifyClaimToken(
 ): TicketClaims | null {
   const row = openToken(token, signingKey);
   if (!row) return null;
-  const keys = Object.keys(row).sort();
-  if (keys.length !== 5 || keys[0] !== "ep" || keys[1] !== "exp" || keys[2] !== "scp" || keys[3] !== "tnt" || keys[4] !== "v") {
-    return null;
-  }
+  if (!isClaimTicketShape(row)) return null;
   if (row.v !== 1) return null;
   if (row.scp !== "doc") return null;
   if (row.tnt !== hosted.tenantId || row.ep !== hosted.epoch) return null;
   const exp = row.exp;
   if (typeof exp !== "number" || !Number.isFinite(exp)) return null;
   if (nowSeconds >= exp + TICKET_EXPIRY_LEEWAY_S) return null;
-  if (exp > nowSeconds + CLAIM_TICKET_MAX_TTL_S) return null;
+  // W3.5/F8: the claim ceiling carries the same 30 s leeway the gateway applies,
+  // so a claim minted a few seconds on the far side of the bound still verifies
+  // there and here identically (design §3.2).
+  if (exp > nowSeconds + CLAIM_TICKET_MAX_TTL_S + TICKET_EXPIRY_LEEWAY_S) return null;
   return { v: 1, scp: "doc", exp, tnt: row.tnt as string, ep: row.ep as number };
 }
 
@@ -471,6 +503,11 @@ function validateClaims(input: unknown, nowSeconds: number, hosted: HostedContex
   if (typeof exp !== "number" || !Number.isFinite(exp)) return null;
   if (hosted) {
     if (nowSeconds >= exp + TICKET_EXPIRY_LEEWAY_S) return null;
+    // W3.5/F8: a hosted non-claim credential may not outlive MAX_TICKET_TTL_S
+    // plus the same 30 s leeway. This mirrors the mint-side bound and the
+    // gateway, and applies only where tnt/ep are required; desktop verification
+    // keeps its exact pre-change posture (there is no ceiling there).
+    if (exp > nowSeconds + MAX_TICKET_TTL_S + TICKET_EXPIRY_LEEWAY_S) return null;
   } else if (exp <= nowSeconds) {
     return null;
   }

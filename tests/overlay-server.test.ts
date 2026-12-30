@@ -1,3 +1,4 @@
+import http from "node:http";
 import { describe, expect, it } from "vitest";
 import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
@@ -182,5 +183,45 @@ describe("overlay server lifecycle", () => {
     const health = await fetch(`http://127.0.0.1:${port}/health`).then((res) => res.status);
     expect(health).toBe(200);
     await server.stop();
+  });
+});
+
+describe("W3.5 hosted port strictness (F14)", () => {
+  function occupy(): Promise<{ blocker: http.Server; port: number }> {
+    return new Promise((resolve) => {
+      const blocker = http.createServer();
+      blocker.listen(0, "127.0.0.1", () => {
+        const address = blocker.address();
+        resolve({ blocker, port: typeof address === "object" && address ? address.port : 0 });
+      });
+    });
+  }
+
+  function release(blocker: http.Server): Promise<void> {
+    return new Promise((resolve) => blocker.close(() => resolve()));
+  }
+
+  it("throws on a busy strict port instead of falling through", async () => {
+    const { blocker, port } = await occupy();
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth(), strictPort: true });
+    try {
+      await expect(server.start(port)).rejects.toMatchObject({ code: "EADDRINUSE" });
+    } finally {
+      await server.stop();
+      await release(blocker);
+    }
+  });
+
+  it("keeps the desktop port … port+10 fallback", async () => {
+    const { blocker, port } = await occupy();
+    const server = new OverlayServer(() => [], new Logger(null), { auth: testAuth() });
+    try {
+      const actual = await server.start(port);
+      expect(actual).toBeGreaterThan(port);
+      expect(actual).toBeLessThanOrEqual(port + 11);
+    } finally {
+      await server.stop();
+      await release(blocker);
+    }
   });
 });

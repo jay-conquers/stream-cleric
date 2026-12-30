@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { brand, readBrandEnv, readBrandEnvFlag } from "../shared/brand";
 import { deriveOverlayTicketKey } from "./overlay-auth";
 import { createTicketSigner, type TicketSigner } from "./overlay-tickets";
@@ -113,6 +114,9 @@ export function loadHostedOverlayConfig(env: NodeJS.ProcessEnv = process.env): H
   const epoch = Number(epochText);
 
   const bind = required(env, OVERLAY_BIND);
+  if (bind !== "::" && isIP(bind) === 0) {
+    throw invalid(OVERLAY_BIND, "must be an IPv4 or IPv6 literal, or ::");
+  }
 
   const hostname = required(env, OVERLAY_HOSTNAME);
   if (!HOSTNAME_SHAPE.test(hostname)) {
