@@ -281,6 +281,8 @@ function label(file: string): string {
       return "the Google client (google-client.json)";
     case "enabled-platforms.json":
       return "the platform list (enabled-platforms.json)";
+    case "cantrip-grant.json":
+      return "the Cantrip hosting link (cantrip-grant.json)";
     default:
       return path.basename(file);
   }

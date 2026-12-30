@@ -1189,6 +1189,26 @@ img { max-width: 100%; }
 .mcp-audit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .scope-list code { white-space: nowrap; }
 .settings-block > .ghost { justify-self: start; }
+/* Stream Cleric hosting: the user code is the one thing read at arm's length. */
+.hosting-card { align-content: start; }
+.hosting-copy { margin: 0; max-width: 52rem; }
+.hosting-code-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.hosting-code {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-raise);
+  user-select: all;
+}
+.hosting-waiting { margin: 0; }
+.hosting-notice { display: grid; gap: 6px; justify-items: start; }
+.hosting-notice .form-error { margin: 0; }
+.hosting-scopes { margin: 0; }
+.hosting-plan { display: grid; gap: 4px; }
+.hosting-plan p { margin: 0; }
 /* The channel and bot connect actions are separate cards, so one is not a misclick from the other. */
 .account-slot {
   display: grid;

@@ -26,6 +26,7 @@ import { RedeemImportService } from "./redeem-import-service";
 import { RuntimeBot } from "./runtime-bot";
 import { listInstalledPackages } from "./widget-packages";
 import { HighlightsService } from "./highlights/service";
+import { CantripService } from "./cantrip/service";
 import { askHighlightsConnections } from "./highlights/connections";
 import { uploadsProvider } from "./highlights/upload";
 import { CLIPS_SCOPE } from "../shared/scopes";
@@ -178,6 +179,7 @@ export class Runtime extends RuntimeBot {
   private mcpService: McpService | null = null;
   private mcpConfirm: McpConfirmer = async () => "deny";
   private highlightsService: HighlightsService | null = null;
+  private cantripService: CantripService | null = null;
   /** The updater's own session, attached once index.ts builds it. Reads and the auto-check write only. */
   private updateSession: { screen(): UpdateScreen; setAutoCheck(on: boolean, source?: "ui" | "mcp" | "app"): Promise<UpdateScreen> } | null = null;
 
@@ -261,6 +263,22 @@ export class Runtime extends RuntimeBot {
   }
 
   /**
+   * The Cantrip hosting door: a typed client, sealed grant custody, and the
+   * device-grant connect state. Built lazily like Highlights and Accounts.
+   */
+  cantrip(): CantripService {
+    if (!this.cantripService) {
+      this.cantripService = new CantripService({
+        configDir: path.dirname(this.settings.file),
+        fetchImpl: this.fetchImpl,
+        openExternal: this.openExternal,
+        log: (message) => this.log.warn(message),
+      });
+    }
+    return this.cantripService;
+  }
+
+  /**
    * Every settings save the app itself makes passes through here: the
    * window's, its close-time flush, and `settings_set`. A Highlights step
    * whose saved brain has just changed, into the agent or out of it, loses
@@ -327,6 +345,7 @@ export class Runtime extends RuntimeBot {
 
   async stop(): Promise<void> {
     this.stopTips();
+    this.cantripService?.stop();
     this.disarmStreamPoll();
     this.disarmViewerPoll();
     this.disarmChatterPoll();

@@ -308,6 +308,11 @@ const api: StreamClericApi = {
   highlightsExport: (runId) => invoke("app:highlights-export", runId),
   highlightsPublish: (runId) => invoke("app:highlights-publish", runId),
   highlightsReveal: (runId, bundleName) => invoke("app:highlights-reveal", runId, bundleName),
+  cantripStatus: () => invoke("app:cantrip-status"),
+  cantripBeginConnect: (installLabel) => invoke("app:cantrip-begin-connect", installLabel),
+  cantripCancelConnect: () => invoke("app:cantrip-cancel-connect"),
+  cantripDisconnect: () => invoke("app:cantrip-disconnect"),
+  cantripDismissNotice: () => invoke("app:cantrip-dismiss-notice"),
 };
 
 contextBridge.exposeInMainWorld(brand.bridgeGlobal, api);
