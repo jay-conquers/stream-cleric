@@ -8,7 +8,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { buildShortlist } from "../../shared/highlights-shortlist";
+import { buildShortlist, offsetSegment } from "../../shared/highlights-shortlist";
 import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence, ShortlistCandidate } from "../../shared/highlights-shortlist";
 import {
   clipShortlistInputAtContentStart,
@@ -2525,16 +2525,7 @@ function readChunk(file: string): { startSec: number; segments: ShortlistSegment
   }
 }
 
-/** Shift a chunk's segments and words to absolute recording time. */
-function offsetSegment(segment: ShortlistSegment, offset: number): ShortlistSegment {
-  return {
-    start: segment.start + offset,
-    end: segment.end + offset,
-    text: segment.text,
-    words: segment.words.map((word) => ({ start: word.start + offset, end: word.end + offset, word: word.word })),
-  };
-}
-
+/** Read the persisted scan artifact (loudness, silence, scenes). */
 export function readScan(file: string): { peaks: ShortlistLoudness[]; silence: ShortlistSilence[]; scenes: number[]; durationMs?: number } | null {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8")) as never;

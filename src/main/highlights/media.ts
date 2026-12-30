@@ -89,7 +89,7 @@ export class MediaRunner {
         return { ok: false, code: "unsupported", message: ffmpegUnsupportedReason(this.platform, this.arch) };
       }
     }
-    const existing = this.findTools(this.root, asset);
+    const existing = findFfmpegTools(this.root, asset);
     if (existing) return { ok: true, tools: existing };
 
     const staging = uniqueStagingPath(this.root);
@@ -107,7 +107,7 @@ export class MediaRunner {
         if (signal?.aborted) return CANCELLED();
       }
 
-      const tools = this.findTools(staging, asset);
+      const tools = findFfmpegTools(staging, asset);
       if (!tools) {
         return { ok: false, code: "extract", message: "The ffmpeg archive did not contain the program." };
       }
@@ -117,14 +117,14 @@ export class MediaRunner {
       // Another overlapping attempt may have installed the same build while
       // this one was downloading. Prefer the landed install and discard this
       // attempt's private staging tree.
-      const installed = this.findTools(this.root, asset);
+      const installed = findFfmpegTools(this.root, asset);
       if (installed) return { ok: true, tools: installed };
       if (signal?.aborted) return CANCELLED();
       fs.mkdirSync(path.dirname(this.root), { recursive: true });
       fs.rmSync(this.root, { recursive: true, force: true });
       fs.renameSync(staging, this.root);
       fs.writeFileSync(path.join(this.root, "installed.json"), JSON.stringify({ archives: asset.archives.map((archive) => archive.archive) }));
-      const moved = this.findTools(this.root, asset);
+      const moved = findFfmpegTools(this.root, asset);
       return moved ? { ok: true, tools: moved } : { ok: false, code: "extract", message: "The ffmpeg archive did not contain the program." };
     } finally {
       fs.rmSync(staging, { recursive: true, force: true });
@@ -259,13 +259,18 @@ export class MediaRunner {
     if (code !== 0) return { ok: false, code: "extract", message: "The ffmpeg archive could not be unpacked." };
     return { ok: true };
   }
+}
 
-  private findTools(root: string, asset: { ffmpeg: string; ffprobe: string }): FfmpegTools | null {
-    const ffmpeg = findBinary(root, asset.ffmpeg);
-    const ffprobe = findBinary(root, asset.ffprobe);
-    if (!ffmpeg || !ffprobe) return null;
-    return { ffmpeg, ffprobe };
-  }
+/**
+ * Locate the ffmpeg and ffprobe programs under a tools root. The worker
+ * toolchain assertion uses this same finder, so "installed" means exactly what
+ * acquisition's idempotency check means.
+ */
+export function findFfmpegTools(root: string, asset: { ffmpeg: string; ffprobe: string }): FfmpegTools | null {
+  const ffmpeg = findBinary(root, asset.ffmpeg);
+  const ffprobe = findBinary(root, asset.ffprobe);
+  if (!ffmpeg || !ffprobe) return null;
+  return { ffmpeg, ffprobe };
 }
 
 function CANCELLED(): MediaFailure {
