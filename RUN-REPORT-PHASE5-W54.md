@@ -154,11 +154,11 @@ just `runner.retryStep` — the existing resume door, not a forked executor.
    would alter the paid output. The reel lands at the same path a local render
    uses (`<runDir>/reel.mp4`).
 3. **Conversion with candidates already ingested.** The run is left at its
-   local shortlist/review hand-off with its existing success report; it does not
-   automatically enter the local preview/render step. With no candidates, the
-   report is cleared and the local runner resumes at the first incomplete work
-   step. This is the “resume from the clips step” intent for a file run, which
-   has no Twitch clips phase.
+   local shortlist/review hand-off with its existing success report and is
+   handed through the local runner's resume door, which is a no-op for a
+   finished prep. With no candidates, the report is cleared and the local runner
+   resumes at the first incomplete work step. This is the “resume from the clips
+   step” intent for a file run, which has no Twitch clips phase.
 4. **Report shape is additive.** `RunReport` gains an optional `hosted` block
    (`sources`, `gaps`, `releasedCounts`, `countsCharged`, `materialExpiresAt`,
    `groupedBySource`). `job-store.parseReport` reads it back, so a restart keeps

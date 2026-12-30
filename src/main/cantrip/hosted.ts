@@ -345,8 +345,10 @@ export class HostedRunOrchestrator {
 
     if (ingested) {
       // The run already has the local artifacts the shortlist step writes, so
-      // it is at the local review hand-off. Keep its success report and step.
-      return this.requireManifest(runId);
+      // it is at the local review hand-off. The existing retry door is a no-op
+      // for a finished prep, which is exactly what "already at the hand-off"
+      // means; a run that is mid-flight still resumes through the same door.
+      return this.resumeLocal ? this.resumeLocal(runId) : this.requireManifest(runId);
     }
 
     // No local candidates: start the local pipeline from its first incomplete

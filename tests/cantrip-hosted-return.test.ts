@@ -572,7 +572,7 @@ describe("hosted convert and cancel", () => {
 
     expect(state.cancelCalls).toBe(1);
     expect(readHostedSidecar(seeded.dir)?.converted).toBe(true);
-    expect(resumed).toEqual([]);
+    expect(resumed).toEqual([seeded.runId]);
     expect(seeded.store.read(seeded.runId)?.step).toBe("shortlist");
     const service = new HighlightsService({ configDir: dir, settings: () => defaultHighlights() });
     expect(service.getRun(seeded.runId).hosted).toBeUndefined();
