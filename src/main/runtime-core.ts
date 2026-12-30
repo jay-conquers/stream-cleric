@@ -22,12 +22,12 @@ import type {
 } from "../shared/types";
 import { ChatBus } from "./chat-bus";
 import { EmoteCatalog } from "./emotes/catalog";
-import { EmoteImageCache } from "./emotes/image-cache";
+import { EmoteImageCache, serveEmoteImage } from "./emotes/image-cache";
 import { Logger } from "./logger";
 import { appLogPath } from "../shared/logger";
 import { OverlayServer } from "./server";
 import { OverlayAuthStore } from "./overlay-auth";
-import { createHostedSigner, type HostedOverlayConfig } from "./overlay-hosted";
+import { createHostedOverlayServer, type HostedOverlayConfig } from "./overlay-hosted";
 import { SettingsStore } from "./settings";
 import type { RedeemSnapshot } from "../shared/redeems";
 import { keyedOverlayPages, overlayEndpoint, overlayPages, type OverlayKeyedPages } from "../shared/overlay-address";
@@ -254,25 +254,13 @@ export class RuntimeCore {
     });
     if (this.hostedOverlay) {
       // Hosted tenant (Phase 3): no root secret, no overlay-auth.json. The
-      // signer comes from provisioning's env contract; the server binds the
-      // private interface and guards the tenant's own public hostname.
-      const hosted = this.hostedOverlay;
-      const hostedSigner = createHostedSigner(hosted);
+      // shared construction owns the signer, claim verifier, private bind,
+      // public-hostname guard, and strict port (F1).
       this.desktopAuth = null;
-      this.server = new OverlayServer(
+      this.server = createHostedOverlayServer(
+        this.hostedOverlay,
         () => filterEnabled(this.bus.messages, (message) => message.platform, this.settings.load().platforms),
         this.log,
-        {
-          host: hosted.bind,
-          guard: { mode: "hosted", publicHostname: hosted.hostname },
-          // A hosted tenant must never drift to another port behind the gateway.
-          strictPort: true,
-          auth: {
-            signer: () => hostedSigner,
-            verifyClaimTicket: (token) => hostedSigner.verifyClaimTicket(token),
-            hosted: true,
-          },
-        },
       );
     } else {
       const store = new OverlayAuthStore(deps.dir, this.log);
@@ -1383,20 +1371,7 @@ export class RuntimeCore {
 
   protected registerEmoteRoute(): void {
     this.server.registerPrefix("GET", "/emote/", async (_req, res, url) => {
-      const hash = url.pathname.slice("/emote/".length);
-      const image = await this.emoteImages.read(hash);
-      if (!image) {
-        res.writeHead(404, { "Cache-Control": "no-store" });
-        res.end();
-        return;
-      }
-      res.writeHead(200, {
-        "Content-Type": image.type,
-        "Content-Length": String(image.body.length),
-        "Cache-Control": "private, max-age=86400",
-        "X-Content-Type-Options": "nosniff",
-      });
-      res.end(image.body);
+      await serveEmoteImage(this.emoteImages, res, url.pathname);
     });
   }
 

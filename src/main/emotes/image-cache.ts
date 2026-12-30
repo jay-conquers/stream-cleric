@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { ServerResponse } from "node:http";
 import { safeEmoteUrl } from "../../shared/emote-url";
 import { writePrivateBytes } from "../../shared/private-file";
 import type { Logger } from "../logger";
@@ -142,6 +143,32 @@ export class EmoteImageCache {
     for (const [hash, meta] of this.index) payload[hash] = meta;
     return writePrivateBytes(this.indexFile, JSON.stringify(payload));
   }
+}
+
+/**
+ * The `/emote/` content route (enumerated static, inventory row 16). One shared
+ * handler for the desktop runtime and the standalone hosted overlay process, so
+ * cache misses, content types, and cache policy cannot drift between them.
+ */
+export async function serveEmoteImage(
+  cache: Pick<EmoteImageCache, "read">,
+  res: ServerResponse,
+  pathname: string,
+): Promise<void> {
+  const hash = pathname.slice("/emote/".length);
+  const image = await cache.read(hash);
+  if (!image) {
+    res.writeHead(404, { "Cache-Control": "no-store" });
+    res.end();
+    return;
+  }
+  res.writeHead(200, {
+    "Content-Type": image.type,
+    "Content-Length": String(image.body.length),
+    "Cache-Control": "private, max-age=86400",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(image.body);
 }
 
 export function hashUrl(url: string): string {

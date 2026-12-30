@@ -39,12 +39,12 @@ apply that table to the code:
 
 | # | Method | Path / prefix | Handler | Shipped auth (what the code does) | Hosted class |
 |---|---|---|---|---|---|
-| 1 | GET | `/overlay` | `src/main/stages/chat.ts` (`logicalPage` + `authenticateDocument`) | `?key=` root secret or `?doc=` doc ticket; hosted also `?claim=` claim | document |
+| 1 | GET | `/overlay` | `src/main/stages/chat.ts` (`logicalPage` + `authenticateDocument`); combined/layout build `src/main/overlay-page-builder.ts` | `?key=` root secret or `?doc=` doc ticket; hosted also `?claim=` claim | document |
 | 2 | GET | `/overlay/chat` | `src/main/stages/chat.ts` | same as `/overlay` | document |
 | 3 | GET | `/overlay/alerts` | `src/main/redeems/engine.ts` | same as `/overlay` | document |
 | 4 | GET | `/overlay/tts` | `src/main/stages/chat.ts` | same as `/overlay` | document |
-| 5 | GET | `/overlay/widget/` (prefix) | `src/main/stages/chat.ts` → `WidgetHost.serve` | `?ticket=`/`?doc=`; `WidgetHost` requires a `doc` ticket bound to `inst` + widget audience; hosted also requires it on `/asset/` GETs (W3.5) | document |
-| 6 | GET | `/overlay/tts-audio/` (prefix) | `src/main/stages/chat.ts` | `?ticket=` with `scp === "tts"`, else empty 401 | credential-required media |
+| 5 | GET | `/overlay/widget/` (prefix) | `src/main/widget-host.ts` (`serveWidgetDocument`) → `WidgetHost.serve` | `?ticket=`/`?doc=`; `WidgetHost` requires a `doc` ticket bound to `inst` + widget audience; hosted also requires it on `/asset/` GETs (W3.5) | document |
+| 6 | GET | `/overlay/tts-audio/` (prefix) | `src/main/overlay-documents.ts` (`serveTtsAudioClip`) | `?ticket=` with `scp === "tts"`, else empty 401 | credential-required media |
 | 7 | GET | `/overlay/tts-card` | `src/main/stages/chat.ts` | none (serves the configured TTS card image) | enumerated static |
 | 8 | GET | `/overlay/layout-media/` (prefix) | `src/main/stages/chat.ts` → `serveLayoutMedia` | none (128-bit layout media ids) | enumerated static |
 | 9 | GET | `/overlay/fonts` | `src/main/stages/chat.ts` | none (font catalog JSON) | enumerated static |
@@ -54,7 +54,7 @@ apply that table to the code:
 | 13 | GET | `/overlay/action-clip/` (prefix) | `src/main/actions/overlay-sound.ts` | none (held action clip; id + TTL) | enumerated static |
 | 14 | GET | `/overlay/media/` (prefix) | `src/main/redeems/engine.ts` (`serveMedia`) | none on desktop (reward id; optional `?job=` binding); hosted requires `?doc=` whose `aud` is `alerts` or `combined`, or a claim ticket verified through the claim path (W3.5; refreshed by the alerts socket's `doc` refresh) | credential-required media |
 | 15 | GET | `/overlay/shoutout-clip/` (prefix) | `src/main/shoutout-clips.ts` (`serve`) | none on desktop (128-bit random id, expiring); hosted requires the same `?doc=` audience binding or claim ticket (W3.5) | credential-required media |
-| 16 | GET | `/emote/` (prefix) | `src/main/runtime-core.ts` (`registerEmoteRoute`) | none (emote image hash) | enumerated static |
+| 16 | GET | `/emote/` (prefix) | `src/main/emotes/image-cache.ts` (`serveEmoteImage`), registered by `src/main/runtime-core.ts` | none (emote image hash) | enumerated static |
 | 17 | GET | `/overlay/socket-status` | `src/main/server.ts` (`handleSocketStatus`) | `?ticket=` scope ticket for `?path=`; per-path 30/min probe budget; 401/503/204 | socket |
 | 18 | GET/POST/DELETE | `/mcp` | `src/main/mcp-server.ts` (`syncMcpRoute`) | MCP bearer token + grants (not an overlay credential) | never-proxy |
 | 19 | GET | `/health` | `src/main/server.ts` | none | never-proxy |
@@ -125,6 +125,14 @@ Recorded against design §4.1 and the rest of the design available to this run.
 7. **Widget documents** are listed as document (row 5). They are not one of the
    four top-level document routes, but §4.1's "widget documents, with `doc`-ticket
    rules as on desktop" makes them part of the document surface.
+
+8. **F1 shared handlers.** The Phase 3 F1 tenant-machine overlay-only server
+   must serve the same surface as the desktop runtime, so three small
+   verification-bearing handlers were extracted into shared modules and both
+   call sites now use them: `serveTtsAudioClip` (row 6), `serveWidgetDocument`
+   (row 5), and `serveEmoteImage` (row 16). The combined/layout page build for
+   row 1 moved to `overlay-page-builder.ts`. The table above names the shared
+   sites; the routes, credentials, and classes are unchanged.
 
 No route was left unclassified. The enumerated-static rows are the judgment
 calls: they are admitted only by the derived no-authority content rule and must
