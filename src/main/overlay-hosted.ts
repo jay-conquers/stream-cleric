@@ -36,8 +36,18 @@ const CLAIM_EPOCH_SHAPE = /^(0|[1-9][0-9]*)$/;
 const HOSTNAME_SHAPE =
   /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 
-/** The tenant id: non-empty, no whitespace or control characters, at most 128 chars. */
-const TENANT_ID_SHAPE = /^[^\s\u0000-\u001f\u007f]{1,128}$/;
+/** Whitespace anywhere in a tenant id disqualifies it. */
+const TENANT_ID_WHITESPACE = /\s/;
+
+/** The tenant id: 1-128 chars, no whitespace, no control characters. */
+function isValidTenantId(value: string): boolean {
+  if (value.length < 1 || value.length > 128 || TENANT_ID_WHITESPACE.test(value)) return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  return true;
+}
 
 /** The hosted overlay configuration a process runs with. */
 export interface HostedOverlayConfig {
@@ -87,7 +97,7 @@ export function loadHostedOverlayConfig(env: NodeJS.ProcessEnv = process.env): H
   }
 
   const tenantId = required(env, TENANT_ID);
-  if (!TENANT_ID_SHAPE.test(tenantId)) {
+  if (!isValidTenantId(tenantId)) {
     throw invalid(TENANT_ID, "must be 1–128 characters with no whitespace or control characters");
   }
 
