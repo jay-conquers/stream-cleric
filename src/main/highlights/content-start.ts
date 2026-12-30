@@ -22,7 +22,9 @@ function sidecarSignalsPath(sourcePath: string): string {
 /**
  * The session start the app recorded for this source, if any. A file source
  * carries it in `<recording>.signals.json`; a clip source carries it on the
- * manifest. A missing or unreadable file is the normal case, never an error.
+ * manifest. When the recorder saw OBS's stream-live edge, that is the real
+ * content start and wins over the session's own opening time. A missing or
+ * unreadable file is the normal case, never an error.
  */
 export function observedSessionStartMs(source: JobSource): number | null {
   if (source.kind === "twitch-vod") {
@@ -30,7 +32,8 @@ export function observedSessionStartMs(source: JobSource): number | null {
   }
   try {
     const signals = parseHighlightSignals(fs.readFileSync(sidecarSignalsPath(source.path), "utf8"));
-    return signals?.startedAtMs ?? null;
+    if (!signals) return null;
+    return signals.streamStartedAtMs ?? signals.startedAtMs;
   } catch {
     return null;
   }

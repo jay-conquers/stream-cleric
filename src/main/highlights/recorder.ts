@@ -95,6 +95,7 @@ export class SessionSignalsRecorder {
   private readonly schedule: (ms: number, fn: () => void) => () => void;
   private recording = false;
   private startedAtMs = 0;
+  private streamStartedAtMs: number | null = null;
   private buckets: number[] = [];
   private events: HighlightSignalEvent[] = [];
   private timer: (() => void) | null = null;
@@ -135,10 +136,25 @@ export class SessionSignalsRecorder {
     this.cancelFlush();
     this.recording = true;
     this.startedAtMs = atMs;
+    this.streamStartedAtMs = null;
     this.buckets = [];
     this.events = [];
     this.liveWrite = Promise.resolve();
     this.armFlush();
+  }
+
+  /**
+   * The OBS stream-live edge, recorded once per session (#934). A recording
+   * that begins on a Starting Soon screen can open the session before the
+   * stream starts; this is the one persisted fact that says where real stream
+   * content begins on the recording's clock.
+   */
+  noteStreamLive(atMs: number): void {
+    if (!this.recording) return;
+    if (!Number.isFinite(atMs)) return;
+    if (this.streamStartedAtMs !== null) return;
+    this.streamStartedAtMs = atMs;
+    this.flushLive();
   }
 
   noteChatMessage(atMs: number): void {
@@ -320,6 +336,7 @@ export class SessionSignalsRecorder {
     return {
       version: SIGNALS_VERSION,
       startedAtMs: this.startedAtMs,
+      ...(this.streamStartedAtMs !== null ? { streamStartedAtMs: this.streamStartedAtMs } : {}),
       buckets: [...this.buckets],
       events: this.events.map((event) => ({ ...event })),
     };
@@ -329,6 +346,7 @@ export class SessionSignalsRecorder {
     return {
       version: signals.version,
       startedAtMs: signals.startedAtMs,
+      ...(signals.streamStartedAtMs !== undefined ? { streamStartedAtMs: signals.streamStartedAtMs } : {}),
       buckets: [...signals.buckets],
       events: signals.events.map((event) => ({ ...event })),
     };

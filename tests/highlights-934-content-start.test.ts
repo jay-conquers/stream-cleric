@@ -171,8 +171,8 @@ describe("content-start boundary (#934)", () => {
     const root = tempDir();
     const store = new HighlightsJobStore({ root, now: () => 1_000 });
     const sourcePath = path.join(tempDir(), "stream.mkv");
-    // Session went live 90 s after the recording began.
-    writeSignals(sourcePath, 91_000, [21_100, 151_000]);
+    // The recording opened on a Starting Soon screen; OBS went live 90 s later.
+    writeSignals(sourcePath, 1_000, [21_100, 151_000], 91_000);
     const runner = new HighlightsRunner({
       store,
       media: fakeMedia(180_000),
@@ -308,10 +308,11 @@ describe("content-start boundary (#934)", () => {
   });
 });
 
-function writeSignals(sourcePath: string, startedAtMs: number, eventAtMs: number[]): void {
+function writeSignals(sourcePath: string, startedAtMs: number, eventAtMs: number[], streamStartedAtMs?: number): void {
   fs.writeFileSync(`${sourcePath}.signals.json`, JSON.stringify({
     version: 1,
     startedAtMs,
+    ...(streamStartedAtMs !== undefined ? { streamStartedAtMs } : {}),
     buckets: [],
     events: eventAtMs.map((atMs) => ({ atMs, kind: "raid", magnitude: 10 })),
   }));

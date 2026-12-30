@@ -849,6 +849,9 @@ export class ChatOverlayEngine {
       this.signals.startSession(this.signals.now());
       this.sessionArchived = false;
     }
+    // Even when the session opened at record-start, the stream-live edge is
+    // the observed content start (#934).
+    this.signals.noteStreamLive(this.signals.now());
     this.sessionStreamOpened = true;
   }
 
