@@ -342,7 +342,8 @@ export class HighlightsRunner {
       });
   }
 
-  cancel(runId: string): Promise<JobManifest> {    this.controllers.get(runId)?.abort();
+  cancel(runId: string): Promise<JobManifest> {
+    this.controllers.get(runId)?.abort();
     const manifest = this.store.read(runId);
     if (!manifest) return Promise.reject(new Error("That run could not be found."));
     // A run is still live while prep is running (no report) or while a

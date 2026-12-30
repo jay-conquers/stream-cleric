@@ -1520,7 +1520,6 @@ export class HighlightsService {
     return selected;
   }
 
-
   /** The LLM selection door's recording length: the probe or the manifest, then the shortlist's furthest end. */
   private spanDurationSec(dir: string, manifest: JobManifest): number {
     const source = primarySourceOf(manifest);
