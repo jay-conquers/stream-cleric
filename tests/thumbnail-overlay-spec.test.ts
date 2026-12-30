@@ -21,7 +21,7 @@ import { recreationProfile } from "./helpers/thumbnail-profiles";
 const measure: MeasureText = (text, _font, size) => text.length * size * 0.5;
 
 function line(overrides: Partial<ThumbnailLineStyle> = {}): ThumbnailLineStyle {
-  return { show: true, position: "bottom-left", sizeMode: "fixed", size: 56, ...overrides };
+  return { show: true, position: "bottom-left", sizeMode: "fixed", size: 56, offsetX: 0, offsetY: 0, ...overrides };
 }
 
 function rectsWithin(rect: OverlayRect): boolean {

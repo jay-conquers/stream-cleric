@@ -13,7 +13,7 @@ import {
 } from "../../src/shared/thumbnail-style";
 
 function line(overrides: Partial<ThumbnailLineStyle> = {}): ThumbnailLineStyle {
-  return { show: true, position: "bottom-left", sizeMode: "fixed", size: 56, ...overrides };
+  return { show: true, position: "bottom-left", sizeMode: "fixed", size: 56, offsetX: 0, offsetY: 0, ...overrides };
 }
 
 function formatStyle(overrides: Partial<ThumbnailFormatStyle> = {}): ThumbnailFormatStyle {
@@ -30,7 +30,7 @@ export function recreationProfile(logoPath = "/logos/mark.png"): ThumbnailStyleP
     version: THUMBNAIL_STYLE_VERSION,
     font: { kind: "bundled", id: "press-start-2p" },
     text: { fill: "#ffffff", accent: "#ffd166", outline: "#000000", outlineWidth: 2, shadow: false },
-    logo: { path: logoPath, alwaysShow: true, corner: "top-right", sizePercent: 18, opacity: 80, inset: 24 },
+    logo: { path: logoPath, alwaysShow: true, corner: "top-right", sizePercent: 18, opacity: 80, inset: 24, anchor: null, offsetX: 0, offsetY: 0 },
     reel: formatStyle({
       lines: { title: line({ size: 64 }), subtitle: line({ size: 40 }) },
       logoCorner: "top-right",

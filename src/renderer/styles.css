@@ -1158,6 +1158,7 @@ img { max-width: 100%; }
 .thumbnail-group h4 { margin: 0; }
 .thumbnail-group .count { margin: 0; overflow-wrap: anywhere; }
 .thumbnail-line { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.thumbnail-offset-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .thumbnail-line:first-of-type { padding-top: 0; border-top: 0; }
 .thumbnail-font-list { display: grid; gap: 4px; }
 .thumbnail-preview { position: sticky; top: 12px; display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }

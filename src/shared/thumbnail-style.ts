@@ -64,8 +64,54 @@ export type SizeMode = (typeof SIZE_MODES)[number];
 export const THUMBNAIL_CORNERS = ["top-left", "top-right", "bottom-left", "bottom-right"] as const;
 export type ThumbnailCorner = (typeof THUMBNAIL_CORNERS)[number];
 
-export const PANEL_SIDES = ["left", "right", "bottom"] as const;
+/**
+ * Panel sides (#930). `top` mirrors the bottom band: a full-width band at the
+ * canvas edge with the divider on its inner edge. Frame/encircle mode is not
+ * part of this model — it is parked for Jay's ruling.
+ */
+export const PANEL_SIDES = ["left", "right", "top", "bottom"] as const;
 export type PanelSide = (typeof PANEL_SIDES)[number];
+
+/**
+ * The placement grid introduced for precise placement (#929). A position names
+ * a cell of a 3×3 grid; the space decides which box the grid resolves against:
+ * the canvas, or the panel box when that format's panel is on. `middle-*` is
+ * the vertical centre row.
+ */
+export const ANCHOR_POSITIONS = [
+  "top-left",
+  "top-center",
+  "top-right",
+  "middle-left",
+  "middle-center",
+  "middle-right",
+  "bottom-left",
+  "bottom-center",
+  "bottom-right",
+] as const;
+export type AnchorPosition = (typeof ANCHOR_POSITIONS)[number];
+
+export const LOGO_ANCHOR_SPACES = ["canvas", "panel"] as const;
+export type LogoAnchorSpace = (typeof LOGO_ANCHOR_SPACES)[number];
+
+/** Every `<space>-<position>` combination, e.g. `panel-top-center`. */
+export const LOGO_ANCHORS = LOGO_ANCHOR_SPACES.flatMap((space) =>
+  ANCHOR_POSITIONS.map((position) => `${space}-${position}` as const),
+);
+export type LogoAnchor = `${LogoAnchorSpace}-${AnchorPosition}`;
+
+/** Which box a logo anchor resolves against before the panel-on check. */
+export function logoAnchorSpace(anchor: LogoAnchor): LogoAnchorSpace {
+  return anchor.startsWith("panel-") ? "panel" : "canvas";
+}
+
+/** The 3×3 grid cell a logo anchor names, without its space prefix. */
+export function logoAnchorPosition(anchor: LogoAnchor): AnchorPosition {
+  return anchor.slice(anchor.indexOf("-") + 1) as AnchorPosition;
+}
+
+/** Clamp for the numeric x/y offsets (#929): generous, still bounded. */
+export const OFFSET_LIMIT = 1000;
 
 export interface ThumbnailTextStyle {
   /** Line fill colour, `#rrggbb`. */
@@ -86,6 +132,10 @@ export interface ThumbnailLineStyle {
   sizeMode: SizeMode;
   /** Base size in pixels before shrink-to-fit. */
   size: number;
+  /** Horizontal nudge in pixels from the chosen position (#929). 0 keeps the preset. */
+  offsetX: number;
+  /** Vertical nudge in pixels from the chosen position (#929). 0 keeps the preset. */
+  offsetY: number;
 }
 
 export interface ThumbnailLogoStyle {
@@ -98,8 +148,18 @@ export interface ThumbnailLogoStyle {
   sizePercent: number;
   /** Opacity percentage, 0–100. */
   opacity: number;
-  /** Distance in pixels from the chosen corner. */
+  /** Distance in pixels from the chosen corner or anchor box edge. */
   inset: number;
+  /**
+   * Exact placement (#929): a canvas- or panel-relative grid cell. Null keeps
+   * the legacy `corner` placement, which is how every pre-#929 profile reads.
+   * A panel anchor falls back to the canvas grid when that format's panel is off.
+   */
+  anchor: LogoAnchor | null;
+  /** Horizontal nudge in pixels from the anchor (#929). 0 keeps the anchor. */
+  offsetX: number;
+  /** Vertical nudge in pixels from the anchor (#929). 0 keeps the anchor. */
+  offsetY: number;
 }
 
 export type PanelFill =
@@ -138,6 +198,8 @@ function lineStyle(overrides: Partial<ThumbnailLineStyle> = {}): ThumbnailLineSt
     position: "bottom-left",
     sizeMode: "fixed",
     size: 56,
+    offsetX: 0,
+    offsetY: 0,
     ...overrides,
   };
 }
@@ -170,7 +232,7 @@ export function defaultThumbnailStyleProfile(): ThumbnailStyleProfile {
     version: THUMBNAIL_STYLE_VERSION,
     font: { kind: "bundled", id: "montserrat" },
     text: { fill: "#ffffff", accent: null, outline: "#000000", outlineWidth: 0, shadow: true },
-    logo: { path: null, alwaysShow: false, corner: "top-right", sizePercent: 20, opacity: 100, inset: 32 },
+    logo: { path: null, alwaysShow: false, corner: "top-right", sizePercent: 20, opacity: 100, inset: 32, anchor: null, offsetX: 0, offsetY: 0 },
     reel: formatStyle(),
     vod: formatStyle(),
   };
@@ -285,6 +347,8 @@ function lineFrom(value: unknown, fallback: ThumbnailLineStyle): ThumbnailLineSt
     position: oneOf(row.position, LINE_POSITIONS, fallback.position),
     sizeMode: oneOf(row.sizeMode, SIZE_MODES, fallback.sizeMode),
     size: integer(row.size, 8, 200, fallback.size),
+    offsetX: integer(row.offsetX, -OFFSET_LIMIT, OFFSET_LIMIT, fallback.offsetX),
+    offsetY: integer(row.offsetY, -OFFSET_LIMIT, OFFSET_LIMIT, fallback.offsetY),
   };
 }
 
@@ -298,6 +362,15 @@ function logoFrom(value: unknown, fallback: ThumbnailLogoStyle): ThumbnailLogoSt
     sizePercent: integer(row.sizePercent, 1, 100, fallback.sizePercent),
     opacity: integer(row.opacity, 0, 100, fallback.opacity),
     inset: integer(row.inset, 0, 400, fallback.inset),
+    anchor: row.anchor === undefined
+      ? fallback.anchor
+      : row.anchor === null
+        ? null
+        : typeof row.anchor === "string" && (LOGO_ANCHORS as readonly string[]).includes(row.anchor)
+          ? (row.anchor as LogoAnchor)
+          : fallback.anchor,
+    offsetX: integer(row.offsetX, -OFFSET_LIMIT, OFFSET_LIMIT, fallback.offsetX),
+    offsetY: integer(row.offsetY, -OFFSET_LIMIT, OFFSET_LIMIT, fallback.offsetY),
   };
 }
 

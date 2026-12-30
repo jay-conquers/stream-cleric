@@ -127,6 +127,14 @@ function drawOp(ctx: CanvasRenderingContext2D, op: OverlayOp, font: OverlayPageF
     return;
   }
   if (op.kind === "text") {
+    // The panel-text lock (#929): clip to the panel rectangle before drawing,
+    // so wrapped or nudged text can never spill onto the frame or divider.
+    if (op.clip) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(op.clip.x, op.clip.y, op.clip.width, op.clip.height);
+      ctx.clip();
+    }
     ctx.font = `${font.weight} ${op.size}px "${font.family}"`;
     ctx.textAlign = op.align === "center" ? "center" : "left";
     const x = op.align === "center" ? op.rect.x + op.rect.width / 2 : op.rect.x;
@@ -144,6 +152,7 @@ function drawOp(ctx: CanvasRenderingContext2D, op: OverlayOp, font: OverlayPageF
     }
     ctx.fillStyle = op.fill;
     for (const [index, line] of op.lines.entries()) ctx.fillText(line, x, op.rect.y + index * op.lineHeight);
+    if (op.clip) ctx.restore();
   }
 }
 

@@ -19,15 +19,19 @@ import type { HighlightsCandidatesView } from "../../../shared/highlights-candid
 import { formatClock } from "../../../shared/highlights-candidates";
 import { plainIpcError } from "../../../shared/ipc-error";
 import {
+  ANCHOR_POSITIONS,
   BUNDLED_THUMBNAIL_FONTS,
   LINE_POSITIONS,
+  LOGO_ANCHOR_SPACES,
   PANEL_SIDES,
   SIZE_MODES,
   THUMBNAIL_CORNERS,
   defaultThumbnailStyleProfile,
   sanitizeThumbnailStyleProfile,
   thumbnailStylePresets,
+  type AnchorPosition,
   type LinePosition,
+  type LogoAnchor,
   type PanelSide,
   type SizeMode,
   type ThumbnailCorner,
@@ -64,6 +68,25 @@ const CORNER_LABELS: Record<ThumbnailCorner, string> = {
   "top-right": "Top right",
   "bottom-left": "Bottom left",
   "bottom-right": "Bottom right",
+};
+
+const ANCHOR_LABELS: Record<AnchorPosition, string> = {
+  "top-left": "Top left",
+  "top-center": "Top centre",
+  "top-right": "Top right",
+  "middle-left": "Middle left",
+  "middle-center": "Middle centre",
+  "middle-right": "Middle right",
+  "bottom-left": "Bottom left",
+  "bottom-center": "Bottom centre",
+  "bottom-right": "Bottom right",
+};
+
+const PANEL_SIDE_LABELS: Record<PanelSide, string> = {
+  top: "Top band",
+  right: "Right",
+  bottom: "Bottom band",
+  left: "Left",
 };
 
 function bytesToDataUrl(image: { mime: string; bytes: Uint8Array }): string {
@@ -510,6 +533,36 @@ export function HighlightsSection() {
                           })}
                         />
                       </label>
+                      <div className="thumbnail-offset-row">
+                        <label className="stacked-field">
+                          Nudge across (pixels)
+                          <input
+                            type="number"
+                            min={-1000}
+                            max={1000}
+                            data-testid={`thumbnail-${role}-offset-x`}
+                            value={String(line.offsetX)}
+                            disabled={!line.show}
+                            onChange={(event) => edit((next) => {
+                              next[format].lines[role].offsetX = clampInt(event.target.value, -1000, 1000, next[format].lines[role].offsetX);
+                            })}
+                          />
+                        </label>
+                        <label className="stacked-field">
+                          Nudge down (pixels)
+                          <input
+                            type="number"
+                            min={-1000}
+                            max={1000}
+                            data-testid={`thumbnail-${role}-offset-y`}
+                            value={String(line.offsetY)}
+                            disabled={!line.show}
+                            onChange={(event) => edit((next) => {
+                              next[format].lines[role].offsetY = clampInt(event.target.value, -1000, 1000, next[format].lines[role].offsetY);
+                            })}
+                          />
+                        </label>
+                      </div>
                       <label className="stacked-field">
                         Sample text (preview only)
                         <input
@@ -597,6 +650,59 @@ export function HighlightsSection() {
                     ))}
                   </select>
                 </label>
+                <label className="stacked-field">
+                  Exact placement
+                  <select
+                    data-testid="thumbnail-logo-anchor"
+                    value={draft.logo.anchor ?? "corner"}
+                    disabled={!draft.logo.path}
+                    onChange={(event) => edit((next) => {
+                      next.logo.anchor = event.target.value === "corner" ? null : event.target.value as LogoAnchor;
+                    })}
+                  >
+                    <option value="corner">Corner (use the corner above)</option>
+                    {LOGO_ANCHOR_SPACES.map((space) => (
+                      <optgroup key={space} label={space === "panel" ? "In the panel" : "On the canvas"}>
+                        {ANCHOR_POSITIONS.map((position) => (
+                          <option key={`${space}-${position}`} value={`${space}-${position}`}>
+                            {ANCHOR_LABELS[position]}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </label>
+                <p className="count">A panel anchor uses that panel when the panel is on; otherwise it uses the canvas.</p>
+                <div className="thumbnail-offset-row">
+                  <label className="stacked-field">
+                    Nudge across (pixels)
+                    <input
+                      type="number"
+                      min={-1000}
+                      max={1000}
+                      data-testid="thumbnail-logo-offset-x"
+                      value={String(draft.logo.offsetX)}
+                      disabled={!draft.logo.path}
+                      onChange={(event) => edit((next) => {
+                        next.logo.offsetX = clampInt(event.target.value, -1000, 1000, next.logo.offsetX);
+                      })}
+                    />
+                  </label>
+                  <label className="stacked-field">
+                    Nudge down (pixels)
+                    <input
+                      type="number"
+                      min={-1000}
+                      max={1000}
+                      data-testid="thumbnail-logo-offset-y"
+                      value={String(draft.logo.offsetY)}
+                      disabled={!draft.logo.path}
+                      onChange={(event) => edit((next) => {
+                        next.logo.offsetY = clampInt(event.target.value, -1000, 1000, next.logo.offsetY);
+                      })}
+                    />
+                  </label>
+                </div>
                 <SliderField
                   label="Size"
                   value={String(draft.logo.sizePercent)}
@@ -660,7 +766,7 @@ export function HighlightsSection() {
                     })}
                   >
                     {PANEL_SIDES.map((side) => (
-                      <option key={side} value={side}>{side === "bottom" ? "Bottom band" : side === "left" ? "Left" : "Right"}</option>
+                      <option key={side} value={side}>{PANEL_SIDE_LABELS[side]}</option>
                     ))}
                   </select>
                 </label>
