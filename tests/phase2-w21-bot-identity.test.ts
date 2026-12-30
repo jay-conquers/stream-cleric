@@ -6,7 +6,7 @@ import { YoutubeChatPlatform } from "../packages/bot/src/platform/youtube-adapte
 import type { BotTokens, YoutubeBotTokens } from "../packages/bot/src/store";
 import { BROADCASTER_ID, BOT_LOGIN, BOT_USER_ID, CHANNEL, CLIENT_ID, YT_CHANNEL, createBot, readJson, startHttp, type BotFixture } from "./helpers/bot";
 import { FakeSocket, welcomeFrame } from "./helpers/fake-socket";
-import { json, settle, type FetchHandler } from "./helpers/fetch-router";
+import { json, settle, until, type FetchHandler } from "./helpers/fetch-router";
 
 const tokens: BotTokens = {
   clientId: CLIENT_ID,
@@ -295,6 +295,32 @@ describe("Twitch adapter broadcaster id resolution", () => {
     expect(lookups).toEqual([]);
     expect(posts[0]).toMatchObject({ condition: { broadcaster_user_id: "42", user_id: "7" } });
     await bot.disconnect();
+  });
+});
+
+describe("Twitch broadcaster id resolution end to end", () => {
+  it("closes the loop: an empty stored id is filled from the login and saved", async () => {
+    // The frame path (onBroadcasterId) can only learn the id from a chat frame,
+    // and a chat frame only arrives after a subscription. This is the case the
+    // brief calls out: nothing else could ever fill the id.
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const fixture = createBot({
+      config: { broadcasterId: "" },
+      apis: { users: { [CHANNEL]: { id: BROADCASTER_ID, login: CHANNEL, display_name: "Example Channel", created_at: "2020-01-01T00:00:00Z" } } },
+    });
+    fixtures.push(fixture);
+    expect(readJson(fixture.dir, "bot.json").broadcasterId).toBe("");
+    await fixture.service.connect();
+    const socket = FakeSocket.latest();
+    socket.receive(welcomeFrame("session-1"));
+    await until(() => fixture.sent("api.twitch.tv/helix/eventsub/subscriptions", "POST").length > 0, "the subscription");
+    const post = JSON.parse(String(fixture.sent("api.twitch.tv/helix/eventsub/subscriptions", "POST")[0]?.body));
+    expect(post).toMatchObject({ condition: { broadcaster_user_id: BROADCASTER_ID, user_id: BOT_USER_ID } });
+    await until(() => readJson(fixture.dir, "bot.json").broadcasterId === BROADCASTER_ID, "the saved channel id");
+    // The lookup ran exactly once: the id is stored, so a reconnect does not
+    // ask Helix again.
+    const lookups = fixture.sent("api.twitch.tv/helix/users").filter((request) => request.query.get("login") === CHANNEL);
+    expect(lookups).toHaveLength(1);
   });
 });
 
