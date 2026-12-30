@@ -14,7 +14,7 @@ describe("overlay action sound", () => {
     const page = buildAlertsPage("0.14.5");
     expect(page.html).toContain('if (message.type === "alert-stop") hide();');
     expect(page.html).toContain('if (message.type === "alert-play" && message.job) play(message.job);');
-    expect(page.html).toContain('const url = "/overlay/media/" + encodeURIComponent(job.rewardId) + "?job=" + encodeURIComponent(job.id)');
+    expect(page.html).toContain('const url = withDocTicket("/overlay/media/" + encodeURIComponent(job.rewardId) + "?job=" + encodeURIComponent(job.id), scTickets);');
     const action = page.html.slice(page.html.indexOf("var actionQueue"), page.html.indexOf("function connect"));
     expect(action).toContain('"/overlay/action-sound/"');
     expect(action).toContain('"/overlay/action-clip/"');

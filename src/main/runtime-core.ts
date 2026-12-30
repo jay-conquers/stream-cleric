@@ -268,6 +268,7 @@ export class RuntimeCore {
           auth: {
             signer: () => hostedSigner,
             verifyClaimTicket: (token) => hostedSigner.verifyClaimTicket(token),
+            hosted: true,
           },
         },
       );

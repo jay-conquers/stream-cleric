@@ -56,6 +56,7 @@ import {
 } from "../shared/shoutout-play";
 import type { ShoutoutAudience } from "../shared/bot-model";
 import type { PresentationLock } from "../shared/presentation-lock";
+import { mediaTicketAllowed, sendMediaRefusal } from "./overlay-documents";
 import type { OverlayServer } from "./server";
 
 const NEWER = "Shoutout clips were saved by a newer Stream Cleric. They were left unchanged.";
@@ -114,6 +115,13 @@ export class ShoutoutClips {
     this.settings = this.read();
     const server = deps.server;
     server.registerPrefix("GET", PREFIX, (req, res, url) => {
+      // W3.4: hosted mode requires the page's `doc` credential before any media
+      // lookup; a refusal is identical whether or not the id exists. The `done`
+      // POST side door below keeps its own separate alerts-ticket check.
+      if (!mediaTicketAllowed(server.overlayAuth, url)) {
+        sendMediaRefusal(res);
+        return;
+      }
       void this.serve(req, res, url.pathname.slice(PREFIX.length));
     });
     server.registerRoute("POST", DONE, async (req, res) => {

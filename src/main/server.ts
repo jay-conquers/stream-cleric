@@ -84,6 +84,12 @@ export interface OverlayServerAuth {
    * Desktop construction omits it, so `?claim=` admits nothing.
    */
   verifyClaimTicket?: (token: string) => TicketClaims | null;
+  /**
+   * True only on a hosted runtime (W3.4). Hosted media and shoutout-clip GETs
+   * require the page's `doc` ticket; desktop construction omits this, so those
+   * routes stay uncredentialed and byte-for-byte as they are today.
+   */
+  hosted?: boolean;
 }
 
 /**
