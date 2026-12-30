@@ -235,6 +235,43 @@ export function mediaTicketAllowed(auth: OverlayServerAuth, url: URL): boolean {
     && MEDIA_DOC_AUDIENCES.has(claims.aud);
 }
 
+/** The TTS audio clip GET prefix (inventory row 6). */
+export const TTS_AUDIO_PREFIX = "/overlay/tts-audio/";
+
+/**
+ * The `/overlay/tts-audio/` content route (inventory row 6). Extracted from the
+ * chat stage so the desktop runtime and the standalone hosted overlay process
+ * share one verification-bearing handler. A missing or non-`tts` ticket is the
+ * same empty 401 the socket upgrade returns; a verified request with no held
+ * clip is a plain 404, exactly what the desktop handler does for an unheld id.
+ */
+export function serveTtsAudioClip(input: {
+  auth: OverlayServerAuth;
+  url: URL;
+  res: ServerResponse;
+  clip: (id: string) => Buffer | undefined;
+}): void {
+  // #804: the audio route serves only with a valid `tts` ticket, the same
+  // readTicket semantics the socket upgrade uses. Any failure is the same
+  // empty 401 the upgrade path returns, so a prober learns nothing.
+  const ticket = input.url.searchParams.get("ticket");
+  const claims = ticket ? input.auth.signer().verify(ticket) : null;
+  if (!claims || claims.scp !== "tts") {
+    input.res.writeHead(401, { "Content-Length": "0", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    input.res.end();
+    return;
+  }
+  const id = decodeURIComponent(input.url.pathname.slice(TTS_AUDIO_PREFIX.length));
+  const wav = input.clip(id);
+  if (!wav) {
+    input.res.writeHead(404);
+    input.res.end();
+    return;
+  }
+  input.res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": wav.length, "Cache-Control": "no-store" });
+  input.res.end(wav);
+}
+
 /**
  * The one refusal every hosted media route returns: 401, no file bytes, and no
  * difference between an id that exists and one that does not.

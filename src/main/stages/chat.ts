@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerResponse } from "node:http";
 import type { ChatOverlayFile } from "../../shared/chat-overlay";
 import { MAX_CHAT_MESSAGES } from "../../shared/defaults";
 import { filterEnabled } from "../../shared/platform/selection";
@@ -20,21 +20,21 @@ import { existingYoutubeDesk } from "../youtube/desk";
 import type { TtsPanel } from "../../shared/tts";
 import { writePrivateJson } from "../../shared/private-file";
 import { overlayHelloMessage } from "../redeems/overlay-page";
-import { buildCombinedOverlay, buildLayoutShell, buildTtsOverlayPage, overlayLayer } from "../redeems/combined-overlay";
+import { buildTtsOverlayPage } from "../redeems/combined-overlay";
 import {
   applyPageTickets,
   authenticateDocument,
   documentResponseHeaders,
   logicalPage,
-  mintChatDocumentTicket,
-  mintLegacyChatDocumentTicket,
   sendDocumentRefusal,
+  serveTtsAudioClip,
+  TTS_AUDIO_PREFIX,
 } from "../overlay-documents";
-import type { TicketBindings } from "../overlay-tickets";
+import { buildOverlayDocumentPage } from "../overlay-page-builder";
 import { audioOwnerIds, publicObsConnection, type ObsConnectionPublic, type ObsSceneInfo } from "../../shared/obs-connection";
 import { applyLiveFact, emptyLiveFeed, liveEventFact, liveTextForWidgets, type LiveFeed } from "../../shared/live-feed";
 import { readLiveValues, type LivePlatform, type LiveValueKey } from "../../shared/live-snapshot";
-import { layoutMessage, resolveLayout, type LayoutWidget, type OverlayCanvasPatch, type OverlayLayoutFile, type OverlayLayoutScreen, type SceneBinding, type WidgetTransform } from "../../shared/overlay-layout";
+import { resolveLayout, type LayoutWidget, type OverlayCanvasPatch, type OverlayLayoutFile, type OverlayLayoutScreen, type SceneBinding, type WidgetTransform } from "../../shared/overlay-layout";
 import { rememberEvents } from "../../shared/overlay-widgets";
 import {
   isPreviewTestKind,
@@ -52,7 +52,7 @@ import { OverlayLayouts, readOverlayLayout } from "../overlay-layout";
 import { listInstalledPackages, PackageDesk, readInstalledPackageIds, type PackageFetcher } from "../widget-packages";
 import { FileWidgetRegistry, checkRegistries, defaultRegistryFetcher, loadRegistryFile, registryPath } from "../widget-registry";
 import type { RegistryEntry, RegistryUpdate } from "../../shared/widget-registry";
-import { WidgetHost } from "../widget-host";
+import { serveWidgetDocument, WidgetHost } from "../widget-host";
 import { buildChatOverlayPage } from "../chat/page";
 import type { AppContext, StageModule } from "./types";
 import { TtsClient } from "../tts/client";
@@ -300,31 +300,28 @@ export class ChatOverlayEngine {
         sendDocumentRefusal(res);
         return;
       }
-      sendPage(res, applyPageTickets(this.overlayPage(url, auth.bindings), auth.tickets));
+      const html = buildOverlayDocumentPage({
+        url,
+        page,
+        bindings: auth.bindings,
+        chatHtml: this.page.html,
+        alertsHtml: this.ctx.host.redeems?.alertsPage() ?? "",
+        signer: this.ctx.server.overlayAuth.signer(),
+        dir: configDir,
+        guard: this.ctx.host.files,
+      });
+      sendPage(res, applyPageTickets(html, auth.tickets));
     });
     server.registerRoute("GET", "/overlay/tts", (_req, res, url) => {
       serveDocument(res, url, "tts", buildTtsOverlayPage(""));
     });
-    server.registerPrefix("GET", "/overlay/tts-audio/", (_req, res, url) => {
-      // #804: the audio route serves only with a valid `tts` ticket, the same
-      // readTicket semantics the socket upgrade uses. Any failure is the same
-      // empty 401 the upgrade path returns, so a prober learns nothing.
-      const ticket = url.searchParams.get("ticket");
-      const claims = ticket ? this.ctx.server.overlayAuth.signer().verify(ticket) : null;
-      if (!claims || claims.scp !== "tts") {
-        res.writeHead(401, { "Content-Length": "0", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
-        res.end();
-        return;
-      }
-      const id = decodeURIComponent(url.pathname.slice("/overlay/tts-audio/".length));
-      const wav = this.clips.get(id);
-      if (!wav) {
-        res.writeHead(404);
-        res.end();
-        return;
-      }
-      res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": wav.length, "Cache-Control": "no-store" });
-      res.end(wav);
+    server.registerPrefix("GET", TTS_AUDIO_PREFIX, (_req, res, url) => {
+      serveTtsAudioClip({
+        auth: this.ctx.server.overlayAuth,
+        url,
+        res,
+        clip: (id) => this.clips.get(id),
+      });
     });
     server.registerRoute("GET", "/overlay/tts-card", async (_req, res) => {
       const image = await readCardImage(this.speech.read().cardImagePath);
@@ -1117,34 +1114,6 @@ export class ChatOverlayEngine {
     }
   }
 
-  private overlayPage(url: URL, bindings: TicketBindings): string {
-    const layer = overlayLayer(url.searchParams.get("layer"));
-    const preset = bindings.preset ?? url.searchParams.get("preset") ?? "";
-    const editor = bindings.ed === 1;
-    const alertsHtml = this.ctx.host.redeems?.alertsPage() ?? "";
-    const signer = this.ctx.server.overlayAuth.signer();
-    const legacyChatDoc = mintLegacyChatDocumentTicket(signer, preset, editor);
-    const legacy = buildCombinedOverlay({
-      alertsHtml,
-      chatHtml: this.page.html,
-      layer,
-      preset,
-      chatDocTicket: legacyChatDoc,
-    });
-    if (layer !== "both" || !alertsHtml) return legacy;
-    const dir = path.dirname(this.ctx.settings.file);
-    const loaded = readOverlayLayout(dir, this.ctx.host.files);
-    if (loaded.status !== "ready") return legacy;
-    const requested = (bindings.layout ?? url.searchParams.get("layout")?.trim() ?? "");
-    const layoutId = requested
-      ? (resolveLayout(loaded.file, requested) ? requested : loaded.file.scenes.defaultLayoutId)
-      : loaded.file.activeId;
-    const message = layoutMessage(loaded.file, layoutId, { installedPackageIds: readInstalledPackageIds(dir) });
-    if (!message) return legacy;
-    const chatDoc = mintChatDocumentTicket(signer, message.layout, editor);
-    return buildLayoutShell({ alertsHtml, message, editor, chatDocTicket: chatDoc });
-  }
-
   /** The shared blocked-word list. This does not rewrite the overlay file. */
   saveSpeechBlockedWords(words: readonly string[]): Promise<void> {
     return this.speech.saveBlockedWords(words).then(() => undefined);
@@ -1804,23 +1773,8 @@ function overlayIdentity(ctx: AppContext): OverlayAuthorIdentity {
   });
 }
 
-/**
- * The package-widget document route (SA-2/SA-3). Exported so the route-level
- * test exercises the same `?ticket=` / `?doc=` extraction the app registers.
- */
-export async function serveWidgetDocument(
-  widgets: Pick<WidgetHost, "serve">,
-  req: IncomingMessage,
-  res: ServerResponse,
-  url: URL,
-): Promise<void> {
-  const dest = req.headers["sec-fetch-dest"];
-  const fetchDest = typeof dest === "string" ? dest : Array.isArray(dest) ? dest[0] : undefined;
-  const credential = url.searchParams.get("ticket") ?? url.searchParams.get("doc") ?? undefined;
-  const served = await widgets.serve(url.pathname, fetchDest, credential);
-  res.writeHead(served.status, served.headers);
-  res.end(served.body);
-}
+/** The package-widget document handler lives in `widget-host.ts`; re-exported for the route test. */
+export { serveWidgetDocument };
 
 function readJsonFile(file: string): unknown {
   try {

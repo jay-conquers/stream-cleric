@@ -5,6 +5,7 @@
  */
 
 import path from "node:path";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { OverlayLine } from "../shared/chat-overlay";
 import type { StreamEvent } from "../shared/stream-event";
 import type { ConfigGuard } from "../shared/config-guard";
@@ -707,6 +708,25 @@ function publicLine(line: OverlayLine): OverlayLine {
     notice: line.notice ? publicWidgetText(line.notice) : undefined,
     amount: line.amount ? publicWidgetText(line.amount) : undefined,
   };
+}
+
+/**
+ * The package-widget document route (SA-2/SA-3). Extracted from the chat stage
+ * so the desktop runtime and the standalone hosted overlay process register the
+ * same handler. Exported from the chat stage too, for the route-level test.
+ */
+export async function serveWidgetDocument(
+  widgets: Pick<WidgetHost, "serve">,
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+): Promise<void> {
+  const dest = req.headers["sec-fetch-dest"];
+  const fetchDest = typeof dest === "string" ? dest : Array.isArray(dest) ? dest[0] : undefined;
+  const credential = url.searchParams.get("ticket") ?? url.searchParams.get("doc") ?? undefined;
+  const served = await widgets.serve(url.pathname, fetchDest, credential);
+  res.writeHead(served.status, served.headers);
+  res.end(served.body);
 }
 
 function readStore(value: unknown): Record<string, Record<string, unknown>> {

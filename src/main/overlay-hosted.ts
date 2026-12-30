@@ -1,7 +1,10 @@
 import { isIP } from "node:net";
 import { brand, readBrandEnv, readBrandEnvFlag } from "../shared/brand";
+import type { ChatMessage } from "../shared/types";
+import type { Logger } from "./logger";
 import { deriveOverlayTicketKey } from "./overlay-auth";
 import { createTicketSigner, type TicketSigner } from "./overlay-tickets";
+import { OverlayServer } from "./server";
 
 /**
  * Hosted overlay configuration (Phase 3 design §2.3, §3, §5).
@@ -131,6 +134,32 @@ export function loadHostedOverlayConfig(env: NodeJS.ProcessEnv = process.env): H
   delete process.env[envName(SIGNER_KEY)];
 
   return config;
+}
+
+/**
+ * Build the hosted overlay server (Phase 3 F1). This is the one construction
+ * site for the tenant-machine overlay listener: the hosted signer over the
+ * tenant key, the claim verifier, the tenant-public hostname guard, the private
+ * bind, and the strict port. Both the hosted Electron runtime and the
+ * standalone overlay process call it, so the two cannot drift.
+ */
+export function createHostedOverlayServer(
+  config: HostedOverlayConfig,
+  recentMessages: () => ChatMessage[],
+  log: Logger,
+): OverlayServer {
+  const signer = createHostedSigner(config);
+  return new OverlayServer(recentMessages, log, {
+    host: config.bind,
+    guard: { mode: "hosted", publicHostname: config.hostname },
+    // A hosted tenant must never drift to another port behind the gateway.
+    strictPort: true,
+    auth: {
+      signer: () => signer,
+      verifyClaimTicket: (token) => signer.verifyClaimTicket(token),
+      hosted: true,
+    },
+  });
 }
 
 /** The single construction site for a hosted ticket signer. */
