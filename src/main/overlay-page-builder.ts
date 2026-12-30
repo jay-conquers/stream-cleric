@@ -1,10 +1,6 @@
 import type { ConfigGuard } from "../shared/config-guard";
 import { layoutMessage, resolveLayout } from "../shared/overlay-layout";
-import {
-  mintChatDocumentTicket,
-  mintLegacyChatDocumentTicket,
-  type LogicalOverlayPage,
-} from "./overlay-documents";
+import { mintChatDocumentTicket, mintLegacyChatDocumentTicket } from "./overlay-documents";
 import { readOverlayLayout } from "./overlay-layout";
 import type { TicketBindings, TicketSigner } from "./overlay-tickets";
 import { buildCombinedOverlay, buildLayoutShell, overlayLayer } from "./redeems/combined-overlay";
@@ -20,7 +16,6 @@ import { readInstalledPackageIds } from "./widget-packages";
  */
 export function buildOverlayDocumentPage(input: {
   url: URL;
-  page: LogicalOverlayPage;
   bindings: TicketBindings;
   chatHtml: string;
   alertsHtml: string;
@@ -28,7 +23,7 @@ export function buildOverlayDocumentPage(input: {
   dir: string;
   guard?: ConfigGuard;
 }): string {
-  const layer = overlayLayer(input.page === "combined" ? null : input.page);
+  const layer = overlayLayer(input.url.searchParams.get("layer"));
   const preset = input.bindings.preset ?? input.url.searchParams.get("preset") ?? "";
   const editor = input.bindings.ed === 1;
   const legacyChatDoc = mintLegacyChatDocumentTicket(input.signer, preset, editor);

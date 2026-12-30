@@ -302,7 +302,6 @@ export class ChatOverlayEngine {
       }
       const html = buildOverlayDocumentPage({
         url,
-        page,
         bindings: auth.bindings,
         chatHtml: this.page.html,
         alertsHtml: this.ctx.host.redeems?.alertsPage() ?? "",

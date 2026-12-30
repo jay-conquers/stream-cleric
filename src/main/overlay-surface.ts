@@ -102,7 +102,6 @@ export function registerOverlaySurface(server: OverlayServer, options: OverlaySu
     }
     const html = buildOverlayDocumentPage({
       url,
-      page,
       bindings: auth.bindings,
       chatHtml: chat.html,
       alertsHtml: alerts.html,
