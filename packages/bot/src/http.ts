@@ -240,6 +240,13 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sendJson(res, 200, snapshotForRequest());
       return;
     }
+    // The control plane's owner surface. An exact /api path, like
+    // /api/identity, so a portal session never reaches it; the portal keeps
+    // its own session management.
+    if (method === "GET" && url.pathname === "/api/sessions") {
+      sendJson(res, 200, { sessions: sessions.list(now()) });
+      return;
+    }
     if (method !== "GET" && overLimit(req, bodyLimit)) {
       sendJson(res, 413, { error: "Request body is too large." });
       req.destroy();
@@ -387,6 +394,19 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sessions.clear();
       await sessions.whenSaved();
       sendJson(res, 200, snapshotForRequest());
+      return;
+    }
+    // One person's logins, for the control plane's owner surface. Exact path:
+    // /portal/api is the bot portal and has no revoke-one route.
+    if (method === "POST" && url.pathname === "/api/sessions/revoke") {
+      const userId = typeof body.userId === "string" ? body.userId : "";
+      if (!userId.trim()) {
+        sendJson(res, 400, { error: "Name the person whose session to revoke." });
+        return;
+      }
+      sessions.deleteByUser(userId);
+      await sessions.whenSaved();
+      sendJson(res, 200, { sessions: sessions.list(now()) });
       return;
     }
     if (method === "POST" && apiPath(url, "hooks")) {
