@@ -305,8 +305,13 @@ export class TwitchChatPlatform implements BotPlatform {
   }
 
   private async subscribe(sessionId: string): Promise<void> {
-    const broadcaster = this.deps.broadcasterId();
     const botUser = this.deps.botUserId();
+    let broadcaster = this.deps.broadcasterId();
+    // An unset channel id used to be a dead end: the frame path that learns it
+    // (onBroadcasterId) only runs once a subscription delivers chat, and a
+    // subscription is what this method is trying to make. One Helix lookup
+    // per attempt closes that loop.
+    if (!broadcaster && botUser) broadcaster = await this.resolveBroadcasterId();
     if (!broadcaster || !botUser) {
       this.mark("Set the channel, then connect the bot.");
       return;
@@ -331,6 +336,29 @@ export class TwitchChatPlatform implements BotPlatform {
     const login = this.deps.botLogin();
     this.mark(response.ok ? `Listening as ${login || "the bot"}.` : "Twitch did not subscribe the bot to chat.");
     if (!response.ok) this.deps.log("error", "bot chat subscription failed", { status: String(response.status) });
+  }
+
+  /**
+   * One Helix lookup for the channel behind the configured login. A hit is
+   * persisted through the same onBroadcasterId the chat frames use, so the
+   * bot keeps the id after this socket. A miss or a thrown error leaves the
+   * caller with an empty id, which is today's "set the channel" path.
+   */
+  private async resolveBroadcasterId(): Promise<string> {
+    const login = this.deps.channelLogin?.()?.trim() ?? "";
+    if (!login) return "";
+    try {
+      const profile = await this.deps.helix.userByLogin(login);
+      if (profile) {
+        this.deps.onBroadcasterId(profile.id);
+        this.deps.log("info", "bot chat broadcaster id resolved", { login: profile.login || login, id: profile.id });
+        return profile.id;
+      }
+      this.deps.log("error", "bot chat broadcaster lookup failed", { login, detail: "no user for that login" });
+    } catch (err) {
+      this.deps.log("error", "bot chat broadcaster lookup failed", { login, detail: safeError(err) });
+    }
+    return "";
   }
 
   private mark(status?: string): void {

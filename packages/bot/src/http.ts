@@ -396,6 +396,13 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sendJson(res, 200, snapshotForRequest());
       return;
     }
+    // The bot API's one identity write. An exact path, like /api/accounts, so
+    // a portal session never reaches it: only the bot API key sets identity.
+    if (method === "POST" && url.pathname === "/api/identity") {
+      await service.setIdentity(body);
+      sendJson(res, 200, snapshotForRequest());
+      return;
+    }
     if (method === "POST" && url.pathname === "/api/google-client") {
       await service.saveGoogleClient(body, via);
       sendJson(res, 200, snapshotForRequest());
