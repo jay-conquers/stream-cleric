@@ -87,6 +87,20 @@ export interface ShortlistCandidate {
   parts?: { startSec: number; endSec: number }[];
 }
 
+/**
+ * Shift a chunk's segments and words to absolute recording time. Shared by the
+ * desktop transcribe step and the worker's transcribe unit so chunk offsetting
+ * cannot drift between them.
+ */
+export function offsetSegment(segment: ShortlistSegment, offset: number): ShortlistSegment {
+  return {
+    start: segment.start + offset,
+    end: segment.end + offset,
+    text: segment.text,
+    words: segment.words.map((word) => ({ start: word.start + offset, end: word.end + offset, word: word.word })),
+  };
+}
+
 export const MIN_CLIP_SEC = 10;
 export const MAX_CLIP_SEC = 90;
 export const MAX_CANDIDATES = 24;

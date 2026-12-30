@@ -150,7 +150,7 @@ export function whisperInstalledAt(
 ): boolean {
   const key = whisperPlatformKey(platform, arch);
   if (!key && !pins) return false;
-  const marker = readMarker(path.join(root, WHISPER_INSTALL_MARKER));
+  const marker = readWhisperMarker(path.join(root, WHISPER_INSTALL_MARKER));
   if (!marker) return false;
   if (key && marker.platform !== key) return false;
   if (marker.python !== WHISPER_PYTHON_VERSION) return false;
@@ -441,7 +441,8 @@ function writeMarker(root: string, marker: WhisperMarker): void {
   chmodPrivate(file, 0o600);
 }
 
-function readMarker(file: string): WhisperMarker | null {
+/** Read and shape-check the install marker. Exported for the worker toolchain assert. */
+export function readWhisperMarker(file: string): WhisperMarker | null {
   let row: ReturnType<typeof jsonObject>;
   try {
     row = jsonObject(parseJsonOrNull(fs.readFileSync(file, "utf8")));
