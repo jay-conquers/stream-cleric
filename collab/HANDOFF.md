@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-29 — Flash (build) / Muse coordinator (audit) — #934 content-start boundary (PR #944, merged)
+
+- **What changed:** one boundary per run (`src/shared/highlights-content-start.ts`), recorded on job.json as `contentStart` and logged: observed (session/stream-live start on the recording clock) > configured (`leadInSkipSec`, default 0) > none (old behaviour, all helpers no-op). The recorder now persists `streamStartedAtMs`: onStreamLive notes the first live edge even when record-start opened the session — previously the Starting Soon case had no observable boundary. Script path clips all shortlist inputs at the boundary and excludes any candidate starting before it. LLM/agent paths hand the model a clipped transcript view (artifact stays whole) and the span/refinement validators take a minStartSec floor. Setting traced end-to-end (HighlightsView control -> settings patch -> highlightsFromPatch allowlist -> store -> reload) with a persistence test through the real SettingsStore.
+- **Fixture note:** run 6ab8783d predates the change — coordinator verified on the Arch PC that its signals file has startedAtMs but no streamStartedAtMs, so its boundary source is none; with a configured lead-in its Pick 1 (26-118) is excluded, proven by fixture tests in the run exact shape (LLM reply with 26-118 lands only the five genuine spans). Future recordings carry the observed edge.
+- **Verified:** base-API probe red 3/3 on pre-change main; coordinator gates: typecheck x2 clean, lint 135/136, suite 4,257 passed / 0 failed. CI all checks pass; CodeRabbit in progress at merge (not a gate; disclosed on PR).
+- **Do not undo:** pre-boundary material is ineligible, never deleted; a retry keeps the boundary recorded at run start.
+
+---
+
 ## 2026-12-29 — Flash (build) / Muse coordinator (audit) — #938 LLM-first picking (PR #942, merged)
 
 - **What changed:** `decideHighlightsPicking` (new `src/shared/highlights-picking.ts`) is the one picker decision, called by runner + renderer and logged every run. Model/agent connected + single stream -> LLM mode: prep is source->transcribe only (scan/shortlist close as skipped, no candidates.json), and proposeSelection pulls spans straight from the transcript. A model failure throws and surfaces — no candidate-door fallback anywhere. The script picker runs in LLM mode only via the explicit "Run the script picker instead" control (danger confirm; records `scriptFallback` on the manifest). Span prompt now states 30-90s as a weighted guide with permission to go shorter/longer (Jay Dec 29 18:10); validation never rejects or force-refines for length; the pre-existing 10s media floor is unchanged and is not the guide. MCP: new read tool `highlights_transcript_read` (60 segments/page, scrubbed, no paths); agent proposal submit/revise also accept direct spans through the same validation/snapping.
