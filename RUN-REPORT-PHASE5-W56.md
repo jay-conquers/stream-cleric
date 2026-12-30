@@ -36,7 +36,7 @@ A per-account ledger at `<config>/highlights/pool/pool-sync.json`, beside `pool.
 
 ### 4. Highlights integration (`src/main/highlights/service.ts`)
 - `setPoolSyncBridge(...)`: shelf/keep/error/server-id/quota/pending into `listPoolMaterial`, pool mutations into the debounced sync, and `beforeDelete` into the remove doors.
-- `buildPoolEntryMedia(poolId)`: a file entry's `[startSec, endSec]` cut (reusing `makePoolEntrySelfContained` / the shared intermediate recipe); a VOD entry's copied tiles stitched in coverage order. Fingerprint = size + hex sha256 of the built bytes + probed duration.
+- `buildPoolEntryMedia(poolId)`: a file entry's `[startSec, endSec]` cut from its recording (shared `intermediateArgs` cut path, written as a keep temp — it does **not** convert the entry to self-contained); a VOD entry's copied tiles stitched in coverage order. Fingerprint = size + hex sha256 of the built bytes + probed duration.
 - `poolSyncEntries()` and `poolEntryMediaPresent()` for the engine.
 - `createHostedRunFromPool(entryIds)`: creates a hosted run's manifest/selection from saved moments and returns `entryRef` per source key.
 
@@ -67,7 +67,7 @@ The server re-verifies every claim; a rejected claim is named by preflight as `k
 
 ## Deviations / decisions to flag
 
-1. **VOD keep media**: the builder stitches the entry's copied tiles. If a VOD entry has no copied tiles yet, it first calls the pool's existing `completePoolMedia` (the run's current segment map). If the media is still not local, it refuses with a named reason. It does **not** add a new VOD clip-pull path just for keep; the brief's "existing self-contained machinery" is reused where it exists (file cut + tile completion/stitch).
+1. **Keep media**: a file entry is cut from its recording into a keep temp in the pool media dir (the entry is not converted to self-contained); a VOD entry's copied tiles are stitched. If a VOD entry has no copied tiles yet, it first calls the pool's existing `completePoolMedia` (the run's current segment map). If the media is still not local, it refuses with a named reason. It does **not** add a new VOD clip-pull path just for keep.
 2. **Pool→hosted door** is a small extension beyond the stated minimum: `createHostedRunFromPool`, `poolEntryIds`, and the "Start on Cantrip" control. The sidecar maps **one entryRef per distinct source key**; if several saved entries share one source identity, only the first is recorded for adoption.
 3. **Delete confirm** is an in-app two-step confirmation rather than `window.confirm`, because `tests/no-native-dialogs.test.ts` forbids native dialogs in the renderer.
 4. **Ledger location** is `<config>/highlights/pool/pool-sync.json` (beside the pool store). It holds no secret and is not a Settings slice or vault file.

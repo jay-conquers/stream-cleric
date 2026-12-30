@@ -974,10 +974,17 @@ export class HighlightsService {
       const copied = entry.mediaFile ? path.join(mediaDir, entry.mediaFile) : "";
       if (copied && fs.existsSync(copied)) {
         file = copied;
+      } else if (fs.existsSync(entry.origin.source.path)) {
+        // Cut the pick out of the recording for the upload. This is a keep
+        // temp, not the entry's "make self-contained" copy: it does not set
+        // `mediaFile`, so the entry's reference-style protection is unchanged.
+        fs.mkdirSync(mediaDir, { recursive: true });
+        const out = path.join(mediaDir, "cantrip-keep.mp4");
+        const cut = await this.media.run("ffmpeg", intermediateArgs(entry.origin.source.path, entry.origin.startSec, entry.origin.endSec, out));
+        if (!cut.ok || cut.code !== 0) throw new Error("The moment could not be cut from its recording for the keep.");
+        file = out;
       } else {
-        const updated = await this.makePoolEntrySelfContained(poolId);
-        file = path.join(mediaDir, updated.mediaFile ?? "self-contained.mp4");
-        if (!fs.existsSync(file)) throw new Error("The moment's copied media is missing, so it cannot be kept.");
+        throw new Error("The recording is missing, so the moment cannot be kept.");
       }
     } else {
       if (!entry.tiles || entry.tiles.length === 0) {
