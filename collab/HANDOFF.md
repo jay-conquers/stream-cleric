@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-29 — Flash (build) / Muse coordinator (audit) — #939 publish Thumbnails panel split (PR #948, merged)
+
+- **What changed:** the publish Thumbnails panel is two self-contained sections — Reel (top, always visible) owning its line field, draft chips, and generated options; VOD (bottom, native details, collapsed by default, summary VOD (optional)) owning the title field + title chips, line field + line chips, and its generated options. The shared Model drafts block is gone; Draft titles stays one model call whose chips land in their own sections. Layout/ownership only — drafting, generation, choosing, and publish semantics unchanged. VOD collapse is session-local (per selected run), nothing persisted.
+- **Verified:** new structure tests red on base, green after; coordinator gates: typecheck x2 clean, lint 135/136, suite 4,303 passed / 1 failed (widget-registry flake). CI on PR #948: all 14 checks pass, including CodeRabbit.
+- **Wave complete:** this was the last arm of the Dec 29 post-test cleanup wave — #936 (#940), #937/#933/#935 (#941), #938 (#942), #934 (#944), #929/#930-top (#947), #939 (#948) all merged.
+
+---
+
 ## 2026-12-29 — Flash (build) / Muse coordinator (audit) — #929 placement + panel lock, #930 top side (PR #947, merged; #945 superseded)
 
 - **What changed:** thumbnail style model gains logo anchor (18-value canvas/panel grid) + offsetX/offsetY for logo and both text lines — all optional, defaults = legacy (anchor null, offsets 0). Panel-* anchors resolve against the panel box (canvas cell when the panel is off); panel text is fitted to the inner rect on both axes and every panel text op is clamped + hard-clipped to the panel rect. PANEL_SIDES gains top (full-width top band, divider on the inner edge). Designer UI: Exact placement select, pixel nudge inputs, Top band in the side picker; preview re-renders on nudge. Frame/encircle mode and irregular fills from #930 were NOT built — parked for Jays ruling.
