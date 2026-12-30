@@ -357,6 +357,21 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sendJson(res, 200, snapshotForRequest());
       return;
     }
+    if (method === "POST" && url.pathname === "/api/twitch/login") {
+      await service.startLogin();
+      sendJson(res, 200, snapshotForRequest());
+      return;
+    }
+    if (method === "POST" && url.pathname === "/api/twitch/logout") {
+      service.logout();
+      sendJson(res, 200, snapshotForRequest());
+      return;
+    }
+    if (method === "POST" && url.pathname === "/api/twitch/cancel") {
+      service.cancelLogin();
+      sendJson(res, 200, snapshotForRequest());
+      return;
+    }
     if (method === "POST" && apiPath(url, "extras")) {
       if (authorOnly()) return;
       await service.saveExtras(body, via);
