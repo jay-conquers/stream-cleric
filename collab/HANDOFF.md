@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-29 — Flash (build) / Muse coordinator (audit) — #929 placement + panel lock, #930 top side (PR #947, merged; #945 superseded)
+
+- **What changed:** thumbnail style model gains logo anchor (18-value canvas/panel grid) + offsetX/offsetY for logo and both text lines — all optional, defaults = legacy (anchor null, offsets 0). Panel-* anchors resolve against the panel box (canvas cell when the panel is off); panel text is fitted to the inner rect on both axes and every panel text op is clamped + hard-clipped to the panel rect. PANEL_SIDES gains top (full-width top band, divider on the inner edge). Designer UI: Exact placement select, pixel nudge inputs, Top band in the side picker; preview re-renders on nudge. Frame/encircle mode and irregular fills from #930 were NOT built — parked for Jays ruling.
+- **Legacy identity:** the base generators exact op list for the recreation profile is frozen as BASE_OPS in tests/thumbnail-placement-929.test.ts; a pre-change-shaped profile upconverts to the identical op list in both formats.
+- **CI note:** GitHubs AppImage workflow did not fire on pull_request events for ~35 min (PR #945 never got a run; superseded by #947). Merge proceeded on coordinator local gates (merged combination with PR #943: typecheck x2 clean, lint 134/136, suite 4,301 passed / 1 failed widget-registry). Post-merge main run 52669197557: appimage, DMG, NSIS, docker, ubuntu + windows typecheck/test ALL success; macos leg sole failure = widget-registry 30s Puppeteer timeout (job-log verified, standing waiver).
+- **Do not undo:** anchor null must keep running the original corner path; panel clip is a backstop, not a licence to let text overflow the fit.
+
+---
+
 ## 2026-12-29 — Flash (build) / Muse coordinator (audit) — #934 content-start boundary (PR #944, merged)
 
 - **What changed:** one boundary per run (`src/shared/highlights-content-start.ts`), recorded on job.json as `contentStart` and logged: observed (session/stream-live start on the recording clock) > configured (`leadInSkipSec`, default 0) > none (old behaviour, all helpers no-op). The recorder now persists `streamStartedAtMs`: onStreamLive notes the first live edge even when record-start opened the session — previously the Starting Soon case had no observable boundary. Script path clips all shortlist inputs at the boundary and excludes any candidate starting before it. LLM/agent paths hand the model a clipped transcript view (artifact stays whole) and the span/refinement validators take a minStartSec floor. Setting traced end-to-end (HighlightsView control -> settings patch -> highlightsFromPatch allowlist -> store -> reload) with a persistence test through the real SettingsStore.
