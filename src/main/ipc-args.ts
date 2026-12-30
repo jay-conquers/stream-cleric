@@ -61,24 +61,38 @@ export function asCantripInstallLabel(value: unknown): string | undefined {
 }
 
 /**
- * Arguments for `app:cantrip-prepare-hosted`. A list of recording file paths,
- * in the order the person chose them. Anything else is refused here, before
- * the orchestrator or the control plane sees it.
+ * Arguments for `app:cantrip-prepare-hosted`. Recording file paths and/or
+ * archived session ids, in the order the person chose them. Anything else is
+ * refused here, before the orchestrator or the control plane sees it.
  */
-export function asHostedPrepareInput(value: unknown): { recordings: string[] } {
+export function asHostedPrepareInput(value: unknown): { recordings: string[]; sessions: string[]; confirmDuplicateVod: boolean } {
   const row = asRecord(value);
   const recordings = row?.recordings;
-  if (!Array.isArray(recordings)) throw new Error("Choose at least one recording to process on Cantrip.");
-  const paths: string[] = [];
-  for (const item of recordings) {
-    if (typeof item !== "string") throw new Error("That recording cannot be used for a hosted run.");
+  const sessions = row?.sessions;
+  if (recordings !== undefined && !Array.isArray(recordings)) throw new Error("That recording cannot be used for a hosted run.");
+  if (sessions !== undefined && !Array.isArray(sessions)) throw new Error("That past stream cannot be used for a hosted run.");
+  const paths = stringList(recordings, "That recording cannot be used for a hosted run.");
+  const sessionIds = stringList(sessions, "That past stream cannot be used for a hosted run.");
+  if (paths.length === 0 && sessionIds.length === 0) throw new Error("Choose at least one stream to process on Cantrip.");
+  if (paths.length + sessionIds.length > 24) throw new Error("A hosted run can process at most 24 streams.");
+  return {
+    recordings: paths,
+    sessions: sessionIds,
+    confirmDuplicateVod: row?.confirmDuplicateVod === true,
+  };
+}
+
+function stringList(value: unknown, message: string): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error(message);
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") throw new Error(message);
     const trimmed = item.trim();
     if (!trimmed) continue;
-    if (!paths.includes(trimmed)) paths.push(trimmed);
+    if (!out.includes(trimmed)) out.push(trimmed);
   }
-  if (paths.length === 0) throw new Error("Choose at least one recording to process on Cantrip.");
-  if (paths.length > 24) throw new Error("A hosted run can process at most 24 recordings.");
-  return { recordings: paths };
+  return out;
 }
 
 /** Arguments for `app:cantrip-confirm-hosted` and `app:cantrip-abandon-hosted`. */

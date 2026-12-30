@@ -95,7 +95,8 @@ import { sweepAutoDelete } from "./auto-delete";
 import { candidateIdFor } from "./candidate-id";
 import { HighlightsJobStore, highlightsRoot, runsRoot, viewFromManifest } from "./job-store";
 import { hostedRunIsResumable, readHostedSidecar } from "../cantrip/hosted-sidecar";
-import type { HostedConvertPreview } from "../../shared/cantrip";
+import type { HostedClipDriver } from "../cantrip/prep-vod";
+import type { HostedConvertPreview, HostedCreateInput } from "../../shared/cantrip";
 import { fetchModelList } from "./models";
 import { HighlightsRunIndex } from "./run-index";
 import { HighlightsRunner, readScan, readSignals } from "./runner";
@@ -447,11 +448,29 @@ export class HighlightsService {
   /**
    * Create a hosted run's manifest through the SAME store path the local start
    * doors use, WITHOUT starting the local runner. The hosted orchestrator then
-   * preps the sources and drives the job. File sources only in this wave.
+   * preps the sources and drives the job. Files and archived sessions are
+   * derived exactly as the local compilation door derives them (Phase 5 W5.5).
    */
-  createHostedRun(sourcePaths: string[]): Promise<JobManifest> {
-    if (sourcePaths.length === 0) return Promise.reject(new Error("Choose at least one recording to process on Cantrip."));
-    return this.store.createRunFromSources(sourcePaths.map((sourcePath) => this.runner.fileSourceFor(sourcePath)));
+  async createHostedRun(input: HostedCreateInput): Promise<JobManifest> {
+    const parsed = parseCompilationInput({
+      recordings: input.recordings,
+      sessions: input.sessions,
+      confirmDuplicateVod: input.confirmDuplicateVod,
+    });
+    const { sources, sessionIds } = await this.resolveCompilationSources(parsed.sources, parsed.confirmDuplicateVod);
+    const manifest = await this.store.createRunFromSources(sources);
+    for (const sessionId of sessionIds) await this.sessions.updateRunId(sessionId, manifest.runId);
+    return manifest;
+  }
+
+  /** One archived session's recorded signals, for hosted VOD prep. */
+  hostedSessionSignals(sessionId: string): HighlightSignals | null {
+    return this.sessions.readSignals(sessionId);
+  }
+
+  /** The shipped clip machinery as a prep seam; the local runner owns the Twitch calls. */
+  hostedClipDriver(): HostedClipDriver {
+    return { pullClipTiles: (input) => this.runner.pullClipTiles(input) };
   }
 
   /** The brain each judgment step uses right now. */
@@ -3760,8 +3779,25 @@ export class HighlightsService {
    */
   async startCompilation(input: unknown): Promise<HighlightsRunView> {
     const parsed = parseCompilationInput(input);
-    if (parsed.sources.length === 0) throw new Error("Choose at least one stream to compile.");
-    const sessionIds = parsed.sources.filter((item): item is Extract<CompilationStartSource, { kind: "session" }> => item.kind === "session").map((item) => item.sessionId);
+    const { sources, sessionIds } = await this.resolveCompilationSources(parsed.sources, parsed.confirmDuplicateVod);
+    const manifest = await this.runner.startRunFromSources(sources, async (runId) => {
+      for (const sessionId of sessionIds) await this.sessions.updateRunId(sessionId, runId);
+    });
+    return this.withAwaiting(viewFromManifest(manifest), this.brains());
+  }
+
+  /**
+   * The one derivation the local compilation and hosted create doors share:
+   * file sources from recordings, session sources through the SAME
+   * `SessionStore` + `matchVod` binding path, the duplicate-VOD refusal, and the
+   * session ids whose membership the caller records.
+   */
+  private async resolveCompilationSources(
+    items: readonly CompilationStartSource[],
+    confirmDuplicateVod: boolean,
+  ): Promise<{ sources: JobSource[]; sessionIds: string[] }> {
+    if (items.length === 0) throw new Error("Choose at least one stream to compile.");
+    const sessionIds = items.filter((item): item is Extract<CompilationStartSource, { kind: "session" }> => item.kind === "session").map((item) => item.sessionId);
     const sessionRows = new Map<string, SessionRow>();
     if (sessionIds.length > 0) {
       for (const row of await this.listSessions()) sessionRows.set(row.sessionId, row);
@@ -3773,7 +3809,7 @@ export class HighlightsService {
     const sources: JobSource[] = [];
     const selectedSessions: string[] = [];
     const vodCounts = new Map<string, number>();
-    for (const item of parsed.sources) {
+    for (const item of items) {
       if (item.kind === "file") {
         sources.push(this.runner.fileSourceFor(item.path));
         continue;
@@ -3786,13 +3822,10 @@ export class HighlightsService {
       vodCounts.set(source.vodId, (vodCounts.get(source.vodId) ?? 0) + 1);
     }
     const duplicateVod = [...vodCounts.values()].some((count) => count > 1);
-    if (duplicateVod && !parsed.confirmDuplicateVod) {
+    if (duplicateVod && !confirmDuplicateVod) {
       throw new Error("This stream appears twice. Confirm that you want both copies in the compilation, or deselect one.");
     }
-    const manifest = await this.runner.startRunFromSources(sources, async (runId) => {
-      for (const sessionId of selectedSessions) await this.sessions.updateRunId(sessionId, runId);
-    });
-    return this.withAwaiting(viewFromManifest(manifest), this.brains());
+    return { sources, sessionIds: selectedSessions };
   }
 
   /** The vod source a bound session row becomes, with the existing refusals. */

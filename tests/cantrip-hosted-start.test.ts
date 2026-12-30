@@ -159,12 +159,38 @@ describe("hosted start area", () => {
     expect(choice?.textContent).toContain("Cantrip");
   });
 
-  it("hides the choice again for a mixed file and past-stream selection", async () => {
+  it("offers the choice for a mixed file and past-stream selection", async () => {
     window.streamCleric = bridge();
     const page = await mount();
     await click(page, '[data-testid="highlights-multi-select-toggle"]');
     await click(page, '[data-testid="highlight-source-stream.mp4"] input');
     expect(page.querySelector('[data-testid="highlights-destination"]')).not.toBeNull();
+    await click(page, '[data-testid="highlight-session-session-1"] input');
+    expect(page.querySelector('[data-testid="highlights-destination"]')).not.toBeNull();
+  });
+
+  it("offers the choice for a past-stream-only selection when linked and entitled", async () => {
+    window.streamCleric = bridge();
+    const page = await mount();
+    await click(page, '[data-testid="highlights-multi-select-toggle"]');
+    await click(page, '[data-testid="highlight-session-session-1"] input');
+    const choice = page.querySelector('[data-testid="highlights-destination"]');
+    expect(choice).not.toBeNull();
+    expect(choice?.textContent).toContain("Cantrip");
+  });
+
+  it("hides the choice for a past-stream selection when unlinked", async () => {
+    window.streamCleric = bridge({ cantripStatus: async () => UNLINKED });
+    const page = await mount();
+    await click(page, '[data-testid="highlights-multi-select-toggle"]');
+    await click(page, '[data-testid="highlight-session-session-1"] input');
+    expect(page.querySelector('[data-testid="highlights-destination"]')).toBeNull();
+  });
+
+  it("hides the choice for a past-stream selection when the plan is not entitled", async () => {
+    window.streamCleric = bridge({ cantripStatus: async () => LINKED_NOT_ENTITLED });
+    const page = await mount();
+    await click(page, '[data-testid="highlights-multi-select-toggle"]');
     await click(page, '[data-testid="highlight-session-session-1"] input');
     expect(page.querySelector('[data-testid="highlights-destination"]')).toBeNull();
   });
@@ -177,6 +203,20 @@ describe("hosted start area", () => {
     const page = await mount();
     const line = page.querySelector('[data-testid="highlight-hosted-run-hosted"]');
     expect(line?.textContent).toContain("Cantrip is transcribing");
+  });
+
+  it("shows the fetching-clips stage label while the local clip pull runs", async () => {
+    window.streamCleric = bridge({
+      cantripStatus: async () => UNLINKED,
+      highlightsListRuns: async () => [run({
+        runId: "run-vod",
+        sourceKind: "twitch-vod",
+        hosted: { jobId: "", stage: "fetching-clips", detail: "Fetching clips from Twitch" },
+      })],
+    });
+    const page = await mount();
+    const line = page.querySelector('[data-testid="highlight-hosted-run-vod"]');
+    expect(line?.textContent).toContain("Fetching clips from Twitch");
   });
 
   it("shows the quote's counts, size, and rough time, then starts the hosted run", async () => {

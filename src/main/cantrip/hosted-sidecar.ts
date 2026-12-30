@@ -40,6 +40,8 @@ export interface HostedSidecarSource {
   uploaded: boolean;
   /** Prep found no candidate moments; the source is reported, not uploaded. */
   quiet: boolean;
+  /** Why a VOD source was left out of the job, when it was. */
+  excludedReason?: string;
 }
 
 export interface HostedSidecar {
@@ -148,6 +150,7 @@ function sidecarSourceFrom(value: unknown): HostedSidecarSource | null {
     bundleFile: typeof row.bundleFile === "string" && row.bundleFile ? row.bundleFile : null,
     uploaded: row.uploaded === true,
     quiet: row.quiet === true,
+    ...(typeof row.excludedReason === "string" && row.excludedReason ? { excludedReason: row.excludedReason } : {}),
   };
 }
 
