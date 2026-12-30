@@ -98,6 +98,8 @@ interface FakeClipsOptions {
   tokenUserId?: string | null;
   clipState?: (id: string) => string;
   landscapeUrl?: (id: string) => string | null;
+  /** The public page URL the clip row returns at confirm (#443 GAP 2). */
+  clipUrl?: (id: string) => string | null;
 }
 
 /** A configurable clips provider that records its create calls. */
@@ -114,15 +116,15 @@ function fakeClips(options: FakeClipsOptions = {}): { provider: ClipsProvider; c
         titles.push(input.title);
         return { id: `clip-${count}`, editUrl: `https://clips.twitch.tv/edit/clip-${count}` };
       },
-      getClipsById: async (ids) => ids.map((id) => clipRow(id, (options.clipState ?? (() => "ready"))(id))),
+      getClipsById: async (ids) => ids.map((id) => clipRow(id, (options.clipState ?? (() => "ready"))(id), (options.clipUrl ?? (() => null))(id))),
       getClipDownloads: async ({ clipIds }) => clipIds.map((clipId) => downloadRow(clipId, (options.landscapeUrl ?? (() => "https://downloads.twitch.tv/clip.mp4"))(clipId))),
       listClipsByBroadcaster: async () => [],
     },
   };
 }
 
-function clipRow(id: string, state: string): HelixClip {
-  return { id, vodId: null, durationSec: null, url: null, createdAt: null, viewCount: null, language: null, state };
+function clipRow(id: string, state: string, url: string | null = null): HelixClip {
+  return { id, vodId: null, durationSec: null, url, createdAt: null, viewCount: null, language: null, state };
 }
 
 function downloadRow(clipId: string, landscapeUrl: string | null): ClipDownload {
@@ -188,6 +190,46 @@ describe("clips step state machine", () => {
     const map = readSegmentMap(store.dirOf(manifest.runId));
     expect(Object.values(map.segments)[0]).toMatchObject({ clipId: "clip-1", state: "failed", reason: "The clip is still processing." });
     expect(clips.createCount()).toBe(1);
+  });
+
+  it("persists each created clip's public page URL on its segment (#443 GAP 2)", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips({ clipUrl: (id) => `https://clips.twitch.tv/${id}` });
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+    });
+    await runner.startReview(manifest.runId);
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    expect(Object.values(map.segments)[0]).toMatchObject({
+      clipId: "clip-1",
+      state: "ready",
+      url: "https://clips.twitch.tv/clip-1",
+    });
+  });
+
+  it("falls back to the canonical public page when the clip row carries no URL (#443 GAP 2)", async () => {
+    const root = tempDir();
+    const { store, manifest } = await writeTwitchRun(root);
+    const clips = fakeClips();
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => BASE,
+      clips: clips.provider,
+      fetchImpl: fakeFetch(),
+    });
+    await runner.startReview(manifest.runId);
+    const map = readSegmentMap(store.dirOf(manifest.runId));
+    expect(Object.values(map.segments)[0]?.url).toBe("https://clips.twitch.tv/clip-1");
   });
 
   it("paces successive creates at least the create interval apart (#443 GAP 1)", async () => {

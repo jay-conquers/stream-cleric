@@ -359,6 +359,28 @@ export interface HighlightsReviewView {
   sourceSummaries?: HighlightsReviewSourceSummary[];
   /** Whether more than ~80% of the picked time comes from one source (#753 MS-6, design §6.3). */
   oneStreamDominant?: boolean;
+  /**
+   * The public Twitch clips this run created (#443 GAP 2), derived from the
+   * durable segment maps. Absent for a file run and for a VOD run whose clips
+   * step has not created any clip yet.
+   */
+  createdClips?: HighlightsCreatedClip[];
+}
+
+/**
+ * One created public clip, surfaced after the clips phase (#443 GAP 2). The URL
+ * is the clip's public page, never a signed download URL.
+ */
+export interface HighlightsCreatedClip {
+  /** The public page URL, e.g. `https://clips.twitch.tv/<id>`. */
+  url: string;
+  /** The clip's own title, which already carries the VOD range. */
+  title: string;
+  /** The clip's VOD range, in seconds. */
+  startSec: number;
+  endSec: number;
+  /** The clip's source key for a multi-source run. */
+  sourceKey?: string;
 }
 
 /** One source's picked subtotal in the review header (#753 MS-6). */

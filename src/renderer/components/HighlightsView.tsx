@@ -1503,6 +1503,33 @@ function HighlightReviewSection({
         </button>
       ) : null}
 
+      {(review.state === "rendered" || review.state === "published") && review.createdClips && review.createdClips.length > 0 ? (
+        <div data-testid="highlight-created-clips">
+          <strong>Clips on your channel</strong>
+          <ul className="hits">
+            {review.createdClips.map((clip) => (
+              <li key={clip.url} data-testid={`highlight-created-clip-${clip.sourceKey ?? "s1"}-${clip.startSec}`}>
+                <a
+                  href={clip.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(event) => {
+                    const bridge = api();
+                    if (!bridge) return;
+                    event.preventDefault();
+                    void bridge.openExternal(clip.url);
+                  }}
+                >
+                  {clip.title}
+                </a>
+                <span className="count"> {formatClock(clip.startSec)}–{formatClock(clip.endSec)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="form-note">These clips are public on your Twitch channel and stay there.</p>
+        </div>
+      ) : null}
+
       {(review.state === "rendered" || review.state === "published") && review.outputs ? (
         <div data-testid="highlight-review-outputs">
           <strong>Final outputs</strong>

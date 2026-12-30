@@ -7,6 +7,7 @@ import { emptySteps } from "../src/main/highlights/job-store";
 import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
 import { HIGHLIGHTS_PROPOSAL_FILE } from "../src/shared/highlights-proposal";
 import { HIGHLIGHTS_REVIEW_FILE } from "../src/shared/highlights-review";
+import { CLIPS_MAP_FILE } from "../src/main/highlights/clips";
 import { defaultHighlights, type JobManifest } from "../src/shared/highlights";
 import type { MediaRunner } from "../src/main/highlights/media";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
@@ -420,5 +421,68 @@ describe("published is terminal for picks and thumbnails (#793)", () => {
 
     await expect(service.draftTitles(runId)).rejects.toThrow(/Titles can no longer be drafted/);
     expect(fs.existsSync(path.join(runDir, HIGHLIGHTS_PROPOSAL_FILE))).toBe(false);
+  });
+});
+
+describe("created clip links (#443 GAP 2)", () => {
+  const BASE = Date.parse("2026-12-25T12:00:00Z");
+
+  /** A twitch-vod run whose one pick has a created (ready) clip in its segment map. */
+  function makeVodRun(clipUrl?: string): { configDir: string; runId: string } {
+    const { configDir, runId } = makeRun();
+    const runDir = path.join(configDir, "highlights", "runs", runId);
+    const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "job.json"), "utf8")) as JobManifest;
+    const source = {
+      kind: "twitch-vod" as const,
+      vodId: "vod-1",
+      broadcasterId: "broadcaster-123",
+      sessionStartedAtMs: BASE,
+      vodCreatedAtMs: BASE,
+      vodDurationSec: 3600,
+      mutedSegments: null,
+      title: "Past Broadcast",
+    };
+    fs.writeFileSync(path.join(runDir, "job.json"), JSON.stringify({ ...manifest, sources: [{ key: "s1", source }] }));
+    fs.writeFileSync(
+      path.join(runDir, HIGHLIGHTS_SELECTION_FILE),
+      JSON.stringify({ version: 1, picks: [{ startSec: 10, endSec: 30 }], updatedAt: 2_000 }),
+    );
+    fs.writeFileSync(path.join(runDir, CLIPS_MAP_FILE), JSON.stringify({
+      version: 1,
+      segments: {
+        "t5000-35000": {
+          state: "ready",
+          clipId: "clip-1",
+          localFile: path.join(runDir, "clips", "t5000-35000.mp4"),
+          ...(clipUrl ? { url: clipUrl } : {}),
+        },
+      },
+    }));
+    return { configDir, runId };
+  }
+
+  it("shows a completed VOD run's created clips with their title, range, and public page", () => {
+    const { configDir, runId } = makeVodRun("https://clips.twitch.tv/clip-1");
+    const view = makeService(configDir).getReview(runId);
+    expect(view.createdClips).toEqual([
+      {
+        url: "https://clips.twitch.tv/clip-1",
+        title: expect.stringContaining("Past Broadcast highlight"),
+        startSec: 5,
+        endSec: 35,
+      },
+    ]);
+  });
+
+  it("falls back to the canonical page for a record written before the URL field existed", () => {
+    const { configDir, runId } = makeVodRun();
+    const view = makeService(configDir).getReview(runId);
+    expect(view.createdClips?.[0]?.url).toBe("https://clips.twitch.tv/clip-1");
+  });
+
+  it("never surfaces a download URL persisted under the public URL field", () => {
+    const { configDir, runId } = makeVodRun("https://downloads.twitch.tv/signed/clip.mp4?token=secret");
+    const view = makeService(configDir).getReview(runId);
+    expect(view.createdClips?.[0]?.url).toBe("https://clips.twitch.tv/clip-1");
   });
 });

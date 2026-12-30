@@ -34,6 +34,7 @@ import {
   CLIPS_DOWNLOAD_WINDOW_MS,
   CLIPS_POLL_INTERVAL_MS,
   clipMatchesTile,
+  clipPublicUrl,
   clipReadinessRefusal,
   downloadClipUrl,
   durationWithinTolerance,
@@ -1729,6 +1730,9 @@ export class HighlightsRunner {
         if (signal.aborted) return;
         if (this.store.isTombstoned(runId)) return;
         record.clipId = created.id;
+        // The public page URL is persisted with the id (#443 GAP 2). The row
+        // URL from confirm replaces this canonical page when Twitch supplies it.
+        record.url = clipPublicUrl(created.id);
         record.state = "created";
         delete record.reason;
         delete record.createAttemptedAtMs;
@@ -1830,6 +1834,8 @@ export class HighlightsRunner {
     if (matches.length === 1) {
       const adopted = matches[0] as HelixClip;
       record.clipId = adopted.id;
+      // The adopted orphan is already public; keep its page URL (#443 GAP 2).
+      record.url = clipPublicUrl(adopted.id, adopted.url);
       record.state = "created";
       delete record.reason;
       delete record.createAttemptedAtMs;
@@ -1923,6 +1929,9 @@ export class HighlightsRunner {
         const clip = byId.get(entry.record.clipId as string);
         if (clip && clip.state === "ready") {
           entry.record.state = "confirmed";
+          // The row's public page URL wins once Twitch returns the clip (#443
+          // GAP 2); a missing row URL falls back to the canonical page.
+          entry.record.url = clipPublicUrl(entry.record.clipId as string, clip.url);
           await this.writeMap(dir, map, runId);
         } else {
           next.push(entry);

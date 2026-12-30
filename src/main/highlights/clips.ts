@@ -8,8 +8,9 @@
  * artifacts use.
  *
  * Security note: a segment's `clipId` is the ONLY clip identity ever
- * persisted. Download URLs are consumed once, in memory, by the download
- * helper and are never written to `clips.json` or the manifest.
+ * persisted. The clip's public page URL is persisted beside it (#443 GAP 2),
+ * never a signed download URL: download URLs are consumed once, in memory, by
+ * the download helper and are never written to `clips.json` or the manifest.
  */
 
 import net from "node:net";
@@ -109,6 +110,11 @@ export type SegmentState = "pending" | "created" | "confirmed" | "ready" | "fail
 /** The durable record for one segment. `clipId` is the only Twitch identity kept. */
 export interface SegmentRecord {
   clipId?: string;
+  /**
+   * The clip's PUBLIC page URL on Twitch (#443 GAP 2), persisted with the clip
+   * id. Never a signed download URL: download URLs are consumed in memory only.
+   */
+  url?: string;
   state: SegmentState;
   /**
    * A persisted marker that a creation was attempted for this segment (#772).
@@ -146,6 +152,24 @@ export function segmentIdFor(startSec: number, endSec: number): string {
 /** Whether an error is Twitch's 429 rejection of a create (#443 GAP 1). */
 export function isClipRateLimitError(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { status?: unknown }).status === 429;
+}
+
+/**
+ * The clip's public page URL (#443 GAP 2). Trusts a row URL only when it is an
+ * https `clips.twitch.tv` page; anything else (including anything that looks
+ * like a signed download URL) falls back to the canonical page, so a download
+ * URL can never be persisted through this helper.
+ */
+export function clipPublicUrl(clipId: string, rowUrl?: string | null): string {
+  if (rowUrl) {
+    try {
+      const parsed = new URL(rowUrl);
+      if (parsed.protocol === "https:" && parsed.hostname === "clips.twitch.tv") return parsed.href;
+    } catch {
+      // Fall through to the canonical page.
+    }
+  }
+  return `https://clips.twitch.tv/${encodeURIComponent(clipId.trim())}`;
 }
 
 /** `M:SS` on the VOD timeline, for a clip's padded fetch range. */
@@ -560,6 +584,7 @@ function parseSegment(value: unknown): SegmentRecord | null {
   if (state !== "pending" && state !== "created" && state !== "confirmed" && state !== "ready" && state !== "failed") return null;
   const record: SegmentRecord = { state };
   if (typeof row.clipId === "string") record.clipId = row.clipId;
+  if (typeof row.url === "string") record.url = row.url;
   if (typeof row.createAttemptedAtMs === "number" && Number.isFinite(row.createAttemptedAtMs)) record.createAttemptedAtMs = row.createAttemptedAtMs;
   if (typeof row.localFile === "string") record.localFile = row.localFile;
   if (typeof row.durationSec === "number" && Number.isFinite(row.durationSec)) record.durationSec = row.durationSec;

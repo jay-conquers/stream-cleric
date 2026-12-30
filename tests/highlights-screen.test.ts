@@ -1713,6 +1713,32 @@ describe("Highlights view", () => {
     expect(page.querySelector('[data-testid="highlights-published-id"]')?.textContent).toContain("vid-123");
   });
 
+  it("links a completed VOD run's created clips in the publish/completion flow (#443 GAP 2)", async () => {
+    const rendered = reviewView({
+      state: "rendered",
+      outputs: { reel: "/runs/run-1/reel.mp4" },
+      createdClips: [
+        { url: "https://clips.twitch.tv/clip-1", title: "Holiday highlight · 2026-12-25 · 0:05–0:35", startSec: 5, endSec: 35 },
+      ],
+    });
+    window.streamCleric = reviewBridge(() => rendered);
+    const page = await mountReview();
+
+    const block = page.querySelector('[data-testid="highlight-created-clips"]');
+    expect(block?.textContent).toContain("Clips on your channel");
+    expect(block?.textContent).toContain("These clips are public on your Twitch channel and stay there.");
+    const link = block?.querySelector("a");
+    expect(link?.getAttribute("href")).toBe("https://clips.twitch.tv/clip-1");
+    expect(link?.textContent).toContain("Holiday highlight");
+    expect(block?.textContent).toContain("0:05–0:35");
+  });
+
+  it("does not show the created-clips block until the clips phase has created one (#443 GAP 2)", async () => {
+    window.streamCleric = reviewBridge(() => reviewView({ state: "in-review" }));
+    const page = await mountReview();
+    expect(page.querySelector('[data-testid="highlight-created-clips"]')).toBeNull();
+  });
+
   it("surfaces a typed publish refusal through the error line unchanged", async () => {
     const rendered = reviewView({ state: "rendered", outputs: { reel: "/runs/run-1/reel.mp4" } });
     window.streamCleric = reviewBridge(() => rendered, {
