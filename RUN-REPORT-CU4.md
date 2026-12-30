@@ -152,7 +152,8 @@ New files:
   sanitizer, band rect mirrors the bottom band, divider on the inner edge, text
   containment/clip in the top band, `panel-top-center` logo in the band,
   in-bounds geometry for every side, presets still on `right`.
-- Additions inside existing files: three designer UI tests and one real
+- Additions inside existing files: three designer UI tests, one preview-sanitizer
+  test (anchor + offsets survive the preview IPC rebuild), and one real
   browser+ffmpeg top-band generation test.
 
 **Red-on-base run** (source files reverted to `df593f7`, tests kept):
@@ -175,6 +176,15 @@ frozen-base-op identity test — by design, as the identity proof. The two green
 top-panel tests are the in-bounds geometry loop (base only iterates the three
 old sides) and the preset-side pin.
 
+The preview-sanitizer test added afterwards was checked the same way (source
+reverted to `df593f7`, test kept):
+
+```
+npx vitest run tests/highlights-thumbnail-preview.test.ts -t "placement anchor"
+→ 1 failed | 4 skipped
+   AssertionError: expected undefined to be 'panel-top-center'
+```
+
 After restoring the branch sources the same command is green (see gates).
 
 No red-on-base claim is made for the real-render top-band smoke test: it still
@@ -187,15 +197,16 @@ end-to-end coverage, not the discriminating proof — the spec tests are.
 
 | Command | Result |
 | --- | --- |
-| `npm run typecheck` | exit 0, clean |
+| `npm run typecheck` | exit 0, clean (run twice; final run after the last test addition) |
 | `npm run typecheck:packages` | exit 0, clean |
 | `npm run lint` | exit 0, **0 errors / 134 warnings** (ratchet 136) |
-| `npm test` | 357/358 files pass; **4,289 passed / 1 failed** |
+| `npm test` (final) | exit 0, **4,291 passed / 0 failed**, 358 files |
 
-The single suite failure is the standing macOS flake
+An earlier full-suite run hit the standing macOS flake
 `tests/rvc-runtime.test.ts > base model checklist and setup states > surfaces
 received and total bytes from the runtime while downloading`
-(`TestTimeoutError: 20000ms`). It passes in isolation on this branch:
+(`TestTimeoutError: 20000ms`); it passes in isolation and the final full run was
+entirely green, so the flake signature and the waiver stand:
 
 ```
 npx vitest run tests/rvc-runtime.test.ts -t "surfaces received and total bytes"

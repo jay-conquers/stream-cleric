@@ -8,7 +8,7 @@ import type { MediaRunner } from "../src/main/highlights/media";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
 import type { ThumbnailOverlayRenderer } from "../src/main/highlights/thumbnail-overlay";
 import { defaultHighlights, type JobManifest } from "../src/shared/highlights";
-import { sanitizeThumbnailStyleProfile, thumbnailStylePresets, type ThumbnailFormat } from "../src/shared/thumbnail-style";
+import { sanitizeThumbnailStyleProfile, thumbnailStylePresets, type ThumbnailFormat, type ThumbnailStyleProfile } from "../src/shared/thumbnail-style";
 import { transparentPng } from "./helpers/png";
 
 const dirs: string[] = [];
@@ -121,6 +121,38 @@ describe("thumbnail preview IPC (#913 PR 2)", () => {
     expect(calls[0]?.backgroundFile).toBe(framePath);
     // The draft crossed IPC unsanitized; main rebuilt it before rendering.
     expect(calls[0]?.profile).toEqual(sanitizeThumbnailStyleProfile(preset));
+  });
+
+  it("carries the placement anchor and offsets through preview sanitization (#929)", async () => {
+    const { configDir, runId, frameFile } = makeRun();
+    const { renderer, calls } = previewRenderer();
+    const service = serviceFor(configDir, renderer);
+    const preset = thumbnailStylePresets()[0]?.profile;
+    if (!preset) throw new Error("expected a preset");
+
+    await service.previewThumbnail(runId, {
+      profile: {
+        ...preset,
+        logo: { ...preset.logo, anchor: "panel-top-center", offsetX: 24, offsetY: -12 },
+        reel: {
+          ...preset.reel,
+          lines: {
+            ...preset.reel.lines,
+            title: { ...preset.reel.lines.title, offsetX: 8, offsetY: -3 },
+          },
+        },
+      },
+      format: "reel",
+      lines: { title: "A", subtitle: "B" },
+      frameFile,
+    });
+
+    const rendered = calls[0]?.profile as ThumbnailStyleProfile;
+    expect(rendered.logo.anchor).toBe("panel-top-center");
+    expect(rendered.logo.offsetX).toBe(24);
+    expect(rendered.logo.offsetY).toBe(-12);
+    expect(rendered.reel.lines.title.offsetX).toBe(8);
+    expect(rendered.reel.lines.title.offsetY).toBe(-3);
   });
 
   it("refuses a frame path outside the run's frames folder, even when the file exists", async () => {
