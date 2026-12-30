@@ -14,7 +14,15 @@
  * service can tell "cannot reach Cantrip" from "the grant is gone".
  */
 
-import type { CantripSubscription } from "../../shared/cantrip";
+import fs from "node:fs";
+import type {
+  CantripCandidatesListing,
+  CantripJobView,
+  CantripPreflightQuote,
+  CantripSubscription,
+  CantripUploadTarget,
+} from "../../shared/cantrip";
+import type { WireManifest } from "../../shared/highlights-wire";
 
 /** The shipped control-plane host. Deployment owns this one constant. */
 export const CANTRIP_API_URL = "https://api.cantriplabs.com";
@@ -29,13 +37,16 @@ export class CantripApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly route: string;
+  /** The server's JSON error body, minus `error`, carried verbatim. */
+  readonly extras: Record<string, unknown>;
 
-  constructor(status: number, code: string, route: string) {
+  constructor(status: number, code: string, route: string, extras: Record<string, unknown> = {}) {
     super(`Cantrip refused ${route} (${status} ${code}).`);
     this.name = "CantripApiError";
     this.status = status;
     this.code = code;
     this.route = route;
+    this.extras = extras;
   }
 }
 
@@ -72,15 +83,22 @@ export interface CantripAccessTokenResponse {
 export interface CantripClientOptions {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
+  /**
+   * Supplies the current access token, normally through `CantripTokenManager`.
+   * Job routes call it per request; the client itself never stores the grant.
+   */
+  accessToken?: () => Promise<string>;
 }
 
 export class CantripClient {
   readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly accessToken: (() => Promise<string>) | undefined;
 
   constructor(options: CantripClientOptions = {}) {
     this.baseUrl = trimTrailingSlash(options.baseUrl?.trim() || cantripBaseUrl());
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.accessToken = options.accessToken;
   }
 
   /** `POST /device/code`. */
@@ -141,10 +159,155 @@ export class CantripClient {
     };
   }
 
+  /** `POST /jobs/preflight` (jobs:submit). The body IS the wire manifest. */
+  async preflight(manifest: WireManifest): Promise<CantripPreflightQuote> {
+    const row = asRow(await this.requestValue("/jobs/preflight", {
+      method: "POST",
+      body: manifest as unknown as Record<string, unknown>,
+      bearer: await this.bearer(),
+    }));
+    const sources = arrayOfRecords(row.sources).map((source) => ({
+      key: stringField(source, "key", "Cantrip did not name a preflight source."),
+      freshOrKept: stringField(source, "freshOrKept", "Cantrip did not say whether a source is fresh or kept."),
+      mediaSeconds: numberField(source, "mediaSeconds", 0),
+      ...(source.keptClaimRejected === true ? { keptClaimRejected: true } : {}),
+    }));
+    return {
+      quoteId: stringField(row, "quoteId", "Cantrip did not send a quote id."),
+      countsNeeded: numberField(row, "countsNeeded", 0),
+      sources,
+      expiresAt: optionalString(row.expiresAt),
+    };
+  }
+
+  /** `POST /jobs` (jobs:submit). Idempotent on `clientReference`. */
+  async submitJob(input: { quoteId: string; clientReference: string }): Promise<CantripJobView> {
+    const row = asRow(await this.requestValue("/jobs", {
+      method: "POST",
+      body: { quoteId: input.quoteId, clientReference: input.clientReference },
+      bearer: await this.bearer(),
+    }));
+    return jobViewFrom(row);
+  }
+
+  /** `POST /jobs/:id/uploads` (jobs:submit). One presigned PUT per file source. */
+  async requestUploads(jobId: string): Promise<CantripUploadTarget[]> {
+    const value = await this.requestValue(`/jobs/${encodeURIComponent(jobId)}/uploads`, {
+      method: "POST",
+      body: {},
+      bearer: await this.bearer(),
+    });
+    return arrayOfRecords(value).map((row) => ({
+      key: stringField(row, "key", "Cantrip did not name an upload source."),
+      uploadUrl: stringField(row, "uploadUrl", "Cantrip did not send an upload URL."),
+      objectKey: stringField(row, "objectKey", "Cantrip did not send an object key."),
+    }));
+  }
+
+  /** `POST /jobs/:id/uploads/complete` (jobs:submit), one object at a time. */
+  async completeUpload(jobId: string, object: { key: string; objectKey: string }): Promise<void> {
+    await this.requestVoid(`/jobs/${encodeURIComponent(jobId)}/uploads/complete`, {
+      method: "POST",
+      body: { key: object.key, objectKey: object.objectKey },
+      bearer: await this.bearer(),
+    });
+  }
+
+  /** `GET /jobs/:id` (jobs:results). */
+  async getJob(jobId: string): Promise<CantripJobView> {
+    const row = asRow(await this.requestValue(`/jobs/${encodeURIComponent(jobId)}`, {
+      method: "GET",
+      bearer: await this.bearer(),
+    }));
+    return jobViewFrom(row);
+  }
+
+  /** `GET /jobs/:id/candidates` (jobs:results, Wave 5.2). */
+  async getCandidates(jobId: string): Promise<CantripCandidatesListing> {
+    const row = asRow(await this.requestValue(`/jobs/${encodeURIComponent(jobId)}/candidates`, {
+      method: "GET",
+      bearer: await this.bearer(),
+    }));
+    return {
+      jobId: stringField(row, "jobId", "Cantrip did not name the candidates job."),
+      sources: arrayOfRecords(row.sources).map((source) => ({
+        key: stringField(source, "key", "Cantrip did not name a candidates source."),
+        downloadUrl: stringField(source, "downloadUrl", "Cantrip did not send a candidates download URL."),
+        expiresAt: optionalString(source.expiresAt),
+      })),
+    };
+  }
+
+  /**
+   * GET a presigned URL and parse JSON. Presigned URLs carry NO Authorization
+   * header and never touch the Cantrip base URL.
+   */
+  async downloadJson<T>(url: string): Promise<T> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, { method: "GET", headers: { Accept: "application/json" } });
+    } catch (err) {
+      throw new CantripNetworkError("download", err);
+    }
+    if (!response.ok) {
+      const answer = await errorAnswer(response);
+      throw new CantripApiError(response.status, answer.code, "download", answer.extras);
+    }
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new Error("Cantrip sent a download this app could not read.");
+    }
+  }
+
+  /**
+   * PUT a file to a presigned URL. No Authorization header, no Cantrip base
+   * URL: the URL is the whole address. `sizeBytes` is the fingerprint size the
+   * URL was bound to; a file that no longer matches is refused before sending.
+   */
+  async uploadFile(url: string, filePath: string, sizeBytes: number): Promise<void> {
+    let bytes: Buffer;
+    try {
+      bytes = await fs.promises.readFile(filePath);
+    } catch (err) {
+      throw new CantripNetworkError("upload", err);
+    }
+    if (Number.isFinite(sizeBytes) && sizeBytes > 0 && bytes.byteLength !== sizeBytes) {
+      throw new Error("The segment bundle changed after its fingerprint was taken, so it was not uploaded.");
+    }
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: bytes as unknown as BodyInit,
+      });
+    } catch (err) {
+      throw new CantripNetworkError("upload", err);
+    }
+    if (!response.ok) {
+      const answer = await errorAnswer(response);
+      throw new CantripApiError(response.status, answer.code, "upload", answer.extras);
+    }
+  }
+
+  private async bearer(): Promise<string> {
+    if (!this.accessToken) throw new Error("Cantrip is not connected.");
+    return this.accessToken();
+  }
+
   private async requestJson(
     route: string,
     options: { method: "GET" | "POST"; body?: Record<string, unknown>; bearer?: string },
   ): Promise<Record<string, unknown>> {
+    return asRow(await this.requestValue(route, options));
+  }
+
+  /** Fetch a control-plane route; JSON body on success, `undefined` for an empty 2xx. */
+  private async requestValue(
+    route: string,
+    options: { method: "GET" | "POST"; body?: Record<string, unknown>; bearer?: string },
+  ): Promise<unknown> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (options.body) headers["Content-Type"] = "application/json";
     if (options.bearer) headers.Authorization = `Bearer ${options.bearer}`;
@@ -158,11 +321,44 @@ export class CantripClient {
     } catch (err) {
       throw new CantripNetworkError(route, err);
     }
-    if (!response.ok) throw new CantripApiError(response.status, await errorCode(response), route);
+    if (!response.ok) {
+      const answer = await errorAnswer(response);
+      throw new CantripApiError(response.status, answer.code, route, answer.extras);
+    }
+    if (response.status === 204) return undefined;
     try {
-      return asRow(await response.json());
+      return await response.json();
     } catch {
       throw new Error("Cantrip sent an answer this app could not read.");
+    }
+  }
+
+  private async requestVoid(
+    route: string,
+    options: { method: "GET" | "POST"; body?: Record<string, unknown>; bearer?: string },
+  ): Promise<void> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (options.body) headers["Content-Type"] = "application/json";
+    if (options.bearer) headers.Authorization = `Bearer ${options.bearer}`;
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}${route}`, {
+        method: options.method,
+        headers,
+        body: options.body ? JSON.stringify(options.body) : undefined,
+      });
+    } catch (err) {
+      throw new CantripNetworkError(route, err);
+    }
+    if (!response.ok) {
+      const answer = await errorAnswer(response);
+      throw new CantripApiError(response.status, answer.code, route, answer.extras);
+    }
+    // Consume any body so the connection can be reused; nothing in it is read.
+    try {
+      await response.text();
+    } catch {
+      // An unreadable empty body is still a successful completion.
     }
   }
 }
@@ -224,14 +420,41 @@ function trimTrailingSlash(value: string): string {
   return value.replace(/\/+$/, "");
 }
 
-async function errorCode(response: Response): Promise<string> {
+async function errorAnswer(response: Response): Promise<{ code: string; extras: Record<string, unknown> }> {
   try {
     const row = asRow(await response.json());
-    if (typeof row.error === "string" && row.error.trim()) return row.error.trim();
+    const code = typeof row.error === "string" && row.error.trim() ? row.error.trim() : `http_${response.status}`;
+    const extras: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(row)) {
+      if (key !== "error") extras[key] = value;
+    }
+    return { code, extras };
   } catch {
     // The server answers JSON errors; a non-JSON body still maps by status.
   }
-  return `http_${response.status}`;
+  return { code: `http_${response.status}`, extras: {} };
+}
+
+function arrayOfRecords(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item)) : [];
+}
+
+function jobViewFrom(row: Record<string, unknown>): CantripJobView {
+  return {
+    id: stringField(row, "id", "Cantrip did not send a job id."),
+    status: stringField(row, "status", "Cantrip did not send a job status."),
+    sources: arrayOfRecords(row.sources).map((source) => ({
+      key: typeof source.key === "string" ? source.key : "",
+      state: typeof source.state === "string" ? source.state : "",
+      counts: countsFrom(source.counts),
+      chargedCounts: countsFrom(source.chargedCounts),
+    })),
+    countsCharged: numberField(row, "countsCharged", 0),
+    releasedCounts: numberField(row, "releasedCounts", 0),
+    resultPrefix: optionalString(row.resultPrefix),
+    materialExpiresAt: optionalString(row.materialExpiresAt),
+    reportLines: stringList(row.reportLines),
+  };
 }
 
 function asRow(value: unknown): Record<string, unknown> {

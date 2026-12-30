@@ -93,7 +93,8 @@ import { fetchChatCompletion } from "../ask-service";
 import { parkStep, readAwaiting, unparkRun, unparkStep, unparkStepEverywhere } from "./awaiting";
 import { sweepAutoDelete } from "./auto-delete";
 import { candidateIdFor } from "./candidate-id";
-import { HighlightsJobStore, highlightsRoot, runsRoot, viewFromManifest, type HighlightsJobStoreSeam } from "./job-store";
+import { HighlightsJobStore, highlightsRoot, runsRoot, viewFromManifest } from "./job-store";
+import { hostedRunIsResumable, readHostedSidecar } from "../cantrip/hosted-sidecar";
 import { fetchModelList } from "./models";
 import { HighlightsRunIndex } from "./run-index";
 import { HighlightsRunner, readScan, readSignals } from "./runner";
@@ -173,6 +174,12 @@ export interface HighlightsServiceOptions {
    * start would refuse. Defaults to "the clips provider exists".
    */
   clipsScope?: () => boolean;
+  /**
+   * Whether a non-terminal hosted sidecar can be re-attached right now (a
+   * linked Cantrip grant). The startup watchdog skips such runs so the hosted
+   * orchestrator, not the local reconcile, owns their fate.
+   */
+  hostedResumable?: () => boolean;
   now?: () => number;
   log?: (message: string) => void;
 }
@@ -218,7 +225,7 @@ export interface HighlightsPendingRun {
 }
 
 export class HighlightsService {
-  private readonly store: HighlightsJobStoreSeam;
+  private readonly store: HighlightsJobStore;
   private readonly runner: HighlightsRunner;
   private readonly index: HighlightsRunIndex;
   private readonly sessions: SessionStore;
@@ -236,6 +243,7 @@ export class HighlightsService {
   private readonly clips?: ClipsProvider;
   private readonly uploads?: UploadsProvider;
   private readonly clipsScope: () => boolean;
+  private readonly hostedResumable: () => boolean;
   /** Each connection's model IDs, read once a session (#456). */
   private readonly modelLists = new Map<string, Promise<string[]>>();
   private readonly now: () => number;
@@ -277,6 +285,7 @@ export class HighlightsService {
     this.clips = options.clips;
     this.uploads = options.uploads;
     this.clipsScope = options.clipsScope ?? (() => options.clips !== undefined);
+    this.hostedResumable = options.hostedResumable ?? (() => false);
     this.log = options.log ?? (() => undefined);
   }
 
@@ -291,7 +300,7 @@ export class HighlightsService {
 
   listRuns(): HighlightsRunView[] {
     const brains = this.brains();
-    return this.store.listRuns().runs.map((run) => this.withAwaiting(run, brains));
+    return this.store.listRuns().runs.map((run) => this.withHosted(this.withAwaiting(run, brains)));
   }
 
   /**
@@ -351,6 +360,38 @@ export class HighlightsService {
   private withAwaiting(run: HighlightsRunView, brains: Record<HighlightsAgentStep, HighlightsBrain>): HighlightsRunView {
     const awaiting = this.awaitingFor(this.store.dirOf(run.runId), brains);
     return awaiting ? { ...run, awaitingAgent: awaiting } : run;
+  }
+
+  /**
+   * Merge the hosted sidecar's block into a run view. Additive only: every
+   * existing field is untouched. A run with no sidecar is returned as-is.
+   */
+  private withHosted(run: HighlightsRunView): HighlightsRunView {
+    const sidecar = readHostedSidecar(this.store.dirOf(run.runId));
+    if (!sidecar) return run;
+    return {
+      ...run,
+      hosted: {
+        jobId: sidecar.jobId ?? "",
+        stage: sidecar.stage,
+        detail: sidecar.detail,
+      },
+    };
+  }
+
+  /** The store the hosted orchestrator writes through (same runs, same manifests). */
+  hostedStore(): HighlightsJobStore {
+    return this.store;
+  }
+
+  /** The media runner the hosted prep uses (same ffmpeg/probe seam as the local pipeline). */
+  hostedMedia(): MediaRunner {
+    return this.media;
+  }
+
+  /** The one derivation a local start door uses for a recording's start time. */
+  hostedFileSource(sourcePath: string): JobSource {
+    return this.runner.fileSourceFor(sourcePath);
   }
 
   /** The brain each judgment step uses right now. */
@@ -424,7 +465,7 @@ export class HighlightsService {
   getRun(runId: string): HighlightsRunView {
     const manifest = this.store.read(runId);
     if (!manifest) throw new Error("That run could not be found.");
-    return this.withAwaiting(viewFromManifest(manifest), this.brains());
+    return this.withHosted(this.withAwaiting(viewFromManifest(manifest), this.brains()));
   }
 
   /** Cancel a running run. A park dies with the run it was waiting in, whether or not the run was still going. */
@@ -3510,7 +3551,14 @@ export class HighlightsService {
    * `reconcileInterruptedRuns` alone, so a close never triggers a sweep.
    */
   async reconcileAtStartup(): Promise<number> {
-    const reconciled = await this.store.reconcileInterruptedRuns({ force: true });
+    const reconciled = await this.store.reconcileInterruptedRuns({
+      force: true,
+      // A parked hosted run is owned by the orchestrator when a grant is loaded:
+      // it re-attaches and reads the job from the server instead of being
+      // marked interrupted. Without a grant the run cannot resume, so it takes
+      // the ordinary interrupted path.
+      skip: (runId) => this.hostedResumable() && hostedRunIsResumable(this.store.dirOf(runId)),
+    });
     await this.sweepCleanup();
     return reconciled;
   }

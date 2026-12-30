@@ -51,6 +51,7 @@ describe("Stream Cleric hosting card", () => {
       linkedAt: "2026-12-30T12:00:00.000Z",
       subscription: { tier: "basic", status: "active", counts: { jobsRemaining: 3 } },
       reachable: true,
+      hostedJobsEntitled: false,
       notice: null,
     });
     expect(html).toContain("Studio PC");
@@ -72,6 +73,7 @@ describe("Stream Cleric hosting card", () => {
       linkedAt: "2026-12-30T12:00:00.000Z",
       subscription: { tier: "basic", status: "active", counts: null },
       reachable: true,
+      hostedJobsEntitled: false,
       notice: null,
     });
     expect(html).toContain("Plan: basic · active");
@@ -87,6 +89,7 @@ describe("Stream Cleric hosting card", () => {
       linkedAt: "2026-12-30T12:00:00.000Z",
       subscription: null,
       reachable: false,
+      hostedJobsEntitled: false,
       notice: "This install was disconnected from the Cantrip account.",
     });
     expect(html).toContain("reach Cantrip right now.");

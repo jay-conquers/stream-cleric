@@ -51,9 +51,205 @@ export type CantripStatus =
       scopes: string[];
       linkedAt: string;
       subscription: CantripSubscription | null;
+      /**
+       * Whether this plan can start a hosted highlights job. The server is
+       * still the authority; this is what lets the start area offer the
+       * destination without a dead control.
+       */
+      hostedJobsEntitled: boolean;
       reachable: boolean;
       notice: string | null;
     };
+
+/**
+ * Hosted highlights entitlement, derived from the subscription summary.
+ *
+ * The ledger grants included counts for Max and for the highlights add-on, so
+ * the count is the signal, never a guess from the tier string. A plan in
+ * trialing, active, or past_due may run jobs; anything else may not. The
+ * server remains the authority: a preflight or submit refusal still surfaces
+ * by name.
+ */
+export function hostedJobsEntitled(subscription: CantripSubscription | null): boolean {
+  if (!subscription) return false;
+  const status = subscription.status?.trim().toLowerCase();
+  if (status !== "trialing" && status !== "active" && status !== "past_due") return false;
+  if (subscription.tier?.trim().toLowerCase() === "max") return true;
+  const included = subscription.counts?.includedGranted;
+  return typeof included === "number" && Number.isFinite(included) && included > 0;
+}
+
+/** One source as `/jobs/preflight` quotes it. Times are seconds in media-object time. */
+export interface CantripPreflightSource {
+  key: string;
+  freshOrKept: string;
+  mediaSeconds: number;
+  keptClaimRejected?: boolean;
+}
+
+/** The preflight quote: the server's own count, per source. */
+export interface CantripPreflightQuote {
+  quoteId: string;
+  countsNeeded: number;
+  sources: CantripPreflightSource[];
+  expiresAt: string | null;
+}
+
+/**
+ * The control plane's per-source job state. Counts are optional by contract;
+ * `chargedCounts` is the ledger's final word for the source.
+ */
+export interface CantripJobSourceState {
+  key: string;
+  state: string;
+  counts: Record<string, number> | null;
+  chargedCounts: Record<string, number> | null;
+}
+
+/** One job as `GET /jobs/:id` answers it. Fields this wave does not read are omitted. */
+export interface CantripJobView {
+  id: string;
+  status: string;
+  sources: CantripJobSourceState[];
+  countsCharged: number;
+  releasedCounts: number;
+  resultPrefix: string | null;
+  materialExpiresAt: string | null;
+  reportLines: string[];
+}
+
+/** One presigned PUT target from `POST /jobs/:id/uploads`. */
+export interface CantripUploadTarget {
+  key: string;
+  uploadUrl: string;
+  objectKey: string;
+}
+
+/** One source's candidates envelope location from `GET /jobs/:id/candidates`. */
+export interface CantripCandidatesSource {
+  key: string;
+  downloadUrl: string;
+  expiresAt: string | null;
+}
+
+export interface CantripCandidatesListing {
+  jobId: string;
+  sources: CantripCandidatesSource[];
+}
+
+/** The worker's candidates envelope, in media-object time. */
+export interface CantripCandidatesEnvelope {
+  protocol: number;
+  unitId: string;
+  jobId: string;
+  sourceKey: string;
+  stage: string;
+  transcript: { segments: EnvelopeTranscriptSegment[] };
+  scan: { peaks: unknown[]; silence: unknown[]; scenes: unknown[] };
+  candidates: { candidates: EnvelopeCandidate[]; quiet: boolean };
+}
+
+export interface EnvelopeTranscriptWord {
+  start: number;
+  end: number;
+  word: string;
+}
+
+export interface EnvelopeTranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+  words: EnvelopeTranscriptWord[];
+}
+
+export interface EnvelopeCandidate {
+  startSec: number;
+  endSec: number;
+  score: number;
+  reasons: { loudness: number; chat: number; events: number; keywords: number; shape?: number; scene?: number };
+  seeds: ("loudness" | "signal")[];
+  sourceKey?: string;
+  parts?: { startSec: number; endSec: number }[];
+}
+
+/** The hosted stages this wave renders, plus the control plane's terminal states. */
+export const HOSTED_STAGES = [
+  "preparing",
+  "awaiting-confirmation",
+  "uploading",
+  "transcribing",
+  "awaiting-selection",
+  "awaiting-ledger",
+  "returning",
+  "completed",
+  "failed",
+  "cancelled",
+  "expired",
+] as const;
+
+export type HostedStage = (typeof HOSTED_STAGES)[number];
+
+/** The run card's words for each hosted stage. */
+export const HOSTED_STAGE_LABELS: Record<HostedStage, string> = {
+  preparing: "Preparing segments",
+  "awaiting-confirmation": "Waiting for your start",
+  uploading: "Uploading segments to Cantrip",
+  transcribing: "Cantrip is transcribing",
+  "awaiting-selection": "Candidates ready to review",
+  "awaiting-ledger": "Waiting on the Cantrip ledger",
+  returning: "Cantrip is returning results",
+  completed: "Cantrip finished the job",
+  failed: "Cantrip reported a failure",
+  cancelled: "Cancelled on Cantrip",
+  expired: "The hosted job expired",
+};
+
+/** The additive hosted block a run view carries when a sidecar is present. */
+export interface HostedRunBlock {
+  /** Empty until the job is submitted. */
+  jobId: string;
+  stage: HostedStage;
+  detail: string;
+}
+
+/** One source in the start confirmation panel. */
+export interface HostedQuoteSource {
+  key: string;
+  /** `fresh` or `kept`, exactly as preflight named it. */
+  freshOrKept: string;
+  mediaSeconds: number;
+  keptClaimRejected?: boolean;
+  /** True when prep found no candidate moments, so this source needs no upload. */
+  quiet?: boolean;
+}
+
+/** The quote view the start panel shows, plus the prepared run it belongs to. */
+export interface HostedQuoteView {
+  runId: string;
+  quoteId: string;
+  countsNeeded: number;
+  sources: HostedQuoteSource[];
+  /** Sources prep found quiet; they are not uploaded and quote no counts. */
+  quietSources: string[];
+  totalUploadBytes: number;
+  /** Rough upload time in minutes at the assumed 10 Mbps uplink. */
+  roughUploadMinutes: number;
+  expiresAt: string | null;
+}
+
+/** The assumed uplink for the quote's rough upload estimate (bits per second). */
+export const HOSTED_UPLOAD_BITS_PER_SECOND = 10_000_000;
+
+/** Rough upload minutes for a byte count at `HOSTED_UPLOAD_BITS_PER_SECOND`. */
+export function hostedUploadMinutes(bytes: number): number {
+  const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  return (safe * 8) / HOSTED_UPLOAD_BITS_PER_SECOND / 60;
+}
+
+/** The input `app:cantrip-prepare-hosted` accepts: recording file paths, in order. */
+export interface HostedPrepareInput {
+  recordings: string[];
+}
 
 /**
  * The verification page may open only when it is https and its origin equals

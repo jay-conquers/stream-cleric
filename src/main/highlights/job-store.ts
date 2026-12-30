@@ -336,7 +336,7 @@ export interface HighlightsJobStoreSeam<
   read(runId: string): ReadResult;
   listRuns(): ListResult;
   discardRun(runId: string): Promise<void>;
-  reconcileInterruptedRuns(options?: { force?: boolean }): Promise<number>;
+  reconcileInterruptedRuns(options?: { force?: boolean; skip?: (runId: string) => boolean }): Promise<number>;
   dirOf(runId: string): string;
   isTombstoned(runId: string): boolean;
   tombstone(runId: string): void;
@@ -540,7 +540,7 @@ export class HighlightsJobStore implements HighlightsJobStoreSeam {
    * fresh), so every non-terminal manifest is interrupted regardless of how
    * recent its heartbeat was.
    */
-  async reconcileInterruptedRuns(options: { force?: boolean } = {}): Promise<number> {
+  async reconcileInterruptedRuns(options: { force?: boolean; skip?: (runId: string) => boolean } = {}): Promise<number> {
     let names: string[] = [];
     try {
       names = fs.readdirSync(this.root);
@@ -552,6 +552,7 @@ export class HighlightsJobStore implements HighlightsJobStoreSeam {
     for (const name of names) {
       const manifest = this.read(name);
       if (!manifest) continue;
+      if (options.skip?.(name)) continue;
       if (!options.force && now - manifest.heartbeat <= HEARTBEAT_STALE_MS) continue;
       if (manifest.report) {
         // An `interrupted` report is one this method just wrote, and it keeps

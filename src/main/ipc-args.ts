@@ -60,6 +60,33 @@ export function asCantripInstallLabel(value: unknown): string | undefined {
   return trimmed;
 }
 
+/**
+ * Arguments for `app:cantrip-prepare-hosted`. A list of recording file paths,
+ * in the order the person chose them. Anything else is refused here, before
+ * the orchestrator or the control plane sees it.
+ */
+export function asHostedPrepareInput(value: unknown): { recordings: string[] } {
+  const row = asRecord(value);
+  const recordings = row?.recordings;
+  if (!Array.isArray(recordings)) throw new Error("Choose at least one recording to process on Cantrip.");
+  const paths: string[] = [];
+  for (const item of recordings) {
+    if (typeof item !== "string") throw new Error("That recording cannot be used for a hosted run.");
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (!paths.includes(trimmed)) paths.push(trimmed);
+  }
+  if (paths.length === 0) throw new Error("Choose at least one recording to process on Cantrip.");
+  if (paths.length > 24) throw new Error("A hosted run can process at most 24 recordings.");
+  return { recordings: paths };
+}
+
+/** Arguments for `app:cantrip-confirm-hosted` and `app:cantrip-abandon-hosted`. */
+export function asHostedRunId(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) throw new Error("That hosted run could not be found.");
+  return value.trim();
+}
+
 /** Arguments for `app:send-chat`. A missing object sends nowhere extra; the runtime then defaults Twitch on. */
 export function asDestinations(value: unknown): { twitch?: boolean; youtube?: boolean; kick?: boolean } | undefined {
   const row = asRecord(value);

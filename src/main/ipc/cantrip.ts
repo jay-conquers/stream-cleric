@@ -1,8 +1,8 @@
 import type { WindowIpc } from "./types";
 import { handled } from "./guard";
-import { asCantripInstallLabel } from "../ipc-args";
+import { asCantripInstallLabel, asHostedPrepareInput, asHostedRunId } from "../ipc-args";
 
-/** Cantrip hosting: status, the device-grant connect flow, and local disconnect. */
+/** Cantrip hosting: status, the device-grant connect flow, local disconnect, and hosted file jobs. */
 export function registerCantripIpc(deps: WindowIpc): void {
   const { ipc, runtime } = deps;
   const on = handled(ipc);
@@ -11,4 +11,18 @@ export function registerCantripIpc(deps: WindowIpc): void {
   on("app:cantrip-cancel-connect", () => runtime.cantrip().cancelConnect());
   on("app:cantrip-disconnect", () => runtime.cantrip().disconnect());
   on("app:cantrip-dismiss-notice", () => runtime.cantrip().dismissNotice());
+  // Hosted highlights, stage 1: prepare (create a parked run and get a quote),
+  // confirm (submit, upload, poll, ingest), and abandon (discard the prepared
+  // run through the store's discard path).
+  on("app:cantrip-prepare-hosted", (input) => {
+    const parsed = asHostedPrepareInput(input);
+    if (!runtime.cantrip().isLinked()) throw new Error("Connect to Cantrip before starting a hosted run.");
+    return runtime.hosted().prepareHostedRun(parsed);
+  });
+  on("app:cantrip-confirm-hosted", async (runId) => {
+    const id = asHostedRunId(runId);
+    await runtime.hosted().confirmHostedRun(id);
+    return runtime.highlights().getRun(id);
+  });
+  on("app:cantrip-abandon-hosted", (runId) => runtime.hosted().abandonHostedRun(asHostedRunId(runId)));
 }
