@@ -48,7 +48,7 @@ export class OverlayAuthStore {
     // A malformed stored JSON or a secret of the wrong shape reads as missing,
     // so a fresh root is generated and persisted (same posture as McpStore's load).
     this.secret = loaded ?? randomBytes(32).toString("base64url");
-    this.key = deriveKey(this.secret);
+    this.key = deriveOverlayTicketKey(this.secret);
     this.currentSigner = createTicketSigner(this.key);
     this.persisted = !generated;
     if (!generated) {
@@ -120,7 +120,7 @@ export class OverlayAuthStore {
       const next = randomBytes(32).toString("base64url");
       await writePrivateJson(this.file, { version: 1, secret: next });
       this.secret = next;
-      this.key = deriveKey(next);
+      this.key = deriveOverlayTicketKey(next);
       this.currentSigner = createTicketSigner(this.key);
     });
   }
@@ -137,8 +137,12 @@ export class OverlayAuthStore {
   }
 }
 
-/** `HMAC-SHA256(rootSecret, "stream-cleric/overlay-ticket-key/v1")`. */
-function deriveKey(secret: string): Buffer {
+/**
+ * `HMAC-SHA256(secret, "stream-cleric/overlay-ticket-key/v1")`. Shared by the
+ * desktop store (its root secret) and hosted mode (its signer key), so both
+ * modes derive the ticket-signing key from the exact same string-to-key rule.
+ */
+export function deriveOverlayTicketKey(secret: string): Buffer {
   return createHmac("sha256", secret).update(KEY_CONTEXT).digest();
 }
 

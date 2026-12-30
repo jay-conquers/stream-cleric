@@ -13,6 +13,12 @@ import { widgetNavigationAllowed } from "../shared/widget-sandbox";
 import { PATH_SCOPE, SOCKET_SESSION_CAP_S, SOCKET_TICKET_TTL_S, type Scope, type TicketClaims, type TicketSigner } from "./overlay-tickets";
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+/**
+ * A fixed base used only to parse request paths. The request URL is always
+ * origin-form (`/…`), so the base contributes no authority; a fixed value keeps
+ * parsing safe even when a hosted bind is an IPv6 literal.
+ */
+const URL_BASE = "http://127.0.0.1";
 const MAX_CLIENTS = 40;
 /** Per-scope live-client caps (design §7). The three chat paths share the `chat` cap. */
 const SCOPE_CAP: Record<Scope, number> = {
@@ -72,7 +78,20 @@ export interface OverlayServerAuth {
    * without it refuses key fetches.
    */
   verifyRootKey?: (presented: string) => boolean;
+  /**
+   * Hosted claim-ticket verification (Phase 3 design §3.3). Present only on
+   * a hosted runtime; a document fetch's `?claim=` is admitted through it.
+   * Desktop construction omits it, so `?claim=` admits nothing.
+   */
+  verifyClaimTicket?: (token: string) => TicketClaims | null;
 }
+
+/**
+ * The outer connection guard (design §4). Loopback is the desktop posture; a
+ * hosted tenant behind the gateway cannot pass a loopback check, so its runtime
+ * substitutes a guard tightened to the tenant's own public hostname.
+ */
+export type OverlayGuard = { mode: "loopback" } | { mode: "hosted"; publicHostname: string };
 
 /**
  * Loopback HTTP + WebSocket server.
@@ -81,7 +100,7 @@ export interface OverlayServerAuth {
  */
 export class OverlayServer {
   port = 0;
-  readonly host = "127.0.0.1";
+  readonly host: string;
   private httpServer: http.Server | null = null;
   private closing = false;
   private clients = new Set<WsClient>();
@@ -99,17 +118,20 @@ export class OverlayServer {
   private readonly livenessMs: number;
   private readonly nowMs: () => number;
   private readonly auth: OverlayServerAuth;
+  private readonly guard: OverlayGuard;
   /** Probe timestamps per path, for the `/overlay/socket-status` budget (#848). */
   private readonly probeHits = new Map<string, number[]>();
 
   constructor(
     private readonly recent: () => ChatMessage[],
     private readonly log: Logger,
-    options: { livenessMs?: number; nowMs?: () => number; auth: OverlayServerAuth },
+    options: { livenessMs?: number; nowMs?: () => number; auth: OverlayServerAuth; host?: string; guard?: OverlayGuard },
   ) {
     this.livenessMs = options.livenessMs ?? LIVENESS_PING_MS;
     this.nowMs = options.nowMs ?? (() => Date.now());
     this.auth = options.auth;
+    this.host = options.host ?? "127.0.0.1";
+    this.guard = options.guard ?? { mode: "loopback" };
   }
 
   registerRoute(method: string, pathname: string, handler: RouteHandler): void {
@@ -418,7 +440,7 @@ export class OverlayServer {
         sendText(res, 400, "Bad request");
         return;
       }
-      const url = new URL(raw, `http://${this.host}`);
+      const url = new URL(raw, URL_BASE);
       const method = (req.method ?? "GET").toUpperCase();
       if (method === "OPTIONS") {
         res.writeHead(204, { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
@@ -472,6 +494,13 @@ export class OverlayServer {
   }
 
   private allowRequest(req: IncomingMessage, res: ServerResponse): boolean {
+    if (this.guard.mode === "hosted") {
+      if (!this.hostedGuardAllows(req)) {
+        sendText(res, 403, "Forbidden");
+        return false;
+      }
+      return true;
+    }
     const host = typeof req.headers.host === "string" ? req.headers.host : undefined;
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
     if (!isLoopbackHost(host)) {
@@ -483,7 +512,7 @@ export class OverlayServer {
     const method = (req.method ?? "GET").toUpperCase();
     let pathname = "/";
     try {
-      pathname = new URL(req.url ?? "/", `http://${this.host}`).pathname;
+      pathname = new URL(req.url ?? "/", URL_BASE).pathname;
     } catch {
       pathname = "/";
     }
@@ -493,6 +522,23 @@ export class OverlayServer {
       return false;
     }
     return true;
+  }
+
+  /**
+   * Hosted outer guard (design §4.1): the Host header's hostname must be the
+   * tenant's public overlay hostname (any port ignored), and an Origin, when
+   * present, must be exactly `https://<publicHostname>`. An absent Origin is
+   * allowed. Credential verification remains the actual gate on every route;
+   * this replaces the loopback check, which can never pass behind the gateway.
+   */
+  private hostedGuardAllows(req: IncomingMessage): boolean {
+    if (this.guard.mode !== "hosted") return true;
+    const publicHostname = this.guard.publicHostname.toLowerCase();
+    const host = typeof req.headers.host === "string" ? req.headers.host : undefined;
+    if (!host || hostnameOf(host) !== publicHostname) return false;
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+    if (origin === undefined) return true;
+    return origin.toLowerCase() === `https://${publicHostname}`;
   }
 
   private upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
@@ -523,14 +569,20 @@ export class OverlayServer {
     }
     const host = typeof req.headers.host === "string" ? req.headers.host : undefined;
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-    if (!isLoopbackHost(host) || !isAllowedOverlayOrigin(origin, this.port)) {
+    if (this.guard.mode === "hosted") {
+      if (!this.hostedGuardAllows(req)) {
+        socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 9\r\n\r\nForbidden");
+        socket.destroy();
+        return;
+      }
+    } else if (!isLoopbackHost(host) || !isAllowedOverlayOrigin(origin, this.port)) {
       socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 9\r\n\r\nForbidden");
       socket.destroy();
       return;
     }
     // §5's pinned order is the only order: Host/Origin → path whitelist → WS
     // headers → ticket → per-scope cap → global cap → 101.
-    const url = new URL(req.url ?? "/", `http://${this.host}`);
+    const url = new URL(req.url ?? "/", URL_BASE);
     const scope = PATH_SCOPE.get(url.pathname) ?? null;
     if (!scope) {
       socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
@@ -656,6 +708,17 @@ export class OverlayServer {
     }
     for (const listener of this.openListeners) listener(url.pathname, info);
   }
+}
+
+/** The hostname from a `Host` header, lowercased, with any port removed. */
+function hostnameOf(hostHeader: string): string {
+  const value = hostHeader.trim().toLowerCase();
+  if (value.startsWith("[")) {
+    const end = value.indexOf("]");
+    return end === -1 ? value : value.slice(0, end + 1);
+  }
+  const colon = value.indexOf(":");
+  return colon === -1 ? value : value.slice(0, colon);
 }
 
 function frameLayoutId(event: unknown): string {

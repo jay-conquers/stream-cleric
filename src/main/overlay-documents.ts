@@ -130,6 +130,23 @@ export function authenticateDocument(input: {
 }): DocumentAuthResult {
   const auth = input.server.overlayAuth;
 
+  // Hosted claim admission (design §3.3). Evaluated before the key/doc
+  // branches: with a claim verifier wired, a `claim` parameter is the claim
+  // credential and a failure is decisive — never a fall-through to a key or doc
+  // fetch in the same request. Desktop wiring has no verifier, so `claim`
+  // admits nothing and today's behavior is unchanged.
+  if (auth.verifyClaimTicket) {
+    const claim = input.url.searchParams.get("claim");
+    if (claim !== null) {
+      const claims = auth.verifyClaimTicket(claim);
+      if (!claims) return DENIED;
+      // A verified claim substitutes exactly the key-verified fetch's ticket
+      // set and bindings.
+      const bindings = keyBindings(input.url, input.dir, input.guard);
+      return { ok: true, tickets: mintPageTickets(auth.signer(), input.page, bindings), bindings };
+    }
+  }
+
   const key = input.url.searchParams.get("key");
   if (key !== null) {
     if (!auth.verifyRootKey?.(key)) return DENIED;
