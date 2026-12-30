@@ -121,6 +121,7 @@ export class WorkerRunner {
     else runSignal.addEventListener("abort", forwardRunAbort, { once: true });
 
     let leaseLost = false;
+    let completedCheckpointTried = false;
     const startedAt = this.now();
     const metering = this.baseMetering(lease);
     const stopHeartbeat = this.armHeartbeat(lease, () => {
@@ -143,12 +144,20 @@ export class WorkerRunner {
       if (leaseLost || runSignal.aborted) return;
       metering.wallSeconds = secondsBetween(startedAt, this.now());
       metering.outcome = "completed";
+      completedCheckpointTried = true;
       await this.jobService.checkpoint(lease.unitId, { status: "completed", metering });
       this.log(`worker unit ${lease.unitId} completed (${lease.stage}, attempt ${lease.attempt})`);
     } catch (err) {
       stopHeartbeat();
       if (leaseLost || runSignal.aborted || isLeaseLostError(err)) {
         this.log(`worker unit ${lease.unitId} stopped: the lease was lost`);
+        return;
+      }
+      // A completed checkpoint that failed for a non-lease reason is a service
+      // problem, not a unit failure. Recording a `failed` checkpoint on top of
+      // it would contradict the work that already succeeded.
+      if (completedCheckpointTried) {
+        this.log(`worker unit ${lease.unitId} completion checkpoint failed: ${messageOf(err)}`);
         return;
       }
       metering.wallSeconds = secondsBetween(startedAt, this.now());
