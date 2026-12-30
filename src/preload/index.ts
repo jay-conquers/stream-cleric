@@ -313,6 +313,9 @@ const api: StreamClericApi = {
   cantripCancelConnect: () => invoke("app:cantrip-cancel-connect"),
   cantripDisconnect: () => invoke("app:cantrip-disconnect"),
   cantripDismissNotice: () => invoke("app:cantrip-dismiss-notice"),
+  cantripPrepareHosted: (input) => invoke("app:cantrip-prepare-hosted", input),
+  cantripConfirmHosted: (runId) => invoke("app:cantrip-confirm-hosted", runId),
+  cantripAbandonHosted: (runId) => invoke("app:cantrip-abandon-hosted", runId),
 };
 
 contextBridge.exposeInMainWorld(brand.bridgeGlobal, api);

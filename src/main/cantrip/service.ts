@@ -16,7 +16,7 @@
  */
 
 import os from "node:os";
-import { verificationUrlProblem, type CantripStatus, type CantripSubscription } from "../../shared/cantrip";
+import { hostedJobsEntitled, verificationUrlProblem, type CantripStatus, type CantripSubscription } from "../../shared/cantrip";
 import { redactError } from "../../shared/redact";
 import type { ConfigGuard } from "../../shared/config-guard";
 import { CantripApiError, CantripClient, CantripTokenManager, cantripBaseUrl, type CantripDeviceToken } from "./client";
@@ -74,7 +74,18 @@ export class CantripService {
     this.openExternal = options.openExternal;
     this.log = options.log ?? (() => undefined);
     const fetchImpl = options.fetchImpl ?? fetch;
-    this.client = new CantripClient({ baseUrl: this.baseUrl, fetchImpl });
+    this.client = new CantripClient({
+      baseUrl: this.baseUrl,
+      fetchImpl,
+      // Job routes get their bearer through the one token manager. The refresh
+      // token stays in this service's grant (and the vault); the client never
+      // sees it stored.
+      accessToken: async () => {
+        const grant = this.grant;
+        if (!grant) throw new Error("Cantrip is not connected.");
+        return (await this.tokens.get(grant.refreshToken)).accessToken;
+      },
+    });
     this.tokens = new CantripTokenManager(this.client, this.now);
     this.store = new CantripGrantStore(options.configDir, options.guard);
     this.loadGrant();
@@ -167,6 +178,16 @@ export class CantripService {
     this.cancelled = true;
   }
 
+  /** Whether a grant is loaded right now. Synchronous; used by startup recovery. */
+  isLinked(): boolean {
+    return this.state.state === "linked" && this.grant !== null;
+  }
+
+  /** The typed job client the hosted orchestrator drives. Token custody stays here. */
+  jobClient(): CantripClient {
+    return this.client;
+  }
+
   private loadGrant(): void {
     const grant = this.store.load();
     const notice = this.store.notice();
@@ -183,6 +204,7 @@ export class CantripService {
       scopes: grant.scopes,
       linkedAt: grant.linkedAt,
       subscription: null,
+      hostedJobsEntitled: false,
       reachable: true,
       notice: this.notice,
     };
@@ -252,6 +274,7 @@ export class CantripService {
       scopes: grant.scopes,
       linkedAt: grant.linkedAt,
       subscription: null,
+      hostedJobsEntitled: false,
       reachable: true,
       notice: null,
     };
@@ -302,6 +325,7 @@ export class CantripService {
           scopes: this.grant?.scopes ?? current.scopes,
           linkedAt: this.grant?.linkedAt ?? current.linkedAt,
           subscription: this.subscription,
+          hostedJobsEntitled: hostedJobsEntitled(this.subscription),
           reachable: this.reachable,
           notice: this.notice,
         };

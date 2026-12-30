@@ -2420,3 +2420,26 @@ label.stacked-field textarea { resize: vertical; }
 @media (max-width: 720px) {
   .highlight-preview { width: 100%; }
 }
+
+/* The hosted start's destination choice (Wave 5.3). Two plain radios beside the
+   start control; it renders only when Cantrip can take the run. */
+.dash-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0;
+  padding: 0;
+  border: 0;
+}
+.dash-choice legend {
+  color: var(--muted);
+  font-size: 13px;
+}
+.dash-choice label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 14px;
+}

@@ -8,6 +8,7 @@
 
 import type { HighlightsAwaiting } from "./highlights-awaiting";
 import type { ContentStartRecord } from "./highlights-content-start";
+import type { HostedRunBlock } from "./cantrip";
 import type { WhisperModelName } from "./whisper-release";
 
 /**
@@ -670,6 +671,11 @@ export interface HighlightsRunView {
    * `status` are unaffected by a park.
    */
   awaitingAgent?: HighlightsAwaiting[];
+  /**
+   * The hosted job's live stage, sourced from the run's `hosted.json` sidecar
+   * (Wave 5.3). Absent for an ordinary local run. Additive only.
+   */
+  hosted?: HostedRunBlock;
 }
 
 /**

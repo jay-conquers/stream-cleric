@@ -27,8 +27,10 @@ import { decideHighlightsPicking } from "../../shared/highlights-picking";
 import type { HighlightsAwaiting } from "../../shared/highlights-awaiting";
 import type { HighlightsReviewView } from "../../shared/highlights-review";
 import { plainIpcError } from "../../shared/ipc-error";
+import { HOSTED_STAGE_LABELS, type CantripStatus, type HostedQuoteView } from "../../shared/cantrip";
 import { api } from "../api";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Modal } from "./Modal";
 
 const STATUS_LABELS: Record<HighlightsRunView["status"], string> = {
   running: "Running",
@@ -455,6 +457,103 @@ function PastStreamRow({ session, busy, multi, selected, onStart, onOpen, onTogg
   );
 }
 
+/**
+ * The start area's destination choice. It renders only when Cantrip can take
+ * the run; the parent leaves the shipped start area untouched otherwise.
+ */
+export function HighlightsDestination({
+  destination,
+  onChange,
+}: {
+  destination: "pc" | "cantrip";
+  onChange: (next: "pc" | "cantrip") => void;
+}) {
+  return (
+    <fieldset className="dash-choice" data-testid="highlights-destination">
+      <legend>Process on:</legend>
+      <label>
+        <input
+          type="radio"
+          name="highlights-destination"
+          value="pc"
+          checked={destination === "pc"}
+          onChange={() => onChange("pc")}
+        />{" "}
+        This PC
+      </label>
+      <label>
+        <input
+          type="radio"
+          name="highlights-destination"
+          value="cantrip"
+          checked={destination === "cantrip"}
+          onChange={() => onChange("cantrip")}
+        />{" "}
+        Cantrip
+      </label>
+    </fieldset>
+  );
+}
+
+/**
+ * The hosted start's confirmation panel (Wave 5.3). It states what Cantrip
+ * quoted, per source, before anything uploads: fresh vs kept, the count total,
+ * the bundle size, and a clearly labelled rough upload time.
+ */
+export function HostedQuotePanel({
+  quote,
+  busy,
+  error,
+  onStart,
+  onCancel,
+}: {
+  quote: HostedQuoteView;
+  busy: boolean;
+  error: string;
+  onStart: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Modal labelledBy="hosted-quote-title" testId="hosted-quote">
+      <h2 id="hosted-quote-title">Process on Cantrip?</h2>
+      <p className="form-note">
+        Cantrip will transcribe these segments and find the moments. Only the cut segments upload — never the full recording.
+      </p>
+      <ul className="hits" data-testid="hosted-quote-sources">
+        {quote.sources.map((source) => (
+          <li key={source.key}>
+            <span>
+              <strong>{source.key}</strong>{" "}
+              {source.quiet
+                ? "Quiet — no candidate moments, so nothing uploads"
+                : `${source.freshOrKept} · ${formatFootage(source.mediaSeconds)} of media`}
+              {source.keptClaimRejected ? " · kept claim rejected, so it counts as fresh" : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="count" data-testid="hosted-quote-counts">
+        {quote.countsNeeded} count{quote.countsNeeded === 1 ? "" : "s"} needed
+      </p>
+      <p className="count" data-testid="hosted-quote-upload">
+        Upload size: {formatSize(quote.totalUploadBytes)}
+      </p>
+      <p className="form-note" data-testid="hosted-quote-time">
+        Rough upload time: about {quote.roughUploadMinutes < 0.1 ? "under 0.1" : quote.roughUploadMinutes.toFixed(1)} minutes at an assumed 10 Mbps uplink.
+      </p>
+      {error ? <p className="form-error" data-testid="hosted-quote-error">{error}</p> : null}
+      <div className="form-actions">
+        <button type="button" className="ghost" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+        <button type="button" className="primary" data-testid="hosted-quote-start" onClick={onStart} disabled={busy}>
+          {busy ? "Starting…" : "Start"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 /** One run. The main area selects it; Cancel, Retry, and Discard sit beside it, never inside it. */
 export function HighlightRunCard({
   run,
@@ -502,6 +601,11 @@ export function HighlightRunCard({
           </span>
         ) : null}
         {running && run.stepDetail ? <span className="form-note" data-testid={`highlight-detail-${run.runId}`}>{run.stepDetail}</span> : null}
+        {run.hosted ? (
+          <span className="form-note" data-testid={`highlight-hosted-${run.runId}`}>
+            {HOSTED_STAGE_LABELS[run.hosted.stage]}{run.hosted.detail ? ` · ${run.hosted.detail}` : ""}
+          </span>
+        ) : null}
         {run.report ? (
           <span className="form-note" data-testid={`highlight-report-${run.runId}`}>{run.report.summary}</span>
         ) : null}
@@ -1842,6 +1946,12 @@ export function HighlightsView({
   const [candidatesErrorRunId, setCandidatesErrorRunId] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const [starting, setStarting] = useState(false);
+  const [cantrip, setCantrip] = useState<CantripStatus | null>(null);
+  const [destination, setDestination] = useState<"pc" | "cantrip">("pc");
+  const [hostedQuote, setHostedQuote] = useState<HostedQuoteView | null>(null);
+  const [hostedPreparing, setHostedPreparing] = useState(false);
+  const [hostedBusy, setHostedBusy] = useState(false);
+  const [hostedError, setHostedError] = useState("");
   const [discardRunId, setDiscardRunId] = useState<string | null>(null);
   const [confirmSourceDelete, setConfirmSourceDelete] = useState(false);
   const [autoOfferOpen, setAutoOfferOpen] = useState(() => !highlights.autoPrepare && !highlights.autoPrepareOfferSeen);
@@ -1911,6 +2021,31 @@ export function HighlightsView({
       unsubscribe();
     };
   }, []);
+
+  // The hosted destination is offered only when Cantrip is linked and the plan
+  // can run jobs. The server stays the authority; this just avoids a dead
+  // control. A test bridge that predates the channel simply leaves it hidden.
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge?.cantripStatus) return;
+    let stop = false;
+    void bridge.cantripStatus().then((next) => {
+      if (!stop) setCantrip(next);
+    }).catch(() => undefined);
+    return () => {
+      stop = true;
+    };
+  }, []);
+
+  // The hosted destination is file-source only in this wave. A VOD or mixed
+  // selection, or a plan that is not entitled, resolves to this PC in render;
+  // the choice is hidden and no dead control or apology copy shows.
+  const cantripLinked = cantrip?.state === "linked" && cantrip.hostedJobsEntitled;
+  const fileSelectionOnly = multiSelect
+    ? selectedPaths.length > 0 && selectedSessionIds.length === 0
+    : Boolean(selectedSource);
+  const showDestination = Boolean(cantripLinked) && fileSelectionOnly;
+  const hostedDestination = showDestination && destination === "cantrip" ? "cantrip" : "pc";
 
   // The Ask connections are read once per visit. A profile or key saved later is
   // picked up by the service on the next call; the next visit shows it here.
@@ -2329,9 +2464,70 @@ export function HighlightsView({
     });
   }
 
+  /**
+   * Prepare a hosted run and show Cantrip's quote. Nothing uploads until the
+   * person presses Start in the panel.
+   */
+  function startHosted(recordings: string[]): void {
+    const bridge = api();
+    if (!bridge?.cantripPrepareHosted) return;
+    setHostedPreparing(true);
+    setError("");
+    setHostedError("");
+    void bridge.cantripPrepareHosted({ recordings }).then((quote) => {
+      setHostedPreparing(false);
+      setHostedQuote(quote);
+    }).catch((err: unknown) => {
+      setHostedPreparing(false);
+      setError(plainIpcError(err, "Cantrip could not quote this run."));
+    });
+  }
+
+  function confirmHosted(): void {
+    const bridge = api();
+    const quote = hostedQuote;
+    if (!bridge?.cantripConfirmHosted || !quote) return;
+    setHostedBusy(true);
+    setHostedError("");
+    void bridge.cantripConfirmHosted(quote.runId).then((run) => {
+      setHostedBusy(false);
+      setHostedQuote(null);
+      setSelectedRunId(run.runId);
+      setSelectedPaths([]);
+      setSelectedSessionIds([]);
+      setMultiSelect(false);
+    }).catch((err: unknown) => {
+      setHostedBusy(false);
+      setHostedError(plainIpcError(err, "The hosted run could not be started."));
+    });
+  }
+
+  function cancelHosted(): void {
+    const bridge = api();
+    const quote = hostedQuote;
+    if (!quote) return;
+    if (!bridge?.cantripAbandonHosted) {
+      setHostedQuote(null);
+      return;
+    }
+    setHostedBusy(true);
+    void bridge.cantripAbandonHosted(quote.runId).then(() => {
+      setHostedBusy(false);
+      setHostedQuote(null);
+    }).catch((err: unknown) => {
+      setHostedBusy(false);
+      setHostedQuote(null);
+      setError(plainIpcError(err, "The prepared run could not be discarded."));
+    });
+  }
+
   function startRun(): void {
     const bridge = api();
     if (!bridge || !selectedSource) return;
+    if (hostedDestination === "cantrip") {
+      startHosted([selectedSource]);
+      return;
+    }
     setStarting(true);
     setError("");
     // The start resolves with the run's id as soon as the run is created; the
@@ -2391,6 +2587,11 @@ export function HighlightsView({
   function startCompilation(): void {
     const bridge = api();
     if (!bridge?.highlightsStartCompilation) return;
+    if (hostedDestination === "cantrip") {
+      setCompilationConfirm(false);
+      startHosted(selectedPaths);
+      return;
+    }
     const input: CompilationStartInput = {
       recordings: selectedPaths,
       sessions: selectedSessionIds,
@@ -3113,14 +3314,17 @@ export function HighlightsView({
             ) : null}
             {!multiSelect ? (
               <>
+                {showDestination ? (
+                  <HighlightsDestination destination={hostedDestination} onChange={setDestination} />
+                ) : null}
                 <button
                   type="button"
                   className="primary"
                   data-testid="highlights-start"
-                  disabled={!selectedSource || starting}
+                  disabled={!selectedSource || starting || hostedPreparing}
                   onClick={startRun}
                 >
-                  {starting ? "Starting…" : "Analyze recording"}
+                  {starting || hostedPreparing ? "Starting…" : "Analyze recording"}
                 </button>
                 {!selectedSource ? <p className="form-note">Choose a recording above.</p> : null}
               </>
@@ -3177,14 +3381,20 @@ export function HighlightsView({
               This stream appears twice. The same moments would be offered once, and its clips would be fetched under both sources.
             </p>
           ) : null}
+          {showDestination ? (
+            <HighlightsDestination destination={hostedDestination} onChange={setDestination} />
+          ) : null}
           <button
             type="button"
             className="primary"
             data-testid="highlights-start-compilation"
-            disabled={selectedStreamCount === 0 || startingCompilation}
-            onClick={() => setCompilationConfirm(true)}
+            disabled={selectedStreamCount === 0 || startingCompilation || hostedPreparing}
+            onClick={() => {
+              if (hostedDestination === "cantrip") startHosted(selectedPaths);
+              else setCompilationConfirm(true);
+            }}
           >
-            {startingCompilation ? "Starting…" : "Start compilation"}
+            {startingCompilation || hostedPreparing ? "Starting…" : "Start compilation"}
           </button>
         </div>
       ) : null}
@@ -3459,6 +3669,15 @@ export function HighlightsView({
         />
       ) : null}
 
+      {hostedQuote ? (
+        <HostedQuotePanel
+          quote={hostedQuote}
+          busy={hostedBusy}
+          error={hostedError}
+          onStart={confirmHosted}
+          onCancel={cancelHosted}
+        />
+      ) : null}
       {confirmSourceDelete ? (
         <ConfirmDialog
           title="Delete the source recording after export?"

@@ -27,6 +27,7 @@ import { RuntimeBot } from "./runtime-bot";
 import { listInstalledPackages } from "./widget-packages";
 import { HighlightsService } from "./highlights/service";
 import { CantripService } from "./cantrip/service";
+import { HostedRunOrchestrator } from "./cantrip/hosted";
 import { askHighlightsConnections } from "./highlights/connections";
 import { uploadsProvider } from "./highlights/upload";
 import { CLIPS_SCOPE } from "../shared/scopes";
@@ -180,6 +181,7 @@ export class Runtime extends RuntimeBot {
   private mcpConfirm: McpConfirmer = async () => "deny";
   private highlightsService: HighlightsService | null = null;
   private cantripService: CantripService | null = null;
+  private hostedOrchestrator: HostedRunOrchestrator | null = null;
   /** The updater's own session, attached once index.ts builds it. Reads and the auto-check write only. */
   private updateSession: { screen(): UpdateScreen; setAutoCheck(on: boolean, source?: "ui" | "mcp" | "app"): Promise<UpdateScreen> } | null = null;
 
@@ -249,6 +251,7 @@ export class Runtime extends RuntimeBot {
           const auth = this.auth.state();
           return auth.loggedIn && !auth.missingScopes.includes(CLIPS_SCOPE);
         },
+        hostedResumable: () => this.cantrip().isLinked(),
         uploads: uploadsProvider({
           connected: () => this.youtubeSend.uploadsConnected(),
           canUpload: () => this.youtubeSend.uploadsCanUpload(),
@@ -276,6 +279,26 @@ export class Runtime extends RuntimeBot {
       });
     }
     return this.cantripService;
+  }
+
+  /**
+   * The hosted highlights orchestrator: it creates ordinary runs through the
+   * highlights store, drives the Cantrip job routes through the connect
+   * service's typed client, and parks progress in `hosted.json`.
+   */
+  hosted(): HostedRunOrchestrator {
+    if (!this.hostedOrchestrator) {
+      const highlights = this.highlights();
+      this.hostedOrchestrator = new HostedRunOrchestrator({
+        store: highlights.hostedStore(),
+        media: highlights.hostedMedia(),
+        client: this.cantrip().jobClient(),
+        createRun: (sourcePaths) => highlights.createHostedRun(sourcePaths),
+        settings: () => this.settings.load().highlights,
+        log: (message) => this.log.warn(message),
+      });
+    }
+    return this.hostedOrchestrator;
   }
 
   /**
@@ -335,6 +358,12 @@ export class Runtime extends RuntimeBot {
     this.syncTips();
     this.noteSoundTimers();
     this.mcp().attach();
+    // Hosted runs parked by a previous process re-attach here: the server is
+    // the source of truth. Fire-and-forget so a slow network never delays app
+    // start; the startup reconcile skips their non-terminal sidecars.
+    void this.hosted().reattachHostedRuns().catch((err: unknown) => {
+      this.log.warn(`hosted: re-attach failed: ${redactError(err)}`);
+    });
     this.log.info(`${brand.slug} started`, {
       version: this.version,
       overlayPort: port,
@@ -346,6 +375,7 @@ export class Runtime extends RuntimeBot {
   async stop(): Promise<void> {
     this.stopTips();
     this.cantripService?.stop();
+    this.hostedOrchestrator?.stop();
     this.disarmStreamPoll();
     this.disarmViewerPoll();
     this.disarmChatterPoll();

@@ -289,6 +289,9 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:cantrip-cancel-connect",
     "app:cantrip-disconnect",
     "app:cantrip-dismiss-notice",
+    "app:cantrip-prepare-hosted",
+    "app:cantrip-confirm-hosted",
+    "app:cantrip-abandon-hosted",
   ],
 };
 
@@ -322,7 +325,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(250);
+    expect(seen.size).toBe(253);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

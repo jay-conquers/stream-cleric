@@ -45,7 +45,7 @@ import type { PoolCollection, PoolEntry, PoolMaterial, PoolRunState } from "./hi
 import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
 import type { DraftTitlesOutcome, HighlightsProposal, ProposeSelectionOutcome } from "./highlights-proposal";
 import type { HighlightsReviewView, HighlightsPublishResult } from "./highlights-review";
-import type { CantripStatus } from "./cantrip";
+import type { CantripStatus, HostedPrepareInput, HostedQuoteView } from "./cantrip";
 import type {
   AppEvent,
   AppSnapshot,
@@ -548,4 +548,10 @@ export interface StreamClericApi {
   cantripDisconnect(): Promise<CantripStatus>;
   /** Clear the one-shot notice. */
   cantripDismissNotice(): Promise<CantripStatus>;
+  /** Prepare a hosted file-source run: create the parked run, prep, and quote. */
+  cantripPrepareHosted(input: HostedPrepareInput): Promise<HostedQuoteView>;
+  /** Confirm the quote: submit, upload the bundles, poll, and ingest candidates. */
+  cantripConfirmHosted(runId: string): Promise<HighlightsRunView>;
+  /** Abandon a prepared hosted run and discard it. */
+  cantripAbandonHosted(runId: string): Promise<void>;
 }
