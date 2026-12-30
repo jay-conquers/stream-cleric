@@ -1065,7 +1065,13 @@ describe("Highlights view", () => {
     await act(async () => {
       button?.click();
     });
-    const title = page.querySelector<HTMLButtonElement>('[data-testid="highlights-title-option-0"]');
+    // #939: the one draft call's results land in their own sections, not a shared block.
+    const reelSection = page.querySelector('[data-testid="highlight-thumbnails-reel"]');
+    const vodSection = await openVod(page);
+    expect(reelSection?.querySelector('[data-testid="highlights-reel-line-option-0"]')).not.toBeNull();
+    expect(vodSection?.querySelector('[data-testid="highlights-title-option-0"]')).not.toBeNull();
+    expect(vodSection?.querySelector('[data-testid="highlights-vod-line-option-0"]')).not.toBeNull();
+    const title = vodSection?.querySelector<HTMLButtonElement>('[data-testid="highlights-title-option-0"]');
     expect(title?.textContent).toBe("The Run");
     await act(async () => {
       title?.click();
@@ -1073,7 +1079,7 @@ describe("Highlights view", () => {
     expect(page.querySelector<HTMLInputElement>('[data-testid="highlight-thumbnail-title-vod"]')?.value).toBe("The Run");
     // #914: a title option never fills the VOD thumbnail line field.
     expect(page.querySelector<HTMLInputElement>('[data-testid="highlight-thumbnail-line-vod"]')?.value).toBe("");
-    const reel = page.querySelector<HTMLButtonElement>('[data-testid="highlights-reel-line-option-0"]');
+    const reel = reelSection?.querySelector<HTMLButtonElement>('[data-testid="highlights-reel-line-option-0"]');
     await act(async () => {
       reel?.click();
     });
@@ -1110,8 +1116,10 @@ describe("Highlights view", () => {
       page.querySelector<HTMLButtonElement>('[data-testid="highlights-draft-titles"]')?.click();
     });
 
-    const titleOne = page.querySelector<HTMLButtonElement>('[data-testid="highlights-title-option-1"]');
-    const vodLineOne = page.querySelector<HTMLButtonElement>('[data-testid="highlights-vod-line-option-1"]');
+    // #939: both the title chips and the VOD line chips live in the VOD section.
+    const vodSection = await openVod(page);
+    const titleOne = vodSection?.querySelector<HTMLButtonElement>('[data-testid="highlights-title-option-1"]');
+    const vodLineOne = vodSection?.querySelector<HTMLButtonElement>('[data-testid="highlights-vod-line-option-1"]');
     expect(titleOne?.getAttribute("aria-pressed")).toBe("false");
     expect(vodLineOne?.getAttribute("aria-pressed")).toBe("false");
 
@@ -1602,6 +1610,17 @@ describe("Highlights view", () => {
     return page;
   }
 
+  /** The VOD section is collapsed by default (#939); open it before using its controls. */
+  async function openVod(page: HTMLElement): Promise<HTMLDetailsElement | null> {
+    const details = page.querySelector<HTMLDetailsElement>('[data-testid="highlight-thumbnails-vod"]');
+    if (details && !details.open) {
+      await act(async () => {
+        details.querySelector("summary")?.click();
+      });
+    }
+    return details;
+  }
+
   it("puts Start review after the Thumbnails section, and labels thumbnails optional (#915)", async () => {
     window.streamCleric = reviewBridge(() => reviewView({ state: "draft", thumbnails: { "option-a": null, "option-b": null } }));
     const page = await mountReview();
@@ -1657,25 +1676,110 @@ describe("Highlights view", () => {
     });
     const page = await mountReview();
 
-    expect(page.querySelector('[data-testid="highlight-thumbnail-reel-row"]')?.textContent).toContain("Reel thumbnail");
-    const vodRow = page.querySelector('[data-testid="highlight-vod-thumbnail-row"]');
+    const reelSection = page.querySelector('[data-testid="highlight-thumbnails-reel"]');
+    const vodSection = await openVod(page);
+    expect(reelSection?.querySelector('[data-testid="highlight-thumbnail-reel-row"]')?.textContent).toContain("Reel thumbnail");
+    const vodRow = vodSection?.querySelector('[data-testid="highlight-vod-thumbnail-row"]');
     expect(vodRow?.textContent).toContain("VOD thumbnail");
     expect(vodRow?.textContent).toContain("The thumbnail for the full stream VOD. If you don't pick one, the VOD keeps the thumbnail YouTube gives it.");
-    expect(page.querySelector('[data-testid="highlight-vod-thumbnail-choose-option-a"]')).not.toBeNull();
-    expect(page.querySelector('[data-testid="highlight-vod-thumbnail-choose-option-b"]')).not.toBeNull();
+    expect(vodSection?.querySelector('[data-testid="highlight-vod-thumbnail-choose-option-a"]')).not.toBeNull();
+    expect(vodSection?.querySelector('[data-testid="highlight-vod-thumbnail-choose-option-b"]')).not.toBeNull();
     // The reel pick is option-a; the VOD pick starts empty and stays independent.
-    expect(page.querySelector('[data-testid="highlight-thumbnail-choose-option-a"]')?.textContent).toBe("Chosen");
-    expect(page.querySelector('[data-testid="highlight-vod-thumbnail-choose-option-a"]')?.textContent).toBe("Choose");
+    expect(reelSection?.querySelector('[data-testid="highlight-thumbnail-choose-option-a"]')?.textContent).toBe("Chosen");
+    expect(vodSection?.querySelector('[data-testid="highlight-vod-thumbnail-choose-option-a"]')?.textContent).toBe("Choose");
 
     await act(async () => {
-      page.querySelector<HTMLButtonElement>('[data-testid="highlight-vod-thumbnail-choose-option-b"]')?.click();
+      vodSection?.querySelector<HTMLButtonElement>('[data-testid="highlight-vod-thumbnail-choose-option-b"]')?.click();
     });
 
     expect(vodChoices).toEqual(["option-b"]);
     expect(reelChoices).toEqual([]);
-    expect(page.querySelector('[data-testid="highlight-vod-thumbnail-choose-option-b"]')?.textContent).toBe("Chosen");
-    expect(page.querySelector('[data-testid="highlight-thumbnail-choose-option-a"]')?.textContent).toBe("Chosen");
-    expect(page.querySelector('[data-testid="highlight-thumbnail-choose-option-b"]')?.textContent).toBe("Choose");
+    expect(vodSection?.querySelector('[data-testid="highlight-vod-thumbnail-choose-option-b"]')?.textContent).toBe("Chosen");
+    expect(reelSection?.querySelector('[data-testid="highlight-thumbnail-choose-option-a"]')?.textContent).toBe("Chosen");
+    expect(reelSection?.querySelector('[data-testid="highlight-thumbnail-choose-option-b"]')?.textContent).toBe("Choose");
+  });
+
+  it("keeps each format's fields, chips, and generated options in self-contained Reel and VOD sections (#939)", async () => {
+    const proposal = {
+      version: 1 as const,
+      titling: {
+        connectionLabel: "meta",
+        model: "Ember 1.1",
+        createdAt: 3,
+        titles: ["The Run"],
+        reelThumbnailLines: ["Big finish"],
+        vodThumbnailLines: ["Full VOD"],
+      },
+    };
+    window.streamCleric = reviewBridge(() => reviewView({ state: "in-review", thumbnails: THUMBNAILS }), {
+      highlightsConnections: async () => [{ id: "meta", label: "meta", model: "profile-model", hasKey: true }],
+      highlightsDraftTitles: async () => proposal,
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...defaultHighlights(), sourceFolder: "/recordings", exportFolder: "/exports", autoPrepareOfferSeen: true, reelBuildOfferSeen: true, titlingModel: { connectionId: "meta", model: "Ember 1.1" } },
+      onSaveHighlights: async () => undefined,
+    }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-draft-titles"]')?.click();
+    });
+
+    const reel = page.querySelector('[data-testid="highlight-thumbnails-reel"]');
+    const vod = page.querySelector<HTMLDetailsElement>('[data-testid="highlight-thumbnails-vod"]');
+    expect(reel).not.toBeNull();
+    expect(vod).not.toBeNull();
+    // Reel sits on top; VOD sits underneath.
+    expect(reel!.compareDocumentPosition(vod!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Reel owns the reel line, its draft chips, and its generated picker.
+    expect(reel!.querySelector('[data-testid="highlight-thumbnail-title-reel"]')).not.toBeNull();
+    expect(reel!.querySelector('[data-testid="highlights-reel-line-option-0"]')).not.toBeNull();
+    expect(reel!.querySelector('[data-testid="highlight-thumbnail-reel-row"]')).not.toBeNull();
+    expect(reel!.querySelector('[data-testid="highlight-thumbnail-title-vod"]')).toBeNull();
+
+    // VOD owns the title, its chips, the thumbnail line and its chips, and its picker.
+    expect(vod!.querySelector('[data-testid="highlight-thumbnail-title-vod"]')).not.toBeNull();
+    expect(vod!.querySelector('[data-testid="highlights-title-option-0"]')).not.toBeNull();
+    expect(vod!.querySelector('[data-testid="highlight-thumbnail-line-vod"]')).not.toBeNull();
+    expect(vod!.querySelector('[data-testid="highlights-vod-line-option-0"]')).not.toBeNull();
+    expect(vod!.querySelector('[data-testid="highlight-vod-thumbnail-row"]')).not.toBeNull();
+    expect(vod!.querySelector('[data-testid="highlight-thumbnail-title-reel"]')).toBeNull();
+
+    // The shared "Model drafts" block is gone; the chip groups are section-owned.
+    expect(vod!.querySelector('[data-testid="highlights-title-options"]')).not.toBeNull();
+    expect(page.textContent).not.toContain("Model drafts");
+  });
+
+  it("starts the VOD section collapsed so a reel-only user never has to open it (#939)", async () => {
+    window.streamCleric = reviewBridge(() => reviewView({ state: "in-review", thumbnails: THUMBNAILS }));
+    const page = await mountReview();
+
+    const reel = page.querySelector('[data-testid="highlight-thumbnails-reel"]');
+    const vod = page.querySelector<HTMLDetailsElement>('[data-testid="highlight-thumbnails-vod"]');
+    expect(reel).not.toBeNull();
+    expect(reel!.tagName).toBe("SECTION");
+    expect(vod).not.toBeNull();
+    expect(vod!.tagName).toBe("DETAILS");
+    expect(vod!.open).toBe(false);
+    expect(vod!.querySelector("summary")?.textContent).toBe("VOD (optional)");
+    expect(vod!.querySelector('[data-testid="highlight-thumbnails-vod-note"]')?.textContent).toContain("Nothing here is required");
+
+    // Session-local: the native disclosure opens and closes in place, with no persistence.
+    await act(async () => {
+      vod!.querySelector("summary")?.click();
+    });
+    expect(vod!.open).toBe(true);
+    await act(async () => {
+      vod!.querySelector("summary")?.click();
+    });
+    expect(vod!.open).toBe(false);
+
+    // Nothing inside the VOD section is required for the reel flow.
+    for (const field of vod!.querySelectorAll("input")) {
+      expect(field.hasAttribute("required")).toBe(false);
+    }
   });
 
   it("publishes a rendered reel from Final outputs and shows a thumbnail failure after the video lands", async () => {

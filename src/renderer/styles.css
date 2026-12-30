@@ -2366,6 +2366,15 @@ label.stacked-field textarea { resize: vertical; }
   background: var(--input);
 }
 .highlight-preview.none { border: 1px solid var(--line); }
+/* #939: the publish panel's two self-contained format sections. Reel is a
+   plain section; VOD is a details element that starts collapsed so a
+   reel-only user never has to open it. */
+.highlight-publish-section { display: grid; gap: 8px; min-width: 0; }
+.highlight-publish-section + .highlight-publish-section { padding-top: 12px; border-top: 1px solid var(--line); }
+.highlight-publish-section > h4 { margin: 0; font-size: 14px; }
+.highlight-publish-section > summary { cursor: pointer; font-weight: 600; }
+.highlight-publish-section > summary + * { margin-top: 0; }
+.highlight-publish-section .chips { margin: 0; }
 /* The one Advanced options disclosure holds three headed groups. The headings
    give each group its own place instead of three stacked disclosures. */
 .highlight-advanced-group { display: grid; gap: 8px; min-width: 0; margin-top: 12px; }

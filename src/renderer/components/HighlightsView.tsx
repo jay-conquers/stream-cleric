@@ -1624,61 +1624,39 @@ function HighlightReviewSection({
             </span>
           </div>
         ) : null}
-        <label className="stacked-field">
-          Reel thumbnail line
-          <input data-testid="highlight-thumbnail-title-reel" value={reelLine} onChange={(event) => setReelLine(event.currentTarget.value)} />
-        </label>
-        <label className="stacked-field">
-          VOD title (published as the video title)
-          <input data-testid="highlight-thumbnail-title-vod" value={vodTitle} onChange={(event) => setVodTitle(event.currentTarget.value)} />
-        </label>
-        <label className="stacked-field">
-          VOD thumbnail line
-          <input data-testid="highlight-thumbnail-line-vod" value={vodLine} onChange={(event) => setVodLine(event.currentTarget.value)} />
-        </label>
-        {canDraftTitles ? (
-          <button type="button" className="primary" data-testid="highlights-draft-titles" disabled={busy !== ""} onClick={draftTitles}>
-            {busy === "titles" ? "Drafting titles…" : "Draft titles with model"}
-          </button>
-        ) : null}
-        {canDraftTitlesWithAgent ? (
-          <>
+        <div className="tts-item-actions" data-testid="highlights-draft-titles-actions">
+          {canDraftTitles ? (
+            <button type="button" className="primary" data-testid="highlights-draft-titles" disabled={busy !== ""} onClick={draftTitles}>
+              {busy === "titles" ? "Drafting titles…" : "Draft titles with model"}
+            </button>
+          ) : null}
+          {canDraftTitlesWithAgent ? (
             <button type="button" className="primary" data-testid="highlights-draft-titles-with-agent" disabled={busy !== ""} onClick={draftTitles}>
               {busy === "titles" ? "Handing over…" : "Draft titles with agent"}
             </button>
-            {review.awaitingAgent?.some((waiting) => waiting.step === "titling") ? (
-              <p className="form-note" data-testid="highlights-awaiting-titling">
-                Waiting for your agent to draft titles since {formatWhen(waitingSince(review.awaitingAgent, "titling") ?? 0)}. Change Titling's brain in Brains and model help to stop waiting.
-              </p>
-            ) : null}
-          </>
+          ) : null}
+        </div>
+        {canDraftTitlesWithAgent && review.awaitingAgent?.some((waiting) => waiting.step === "titling") ? (
+          <p className="form-note" data-testid="highlights-awaiting-titling">
+            Waiting for your agent to draft titles since {formatWhen(waitingSince(review.awaitingAgent, "titling") ?? 0)}. Change Titling's brain in Brains and model help to stop waiting.
+          </p>
         ) : null}
         {titlingError ? <p className="form-error" data-testid="highlights-titling-error">{titlingError}</p> : null}
         {proposal?.titling ? (
-          <div className="tts-card-settings" data-testid="highlights-title-options">
-            <strong>{proposal.titling.agent ? "Agent drafts" : "Model drafts"}</strong>
-            <p className="form-note">
-              {proposal.titling.agent
-                ? `Submitted by your agent ("${proposal.titling.connectionLabel}"). Choose a line to fill the title fields.`
-                : `Drafted with ${proposal.titling.connectionLabel} · ${proposal.titling.model}. Choose a line to fill the title fields.`}
-            </p>
-            <span className="dash-slot-label">Title options (VOD title)</span>
-            <div className="chips">
-              {proposal.titling.titles.map((title, index) => (
-                <button
-                  key={`title-${index}`}
-                  type="button"
-                  className="chip"
-                  data-testid={`highlights-title-option-${index}`}
-                  aria-pressed={vodTitle === title}
-                  onClick={() => setVodTitle(title)}
-                >
-                  {title}
-                </button>
-              ))}
-            </div>
-            <span className="dash-slot-label">Reel thumbnail lines</span>
-            <div className="chips">
+          <p className="form-note" data-testid="highlights-title-options-note">
+            {proposal.titling.agent
+              ? `Submitted by your agent ("${proposal.titling.connectionLabel}"). Choose a line in the Reel or VOD section to fill its field.`
+              : `Drafted with ${proposal.titling.connectionLabel} · ${proposal.titling.model}. Choose a line in the Reel or VOD section to fill its field.`}
+          </p>
+        ) : null}
+        <section className="highlight-publish-section" data-testid="highlight-thumbnails-reel" aria-label="Reel">
+          <h4>Reel</h4>
+          <label className="stacked-field">
+            Reel thumbnail line
+            <input data-testid="highlight-thumbnail-title-reel" value={reelLine} onChange={(event) => setReelLine(event.currentTarget.value)} />
+          </label>
+          {proposal?.titling ? (
+            <div className="chips" data-testid="highlights-reel-line-options">
               {proposal.titling.reelThumbnailLines.map((line, index) => (
                 <button
                   key={`reel-${index}`}
@@ -1692,8 +1670,55 @@ function HighlightReviewSection({
                 </button>
               ))}
             </div>
-            <span className="dash-slot-label">VOD thumbnail lines</span>
-            <div className="chips">
+          ) : null}
+          {optionA || optionB ? (
+            <div data-testid="highlight-thumbnail-reel-row">
+              <span className="dash-slot-label">Reel thumbnail</span>
+              <div className="file-row" data-testid="highlight-thumbnail-options">
+                {optionA ? (
+                  <ThumbnailOption runId={runId} option="option-a" name="option-a.jpg" prefix="highlight-thumbnail" chosen={review.chosenThumbnail === "option-a"} busy={busy !== ""} onChoose={() => chooseThumbnail("option-a")} />
+                ) : null}
+                {optionB ? (
+                  <ThumbnailOption runId={runId} option="option-b" name="option-b.jpg" prefix="highlight-thumbnail" chosen={review.chosenThumbnail === "option-b"} busy={busy !== ""} onChoose={() => chooseThumbnail("option-b")} />
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+          {review.thumbnailOptionsNote ? (
+            <p className="form-note" data-testid="highlight-thumbnail-options-note">{review.thumbnailOptionsNote}</p>
+          ) : null}
+        </section>
+        <details className="highlight-publish-section" data-testid="highlight-thumbnails-vod">
+          <summary>VOD (optional)</summary>
+          <p className="form-note" data-testid="highlight-thumbnails-vod-note">
+            Nothing here is required. If you don&apos;t pick a VOD thumbnail, the VOD keeps YouTube&apos;s thumbnail.
+          </p>
+          <label className="stacked-field">
+            VOD title (published as the video title)
+            <input data-testid="highlight-thumbnail-title-vod" value={vodTitle} onChange={(event) => setVodTitle(event.currentTarget.value)} />
+          </label>
+          {proposal?.titling ? (
+            <div className="chips" data-testid="highlights-title-options">
+              {proposal.titling.titles.map((title, index) => (
+                <button
+                  key={`title-${index}`}
+                  type="button"
+                  className="chip"
+                  data-testid={`highlights-title-option-${index}`}
+                  aria-pressed={vodTitle === title}
+                  onClick={() => setVodTitle(title)}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <label className="stacked-field">
+            VOD thumbnail line
+            <input data-testid="highlight-thumbnail-line-vod" value={vodLine} onChange={(event) => setVodLine(event.currentTarget.value)} />
+          </label>
+          {proposal?.titling ? (
+            <div className="chips" data-testid="highlights-vod-line-options">
               {proposal.titling.vodThumbnailLines.map((line, index) => (
                 <button
                   key={`vod-${index}`}
@@ -1707,8 +1732,46 @@ function HighlightReviewSection({
                 </button>
               ))}
             </div>
-          </div>
-        ) : null}
+          ) : null}
+          {vodRows.length > 0 ? (
+            vodRows.map((summary) => {
+              const files = review.vodThumbnailFiles?.[summary.key];
+              if (!files || (!files["option-a"] && !files["option-b"])) return null;
+              const chosen = review.chosenVodThumbnails?.[summary.key];
+              return (
+                <div key={summary.key} data-testid={`highlight-vod-thumbnail-row-${summary.key}`}>
+                  <span className="dash-slot-label">Stream {summary.index + 1} — {summary.name} VOD thumbnail</span>
+                  <p className="form-note" data-testid={`highlight-vod-thumbnail-note-${summary.key}`}>
+                    The thumbnail for this stream&apos;s full VOD. If you don&apos;t pick one, that VOD keeps the thumbnail YouTube gives it.
+                  </p>
+                  <div className="file-row" data-testid={`highlight-vod-thumbnail-options-${summary.key}`}>
+                    {files["option-a"] ? (
+                      <ThumbnailOption runId={runId} option="option-a" name={files["option-a"]} prefix={`highlight-vod-thumbnail-${summary.key}`} chosen={chosen === "option-a"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-a", summary.key)} />
+                    ) : null}
+                    {files["option-b"] ? (
+                      <ThumbnailOption runId={runId} option="option-b" name={files["option-b"]} prefix={`highlight-vod-thumbnail-${summary.key}`} chosen={chosen === "option-b"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-b", summary.key)} />
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })
+          ) : vodOptionA || vodOptionB ? (
+            <div data-testid="highlight-vod-thumbnail-row">
+              <span className="dash-slot-label">VOD thumbnail</span>
+              <p className="form-note" data-testid="highlight-vod-thumbnail-note">
+                The thumbnail for the full stream VOD. If you don&apos;t pick one, the VOD keeps the thumbnail YouTube gives it.
+              </p>
+              <div className="file-row" data-testid="highlight-vod-thumbnail-options">
+                {vodOptionA ? (
+                  <ThumbnailOption runId={runId} option="option-a" name={vodOptionName("option-a")} prefix="highlight-vod-thumbnail" chosen={review.chosenVodThumbnail === "option-a"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-a")} />
+                ) : null}
+                {vodOptionB ? (
+                  <ThumbnailOption runId={runId} option="option-b" name={vodOptionName("option-b")} prefix="highlight-vod-thumbnail" chosen={review.chosenVodThumbnail === "option-b"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-b")} />
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </details>
         <details className="more-disclosure">
           <summary>Advanced — Logo</summary>
           <button type="button" className="ghost" data-testid="highlight-thumbnail-logo" onClick={pickLogo}>Choose logo…</button>
@@ -1717,60 +1780,6 @@ function HighlightReviewSection({
         <button type="button" className="primary" data-testid="highlight-thumbnail-generate" disabled={busy !== ""} onClick={generateThumbnails}>
           {busy === "thumbnails" ? "Generating…" : "Generate thumbnails"}
         </button>
-        {optionA || optionB ? (
-          <div data-testid="highlight-thumbnail-reel-row">
-            <span className="dash-slot-label">Reel thumbnail</span>
-            <div className="file-row" data-testid="highlight-thumbnail-options">
-              {optionA ? (
-                <ThumbnailOption runId={runId} option="option-a" name="option-a.jpg" prefix="highlight-thumbnail" chosen={review.chosenThumbnail === "option-a"} busy={busy !== ""} onChoose={() => chooseThumbnail("option-a")} />
-              ) : null}
-              {optionB ? (
-                <ThumbnailOption runId={runId} option="option-b" name="option-b.jpg" prefix="highlight-thumbnail" chosen={review.chosenThumbnail === "option-b"} busy={busy !== ""} onChoose={() => chooseThumbnail("option-b")} />
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-        {review.thumbnailOptionsNote ? (
-          <p className="form-note" data-testid="highlight-thumbnail-options-note">{review.thumbnailOptionsNote}</p>
-        ) : null}
-        {vodRows.length > 0 ? (
-          vodRows.map((summary) => {
-            const files = review.vodThumbnailFiles?.[summary.key];
-            if (!files || (!files["option-a"] && !files["option-b"])) return null;
-            const chosen = review.chosenVodThumbnails?.[summary.key];
-            return (
-              <div key={summary.key} data-testid={`highlight-vod-thumbnail-row-${summary.key}`}>
-                <span className="dash-slot-label">Stream {summary.index + 1} — {summary.name} VOD thumbnail</span>
-                <p className="form-note" data-testid={`highlight-vod-thumbnail-note-${summary.key}`}>
-                  The thumbnail for this stream&apos;s full VOD. If you don&apos;t pick one, that VOD keeps the thumbnail YouTube gives it.
-                </p>
-                <div className="file-row" data-testid={`highlight-vod-thumbnail-options-${summary.key}`}>
-                  {files["option-a"] ? (
-                    <ThumbnailOption runId={runId} option="option-a" name={files["option-a"]} prefix={`highlight-vod-thumbnail-${summary.key}`} chosen={chosen === "option-a"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-a", summary.key)} />
-                  ) : null}
-                  {files["option-b"] ? (
-                    <ThumbnailOption runId={runId} option="option-b" name={files["option-b"]} prefix={`highlight-vod-thumbnail-${summary.key}`} chosen={chosen === "option-b"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-b", summary.key)} />
-                  ) : null}
-                </div>
-              </div>
-            );
-          })
-        ) : vodOptionA || vodOptionB ? (
-          <div data-testid="highlight-vod-thumbnail-row">
-            <span className="dash-slot-label">VOD thumbnail</span>
-            <p className="form-note" data-testid="highlight-vod-thumbnail-note">
-              The thumbnail for the full stream VOD. If you don&apos;t pick one, the VOD keeps the thumbnail YouTube gives it.
-            </p>
-            <div className="file-row" data-testid="highlight-vod-thumbnail-options">
-              {vodOptionA ? (
-                <ThumbnailOption runId={runId} option="option-a" name={vodOptionName("option-a")} prefix="highlight-vod-thumbnail" chosen={review.chosenVodThumbnail === "option-a"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-a")} />
-              ) : null}
-              {vodOptionB ? (
-                <ThumbnailOption runId={runId} option="option-b" name={vodOptionName("option-b")} prefix="highlight-vod-thumbnail" chosen={review.chosenVodThumbnail === "option-b"} busy={busy !== ""} onChoose={() => chooseVodThumbnail("option-b")} />
-              ) : null}
-            </div>
-          </div>
-        ) : null}
       </div>
 
       {review.state === "draft" ? (
