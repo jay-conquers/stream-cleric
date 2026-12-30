@@ -1437,6 +1437,7 @@ describe("Highlights view", () => {
     // All three hard-limit facts are readable without hovering.
     const limits = page.querySelector('[data-testid="highlights-past-streams-limits"]')?.textContent ?? "";
     expect(limits).toContain("public clips");
+    expect(limits).toContain("stay on your channel");
     expect(limits).toContain("delete");
     expect(limits).toContain("landscape");
   });
@@ -1826,6 +1827,32 @@ describe("Highlights view", () => {
     expect(footer).toContain("2 streams selected");
     expect(footer).toContain("about 0:02 of footage");
     expect(page.querySelector('[data-testid="highlights-start-compilation"]')).not.toBeNull();
+  });
+
+  it("states the clip deliverable plainly in the compilation start confirmation (#443 GAP 3)", async () => {
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [],
+      highlightsSessions: async () => ({
+        clipsReady: true,
+        sessions: [{ sessionId: "s1", startedAtMs: Date.now(), endedAtMs: Date.now(), state: "bound", title: "Stream one", durationSec: 600 }],
+      }),
+    });
+    const page = await mount();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-multi-select-toggle"]')?.click();
+    });
+    await act(async () => {
+      page.querySelector<HTMLInputElement>('[data-testid="highlight-session-s1"] input')?.click();
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-start-compilation"]')?.click();
+    });
+    const dialog = page.querySelector('[role="dialog"]')?.textContent ?? "";
+    expect(dialog).toContain("Start this compilation?");
+    expect(dialog).toContain("create public clips on your Twitch channel");
+    expect(dialog).toContain("They stay there");
+    expect(dialog).toContain("can't delete them");
+    expect(dialog).toContain("only landscape streams work");
   });
 
   it("shows the Door A checkbox, Save again, and asks before removing copied media", async () => {
