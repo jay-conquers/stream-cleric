@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-29 — Flash (build) / Muse coordinator (audit) — #936 thumbnails.set endpoint fixed (PR #940, merged)
+
+- **What changed:** `YoutubeUploadClient.setThumbnail()` now posts to the media-upload host `https://www.googleapis.com/upload/youtube/v3/thumbnails/set` instead of the plain data host, which refuses raw image bodies — the reason every publish thumbnail set failed with "The request does not include the image content." One URL + comment; auth, content type, body, videoId param, and #917 error surfacing unchanged. Proving test in `tests/youtube-upload.test.ts` asserts the exact URL/method/content-type/bytes through a fake fetch and fails on the unfixed code.
+- **Verified:** coordinator re-ran gates — typecheck + typecheck:packages clean, lint 0 errors, suite 4,234 passed / 1 failed (standing waived `widget-registry` macOS browser flake). CI on PR #940: all 14 checks pass, including macOS/Windows/Ubuntu typecheck+test.
+- **Wave:** first arm of the Dec 29 post-test cleanup wave (#929–#939); CU2 (#937/#933/#935) builds on this main next.
+
+---
+
 ## 2026-12-28 — Flash — #903 cap run 2: coordinator send-back applied on `fix/903-event-cap`
 
 - **Branch `fix/903-event-cap`; run-2 code commit is `b4d7252` (this entry and the WIP update sit on top). Not pushed and no PR** (coordinator audits first).
