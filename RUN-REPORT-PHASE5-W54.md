@@ -180,15 +180,15 @@ Run on this machine at the branch tip:
 | `npm run typecheck` | exit 0 |
 | `npm run typecheck:packages` | exit 0 |
 | `npm run lint` | exit 0 — **136 warnings / 0 errors** (ratchet held) |
-| `npm test` | **4,520 passed / 2 failed** across 382 files |
+| `npm test` | **4,521 passed / 1 failed** across 382 files |
 
-The two failures are exactly the known waived macOS flakes:
+The one failure is the known waived macOS `widget-registry` browser timeout
+(“checks, reviews, and confirms from the library in a browser”, 30 s
+Puppeteer). An immediately preceding run of the same tip was 4,520 passed / 2
+failed; the second failure was the other known waived flake,
 `tests/rvc-runtime.test.ts` “surfaces received and total bytes …” (download
-progress timeout) and `tests/widget-registry.test.ts` “checks, reviews, and
-confirms from the library in a browser” (30 s Puppeteer timeout). No other test
-failed. The suite grew from the brief's 4,459 baseline; this wave adds 26 tests
-(22 return + 4 client), and the surrounding suite already carried the other
-delta.
+progress timeout). No other test failed on either run. The suite grew from the
+brief's 4,459 baseline; this wave adds 26 tests (22 return + 4 client).
 
 ## What the coordinator should check closely
 
