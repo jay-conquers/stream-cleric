@@ -54,7 +54,7 @@ export interface OverlaySurfaceOptions {
   /** The tenant data directory (the same directory the bot runs in). */
   dir: string;
   log: Logger;
-  /** The version baked into the page builders (bot package version). */
+  /** The version baked into the page builders (the app's release version). */
   version: string;
 }
 
