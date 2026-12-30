@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-29 — Flash (build) / Muse coordinator (audit) — #938 LLM-first picking (PR #942, merged)
+
+- **What changed:** `decideHighlightsPicking` (new `src/shared/highlights-picking.ts`) is the one picker decision, called by runner + renderer and logged every run. Model/agent connected + single stream -> LLM mode: prep is source->transcribe only (scan/shortlist close as skipped, no candidates.json), and proposeSelection pulls spans straight from the transcript. A model failure throws and surfaces — no candidate-door fallback anywhere. The script picker runs in LLM mode only via the explicit "Run the script picker instead" control (danger confirm; records `scriptFallback` on the manifest). Span prompt now states 30-90s as a weighted guide with permission to go shorter/longer (Jay Dec 29 18:10); validation never rejects or force-refines for length; the pre-existing 10s media floor is unchanged and is not the guide. MCP: new read tool `highlights_transcript_read` (60 segments/page, scrubbed, no paths); agent proposal submit/revise also accept direct spans through the same validation/snapping.
+- **Flagged boundary:** multi-stream compilations keep the script pipeline (`compilation-keeps-script-picker`) — grouped transcript-direct picking is not built. Jay to confirm or direct a follow-up.
+- **Verified:** new tests/highlights-938-llm-first.test.ts red 6/8 on base (2 green = deliberately unchanged paths), green after; coordinator gates: typecheck x2 clean, lint 135/136, suite 4,247 passed / 0 failed. CI all 13 checks pass; CodeRabbit still in progress at merge (not a gate; disclosed on PR).
+- **Do not undo:** no silent fallback from the LLM path; no 30-90 enforcement in validation; keep the decision in decideHighlightsPicking.
+
+---
+
 ## 2026-12-29 — Flash (build) / Muse coordinator (audit) — #937 render honesty + #933 footer + #935 pick Remove (PR #941, merged)
 
 - **What changed:** the silent 90s ceiling is gone from the render/pick path — `snapPickRange`/`applyClipBounds` no longer truncate a pick to `start + 90`, and `clampPick`/`nudgePick` no longer clamp picks or nudges at 90s. Sentence snapping, the 10s floor, and recording clamps stay; the 300s event ceiling remains only where picks are made (#903). Review footer no longer claims "Clip length stays between 10 and 90 seconds" (#933). Every pick row has a Remove control that saves through the normal selection path, independent of candidate overlap (#935); candidate-card Unpick unchanged.
