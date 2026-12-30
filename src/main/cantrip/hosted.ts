@@ -223,6 +223,19 @@ export class HostedRunOrchestrator {
   }
 
   /**
+   * Validate the approved selection against the sidecar's uploaded segment
+   * maps without any server call. The review's approve door calls this first,
+   * so an uncovered pick refuses while the review is still `in-review`.
+   */
+  validateSelectionPicks(runId: string): void {
+    const dir = this.store.dirOf(runId);
+    const sidecar = readHostedSidecar(dir);
+    if (!sidecar || sidecar.converted === true) throw new Error("This run is not a hosted run.");
+    if (!sidecar.jobId) throw new Error("This hosted run has not been submitted yet.");
+    this.translateSelection(runId, this.requireManifest(runId), sidecar);
+  }
+
+  /**
    * The render door for a hosted run (Wave 5.4). Read the approved selection,
    * translate every pick from source time to media-object time through the
    * sidecar's segment map, refuse an uncovered pick by name BEFORE any server
@@ -293,7 +306,7 @@ export class HostedRunOrchestrator {
     return {
       runId,
       jobId: sidecar.jobId,
-      debitedCounts: debited > 0 ? debited : job.countsCharged,
+      debitedCounts: job.countsCharged > 0 ? job.countsCharged : debited,
       chargedSources,
       unsubmitted: false,
     };

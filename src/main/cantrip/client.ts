@@ -242,10 +242,15 @@ export class CantripClient {
     }));
     return {
       job: jobViewFrom(asRow(row.job)),
-      chargedSources: arrayOfRecords(row.chargedSources).flatMap((source) => {
-        const sourceKey = typeof source.sourceKey === "string" ? source.sourceKey : typeof source.key === "string" ? source.key : "";
-        return sourceKey ? [{ sourceKey, counts: countsFrom(source.counts) }] : [];
-      }),
+      chargedSources: Array.isArray(row.chargedSources)
+        ? row.chargedSources.flatMap((source) => {
+            if (typeof source === "string") return source ? [{ sourceKey: source, counts: null }] : [];
+            if (!source || typeof source !== "object" || Array.isArray(source)) return [];
+            const item = source as Record<string, unknown>;
+            const sourceKey = typeof item.sourceKey === "string" ? item.sourceKey : typeof item.key === "string" ? item.key : "";
+            return sourceKey ? [{ sourceKey, counts: countsFrom(item.counts) }] : [];
+          })
+        : [],
       releasedCounts: numberField(row, "releasedCounts", 0),
     };
   }
@@ -268,7 +273,14 @@ export class CantripClient {
         resultRef: optionalString(source.resultRef),
         downloadUrl: optionalString(source.downloadUrl),
       })),
-      gaps: stringList(row.gaps),
+      gaps: Array.isArray(row.gaps)
+        ? row.gaps.flatMap((gap) => {
+            if (typeof gap === "string") return [gap];
+            if (!gap || typeof gap !== "object" || Array.isArray(gap)) return [];
+            const item = gap as Record<string, unknown>;
+            return typeof item.sourceKey === "string" ? [item.sourceKey] : [];
+          })
+        : [],
     };
   }
 

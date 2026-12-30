@@ -188,6 +188,8 @@ export interface HighlightsServiceOptions {
    * drive is armed; the review lands `rendered` when the reel is on disk.
    */
   hostedRender?: (runId: string) => Promise<JobManifest>;
+  /** Validate the approved picks against the uploaded maps before approval. */
+  hostedValidatePicks?: (runId: string) => void;
   /** Cancel a hosted run on Cantrip, then land the run cancelled. */
   hostedCancel?: (runId: string) => Promise<JobManifest>;
   /** Convert a hosted run to a local one and resume it through the local runner. */
@@ -259,6 +261,7 @@ export class HighlightsService {
   private readonly clipsScope: () => boolean;
   private readonly hostedResumable: () => boolean;
   private readonly hostedRender: ((runId: string) => Promise<JobManifest>) | undefined;
+  private readonly hostedValidatePicks: ((runId: string) => void) | undefined;
   private readonly hostedCancel: ((runId: string) => Promise<JobManifest>) | undefined;
   private readonly hostedConvert: ((runId: string) => Promise<JobManifest>) | undefined;
   private readonly hostedConvertPreview: ((runId: string) => Promise<HostedConvertPreview>) | undefined;
@@ -305,6 +308,7 @@ export class HighlightsService {
     this.clipsScope = options.clipsScope ?? (() => options.clips !== undefined);
     this.hostedResumable = options.hostedResumable ?? (() => false);
     this.hostedRender = options.hostedRender;
+    this.hostedValidatePicks = options.hostedValidatePicks;
     this.hostedCancel = options.hostedCancel;
     this.hostedConvert = options.hostedConvert;
     this.hostedConvertPreview = options.hostedConvertPreview;
@@ -2350,6 +2354,9 @@ export class HighlightsService {
     const dir = this.store.dirOf(runId);
     const review = readReview(dir);
     this.assertClipsReady(runId);
+    // A hosted run's picks must be fully inside the uploaded material before
+    // the review leaves `in-review`, so a refusal never strands an approved run.
+    if (this.isHostedActive(runId) && this.hostedValidatePicks) this.hostedValidatePicks(runId);
     const approved = transitionReview(review.state, "approve");
     await updateReview(dir, (current) => ({ ...current, state: approved }));
     return this.renderFinal(runId);

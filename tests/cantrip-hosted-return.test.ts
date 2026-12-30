@@ -728,4 +728,38 @@ describe("hosted render door", () => {
     expect(renders).toEqual([manifest.runId]);
     expect(view.state).toBe("approved");
   });
+
+  it("refuses an uncovered pick before the review leaves in-review", async () => {
+    const dir = makeDir();
+    const root = runsRoot(dir);
+    fs.mkdirSync(root, { recursive: true });
+    const store = new HighlightsJobStore({ root });
+    const manifest = await store.createRunFromSources([{ kind: "file", path: path.join(dir, "stream.mp4"), startMs: 0 }]);
+    const runDir = store.dirOf(manifest.runId);
+    await writeHostedSidecar(runDir, {
+      version: 1,
+      jobId: "job-1",
+      clientReference: manifest.runId,
+      stage: "awaiting-selection",
+      quote: null,
+      detail: "",
+      sources: { s1: { segmentMap: MAP_ONE, fingerprint: null, bundleFile: null, uploaded: true, quiet: false } },
+    });
+    await writeSelection(runDir, [{ startSec: 200, endSec: 202, sourceKey: "s1" }]);
+    await updateReview(runDir, (review) => ({ ...review, state: "in-review" }));
+    const service = new HighlightsService({
+      configDir: dir,
+      settings: () => defaultHighlights(),
+      hostedResumable: () => true,
+      hostedValidatePicks: (runId) => {
+        throw new Error(`The pick in ${runId} is not fully inside the material uploaded to Cantrip, so nothing was submitted.`);
+      },
+      hostedRender: async () => {
+        throw new Error("the render door must not be reached");
+      },
+    });
+
+    await expect(service.approve(manifest.runId)).rejects.toThrow(/nothing was submitted/);
+    expect(readReview(runDir).state).toBe("in-review");
+  });
 });

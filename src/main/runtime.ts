@@ -253,6 +253,7 @@ export class Runtime extends RuntimeBot {
         },
         hostedResumable: () => this.cantrip().isLinked(),
         hostedRender: (runId) => this.hosted().submitPicksAndDrive(runId),
+        hostedValidatePicks: (runId) => this.hosted().validateSelectionPicks(runId),
         hostedCancel: (runId) => this.hosted().cancelHostedRun(runId),
         hostedConvert: (runId) => this.hosted().convertHostedToLocal(runId),
         hostedConvertPreview: (runId) => this.hosted().convertPreview(runId),
