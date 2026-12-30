@@ -360,6 +360,22 @@ describe("Highlights settings reach settings.json (#455)", () => {
     expect(control<HTMLInputElement>(page, "highlights-auto-prepare").checked).toBe(true);
   });
 
+  it("saves the Recording start lead-in skip, and the next launch shows it", async () => {
+    const desked = await desk();
+    const first = await launch(desked);
+    await act(async () => {
+      type(first, "highlights-lead-in-skip", "120");
+    });
+    await act(async () => {
+      leave(first, "highlights-lead-in-skip");
+    });
+    await settle();
+    expect(desked.reload().leadInSkipSec).toBe(120);
+
+    const page = await launch(desked);
+    expect(control<HTMLInputElement>(page, "highlights-lead-in-skip").value).toBe("120");
+  });
+
   it("enables auto-prepare while the offer's own seen-flag save is still unanswered", async () => {
     const desked = await desk();
     desked.hold();

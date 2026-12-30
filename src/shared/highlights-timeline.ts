@@ -57,10 +57,11 @@ interface TimelineBlock {
 /**
  * Build the whole-run timeline view. `durationSec` is the recording's probed
  * or manifest length; blocks run from zero to it, so the last block may be
- * shorter than 30 seconds.
+ * shorter than 30 seconds. When `startSec` is positive — the #934 content
+ * boundary — the first block begins there and no earlier block is written.
  */
-export function buildTimelineView(input: ShortlistInput, durationSec: number): TimelineView {
-  const text = blocksFor(input, durationSec)
+export function buildTimelineView(input: ShortlistInput, durationSec: number, startSec = 0): TimelineView {
+  const text = blocksFor(input, durationSec, startSec)
     .map((block) => {
       const transcript = transcriptLines(block);
       return transcript ? `${blockSummary(block)}\n${transcript}` : blockSummary(block);
@@ -73,18 +74,19 @@ export function buildTimelineView(input: ShortlistInput, durationSec: number): T
 
 /**
  * Split the same block structure into half-hour acts for the over-budget path.
- * The acts tile `[0, durationSec]` exactly: no gaps, no overlaps, and the
- * final act may be short.
+ * The acts tile `[startSec, durationSec]` exactly: no gaps, no overlaps, and
+ * the final act may be short.
  */
-export function buildActSummaries(input: ShortlistInput, durationSec: number): TimelineAct[] {
+export function buildActSummaries(input: ShortlistInput, durationSec: number, startSec = 0): TimelineAct[] {
   const duration = Math.max(0, durationSec);
-  const count = Math.max(1, Math.ceil(duration / TIMELINE_ACT_SEC));
-  const blocks = blocksFor(input, duration);
+  const first = Math.min(Math.max(0, startSec), duration);
+  const count = Math.max(1, Math.ceil((duration - first) / TIMELINE_ACT_SEC));
+  const blocks = blocksFor(input, duration, first);
   const acts: TimelineAct[] = [];
   for (let index = 0; index < count; index += 1) {
-    const startSec = index * TIMELINE_ACT_SEC;
-    const endSec = Math.min(duration, startSec + TIMELINE_ACT_SEC);
-    const own = blocks.filter((block) => block.startSec >= startSec && block.startSec < endSec);
+    const actStartSec = first + index * TIMELINE_ACT_SEC;
+    const actEndSec = Math.min(duration, actStartSec + TIMELINE_ACT_SEC);
+    const own = blocks.filter((block) => block.startSec >= actStartSec && block.startSec < actEndSec);
     const text = own
       .map((block) => {
         const transcript = transcriptLines(block);
@@ -95,22 +97,23 @@ export function buildActSummaries(input: ShortlistInput, durationSec: number): T
     acts.push({
       index,
       count,
-      startSec,
-      endSec,
+      startSec: actStartSec,
+      endSec: actEndSec,
       text,
-      statsLine: actStatsLine(own, startSec, endSec, index, count),
+      statsLine: actStatsLine(own, actStartSec, actEndSec, index, count),
     });
   }
   return acts;
 }
 
-function blocksFor(input: ShortlistInput, durationSec: number): TimelineBlock[] {
+function blocksFor(input: ShortlistInput, durationSec: number, startSec = 0): TimelineBlock[] {
   const duration = Math.max(0, durationSec);
+  const first = Math.min(Math.max(0, startSec), duration);
   const blocks: TimelineBlock[] = [];
-  for (let startSec = 0; startSec < duration; startSec += TIMELINE_BLOCK_SEC) {
-    const endSec = Math.min(duration, startSec + TIMELINE_BLOCK_SEC);
+  for (let blockStart = first; blockStart < duration; blockStart += TIMELINE_BLOCK_SEC) {
+    const endSec = Math.min(duration, blockStart + TIMELINE_BLOCK_SEC);
     blocks.push({
-      startSec,
+      startSec: blockStart,
       endSec,
       loudness: [],
       scenes: 0,
@@ -122,8 +125,8 @@ function blocksFor(input: ShortlistInput, durationSec: number): TimelineBlock[] 
   if (blocks.length === 0) return blocks;
 
   const blockAt = (atSec: number): TimelineBlock | undefined => {
-    if (atSec < 0 || atSec >= duration) return undefined;
-    return blocks[Math.floor(atSec / TIMELINE_BLOCK_SEC)];
+    if (atSec < first || atSec >= duration) return undefined;
+    return blocks[Math.floor((atSec - first) / TIMELINE_BLOCK_SEC)];
   };
 
   for (const window of input.loudness) {

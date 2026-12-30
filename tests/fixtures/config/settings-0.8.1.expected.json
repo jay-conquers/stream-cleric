@@ -86,6 +86,7 @@
     "autoDeleteSource": false,
     "autoDeleteSourceRetentionDays": 7,
     "targetDurationMinutes": 0,
+    "leadInSkipSec": 0,
     "selectionModel": {
       "connectionId": "",
       "model": ""

@@ -39,6 +39,13 @@ import type { PoolAvailability, PoolCollection, PoolEntry, PoolMaterial, PoolRun
 import { foldTitleLine, transitionReview, vodThumbnailOptionFileName, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView, type VodThumbnailResult } from "../../shared/highlights-review";
 import { intermediateArgs, thumbnailOptionMidpoints, thumbnailOptionMidpointsBySource, thumbnailOptionMidpointsQuad } from "../../shared/highlights-render";
 import { snapSpanToSentences, type ShortlistCandidate, type ShortlistInput, type ShortlistSegment, type ShortlistWord } from "../../shared/highlights-shortlist";
+import {
+  clipTranscriptAtContentStart,
+  contentStartAt,
+  contentStartLine,
+  type ContentStartRecord,
+} from "../../shared/highlights-content-start";
+import { contentStartForSource } from "./content-start";
 import { buildActSummaries, buildTimelineView } from "../../shared/highlights-timeline";
 import { decideHighlightsPicking, pickingDecisionLine, type HighlightsPickingDecision } from "../../shared/highlights-picking";
 import {
@@ -1384,7 +1391,8 @@ export class HighlightsService {
       // No shortlist exists in this mode, by design. The model reads the
       // transcript and pulls spans straight out of it. Any failure propagates:
       // there is no candidate-door fallback here.
-      const picks = await this.transcriptProposal(runId, dir, manifest, target);
+      const contentStart = this.contentStartForManifest(manifest);
+      const picks = await this.transcriptProposal(runId, dir, manifest, target, contentStart);
       return this.landSelection(dir, { kind: "model", connectionLabel: target.connection.label, model: target.model }, picks);
     }
     const candidates = readCandidateList(dir);
@@ -1430,28 +1438,33 @@ export class HighlightsService {
     dir: string,
     manifest: JobManifest,
     target: { connection: HighlightsConnection; model: string },
+    contentStart: ContentStartRecord,
   ): Promise<ProposedPick[]> {
     const source = primarySourceOf(manifest);
     const clipTranscript = path.join(dir, "clip-transcript.json");
-    const transcript = source.kind === "twitch-vod" && fs.existsSync(clipTranscript)
+    const fullTranscript = source.kind === "twitch-vod" && fs.existsSync(clipTranscript)
       ? readTranscript(dir, "clip-transcript.json")
       : readTranscript(dir);
-    if (transcript.length === 0) {
+    if (fullTranscript.length === 0) {
       throw new Error("This run has no transcript for the model to read, so there are no picks yet.");
     }
     const durationSec = this.spanDurationSec(dir, manifest);
     if (!(durationSec > 0)) {
       throw new Error("This run has no recording length, so the model cannot place picks.");
     }
+    const contentStartSec = contentStartAt(contentStart, durationSec);
+    // #934: the model reads from content-start onward. The transcript artifact
+    // stays whole; this is only the view handed to the model.
+    const transcript = clipTranscriptAtContentStart(fullTranscript, contentStartSec);
     const input = this.timelineInput(dir, manifest, transcript, durationSec);
-    const view = buildTimelineView(input, durationSec);
-    this.log(`transcript door: attempting spans for ${runId}, timeline ${view.estTokens} estimated tokens (${view.overBudget ? "over" : "under"} budget)`);
+    const view = buildTimelineView(input, durationSec, contentStartSec);
+    this.log(`transcript door: attempting spans for ${runId}, timeline ${view.estTokens} estimated tokens (${view.overBudget ? "over" : "under"} budget), content starts at ${contentStart.source} ${contentStartSec.toFixed(3)}s`);
     const sourceName = sourceNameOf(source);
     const aiPreferences = this.settings().aiPreferences;
     const tasteExamples = this.tasteExamples(runId, manifest);
     let prompt: SelectionPrompt;
     if (view.overBudget) {
-      const acts = buildActSummaries(input, durationSec);
+      const acts = buildActSummaries(input, durationSec, contentStartSec);
       const summaries = [];
       for (const act of acts) {
         const summary = await this.callModel(target.connection, target.model, buildActSummaryPrompt({
@@ -1475,7 +1488,7 @@ export class HighlightsService {
       prompt = buildSpanPrompt({ timelineText: view.text, sourceName, aiPreferences, tasteExamples });
     }
     const reply = await this.callModel(target.connection, target.model, prompt);
-    const checked = parseSpanReply(reply, durationSec, MAX_PROPOSED_PICKS);
+    const checked = parseSpanReply(reply, durationSec, MAX_PROPOSED_PICKS, contentStartSec);
     const proposed = checked.picks.length + checked.issues.length;
     this.log(`transcript door: ${proposed} span(s) proposed, ${checked.picks.length} accepted, ${checked.issues.length} refused for ${runId}`);
     if (checked.picks.length === 0) {
@@ -1499,7 +1512,7 @@ export class HighlightsService {
             frameTimes,
             aiPreferences,
           }));
-          const refined = parseRefinementReply(refinementReply, original, durationSec);
+          const refined = parseRefinementReply(refinementReply, original, durationSec, contentStartSec);
           if (refined) {
             range = refined;
             refinedCount += 1;
@@ -1518,6 +1531,14 @@ export class HighlightsService {
     }
     this.log(`transcript door: refined ${refinedCount} of ${selected.length} span(s) for ${runId}`);
     return selected;
+  }
+
+  /** The run's #934 boundary: the recorded one, or a fresh resolution for an older run. */
+  private contentStartForManifest(manifest: JobManifest): ContentStartRecord {
+    const record = manifest.contentStart
+      ?? contentStartForSource(primarySourceOf(manifest), this.spanDurationSec(this.store.dirOf(manifest.runId), manifest), this.settings().leadInSkipSec ?? 0);
+    this.log(contentStartLine(record));
+    return record;
   }
 
   /** The LLM selection door's recording length: the probe or the manifest, then the shortlist's furthest end. */
@@ -1758,15 +1779,17 @@ export class HighlightsService {
           throw new Error("Spans are accepted for a single-stream run. Pick candidate ids for a compilation.");
         }
         const durationSec = this.spanDurationSec(dir, manifest);
-        const checked = validateProposedSpans(agentSpanInputs(row.spans), durationSec, MAX_PROPOSED_PICKS);
+        const contentStart = this.contentStartForManifest(manifest);
+        const contentStartSec = contentStartAt(contentStart, durationSec);
+        const checked = validateProposedSpans(agentSpanInputs(row.spans), durationSec, MAX_PROPOSED_PICKS, contentStartSec);
         const fault = checked.issues[0];
         if (fault) throw new Error(SPAN_FAULT_MESSAGE[fault.fault]);
         if (checked.picks.length === 0) throw new Error("Name the moments to pick, in order.");
         const source = primarySourceOf(manifest);
         const clipTranscript = path.join(dir, "clip-transcript.json");
-        const transcript = source.kind === "twitch-vod" && fs.existsSync(clipTranscript)
+        const transcript = clipTranscriptAtContentStart(source.kind === "twitch-vod" && fs.existsSync(clipTranscript)
           ? readTranscript(dir, "clip-transcript.json")
-          : readTranscript(dir);
+          : readTranscript(dir), contentStartSec);
         const snapped = checked.picks.map((pick) => ({
           ...pick,
           ...snapSpanToSentences(pick.startSec, pick.endSec, transcript, durationSec),

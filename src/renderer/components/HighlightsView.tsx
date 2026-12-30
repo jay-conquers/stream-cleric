@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CompilationStartInput, HighlightsAgentStep, HighlightsBrain, HighlightsConnectionSummary, HighlightsExportResult, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSessionRow, HighlightsSessionsListing, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing, TranscriptionSetupState } from "../../shared/highlights";
-import { HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX, HIGHLIGHTS_BRAIN_LABELS, HIGHLIGHTS_TARGET_DURATION_MAX, HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsBrainFor, highlightsObsNotice } from "../../shared/highlights";
+import { HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_AUTO_DELETE_RETENTION_MAX, HIGHLIGHTS_BRAIN_LABELS, HIGHLIGHTS_LEAD_IN_SKIP_MAX, HIGHLIGHTS_TARGET_DURATION_MAX, HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsBrainFor, highlightsObsNotice } from "../../shared/highlights";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
 import {
   candidateBadges,
@@ -2246,6 +2246,20 @@ export function HighlightsView({
     });
   }
 
+  /** Clamp the typed lead-in skip and save only when it changed (#934). */
+  function saveLeadInSkip(raw: string, input: HTMLInputElement): void {
+    const parsed = Number(raw);
+    const saved = highlights.leadInSkipSec;
+    const next = raw.trim() === "" || !Number.isFinite(parsed)
+      ? 0
+      : Math.min(HIGHLIGHTS_LEAD_IN_SKIP_MAX, Math.max(0, Math.trunc(parsed)));
+    input.value = next > 0 ? String(next) : "";
+    if (next === saved) return;
+    void onSaveHighlights({ leadInSkipSec: next }).catch((err: unknown) => {
+      setError(plainIpcError(err, "The lead-in skip could not be saved."));
+    });
+  }
+
   async function browseExport(): Promise<void> {
     const bridge = api();
     if (!bridge) return;
@@ -2909,6 +2923,29 @@ export function HighlightsView({
             value={highlights.aiPreferences}
             onSave={(nextText) => void savePreferences(nextText)}
           />
+          <div className="highlight-advanced-group" data-testid="highlights-advanced-recording-start">
+            <h4>Recording start</h4>
+            <label className="stacked-field" title="Skip the head of a recording when the app cannot tell where the stream actually started. It excludes everything before this point from the picks.">
+              Skip the start of the recording (seconds)
+              <input
+                key={highlights.leadInSkipSec}
+                type="number"
+                min={0}
+                max={HIGHLIGHTS_LEAD_IN_SKIP_MAX}
+                data-testid="highlights-lead-in-skip"
+                defaultValue={highlights.leadInSkipSec > 0 ? String(highlights.leadInSkipSec) : ""}
+                placeholder="No skip"
+                onBlur={(event) => saveLeadInSkip(event.currentTarget.value, event.currentTarget)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    saveLeadInSkip(event.currentTarget.value, event.currentTarget);
+                  }
+                }}
+              />
+            </label>
+            <span className="form-note">Zero or empty means no skip. When the app observed the stream go live, that real start wins over this setting.</span>
+          </div>
           <div className="highlight-advanced-group" data-testid="highlights-advanced-target">
             <h4>Compilation target</h4>
             <label className="stacked-field" title="A soft target for a compilation reel's length. It never refuses a pick; the review shows over or under.">
