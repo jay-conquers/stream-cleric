@@ -142,7 +142,7 @@ describe("cantrip presigned transfer", () => {
     expect(calls[0]?.method).toBe("GET");
     expect(calls[0]?.url).toBe("https://objects.example/get/envelope.json?signature=1");
     expect(calls[0]?.headers.authorization).toBeUndefined();
-    expect(calls[0]?.url.startsWith(BASE)).toBe(false);
+    expect(new URL(calls[0]!.url).origin).not.toBe(new URL(BASE).origin);
   });
 
   it("refuses to upload bytes that no longer match the fingerprint size", async () => {
