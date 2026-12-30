@@ -76,12 +76,16 @@ serialization, poll errors, create-once, re-download-only) and
 `tests/highlights-clips-geometry.test.ts` (coverage, readiness, muted
 overlap).
 
-## Pending: the live spike
+## The live spike (ran and passed, Dec 29, 2026)
 
-The matcher and budget constants are **provisional** until a one-VOD live
-spike runs against a real past stream. The spike needs the broadcaster to log
-in to Twitch again with the clips scope; it cannot be run from a test or a
-mock.
+The spike ran against a real past stream and passed; its result is recorded
+in the spike comment on issue #443. It confirmed the whole path end to end
+and drew one new finding: two creates about a second apart returned HTTP 429,
+while creates about a minute apart succeeded.
+
+The spike confirmed the matcher and budget constants below against one real
+past stream. They remain the calibrated set; a later spike that disagrees
+should update them in place rather than add a second source of truth.
 
 The constants each live in exactly one place, so calibration is a small
 change:
@@ -95,10 +99,13 @@ change:
   (180 seconds), with `CLIPS_POLL_INTERVAL_MS` (2 seconds) beside them. The
   same file holds the segmentation constants (`CLIP_PAD_SEC`,
   `CLIP_TILE_MAX_SEC`, `CLIP_TILE_OVERLAP_SEC`, `CLIP_MAX_SEC`) and
-  `durationWithinTolerance`, which the spike should read without changing
-  unless real clip durations disagree.
+  `durationWithinTolerance`.
+- **Create pacing and 429 retry (Dec 29 completion wave)** — the same file:
+  `CLIPS_CREATE_INTERVAL_MS` (60 seconds, from the spike's successful
+  spacing), `CLIPS_CREATE_429_BACKOFF_MS` (5 seconds, doubled per retry), and
+  `CLIPS_CREATE_429_MAX_RETRIES` (3).
 
-The spike should confirm, against one real VOD:
+The spike confirmed, against one real VOD:
 
 - the binding tolerance actually matches the stream it should, with the
   pre-stream/post-stream drift a real stream has;
@@ -134,11 +141,44 @@ The spike should confirm, against one real VOD:
   before an id existed is retried on a later ensure. A segment that failed
   after an id exists (confirm timeout, download failure, portrait, duration
   mismatch) is resumed by the rules above but is not retried separately
-  within the same pass.
+  within the same pass. *Revisited by the Dec 29 completion wave on new spike
+  evidence: a create rejected with a 429 is now retried in-step with bounded
+  backoff. The ensure/reconcile rules and every other failure stay as above.*
 
 ## Closeout status
 
 The clip path is code-complete and merged (CP-1 through CP-6). CP-7 changes
 only documentation, the stale-comment fixes, and the work-in-progress release.
-The one-VOD live spike above is the remaining validation before the #443
-design can be called fully verified. No release was cut by this wave.
+The one-VOD live spike above ran and passed on Dec 29, 2026, so the #443
+design is now fully verified. No release was cut by this wave.
+
+---
+
+## Dec 29, 2026 — spike + completion wave
+
+The one-VOD live spike ran and passed; its result is recorded in the spike
+comment on [#443](https://github.com/jay-conquers/stream-cleric/issues/443).
+It drew one correction to the clip-create path: two creates about a second
+apart returned HTTP 429, while creates about a minute apart succeeded.
+
+The completion wave closed three gaps on top of the merged CP-1..CP-6 build:
+
+- **Create pacing + 429 backoff.** `ensureClips` spaces successive creates by
+  `CLIPS_CREATE_INTERVAL_MS` (60 seconds), measured from the previous
+  attempt's start, and retries a 429 rejection in-step with bounded
+  exponential backoff. Exhaustion fails the segment with a plain rate-limit
+  reason and keeps the durable attempt marker; ensure/reconcile semantics are
+  unchanged.
+- **Created clips are a deliverable.** Each created clip's public
+  `clips.twitch.tv` page URL is persisted beside its clip id (never a signed
+  download URL), and the publish/completion view lists a rendered or
+  published VOD run's created clips with their title, VOD range, and link.
+- **Disclosure copy, deliverable framing.** The Past streams note and the
+  compilation start confirmation plainly state that clips are created on the
+  user's Twitch channel, stay there as theirs, cannot be deleted by the app,
+  and that only landscape streams work for now.
+
+Verification for this wave is in `tests/highlights-clips.test.ts`,
+`tests/highlights-review-service.test.ts`, and `tests/highlights-screen.test.ts`,
+plus the full suite; see `RUN-REPORT-443B.md` on the
+`feat/443-clip-pull-completion` branch.

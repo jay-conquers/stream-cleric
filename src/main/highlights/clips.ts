@@ -8,8 +8,9 @@
  * artifacts use.
  *
  * Security note: a segment's `clipId` is the ONLY clip identity ever
- * persisted. Download URLs are consumed once, in memory, by the download
- * helper and are never written to `clips.json` or the manifest.
+ * persisted. The clip's public page URL is persisted beside it (#443 GAP 2),
+ * never a signed download URL: download URLs are consumed once, in memory, by
+ * the download helper and are never written to `clips.json` or the manifest.
  */
 
 import net from "node:net";
@@ -35,6 +36,23 @@ export const CLIPS_CONFIRM_BUDGET_MS = 120_000;
 export const CLIPS_DOWNLOAD_WINDOW_MS = 180_000;
 /** The pause between confirm/download polls while Twitch reports not-ready. */
 export const CLIPS_POLL_INTERVAL_MS = 2_000;
+
+/**
+ * The minimum spacing between successive create calls in one ensure (#443
+ * GAP 1). The Dec 29, 2026 live spike drew a 429 from two creates about a
+ * second apart, while creates about a minute apart succeeded. Twitch's
+ * published rate-limit bucket does not explain a clip-create 429 that fast, so
+ * this paces to the observed successful spacing rather than the documented
+ * per-minute allowance. A later ensure creates only segments that still have
+ * no clip id, so this is a within-pass rule and never delays a resumed create.
+ */
+export const CLIPS_CREATE_INTERVAL_MS = 60_000;
+
+/** The first wait after a create 429 rejection; doubles for each bounded retry (#443 GAP 1). */
+export const CLIPS_CREATE_429_BACKOFF_MS = 5_000;
+
+/** How many times one create is retried in-step after a 429 rejection (#443 GAP 1). */
+export const CLIPS_CREATE_429_MAX_RETRIES = 3;
 
 export const CLIPS_MAP_FILE = "clips.json";
 
@@ -92,6 +110,11 @@ export type SegmentState = "pending" | "created" | "confirmed" | "ready" | "fail
 /** The durable record for one segment. `clipId` is the only Twitch identity kept. */
 export interface SegmentRecord {
   clipId?: string;
+  /**
+   * The clip's PUBLIC page URL on Twitch (#443 GAP 2), persisted with the clip
+   * id. Never a signed download URL: download URLs are consumed in memory only.
+   */
+  url?: string;
   state: SegmentState;
   /**
    * A persisted marker that a creation was attempted for this segment (#772).
@@ -124,6 +147,29 @@ export interface SegmentMap {
 /** A deterministic segment id from a tile's start and end (millisecond precision). */
 export function segmentIdFor(startSec: number, endSec: number): string {
   return `t${Math.round(startSec * 1000)}-${Math.round(endSec * 1000)}`;
+}
+
+/** Whether an error is Twitch's 429 rejection of a create (#443 GAP 1). */
+export function isClipRateLimitError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { status?: unknown }).status === 429;
+}
+
+/**
+ * The clip's public page URL (#443 GAP 2). Trusts a row URL only when it is an
+ * https `clips.twitch.tv` page; anything else (including anything that looks
+ * like a signed download URL) falls back to the canonical page, so a download
+ * URL can never be persisted through this helper.
+ */
+export function clipPublicUrl(clipId: string, rowUrl?: string | null): string {
+  if (rowUrl) {
+    try {
+      const parsed = new URL(rowUrl);
+      if (parsed.protocol === "https:" && parsed.hostname === "clips.twitch.tv") return parsed.href;
+    } catch {
+      // Fall through to the canonical page.
+    }
+  }
+  return `https://clips.twitch.tv/${encodeURIComponent(clipId.trim())}`;
 }
 
 /** `M:SS` on the VOD timeline, for a clip's padded fetch range. */
@@ -538,6 +584,7 @@ function parseSegment(value: unknown): SegmentRecord | null {
   if (state !== "pending" && state !== "created" && state !== "confirmed" && state !== "ready" && state !== "failed") return null;
   const record: SegmentRecord = { state };
   if (typeof row.clipId === "string") record.clipId = row.clipId;
+  if (typeof row.url === "string") record.url = row.url;
   if (typeof row.createAttemptedAtMs === "number" && Number.isFinite(row.createAttemptedAtMs)) record.createAttemptedAtMs = row.createAttemptedAtMs;
   if (typeof row.localFile === "string") record.localFile = row.localFile;
   if (typeof row.durationSec === "number" && Number.isFinite(row.durationSec)) record.durationSec = row.durationSec;

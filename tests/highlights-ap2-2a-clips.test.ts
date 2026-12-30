@@ -797,7 +797,7 @@ describe("#803 transcription cache + no-clobber", () => {
       },
     } as unknown as WhisperHelper;
 
-    const r1 = runnerFor(store, provider(), { whisper: goodWhisper });
+    const r1 = runnerFor(store, provider(), { whisper: goodWhisper, delayMs: async () => undefined });
     await r1.startReview(manifest.runId);
     expect(whisperCalls).toBe(2);
     const cacheFile = path.join(store.dirOf(manifest.runId), "clip-tiles-transcript.json");
