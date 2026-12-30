@@ -1,5 +1,6 @@
 "use strict";
 
+const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -76,9 +77,77 @@ function main() {
     console.error(`The bot cannot write ${dir}. Start the container as root once so it can hand the volume to the node user.`);
     process.exit(1);
   }
+  if (brandEnv("HOSTED") === "1") {
+    runHosted();
+    return;
+  }
   require("./bot.cjs");
+}
+
+/**
+ * Hosted machines run two processes (Phase 3 F1). The overlay server is spawned
+ * first with the signer key in its environment, then the key is deleted from
+ * this process's environment, then the bot is spawned with the scrubbed
+ * environment. The bot is a child, not an in-process require, precisely so its
+ * exec environment — and every subprocess it ever spawns — never holds the key.
+ */
+function runHosted() {
+  const overlayScript = path.join(__dirname, "overlay.cjs");
+  const botScript = path.join(__dirname, "bot.cjs");
+  let overlay = null;
+  let bot = null;
+  let exiting = false;
+
+  const note = (message) => console.error(`[entrypoint] ${message}`);
+
+  const stop = (child, signal) => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    try {
+      child.kill(signal);
+    } catch {
+      // The child is already gone.
+    }
+  };
+
+  const finish = (code, why) => {
+    if (exiting) return;
+    exiting = true;
+    note(why);
+    // The entrypoint's life is the machine's life: a half-alive machine is the
+    // silent failure this wave exists to kill, so the survivor is terminated.
+    stop(overlay, "SIGTERM");
+    stop(bot, "SIGTERM");
+    process.exit(code);
+  };
+
+  const spawnChild = (name, script, env) => {
+    const child = spawn(process.execPath, [script], { stdio: "inherit", env });
+    child.on("error", (err) => finish(1, `${name} failed to spawn: ${err.message}`));
+    child.on("exit", (code, signal) => {
+      const detail = signal ? `signal ${signal}` : `code ${code === null ? 1 : code}`;
+      finish(code === null ? 1 : code, `${name} exited with ${detail}`);
+    });
+    return child;
+  };
+
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    process.on(signal, () => {
+      note(`received ${signal}; forwarding`);
+      stop(overlay, signal);
+      stop(bot, signal);
+    });
+  }
+
+  try {
+    overlay = spawnChild("overlay", overlayScript, { ...process.env });
+  } finally {
+    // Keep the key's span in this process as short as the contract allows:
+    // spawn the overlay, delete the key, spawn the bot. Nothing else is spawned.
+    delete process.env.STREAMCLERIC_SIGNER_KEY;
+  }
+  bot = spawnChild("bot", botScript, process.env);
 }
 
 if (require.main === module) main();
 
-module.exports = { tightenTree, nodeAccount };
+module.exports = { tightenTree, nodeAccount, runHosted };

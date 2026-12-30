@@ -114,7 +114,10 @@ export function overlayTemplate(entry: OverlayEntry): string {
   if (!dist) throw new Error(`Overlay script ${entry} is not in dist/overlay.`);
   const hit = cache.get(`dist:${entry}`);
   if (hit) return hit.code;
-  const code = fs.readFileSync(dist, "utf8");
+  // The desktop build writes already-unwrapped templates. The tenant bot image
+  // copies raw esbuild IIFE output, so unwrap it here too; unwrap is a no-op on
+  // an already-unwrapped file.
+  const code = unwrapOverlayBundle(fs.readFileSync(dist, "utf8"));
   cache.set(`dist:${entry}`, { stamp: "", code });
   return code;
 }
