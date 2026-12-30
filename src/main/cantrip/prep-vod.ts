@@ -35,6 +35,7 @@ import {
 import { concatList } from "../../shared/highlights-render";
 import type { HighlightPick } from "../../shared/highlights-selection";
 import type { JobSource, RunSource } from "../../shared/highlights";
+import type { HighlightSignals } from "../../shared/highlights-signals";
 import type { SourceFingerprint } from "../../shared/highlights-wire";
 import type { ClipTile, SegmentMap } from "../highlights/clips";
 import { planTiles } from "../highlights/clips";
@@ -85,7 +86,7 @@ export interface PrepVodSourceInput {
   /** The run's recorded boundary, when it has one (the primary source keeps it). */
   contentStart?: ContentStartRecord;
   /** One archived session's signals. */
-  sessionSignals?: (sessionId: string) => import("../../shared/highlights-signals").HighlightSignals | null;
+  sessionSignals?: (sessionId: string) => HighlightSignals | null;
   signal?: AbortSignal;
   log?: (message: string) => void;
 }

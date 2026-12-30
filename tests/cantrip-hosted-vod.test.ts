@@ -609,6 +609,32 @@ describe("hosted VOD job", () => {
     expect(state.segmentCalls.sort()).toEqual(["s1", "s2"]);
   });
 
+  it("sends an empty uploads body for a file-only job", async () => {
+    const dir = makeDir();
+    const root = path.join(dir, "runs");
+    fs.mkdirSync(root, { recursive: true });
+    const recording = path.join(dir, "stream.mp4");
+    fs.writeFileSync(recording, Buffer.from("recording"));
+    const state = newState(["s1"]);
+    const { fetchImpl } = server(state);
+    const store = new HighlightsJobStore({ root });
+    const createRun = async (input: HostedCreateInput) => store.createRunFromSources(
+      input.recordings.map((file) => ({ kind: "file" as const, path: file, startMs: 0 })),
+    );
+    const orchestrator = orchestratorFor({
+      store,
+      fetchImpl,
+      media: jobMedia(),
+      createRun,
+      clips: fakeDriver().driver,
+    });
+    const quote = await orchestrator.prepareHostedRun({ recordings: [recording] });
+    await orchestrator.confirmHostedRun(quote.runId);
+    await orchestrator.awaitHostedRun(quote.runId);
+    expect(JSON.parse(state.uploadsBody)).toEqual({});
+    expect(state.uploadsBody).toBe("{}");
+  });
+
   it("refuses prepare by name when every VOD source is excluded", async () => {
     const dir = makeDir();
     const root = path.join(dir, "runs");

@@ -205,6 +205,20 @@ describe("hosted start area", () => {
     expect(line?.textContent).toContain("Cantrip is transcribing");
   });
 
+  it("shows the fetching-clips stage label while the local clip pull runs", async () => {
+    window.streamCleric = bridge({
+      cantripStatus: async () => UNLINKED,
+      highlightsListRuns: async () => [run({
+        runId: "run-vod",
+        sourceKind: "twitch-vod",
+        hosted: { jobId: "", stage: "fetching-clips", detail: "Fetching clips from Twitch" },
+      })],
+    });
+    const page = await mount();
+    const line = page.querySelector('[data-testid="highlight-hosted-run-vod"]');
+    expect(line?.textContent).toContain("Fetching clips from Twitch");
+  });
+
   it("shows the quote's counts, size, and rough time, then starts the hosted run", async () => {
     const confirmCalls: string[] = [];
     window.streamCleric = bridge({
