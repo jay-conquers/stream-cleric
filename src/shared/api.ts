@@ -45,7 +45,7 @@ import type { PoolCollection, PoolEntry, PoolMaterial, PoolRunState } from "./hi
 import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
 import type { DraftTitlesOutcome, HighlightsProposal, ProposeSelectionOutcome } from "./highlights-proposal";
 import type { HighlightsReviewView, HighlightsPublishResult } from "./highlights-review";
-import type { CantripStatus, HostedPrepareInput, HostedQuoteView } from "./cantrip";
+import type { CantripStatus, HostedConvertPreview, HostedPrepareInput, HostedQuoteView } from "./cantrip";
 import type {
   AppEvent,
   AppSnapshot,
@@ -554,4 +554,8 @@ export interface StreamClericApi {
   cantripConfirmHosted(runId: string): Promise<HighlightsRunView>;
   /** Abandon a prepared hosted run and discard it. */
   cantripAbandonHosted(runId: string): Promise<void>;
+  /** The convert confirm's data: already-debited counts on the current job view. */
+  cantripConvertPreview(runId: string): Promise<HostedConvertPreview>;
+  /** Convert a hosted run to a local one and resume it through the local runner. */
+  cantripConvertHosted(runId: string): Promise<HighlightsRunView>;
 }

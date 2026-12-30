@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { enqueueDurableTransform, enqueueDurableWrite, flushDurableWrites } from "../../shared/durable-write";
-import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type CleanupDeleted, type CleanupEvent, type CleanupSkipped, type HighlightsRunView, type HighlightStepId, type JobManifest, type JobSource, type RunReport, type RunSource, type StepRecord } from "../../shared/highlights";
+import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type CleanupDeleted, type CleanupEvent, type CleanupSkipped, type HighlightsRunView, type HighlightStepId, type HostedReport, type HostedReportSource, type JobManifest, type JobSource, type RunReport, type RunSource, type StepRecord } from "../../shared/highlights";
 import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
 import { primarySourceOf, runSourceLabel, sourceNamesOf, sourcePathOf } from "./source";
 import { sourceArtifactDir } from "./source-artifacts";
@@ -279,7 +279,54 @@ function parseReport(value: unknown): RunReport | null {
   if (typeof row.failedStep === "string") report.failedStep = row.failedStep as HighlightStepId;
   if (typeof row.reason === "string") report.reason = row.reason;
   if (typeof row.lastHeartbeat === "number") report.lastHeartbeat = row.lastHeartbeat;
+  const hosted = hostedReportFrom(row.hosted);
+  if (hosted) report.hosted = hosted;
   return report;
+}
+
+/** Parse the additive hosted report; a malformed block is omitted, never fatal. */
+function hostedReportFrom(value: unknown): HostedReport | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.jobId !== "string" || !Array.isArray(row.sources)) return null;
+  const sources: HostedReportSource[] = row.sources.flatMap((source) => {
+    if (!source || typeof source !== "object" || Array.isArray(source)) return [];
+    const item = source as Record<string, unknown>;
+    if (typeof item.sourceKey !== "string" || typeof item.name !== "string" || typeof item.outcome !== "string") return [];
+    return [{
+      sourceKey: item.sourceKey,
+      name: item.name,
+      outcome: item.outcome,
+      countsCharged: numberRecord(item.countsCharged),
+      inReel: item.inReel === true,
+    }];
+  });
+  const gaps = Array.isArray(row.gaps)
+    ? row.gaps.flatMap((gap) => {
+        if (!gap || typeof gap !== "object" || Array.isArray(gap)) return [];
+        const item = gap as Record<string, unknown>;
+        if (typeof item.sourceKey !== "string" || typeof item.name !== "string" || typeof item.reason !== "string") return [];
+        return [{ sourceKey: item.sourceKey, name: item.name, reason: item.reason }];
+      })
+    : [];
+  return {
+    jobId: row.jobId,
+    sources,
+    gaps,
+    releasedCounts: typeof row.releasedCounts === "number" ? row.releasedCounts : 0,
+    countsCharged: typeof row.countsCharged === "number" ? row.countsCharged : 0,
+    materialExpiresAt: typeof row.materialExpiresAt === "string" ? row.materialExpiresAt : null,
+    groupedBySource: row.groupedBySource === true,
+  };
+}
+
+function numberRecord(value: unknown): Record<string, number> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const counts: Record<string, number> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "number" && Number.isFinite(item)) counts[key] = item;
+  }
+  return Object.keys(counts).length > 0 ? counts : null;
 }
 
 export function viewFromManifest(manifest: JobManifest): HighlightsRunView {

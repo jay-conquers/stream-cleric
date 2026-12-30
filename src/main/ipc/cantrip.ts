@@ -25,4 +25,8 @@ export function registerCantripIpc(deps: WindowIpc): void {
     return runtime.highlights().getRun(id);
   });
   on("app:cantrip-abandon-hosted", (runId) => runtime.hosted().abandonHostedRun(asHostedRunId(runId)));
+  // Wave 5.4: convert a hosted run back to a local one. The preview names the
+  // counts already debited on the current job view before the person confirms.
+  on("app:cantrip-convert-preview", (runId) => runtime.highlights().hostedConvertView(asHostedRunId(runId)));
+  on("app:cantrip-convert-hosted", (runId) => runtime.highlights().convertHostedRun(asHostedRunId(runId)));
 }

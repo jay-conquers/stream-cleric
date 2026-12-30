@@ -252,6 +252,11 @@ export class Runtime extends RuntimeBot {
           return auth.loggedIn && !auth.missingScopes.includes(CLIPS_SCOPE);
         },
         hostedResumable: () => this.cantrip().isLinked(),
+        hostedRender: (runId) => this.hosted().submitPicksAndDrive(runId),
+        hostedValidatePicks: (runId) => this.hosted().validateSelectionPicks(runId),
+        hostedCancel: (runId) => this.hosted().cancelHostedRun(runId),
+        hostedConvert: (runId) => this.hosted().convertHostedToLocal(runId),
+        hostedConvertPreview: (runId) => this.hosted().convertPreview(runId),
         uploads: uploadsProvider({
           connected: () => this.youtubeSend.uploadsConnected(),
           canUpload: () => this.youtubeSend.uploadsCanUpload(),
@@ -294,6 +299,7 @@ export class Runtime extends RuntimeBot {
         media: highlights.hostedMedia(),
         client: this.cantrip().jobClient(),
         createRun: (sourcePaths) => highlights.createHostedRun(sourcePaths),
+        resumeLocal: (runId) => highlights.resumeLocalRun(runId),
         settings: () => this.settings.load().highlights,
         log: (message) => this.log.warn(message),
       });

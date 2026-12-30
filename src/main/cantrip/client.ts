@@ -17,7 +17,10 @@
 import fs from "node:fs";
 import type {
   CantripCandidatesListing,
+  CantripCancelResult,
+  CantripJobResult,
   CantripJobView,
+  CantripPick,
   CantripPreflightQuote,
   CantripSubscription,
   CantripUploadTarget,
@@ -213,6 +216,74 @@ export class CantripClient {
     });
   }
 
+  /**
+   * `POST /jobs/:id/picks` (jobs:submit). Picks are ranges in media-object
+   * time, named by the wire manifest's source keys. An identical re-send is a
+   * no-op success; a different set after approval is the server's 409
+   * `already_approved`, which the orchestrator treats as "already landed".
+   */
+  async submitPicks(jobId: string, picks: readonly CantripPick[]): Promise<CantripJobView> {
+    const row = asRow(await this.requestValue(`/jobs/${encodeURIComponent(jobId)}/picks`, {
+      method: "POST",
+      body: {
+        picks: picks.map((pick) => ({ sourceKey: pick.sourceKey, startSec: pick.startSec, endSec: pick.endSec })),
+      },
+      bearer: await this.bearer(),
+    }));
+    return jobViewFrom(row);
+  }
+
+  /** `POST /jobs/:id/cancel` (jobs:submit). */
+  async cancelJob(jobId: string): Promise<CantripCancelResult> {
+    const row = asRow(await this.requestValue(`/jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: "POST",
+      body: {},
+      bearer: await this.bearer(),
+    }));
+    return {
+      job: jobViewFrom(asRow(row.job)),
+      chargedSources: Array.isArray(row.chargedSources)
+        ? row.chargedSources.flatMap((source) => {
+            if (typeof source === "string") return source ? [{ sourceKey: source, counts: null }] : [];
+            if (!source || typeof source !== "object" || Array.isArray(source)) return [];
+            const item = source as Record<string, unknown>;
+            const sourceKey = typeof item.sourceKey === "string" ? item.sourceKey : typeof item.key === "string" ? item.key : "";
+            return sourceKey ? [{ sourceKey, counts: countsFrom(item.counts) }] : [];
+          })
+        : [],
+      releasedCounts: numberField(row, "releasedCounts", 0),
+    };
+  }
+
+  /** `GET /jobs/:id/result` (jobs:results). */
+  async getResult(jobId: string): Promise<CantripJobResult> {
+    const row = asRow(await this.requestValue(`/jobs/${encodeURIComponent(jobId)}/result`, {
+      method: "GET",
+      bearer: await this.bearer(),
+    }));
+    return {
+      jobId: typeof row.jobId === "string" && row.jobId ? row.jobId : jobId,
+      status: typeof row.status === "string" ? row.status : "",
+      resultPrefix: optionalString(row.resultPrefix),
+      releasedCounts: numberField(row, "releasedCounts", 0),
+      sources: arrayOfRecords(row.sources).map((source) => ({
+        sourceKey: stringField(source, "sourceKey", "Cantrip did not name a result source."),
+        outcome: typeof source.outcome === "string" ? source.outcome : "",
+        counts: countsFrom(source.counts),
+        resultRef: optionalString(source.resultRef),
+        downloadUrl: optionalString(source.downloadUrl),
+      })),
+      gaps: Array.isArray(row.gaps)
+        ? row.gaps.flatMap((gap) => {
+            if (typeof gap === "string") return [gap];
+            if (!gap || typeof gap !== "object" || Array.isArray(gap)) return [];
+            const item = gap as Record<string, unknown>;
+            return typeof item.sourceKey === "string" ? [item.sourceKey] : [];
+          })
+        : [],
+    };
+  }
+
   /** `GET /jobs/:id` (jobs:results). */
   async getJob(jobId: string): Promise<CantripJobView> {
     const row = asRow(await this.requestValue(`/jobs/${encodeURIComponent(jobId)}`, {
@@ -257,6 +328,35 @@ export class CantripClient {
       return (await response.json()) as T;
     } catch {
       throw new Error("Cantrip sent a download this app could not read.");
+    }
+  }
+
+  /**
+   * GET a presigned URL and write the bytes to `filePath`. Like `downloadJson`,
+   * a presigned URL carries NO Authorization header and never touches the
+   * Cantrip base URL.
+   */
+  async downloadFile(url: string, filePath: string): Promise<void> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, { method: "GET" });
+    } catch (err) {
+      throw new CantripNetworkError("download", err);
+    }
+    if (!response.ok) {
+      const answer = await errorAnswer(response);
+      throw new CantripApiError(response.status, answer.code, "download", answer.extras);
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await response.arrayBuffer());
+    } catch (err) {
+      throw new CantripNetworkError("download", err);
+    }
+    try {
+      await fs.promises.writeFile(filePath, bytes);
+    } catch (err) {
+      throw new CantripNetworkError("download", err);
     }
   }
 

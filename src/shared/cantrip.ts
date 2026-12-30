@@ -179,6 +179,8 @@ export const HOSTED_STAGES = [
   "uploading",
   "transcribing",
   "awaiting-selection",
+  "rendering",
+  "downloading",
   "awaiting-ledger",
   "returning",
   "completed",
@@ -196,6 +198,8 @@ export const HOSTED_STAGE_LABELS: Record<HostedStage, string> = {
   uploading: "Uploading segments to Cantrip",
   transcribing: "Cantrip is transcribing",
   "awaiting-selection": "Candidates ready to review",
+  rendering: "Rendering on Cantrip",
+  downloading: "Downloading your reel",
   "awaiting-ledger": "Waiting on the Cantrip ledger",
   returning: "Cantrip is returning results",
   completed: "Cantrip finished the job",
@@ -249,6 +253,74 @@ export function hostedUploadMinutes(bytes: number): number {
 /** The input `app:cantrip-prepare-hosted` accepts: recording file paths, in order. */
 export interface HostedPrepareInput {
   recordings: string[];
+}
+
+/**
+ * One pick on the wire (Wave 5.4). Times are seconds in media-object time,
+ * the timeline the uploaded bundle is concatenated on. Only the wire
+ * manifest's source key and a range ever cross; no path, credential, or model
+ * key is carried here.
+ */
+export interface CantripPick {
+  sourceKey: string;
+  startSec: number;
+  endSec: number;
+}
+
+/** The exact body `POST /jobs/:id/picks` accepts. */
+export interface CantripPicksInput {
+  picks: CantripPick[];
+}
+
+/** One source the server says it charged at cancel time. */
+export interface CantripChargedSource {
+  sourceKey: string;
+  counts: Record<string, number> | null;
+}
+
+/** `POST /jobs/:id/cancel` → the job, the sources already debited, and what released. */
+export interface CantripCancelResult {
+  job: CantripJobView;
+  chargedSources: CantripChargedSource[];
+  releasedCounts: number;
+}
+
+/** One rendered (or gap) source line from `GET /jobs/:id/result` (Wave 5.2). */
+export interface CantripResultLine {
+  sourceKey: string;
+  outcome: string;
+  counts: Record<string, number> | null;
+  resultRef: string | null;
+  /** A presigned GET for the rendered segment; present only on rendered lines. */
+  downloadUrl: string | null;
+}
+
+/** `GET /jobs/:id/result` → the job's own record of what was rendered and what was not. */
+export interface CantripJobResult {
+  jobId: string;
+  status: string;
+  resultPrefix: string | null;
+  releasedCounts: number;
+  sources: CantripResultLine[];
+  /** Source keys the server left out of the reel. */
+  gaps: string[];
+}
+
+/**
+ * The confirm panel's data for converting a hosted run to a local one. The
+ * already-debited counts stay debited when the job is cancelled; the
+ * undebited reservation releases. This view names both so the person sees
+ * what a conversion costs before confirming.
+ */
+export interface HostedConvertPreview {
+  runId: string;
+  jobId: string;
+  /** Counts already debited on the current job view (per charged source, summed). */
+  debitedCounts: number;
+  /** The per-source charged rows, for the panel's own naming. */
+  chargedSources: CantripChargedSource[];
+  /** True when the job has not been submitted yet (nothing to cancel). */
+  unsubmitted: boolean;
 }
 
 /**
