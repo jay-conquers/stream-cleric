@@ -1,6 +1,7 @@
 import http from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TwitchChatPlatform } from "../packages/bot/src/platform/twitch-adapter";
+import { TwitchSession, type TwitchSessionDeps } from "../packages/bot/src/platform/twitch-session";
 import { YoutubeChatPlatform } from "../packages/bot/src/platform/youtube-adapter";
 import type { BotTokens, YoutubeBotTokens } from "../packages/bot/src/store";
 import { BROADCASTER_ID, BOT_LOGIN, BOT_USER_ID, CHANNEL, CLIENT_ID, YT_CHANNEL, createBot, readJson, startHttp, type BotFixture } from "./helpers/bot";
@@ -416,5 +417,111 @@ describe("YouTube connection honesty", () => {
     const noTokens = youtubePlatform({ session: null });
     noTokens.setLive({ live: false, known: true });
     expect(noTokens.accountCard().connected).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// E4 — followCache eviction
+// ---------------------------------------------------------------------------
+
+function followHarness() {
+  const tokens: BotTokens = {
+    clientId: "client",
+    accessToken: "access",
+    refreshToken: "refresh",
+    expiresAt: Date.now() + 3_600_000,
+    scopes: [],
+    userId: BOT_USER_ID,
+    login: BOT_LOGIN,
+  };
+  const lookups: string[] = [];
+  const deps: TwitchSessionDeps = {
+    helix: {
+      followage: async (_broadcasterId: string, userId: string) => {
+        lookups.push(userId);
+        return `following ${userId}`;
+      },
+      channel: async () => ({ title: "Ranked", game: "Valorant", startedAt: "" }),
+    } as never,
+    clientId: () => "client",
+    fetchImpl: () => fetch,
+    session: () => tokens,
+    botAccount: () => null,
+    accountMode: () => "bot",
+    broadcasterId: () => "42",
+    channelLogin: () => CHANNEL,
+    statusOverride: () => null,
+    setStatus: () => undefined,
+    saveBotTokens: () => undefined,
+    clearBotTokens: () => undefined,
+    validate: async () => ({ login: BOT_LOGIN, userId: BOT_USER_ID, scopes: [] }),
+    shoutout: () => ({ template: "", helix: false, audience: { mods: true, vips: false, subscribers: false, followers: false, everyone: false } }),
+    log: () => undefined,
+    pushLog: () => undefined,
+    productName: () => "Stream Cleric",
+    stopped: () => false,
+    open: async () => undefined,
+    disconnect: async () => undefined,
+    setStreamLive: () => undefined,
+    liveKnown: () => false,
+  };
+  return { session: new TwitchSession(deps), lookups };
+}
+
+function cachedFollows(session: TwitchSession): Map<string, { at: number; text: string }> {
+  return (session as unknown as { followCache: Map<string, { at: number; text: string }> }).followCache;
+}
+
+describe("twitch follow cache eviction", () => {
+  it("drops entries past the freshness window on the next insert and keeps the fresh ones", async () => {
+    vi.useFakeTimers();
+    const start = new Date("2026-12-30T12:00:00Z");
+    vi.setSystemTime(start);
+    const { session, lookups } = followHarness();
+
+    await session.factsFor("1");
+    vi.setSystemTime(start.getTime() + 5 * 60_000);
+    await session.factsFor("2");
+    expect([...cachedFollows(session).keys()].sort()).toEqual(["1", "2"]);
+    expect(cachedFollows(session).get("2")).toEqual({ at: start.getTime() + 5 * 60_000, text: "following 2" });
+
+    // Eleven minutes in: "1" is stale, "2" is still inside the window.
+    vi.setSystemTime(start.getTime() + 11 * 60_000);
+    expect(await session.factsFor("2")).toMatchObject({ followage: "following 2" });
+    expect(lookups).toEqual(["1", "2"]);
+
+    await session.factsFor("3");
+    expect([...cachedFollows(session).keys()].sort()).toEqual(["2", "3"]);
+
+    // A live entry still answers from the cache, exactly as before.
+    expect(await session.factsFor("2")).toMatchObject({ followage: "following 2" });
+    expect(lookups).toEqual(["1", "2", "3"]);
+    // The evicted chatter is a miss again, which is what the old map grew on.
+    vi.setSystemTime(start.getTime() + 12 * 60_000);
+    expect(await session.factsFor("1")).toMatchObject({ followage: "following 1" });
+    expect(lookups).toEqual(["1", "2", "3", "1"]);
+    expect([...cachedFollows(session).keys()].sort()).toEqual(["1", "2", "3"]);
+  });
+
+  it("evicts only what the read path would already refuse to serve", async () => {
+    vi.useFakeTimers();
+    const start = new Date("2026-12-30T12:00:00Z");
+    vi.setSystemTime(start);
+    const { session, lookups } = followHarness();
+    await session.factsFor("1");
+
+    // Nine minutes and fifty-nine seconds: still fresh on read, so still here
+    // after the next insert sweeps.
+    vi.setSystemTime(start.getTime() + 9 * 60_000 + 59_000);
+    await session.factsFor("2");
+    expect([...cachedFollows(session).keys()].sort()).toEqual(["1", "2"]);
+    expect(await session.factsFor("1")).toMatchObject({ followage: "following 1" });
+    expect(lookups).toEqual(["1", "2"]);
+
+    // Exactly ten minutes: the read path treats it as stale, so the sweep
+    // does too.
+    vi.setSystemTime(start.getTime() + 10 * 60_000);
+    await session.factsFor("3");
+    expect([...cachedFollows(session).keys()].sort()).toEqual(["2", "3"]);
   });
 });

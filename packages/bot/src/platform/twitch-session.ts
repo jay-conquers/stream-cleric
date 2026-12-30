@@ -33,6 +33,9 @@ export interface TwitchSessionDeps {
   changed?: () => void;
 }
 
+/** How long a followage answer stays fresh for the same chatter. */
+const FOLLOW_CACHE_MS = 10 * 60_000;
+
 /** Twitch login, stream facts, and the built-in lookups. The socket stays on the adapter. */
 export class TwitchSession {
   private facts: PlatformFacts = { ...EMPTY_FACTS };
@@ -137,21 +140,38 @@ export class TwitchSession {
 
   async factsFor(userId: string): Promise<PlatformFacts> {
     await this.refreshStreamLive();
-    if (!this.deps.session() || !this.deps.broadcasterId()) return { ...EMPTY_FACTS, followage: "" };
-    let followage = "";
-    if (userId) {
-      const cached = this.followCache.get(userId);
-      if (cached && Date.now() - cached.at < 10 * 60_000) followage = cached.text;
-      else {
-        try {
-          followage = await this.deps.helix.followage(this.deps.broadcasterId(), userId);
-          this.followCache.set(userId, { at: Date.now(), text: followage });
-        } catch {
-          followage = "unknown";
+    if (this.deps.session() && this.deps.broadcasterId()) {
+      let followage = "";
+      if (userId) {
+        const cached = this.followCache.get(userId);
+        if (cached && Date.now() - cached.at < FOLLOW_CACHE_MS) followage = cached.text;
+        else {
+          try {
+            followage = await this.deps.helix.followage(this.deps.broadcasterId(), userId);
+            this.rememberFollow(userId, followage);
+          } catch {
+            followage = "unknown";
+          }
         }
       }
+      return { ...this.facts, followage };
     }
-    return { ...this.facts, followage };
+    return { ...EMPTY_FACTS, followage: "" };
+  }
+
+  /**
+   * Store one chatter's followage and drop every entry the read path would
+   * already treat as stale. A long stream with many unique chatters would
+   * otherwise grow this map for the whole session. The sweep is one pass over
+   * the cache per insert and leaves live entries exactly as they were.
+   */
+  private rememberFollow(userId: string, text: string): void {
+    const at = Date.now();
+    const cutoff = at - FOLLOW_CACHE_MS;
+    for (const [key, entry] of this.followCache) {
+      if (entry.at <= cutoff) this.followCache.delete(key);
+    }
+    this.followCache.set(userId, { at, text });
   }
 
   /**
