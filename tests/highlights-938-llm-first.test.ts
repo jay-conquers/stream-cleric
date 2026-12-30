@@ -118,6 +118,7 @@ describe("#938 the pipeline mode seam", () => {
     expect(final.steps.shortlist.status).toBe("done");
     expect(final.steps.scan.detail ?? "").toContain("the model picks from the transcript");
     expect(final.steps.shortlist.detail ?? "").toContain("the model picks from the transcript");
+    expect(final.step).toBe("shortlist");
     expect(final.report?.summary).toContain("ready for the model to pick");
   });
 

@@ -587,6 +587,7 @@ export class HighlightsRunner {
     });
     const next: JobManifest = {
       ...manifest,
+      step: "shortlist",
       heartbeat: now,
       steps: {
         ...manifest.steps,

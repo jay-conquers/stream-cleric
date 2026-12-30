@@ -2323,6 +2323,9 @@ async function highlightsAgentPreflight(desk: McpReadDesk, call: AgentProposalCa
     // at dispatch, where the run's recording length is known.
     if ("spans" in call) {
       const run = await readHighlightRun(desk, call.runId);
+      if (run.ok && (run.run.sourceCount ?? 1) > 1) {
+        return "Spans are accepted for a single-stream run. Pick candidate ids for a compilation.";
+      }
       const maxPicks = proposalPickCap(
         run.ok ? (run.run.sourceCount ?? 1) : 1,
         prepared.review.targetDurationMinutes ?? 0,

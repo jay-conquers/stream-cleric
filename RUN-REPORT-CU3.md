@@ -159,7 +159,7 @@ All run from `/Users/jaredmooring/cleanup-wave-20261229` on `feat/938-llm-first-
 | `npm run typecheck` | **exit 0**, no output |
 | `npm run typecheck:packages` | **exit 0**, no output |
 | `npm run lint` | **exit 0**, 135 warnings / 0 errors (ratchet 136) |
-| `npm test` | **4246 passed / 1 failed** of 4247; the one failure is `tests/rvc-runtime.test.ts` “surfaces received and total bytes from the runtime while downloading” (20,012 ms timeout), the standing macOS rvc download-progress flake. Re-ran that file alone: **28/28 passed** in 660 ms. |
+| `npm test` | **4247 passed / 0 failed** (354 files) on the final run. An earlier full run hit the standing macOS `tests/rvc-runtime.test.ts` download-progress timeout (20,012 ms); that file passed 28/28 in isolation, and the final full run was clean. |
 | `npm test -- tests/highlights-938-llm-first.test.ts` | 8/8 passed |
 | `npm test -- tests/highlights-938-llm-first.test.ts tests/highlights-span-door.test.ts tests/highlights-span.test.ts tests/highlights-model.test.ts tests/mcp-highlights-agent.test.ts tests/mcp-highlights-suite.test.ts tests/mcp.test.ts tests/window-ipc.test.ts` | 225/225 passed |
 
