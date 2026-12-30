@@ -357,6 +357,35 @@ describe("youtube upload client", () => {
     expect(meter.usedUnits).toBe(YOUTUBE_QUOTA_COSTS.thumbnailsSet);
   });
 
+  it("posts thumbnails.set to the media-upload host, never the plain data host (#936)", async () => {
+    let captured: { url: string; method: string; contentType: string | null; body: Uint8Array | null } = {
+      url: "",
+      method: "",
+      contentType: null,
+      body: null,
+    };
+    const fetchImpl = fakeFetch(async (url, init) => {
+      captured = {
+        url,
+        method: init?.method ?? "GET",
+        contentType: new Headers(init?.headers).get("content-type"),
+        body: init?.body ? new Uint8Array(init.body as ArrayBuffer) : null,
+      };
+      return new Response("", { status: 200 });
+    });
+    const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl });
+    await client.setThumbnail({ videoId: "video-936", bytes: new Uint8Array([0xff, 0xd8, 0xff, 0x00]), contentType: "image/jpeg" });
+
+    // thumbnails.set takes raw image bytes, which the plain data API host
+    // refuses — the request MUST go to the /upload/ media host (#936). The
+    // exact URL is the contract, so the videoId rides along as a query param
+    // on that one endpoint and nothing else changes.
+    expect(captured.url).toBe("https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=video-936");
+    expect(captured.method).toBe("POST");
+    expect(captured.contentType).toBe("image/jpeg");
+    expect(captured.body).toEqual(new Uint8Array([0xff, 0xd8, 0xff, 0x00]));
+  });
+
   it("surfaces YouTube's own reason when thumbnails.set is refused (#917)", async () => {
     const fetchImpl = fakeFetch(async () => new Response(JSON.stringify({
       error: {
