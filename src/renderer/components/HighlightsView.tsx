@@ -988,7 +988,7 @@ function PoolEntryRow({
         ) : null}
         {cantrip && !onCantrip ? (
           <button type="button" className="ghost" data-testid={`highlights-pool-keep-${entry.poolId}`} disabled={busy || cantrip.keeping} onClick={onKeep}>
-            {cantrip.keeping ? "Keeping…" : "Keep on Cantrip"}
+            {busy || cantrip.keeping ? "Keeping…" : "Keep on Cantrip"}
           </button>
         ) : null}
         {cantrip && onCantrip ? (
