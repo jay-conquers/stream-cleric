@@ -125,6 +125,16 @@ export interface CantripUploadTarget {
   objectKey: string;
 }
 
+/**
+ * A VOD source's upload declaration (Wave 5.5). The server binds the presigned
+ * PUT to this sha256 + size and verifies both at completion. File sources
+ * declare nothing.
+ */
+export interface CantripUploadDeclaration {
+  sizeBytes: number;
+  sha256: string;
+}
+
 /** One source's candidates envelope location from `GET /jobs/:id/candidates`. */
 export interface CantripCandidatesSource {
   key: string;
@@ -175,6 +185,7 @@ export interface EnvelopeCandidate {
 /** The hosted stages this wave renders, plus the control plane's terminal states. */
 export const HOSTED_STAGES = [
   "preparing",
+  "fetching-clips",
   "awaiting-confirmation",
   "uploading",
   "transcribing",
@@ -194,6 +205,7 @@ export type HostedStage = (typeof HOSTED_STAGES)[number];
 /** The run card's words for each hosted stage. */
 export const HOSTED_STAGE_LABELS: Record<HostedStage, string> = {
   preparing: "Preparing segments",
+  "fetching-clips": "Fetching clips from Twitch",
   "awaiting-confirmation": "Waiting for your start",
   uploading: "Uploading segments to Cantrip",
   transcribing: "Cantrip is transcribing",
@@ -225,6 +237,8 @@ export interface HostedQuoteSource {
   keptClaimRejected?: boolean;
   /** True when prep found no candidate moments, so this source needs no upload. */
   quiet?: boolean;
+  /** Why a VOD source was left out of the job, named in the quote when present. */
+  excludedReason?: string;
 }
 
 /** The quote view the start panel shows, plus the prepared run it belongs to. */
@@ -250,9 +264,23 @@ export function hostedUploadMinutes(bytes: number): number {
   return (safe * 8) / HOSTED_UPLOAD_BITS_PER_SECOND / 60;
 }
 
-/** The input `app:cantrip-prepare-hosted` accepts: recording file paths, in order. */
+/**
+ * The input `app:cantrip-prepare-hosted` accepts: recording file paths and/or
+ * archived session ids, in the order the person chose them. A session is
+ * resolved through the same binding path the local start doors use.
+ */
 export interface HostedPrepareInput {
   recordings: string[];
+  sessions?: string[];
+  /** Confirm two selected sessions that bind the same VOD (design §8.3). */
+  confirmDuplicateVod?: boolean;
+}
+
+/** The normalized create input the orchestrator hands the service. */
+export interface HostedCreateInput {
+  recordings: string[];
+  sessions: string[];
+  confirmDuplicateVod: boolean;
 }
 
 /**

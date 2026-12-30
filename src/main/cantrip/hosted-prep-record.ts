@@ -21,6 +21,12 @@ export interface HostedPrepRecord {
   segmentMap: HostedSegmentMapEntry[];
   /** The bundle's file name inside the source's artifact dir. */
   bundleFile: string;
+  /**
+   * The tile ids the bundle was stitched from (VOD prep). A bundle whose
+   * recorded tile set still matches the current plan is reused untouched;
+   * absent for file prep, whose ranges are derived fresh each time.
+   */
+  tileIds?: string[];
 }
 
 export function hostedPrepPath(sourceDir: string): string {
@@ -63,6 +69,9 @@ export function readHostedPrepRecord(sourceDir: string): HostedPrepRecord | null
       },
       segmentMap,
       bundleFile: typeof row.bundleFile === "string" && row.bundleFile ? row.bundleFile : HOSTED_BUNDLE_FILE,
+      ...(Array.isArray(row.tileIds)
+        ? { tileIds: row.tileIds.filter((item): item is string => typeof item === "string") }
+        : {}),
     };
   } catch {
     return null;

@@ -23,6 +23,7 @@ import type {
   CantripPick,
   CantripPreflightQuote,
   CantripSubscription,
+  CantripUploadDeclaration,
   CantripUploadTarget,
 } from "../../shared/cantrip";
 import type { WireManifest } from "../../shared/highlights-wire";
@@ -193,11 +194,18 @@ export class CantripClient {
     return jobViewFrom(row);
   }
 
-  /** `POST /jobs/:id/uploads` (jobs:submit). One presigned PUT per file source. */
-  async requestUploads(jobId: string): Promise<CantripUploadTarget[]> {
+  /**
+   * `POST /jobs/:id/uploads` (jobs:submit). One presigned PUT per file source.
+   * A VOD source's body carries its declaration so the server binds the PUT to
+   * the bundle's sha256 + size; with no declarations the body stays `{}`.
+   */
+  async requestUploads(jobId: string, declarations?: Record<string, CantripUploadDeclaration>): Promise<CantripUploadTarget[]> {
+    const body: Record<string, unknown> = declarations && Object.keys(declarations).length > 0
+      ? { declarations }
+      : {};
     const value = await this.requestValue(`/jobs/${encodeURIComponent(jobId)}/uploads`, {
       method: "POST",
-      body: {},
+      body,
       bearer: await this.bearer(),
     });
     return arrayOfRecords(value).map((row) => ({

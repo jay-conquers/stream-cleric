@@ -524,9 +524,11 @@ export function HostedQuotePanel({
           <li key={source.key}>
             <span>
               <strong>{source.key}</strong>{" "}
-              {source.quiet
-                ? "Quiet — no candidate moments, so nothing uploads"
-                : `${source.freshOrKept} · ${formatFootage(source.mediaSeconds)} of media`}
+              {source.excludedReason
+                ? source.excludedReason
+                : source.quiet
+                  ? "Quiet — no candidate moments, so nothing uploads"
+                  : `${source.freshOrKept} · ${formatFootage(source.mediaSeconds)} of media`}
               {source.keptClaimRejected ? " · kept claim rejected, so it counts as fresh" : ""}
             </span>
           </li>
@@ -2117,14 +2119,14 @@ export function HighlightsView({
     };
   }, []);
 
-  // The hosted destination is file-source only in this wave. A VOD or mixed
-  // selection, or a plan that is not entitled, resolves to this PC in render;
-  // the choice is hidden and no dead control or apology copy shows.
+  // The hosted destination appears for any selection — files, past streams,
+  // or a mix — when Cantrip is linked and the plan is entitled. The server
+  // stays the authority; this just avoids a dead control.
   const cantripLinked = cantrip?.state === "linked" && cantrip.hostedJobsEntitled;
-  const fileSelectionOnly = multiSelect
-    ? selectedPaths.length > 0 && selectedSessionIds.length === 0
+  const hasSelection = multiSelect
+    ? selectedPaths.length + selectedSessionIds.length > 0
     : Boolean(selectedSource);
-  const showDestination = Boolean(cantripLinked) && fileSelectionOnly;
+  const showDestination = Boolean(cantripLinked) && hasSelection;
   const hostedDestination = showDestination && destination === "cantrip" ? "cantrip" : "pc";
 
   // The Ask connections are read once per visit. A profile or key saved later is
@@ -2548,13 +2550,16 @@ export function HighlightsView({
    * Prepare a hosted run and show Cantrip's quote. Nothing uploads until the
    * person presses Start in the panel.
    */
-  function startHosted(recordings: string[]): void {
+  function startHosted(input: { recordings: string[]; sessions?: string[] }): void {
     const bridge = api();
     if (!bridge?.cantripPrepareHosted) return;
     setHostedPreparing(true);
     setError("");
     setHostedError("");
-    void bridge.cantripPrepareHosted({ recordings }).then((quote) => {
+    void bridge.cantripPrepareHosted({
+      recordings: input.recordings,
+      ...(input.sessions && input.sessions.length > 0 ? { sessions: input.sessions } : {}),
+    }).then((quote) => {
       setHostedPreparing(false);
       setHostedQuote(quote);
     }).catch((err: unknown) => {
@@ -2605,7 +2610,7 @@ export function HighlightsView({
     const bridge = api();
     if (!bridge || !selectedSource) return;
     if (hostedDestination === "cantrip") {
-      startHosted([selectedSource]);
+      startHosted({ recordings: [selectedSource] });
       return;
     }
     setStarting(true);
@@ -2669,7 +2674,7 @@ export function HighlightsView({
     if (!bridge?.highlightsStartCompilation) return;
     if (hostedDestination === "cantrip") {
       setCompilationConfirm(false);
-      startHosted(selectedPaths);
+      startHosted({ recordings: selectedPaths, sessions: selectedSessionIds });
       return;
     }
     const input: CompilationStartInput = {
@@ -3498,7 +3503,7 @@ export function HighlightsView({
             data-testid="highlights-start-compilation"
             disabled={selectedStreamCount === 0 || startingCompilation || hostedPreparing}
             onClick={() => {
-              if (hostedDestination === "cantrip") startHosted(selectedPaths);
+              if (hostedDestination === "cantrip") startHosted({ recordings: selectedPaths, sessions: selectedSessionIds });
               else setCompilationConfirm(true);
             }}
           >

@@ -17,7 +17,8 @@ import {
   excludeCandidatesBeforeContentStart,
   type ContentStartRecord,
 } from "../../shared/highlights-content-start";
-import { mapSignalsToRecording, parseHighlightSignals, SIGNALS_BUCKET_MS, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
+import { mapSignalsToRecording, parseHighlightSignals, signalsOverlapRecording, type HighlightSignals } from "../../shared/highlights-signals";
+import { mappedSessionSignals as mappedVodSignals } from "./vod-signals";
 import type { HighlightsSettings, JobManifest, JobSource, RunReport, RunSource, StepRecord } from "../../shared/highlights";
 import { concatList, intermediateArgs, normalizedIntermediateArgs, type RenderSpec, type RenderSpecSource } from "../../shared/highlights-render";
 import { snapPickRange } from "../../shared/highlights-snap";
@@ -1053,15 +1054,7 @@ export class HighlightsRunner {
    * and a chat bucket beyond the VOD's length seeds beyond its end.
    */
   private mappedSessionSignals(source: Extract<JobSource, { kind: "twitch-vod" }>, durationSec: number): { buckets: number[]; events: { atSec: number; kind: string; magnitude?: number }[] } | undefined {
-    const signals = this.sessionSignals?.(String(source.sessionStartedAtMs));
-    if (!signals) return undefined;
-    const vodStartMs = source.vodCreatedAtMs;
-    if (!signalsOverlapRecording(signals, vodStartMs, durationSec)) return undefined;
-    const mapped = mapSignalsToRecording(signals, vodStartMs);
-    const events = mapped.events.filter((event) => event.atSec >= 0 && event.atSec <= durationSec);
-    const bucketCount = Math.ceil(durationSec / (SIGNALS_BUCKET_MS / 1000));
-    const buckets = mapped.buckets.slice(0, bucketCount);
-    return { buckets, events };
+    return mappedVodSignals(source, durationSec, this.sessionSignals);
   }
 
   private async transcribeStep(sourcePath: string, runId: string, dir: string, signal: AbortSignal): Promise<string> {
@@ -1622,28 +1615,46 @@ export class HighlightsRunner {
     return writeSegmentMap(dir, map, () => this.store.isTombstoned(runId));
   }
 
-  /** Run create → confirm → download → transcribe for ONE twitch-vod source's picks. */
-  private async clipsForSource(
-    source: Extract<JobSource, { kind: "twitch-vod" }>,
-    sourceDir: string,
-    sourcePicks: HighlightPick[],
-    runId: string,
-    signal: AbortSignal,
-  ): Promise<{ segments: ShortlistSegment[]; detail?: string; transcriptionFailed: boolean }> {
+  /**
+   * Fetch (create → confirm → download) one hosted VOD source's tiles through
+   * the exact local clip machinery (Phase 5 Wave 5.5). The hosted prep owns
+   * `planTiles` and the bundle geometry; this method owns only the Twitch
+   * plumbing and the durable segment map. A re-prep or a later local run reuses
+   * every held clip because the map is read here and `ensureClips` never
+   * re-creates a segment that already has a clip id.
+   */
+  async pullClipTiles(input: {
+    source: Extract<JobSource, { kind: "twitch-vod" }>;
+    tiles: ClipTile[];
+    sourceDir: string;
+    runId: string;
+    signal?: AbortSignal;
+  }): Promise<SegmentMap> {
     const provider = this.clips;
-    const editorId = await resolveClipEditor(provider, source.broadcasterId);
+    const editorId = await resolveClipEditor(provider, input.source.broadcasterId);
     // `resolveClipEditor` guarantees `provider` is present (it throws otherwise).
     const clips = provider as ClipsProvider;
+    const signal = input.signal ?? new AbortController().signal;
+    const { map, resetFailedTiles, changed } = this.initializeClipMap(input.sourceDir, input.tiles);
+    if (changed) await this.writeMap(input.sourceDir, map, input.runId);
+    await this.ensureClips(clips, editorId, input.source, input.tiles, map, input.sourceDir, input.runId, signal, resetFailedTiles);
+    return map;
+  }
 
-    const name = sourceTitleOf(source);
-    const dateYmd = formatYmd(source.vodCreatedAtMs);
-    const tiles = planTiles(sourcePicks, source.vodDurationSec, name, dateYmd);
-
+  /**
+   * Seed the segment map for the current tiles and reset untrustworthy `ready`
+   * records. Shared by the local clips phase and hosted VOD prep so both read
+   * the durable map the same way.
+   */
+  private initializeClipMap(
+    sourceDir: string,
+    tiles: readonly ClipTile[],
+  ): { map: SegmentMap; resetFailedTiles: Set<string>; changed: boolean } {
     const map = readSegmentMap(sourceDir);
     // Tiles whose persisted `ready` record was demoted to `failed` below: the
     // create phase must not silently resurrect one in the same ensure.
     const resetFailedTiles = new Set<string>();
-    let resetAny = false;
+    let changed = false;
     for (const tile of tiles) {
       const existing = map.segments[tile.id];
       if (!existing) {
@@ -1664,20 +1675,41 @@ export class HighlightsRunner {
           delete existing.localFile;
           delete existing.durationSec;
           resetFailedTiles.add(tile.id);
-          resetAny = true;
+          changed = true;
         } else if (existing.localFile === undefined || !fs.existsSync(existing.localFile)) {
           existing.state = "confirmed";
           delete existing.localFile;
           delete existing.durationSec;
           delete existing.reason;
-          resetAny = true;
+          changed = true;
         }
       }
     }
+    return { map, resetFailedTiles, changed };
+  }
+
+  /** Run create → confirm → download → transcribe for ONE twitch-vod source's picks. */
+  private async clipsForSource(
+    source: Extract<JobSource, { kind: "twitch-vod" }>,
+    sourceDir: string,
+    sourcePicks: HighlightPick[],
+    runId: string,
+    signal: AbortSignal,
+  ): Promise<{ segments: ShortlistSegment[]; detail?: string; transcriptionFailed: boolean }> {
+    const provider = this.clips;
+    const editorId = await resolveClipEditor(provider, source.broadcasterId);
+    // `resolveClipEditor` guarantees `provider` is present (it throws otherwise).
+    const clips = provider as ClipsProvider;
+
+    const name = sourceTitleOf(source);
+    const dateYmd = formatYmd(source.vodCreatedAtMs);
+    const tiles = planTiles(sourcePicks, source.vodDurationSec, name, dateYmd);
+
+    const { map, resetFailedTiles, changed } = this.initializeClipMap(sourceDir, tiles);
     // Persist the resets now: a reset-to-`failed` segment may produce no
     // downstream write in this ensure, and an unpersisted reset would leave
     // the corrupt `ready` record on disk.
-    if (resetAny) await this.writeMap(sourceDir, map, runId);
+    if (changed) await this.writeMap(sourceDir, map, runId);
 
     await this.ensureClips(clips, editorId, source, tiles, map, sourceDir, runId, signal, resetFailedTiles);
 

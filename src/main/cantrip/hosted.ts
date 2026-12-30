@@ -27,8 +27,10 @@ import {
   type CantripJobView,
   type CantripPick,
   type CantripPreflightQuote,
+  type CantripUploadDeclaration,
   type CantripUploadTarget,
   type HostedConvertPreview,
+  type HostedCreateInput,
   type HostedPrepareInput,
   type HostedQuoteSource,
   type HostedQuoteView,
@@ -36,6 +38,7 @@ import {
 } from "../../shared/cantrip";
 import type { EnvelopeCandidate, EnvelopeTranscriptSegment } from "../../shared/cantrip";
 import type { HighlightStepId, HostedReport, HostedReportSource, JobManifest, RunReport, RunSource, StepRecord } from "../../shared/highlights";
+import type { HighlightSignals } from "../../shared/highlights-signals";
 import type { HighlightsSelection } from "../../shared/highlights-selection";
 import { toWireManifest, type SourceFingerprint, type WireManifest } from "../../shared/highlights-wire";
 import { concatList } from "../../shared/highlights-render";
@@ -48,7 +51,8 @@ import { concatReel } from "../highlights/render";
 import type { HighlightsJobStore } from "../highlights/job-store";
 import type { MediaRunner } from "../highlights/media";
 import { CantripApiError, CantripNetworkError } from "./client";
-import { prepFileSource, type PrepFileSourceResult } from "./prep";
+import { prepFileSource, type PrepSourceResult } from "./prep";
+import { prepVodSource, type HostedClipDriver } from "./prep-vod";
 import {
   isHostedStageTerminal,
   readHostedSidecar,
@@ -62,7 +66,7 @@ import {
 export interface HostedJobClient {
   preflight(manifest: WireManifest): Promise<CantripPreflightQuote>;
   submitJob(input: { quoteId: string; clientReference: string }): Promise<CantripJobView>;
-  requestUploads(jobId: string): Promise<CantripUploadTarget[]>;
+  requestUploads(jobId: string, declarations?: Record<string, CantripUploadDeclaration>): Promise<CantripUploadTarget[]>;
   completeUpload(jobId: string, sourceKey: string): Promise<void>;
   getJob(jobId: string): Promise<CantripJobView>;
   getCandidates(jobId: string): Promise<CantripCandidatesListing>;
@@ -82,7 +86,11 @@ export interface HostedOrchestratorOptions {
    * The service-level create-without-starting path: it builds the same
    * manifest the local doors build, then returns without running a step.
    */
-  createRun: (sourcePaths: string[]) => Promise<JobManifest>;
+  createRun: (input: HostedCreateInput) => Promise<JobManifest>;
+  /** The shipped clip machinery, for a VOD source's tile fetch. */
+  clips?: HostedClipDriver;
+  /** One archived session's recorded signals, for a VOD source's candidates. */
+  sessionSignals?: (sessionId: string) => HighlightSignals | null;
   settings: () => { leadInSkipSec: number };
   /**
    * Hand a converted run to the local runner's existing resume/retry door.
@@ -110,7 +118,9 @@ export class HostedRunOrchestrator {
   private readonly store: HighlightsJobStore;
   private readonly media: MediaRunner;
   private readonly client: HostedJobClient;
-  private readonly createRun: (sourcePaths: string[]) => Promise<JobManifest>;
+  private readonly createRun: (input: HostedCreateInput) => Promise<JobManifest>;
+  private readonly clips: HostedClipDriver | undefined;
+  private readonly sessionSignals: ((sessionId: string) => HighlightSignals | null) | undefined;
   private readonly resumeLocal: ((runId: string) => Promise<JobManifest>) | undefined;
   private readonly keptKeys: ReadonlySet<string>;
   private readonly settings: () => { leadInSkipSec: number };
@@ -129,6 +139,8 @@ export class HostedRunOrchestrator {
     this.media = options.media;
     this.client = options.client;
     this.createRun = options.createRun;
+    this.clips = options.clips;
+    this.sessionSignals = options.sessionSignals;
     this.resumeLocal = options.resumeLocal;
     this.keptKeys = options.keptKeys ?? new Set();
     this.settings = options.settings;
@@ -153,8 +165,8 @@ export class HostedRunOrchestrator {
    * refused by name and discarded.
    */
   async prepareHostedRun(input: HostedPrepareInput): Promise<HostedQuoteView> {
-    const paths = normalizeRecordings(input);
-    const manifest = await this.createRun(paths);
+    const createInput = normalizeHostedInput(input);
+    const manifest = await this.createRun(createInput);
     const dir = this.store.dirOf(manifest.runId);
     let sidecar: HostedSidecar = {
       version: 1,
@@ -174,7 +186,12 @@ export class HostedRunOrchestrator {
         sidecar.detail = "No candidate moments found";
         await writeHostedSidecar(dir, sidecar);
         await this.store.discardRun(manifest.runId);
-        throw new Error(`No candidate moments found in ${manifest.sources.map((runSource) => sourceDisplayName(runSource.source)).join(", ")}.`);
+        const names = manifest.sources.map((runSource) => sourceDisplayName(runSource.source)).join(", ");
+        const reasons = manifest.sources.flatMap((runSource) => {
+          const source = sidecar.sources[runSource.key];
+          return source?.excludedReason ? [source.excludedReason] : [];
+        });
+        throw new Error(`No candidate moments found in ${names}.${reasons.length > 0 ? ` ${reasons.join(" ")}` : ""}`);
       }
       return await this.quotePreparedRun(manifest, sidecar, prepared.active);
     } catch (err) {
@@ -603,26 +620,48 @@ export class HostedRunOrchestrator {
   private async prepareSources(
     manifest: JobManifest,
     starting: HostedSidecar,
-  ): Promise<{ sidecar: HostedSidecar; active: PrepFileSourceResult[] }> {
+  ): Promise<{ sidecar: HostedSidecar; active: PrepSourceResult[] }> {
     const dir = this.store.dirOf(manifest.runId);
     const sidecar: HostedSidecar = { ...starting, stage: "preparing", sources: { ...starting.sources } };
-    const prepared: PrepFileSourceResult[] = [];
+    const prepared: PrepSourceResult[] = [];
     for (let index = 0; index < manifest.sources.length; index += 1) {
       const runSource = manifest.sources[index]!;
       sidecar.detail = `Preparing source ${index + 1} of ${manifest.sources.length}`;
       await writeHostedSidecar(dir, sidecar);
-      const result = await prepFileSource({
-        runDir: dir,
-        sources: manifest.sources,
-        runSource,
-        media: this.media,
-        leadInSkipSec: this.settings().leadInSkipSec ?? 0,
-        ...(index === 0 && manifest.contentStart ? { contentStart: manifest.contentStart } : {}),
-        log: this.log,
-      });
+      let result: PrepSourceResult;
+      if (runSource.source.kind === "twitch-vod") {
+        // The clip fetch is local by custody ruling; the card says so plainly
+        // while the user's own PC does the work.
+        sidecar.stage = "fetching-clips";
+        sidecar.detail = "Fetching clips from Twitch";
+        await writeHostedSidecar(dir, sidecar);
+        result = await prepVodSource({
+          runDir: dir,
+          sources: manifest.sources,
+          runSource,
+          runId: manifest.runId,
+          media: this.media,
+          clips: this.clips,
+          leadInSkipSec: this.settings().leadInSkipSec ?? 0,
+          ...(index === 0 && manifest.contentStart ? { contentStart: manifest.contentStart } : {}),
+          ...(this.sessionSignals ? { sessionSignals: this.sessionSignals } : {}),
+          log: this.log,
+        });
+      } else {
+        sidecar.stage = "preparing";
+        result = await prepFileSource({
+          runDir: dir,
+          sources: manifest.sources,
+          runSource,
+          media: this.media,
+          leadInSkipSec: this.settings().leadInSkipSec ?? 0,
+          ...(index === 0 && manifest.contentStart ? { contentStart: manifest.contentStart } : {}),
+          log: this.log,
+        });
+      }
       prepared.push(result);
       sidecar.sources[runSource.key] = toSidecarSource(result);
-      if (index === 0 && !manifest.contentStart) {
+      if (index === 0 && !manifest.contentStart && result.contentStart) {
         manifest.contentStart = result.contentStart;
         await this.store.write({ ...manifest, heartbeat: this.now() });
       }
@@ -634,7 +673,7 @@ export class HostedRunOrchestrator {
   private async quotePreparedRun(
     manifest: JobManifest,
     sidecar: HostedSidecar,
-    active: readonly PrepFileSourceResult[],
+    active: readonly PrepSourceResult[],
   ): Promise<HostedQuoteView> {
     const dir = this.store.dirOf(manifest.runId);
     const activeKeys = new Set(active.map((result) => result.key));
@@ -658,7 +697,13 @@ export class HostedRunOrchestrator {
       const result = sidecar.sources[runSource.key];
       const quoted = quoteByKey.get(runSource.key);
       if (result?.quiet || !quoted) {
-        return { key: runSource.key, freshOrKept: "quiet", mediaSeconds: 0, quiet: true };
+        return {
+          key: runSource.key,
+          freshOrKept: "quiet",
+          mediaSeconds: 0,
+          quiet: true,
+          ...(result?.excludedReason ? { excludedReason: result.excludedReason } : {}),
+        };
       }
       return {
         key: quoted.key,
@@ -682,7 +727,19 @@ export class HostedRunOrchestrator {
   private async uploadAll(runId: string, sidecar: HostedSidecar, jobId: string, signal: AbortSignal): Promise<void> {
     const dir = this.store.dirOf(runId);
     const manifest = this.requireManifest(runId);
-    const targets = await this.client.requestUploads(jobId);
+    // Only VOD sources declare: the server binds their presigned PUT to the
+    // bundle's sha256 + size. File sources declare nothing and are untouched.
+    const declarations: Record<string, CantripUploadDeclaration> = {};
+    for (const runSource of manifest.sources) {
+      if (runSource.source.kind !== "twitch-vod") continue;
+      const source = sidecar.sources[runSource.key];
+      if (!source || source.quiet || !source.fingerprint) continue;
+      declarations[runSource.key] = {
+        sizeBytes: source.fingerprint.sizeBytes,
+        sha256: source.fingerprint.probeHash,
+      };
+    }
+    const targets = await this.client.requestUploads(jobId, declarations);
     const byKey = new Map(targets.map((target) => [target.key, target]));
     const pending = manifest.sources.filter((runSource) => {
       const source = sidecar.sources[runSource.key];
@@ -1215,24 +1272,37 @@ export class HostedRunOrchestrator {
   }
 }
 
-function normalizeRecordings(input: HostedPrepareInput): string[] {
-  const paths: string[] = [];
-  for (const value of input.recordings) {
-    const trimmed = typeof value === "string" ? value.trim() : "";
-    if (!trimmed) continue;
-    if (!paths.includes(trimmed)) paths.push(trimmed);
+function normalizeHostedInput(input: HostedPrepareInput): HostedCreateInput {
+  const recordings = dedupeInput(input.recordings);
+  const sessions = dedupeInput(input.sessions ?? []);
+  if (recordings.length === 0 && sessions.length === 0) {
+    throw new Error("Choose at least one stream to process on Cantrip.");
   }
-  if (paths.length === 0) throw new Error("Choose at least one recording to process on Cantrip.");
-  return paths;
+  return {
+    recordings,
+    sessions,
+    confirmDuplicateVod: input.confirmDuplicateVod === true,
+  };
 }
 
-function toSidecarSource(result: PrepFileSourceResult): HostedSidecarSource {
+function dedupeInput(values: readonly string[] | undefined): string[] {
+  const clean: string[] = [];
+  for (const value of values ?? []) {
+    const trimmed = typeof value === "string" ? value.trim() : "";
+    if (!trimmed) continue;
+    if (!clean.includes(trimmed)) clean.push(trimmed);
+  }
+  return clean;
+}
+
+function toSidecarSource(result: PrepSourceResult): HostedSidecarSource {
   return {
     segmentMap: result.segmentMap,
     fingerprint: result.fingerprint,
     bundleFile: result.bundleFile,
     uploaded: false,
     quiet: result.quiet,
+    ...(result.excludedReason ? { excludedReason: result.excludedReason } : {}),
   };
 }
 

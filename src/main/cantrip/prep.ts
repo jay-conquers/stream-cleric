@@ -52,13 +52,31 @@ export interface BundleRange {
 
 /** Raised when prep cannot produce a bundle; the message names the source. */
 export class HostedPrepError extends Error {
-  readonly code: "media_too_large" | "media" | "not-file";
+  readonly code: "media_too_large" | "media" | "not-file" | "not-vod" | "clips";
 
-  constructor(code: "media_too_large" | "media" | "not-file", message: string) {
+  constructor(code: "media_too_large" | "media" | "not-file" | "not-vod" | "clips", message: string) {
     super(message);
     this.name = "HostedPrepError";
     this.code = code;
   }
+}
+
+/**
+ * The common prep result both file and VOD sources produce (Phase 5 Wave 5.5).
+ * A quiet source has no bundle; an excluded VOD source carries the reason the
+ * quote names. `contentStart` is the VOD/file boundary the shortlist respected.
+ */
+export interface PrepSourceResult {
+  key: string;
+  quiet: boolean;
+  segmentMap: HostedSegmentMapEntry[];
+  fingerprint: SourceFingerprint | null;
+  /** Absolute local path; null when quiet. */
+  bundleFile: string | null;
+  bytes: number;
+  contentStart?: ContentStartRecord;
+  /** Why a VOD source was excluded from the job, when it was. */
+  excludedReason?: string;
 }
 
 export interface PrepFileSourceInput {
@@ -74,15 +92,7 @@ export interface PrepFileSourceInput {
   log?: (message: string) => void;
 }
 
-export interface PrepFileSourceResult {
-  key: string;
-  quiet: boolean;
-  segmentMap: HostedSegmentMapEntry[];
-  fingerprint: SourceFingerprint | null;
-  /** Absolute local path; null when quiet. */
-  bundleFile: string | null;
-  bytes: number;
-  /** The boundary this source's shortlist respected, so the run can record it. */
+export interface PrepFileSourceResult extends PrepSourceResult {
   contentStart: ContentStartRecord;
 }
 
@@ -301,7 +311,7 @@ function readProbe(file: string): { durationMs: number; width: number | null; he
   }
 }
 
-async function bundleMatches(bundlePath: string, fingerprint: SourceFingerprint, segmentCount: number): Promise<boolean> {
+export async function bundleMatches(bundlePath: string, fingerprint: SourceFingerprint, segmentCount: number): Promise<boolean> {
   try {
     const stat = fs.statSync(bundlePath);
     if (!stat.isFile() || stat.size !== fingerprint.sizeBytes) return false;
@@ -312,7 +322,7 @@ async function bundleMatches(bundlePath: string, fingerprint: SourceFingerprint,
   }
 }
 
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

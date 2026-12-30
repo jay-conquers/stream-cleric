@@ -201,7 +201,7 @@ function orchestratorFor(
     store,
     media,
     client,
-    createRun: async (sourcePaths) => store.createRunFromSources(sourcePaths.map((sourcePath) => ({ kind: "file", path: sourcePath, startMs: 0 }))),
+    createRun: async (input) => store.createRunFromSources(input.recordings.map((sourcePath) => ({ kind: "file", path: sourcePath, startMs: 0 }))),
     resumeLocal: (runId) => (resumeLocal ? resumeLocal(runId) : Promise.resolve(store.read(runId)!)),
     settings: () => ({ leadInSkipSec: 0 }),
     pollIntervalMs: 1,

@@ -170,7 +170,7 @@ function orchestratorFor(root: string, fetchImpl: typeof fetch, media: MediaRunn
     store,
     media,
     client,
-    createRun: async (sourcePaths) => store.createRunFromSources(sourcePaths.map((sourcePath) => ({ kind: "file", path: sourcePath, startMs: 0 }))),
+    createRun: async (input) => store.createRunFromSources(input.recordings.map((sourcePath) => ({ kind: "file", path: sourcePath, startMs: 0 }))),
     settings: () => ({ leadInSkipSec: 0 }),
     pollIntervalMs: 1,
     sleep: async () => undefined,
