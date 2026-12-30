@@ -27,7 +27,9 @@ export interface SourceFingerprint {
 /**
  * One source as the worker sees it. A twitch-vod source carries only the id and
  * duration the worker needs to fetch it; a file source carries only its
- * fingerprint. `keptClaim` says whether the run's review kept this source.
+ * fingerprint. `keptClaim` is the client's claim that Cantrip already holds
+ * this source's artifacts (a kept pool moment); the server verifies the
+ * claim by storage lookup at preflight and quotes full when it finds none.
  */
 export type WireSource =
   | { kind: "twitch-vod"; vodId: string; durationSec: number; keptClaim: boolean }
