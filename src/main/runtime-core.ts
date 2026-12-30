@@ -27,6 +27,7 @@ import { Logger } from "./logger";
 import { appLogPath } from "../shared/logger";
 import { OverlayServer } from "./server";
 import { OverlayAuthStore } from "./overlay-auth";
+import { createHostedSigner, type HostedOverlayConfig } from "./overlay-hosted";
 import { SettingsStore } from "./settings";
 import type { RedeemSnapshot } from "../shared/redeems";
 import { keyedOverlayPages, overlayEndpoint, overlayPages, type OverlayKeyedPages } from "../shared/overlay-address";
@@ -102,7 +103,15 @@ export class RuntimeCore {
   protected readonly bus = new ChatBus();
   protected readonly platforms = new PlatformRegistry<DeskPlatform>();
   protected readonly server: OverlayServer;
-  protected readonly overlayAuth: OverlayAuthStore;
+  /** The desktop trust root. Null in hosted mode, which reads no `overlay-auth.json`. */
+  private desktopAuth: OverlayAuthStore | null = null;
+  /** The desktop trust root accessor. Hosted mode has none; callers guard first. */
+  protected get overlayAuth(): OverlayAuthStore {
+    if (!this.desktopAuth) throw new Error("The overlay trust root does not exist in hosted mode.");
+    return this.desktopAuth;
+  }
+  /** The hosted overlay config, or null in desktop mode. */
+  protected readonly hostedOverlay: HostedOverlayConfig | null;
   protected readonly auth: TwitchAuth;
   protected readonly helix: Helix;
   protected readonly emotes: EmoteCatalog;
@@ -169,11 +178,13 @@ export class RuntimeCore {
     openExternal?: (url: string) => Promise<void>;
     fetchImpl?: typeof fetch;
     overlayRenderer?: ThumbnailOverlayRenderer;
+    hostedOverlay?: HostedOverlayConfig | null;
   }) {
     this.version = deps.version ?? "0.34.0";
     this.fetchImpl = deps.fetchImpl ?? fetch;
     this.openExternal = deps.openExternal;
     this.overlayRenderer = deps.overlayRenderer;
+    this.hostedOverlay = deps.hostedOverlay ?? null;
     this.log = new Logger(appLogPath(deps.dir));
     this.youtubeSend = youtubeDesk(deps.dir, { log: this.log, fetchImpl: deps.fetchImpl });
     this.youtubeSend.setOnChange(() => this.publishYoutubeSend());
@@ -200,7 +211,7 @@ export class RuntimeCore {
       },
       kick: { state: "idle", detail: kickOn ? "No relay configured" : "Kick is off." },
       rumble: { state: "idle", detail: rumbleOn ? "Waiting to check Rumble" : "Rumble is off.", viewers: null, title: "", category: "" },
-      overlay: overlayEndpoint(false, "127.0.0.1", settings.overlayPort),
+      overlay: overlayEndpoint(false, this.hostedOverlay?.bind ?? "127.0.0.1", settings.overlayPort),
     };
     this.kick = new KickConnection({
       fetchImpl: deps.fetchImpl,
@@ -241,12 +252,34 @@ export class RuntimeCore {
       },
       log: (level, message) => this.log[level](message),
     });
-    this.overlayAuth = new OverlayAuthStore(deps.dir, this.log);
-    this.server = new OverlayServer(
-      () => filterEnabled(this.bus.messages, (message) => message.platform, this.settings.load().platforms),
-      this.log,
-      { auth: { signer: () => this.overlayAuth.signer(), verifyRootKey: (presented) => this.overlayAuth.verifyRootKey(presented) } },
-    );
+    if (this.hostedOverlay) {
+      // Hosted tenant (Phase 3): no root secret, no overlay-auth.json. The
+      // signer comes from provisioning's env contract; the server binds the
+      // private interface and guards the tenant's own public hostname.
+      const hosted = this.hostedOverlay;
+      const hostedSigner = createHostedSigner(hosted);
+      this.desktopAuth = null;
+      this.server = new OverlayServer(
+        () => filterEnabled(this.bus.messages, (message) => message.platform, this.settings.load().platforms),
+        this.log,
+        {
+          host: hosted.bind,
+          guard: { mode: "hosted", publicHostname: hosted.hostname },
+          auth: {
+            signer: () => hostedSigner,
+            verifyClaimTicket: (token) => hostedSigner.verifyClaimTicket(token),
+          },
+        },
+      );
+    } else {
+      const store = new OverlayAuthStore(deps.dir, this.log);
+      this.desktopAuth = store;
+      this.server = new OverlayServer(
+        () => filterEnabled(this.bus.messages, (message) => message.platform, this.settings.load().platforms),
+        this.log,
+        { auth: { signer: () => store.signer(), verifyRootKey: (presented) => store.verifyRootKey(presented) } },
+      );
+    }
     this.auth = new TwitchAuth({
       clientId: () => this.settings.load().twitchClientId,
       tokens: this.tokens,
@@ -499,6 +532,9 @@ export class RuntimeCore {
    * snapshot, setting, or diagnostic (design §4/F9).
    */
   overlayKeyedUrls(): OverlayKeyedPages {
+    if (this.hostedOverlay) {
+      throw new Error("Keyed overlay URLs do not exist in hosted mode.");
+    }
     const port = this.server.port || this.settings.load().overlayPort;
     return keyedOverlayPages(overlayPages(this.server.host, port), this.overlayAuth.rootSecret());
   }
@@ -508,8 +544,19 @@ export class RuntimeCore {
    * §2). The desk control calls this over IPC.
    */
   async rotateOverlayAuth(): Promise<void> {
+    if (this.hostedOverlay) {
+      throw new Error("Overlay key rotation is a control-plane operation in hosted mode.");
+    }
     await this.overlayAuth.rotate();
     this.server.dropAllClients();
+  }
+
+  /**
+   * Set the hosted claim epoch (design §3.4). Monotonic; a no-op in desktop
+   * mode. This is the seam a control-plane epoch source plugs into.
+   */
+  setHostedClaimEpoch(n: number): void {
+    this.hostedOverlay?.setClaimEpoch(n);
   }
 
   /** Twitch, YouTube, Kick, and a connected OBS stream or recording. */

@@ -76,16 +76,18 @@ export class RawWs {
   }
 
   /** Connect and complete the upgrade handshake. Rejects when it is refused. */
-  static async connect(port: number, path: string): Promise<RawWs> {
+  static async connect(port: number, path: string, options: { host?: string; origin?: string } = {}): Promise<RawWs> {
     const socket = net.connect(port, "127.0.0.1");
     const ws = new RawWs(socket);
     await new Promise<void>((resolve, reject) => {
       socket.once("connect", () => resolve());
       socket.once("error", (err) => reject(err));
     });
+    const origin = options.origin === undefined ? "" : `Origin: ${options.origin}\r\n`;
     socket.write(
       `GET ${path} HTTP/1.1\r\n` +
-        `Host: 127.0.0.1:${port}\r\n` +
+        `Host: ${options.host ?? `127.0.0.1:${port}`}\r\n` +
+        origin +
         "Upgrade: websocket\r\n" +
         "Connection: Upgrade\r\n" +
         "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +

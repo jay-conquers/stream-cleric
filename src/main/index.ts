@@ -15,6 +15,7 @@ import { HIGHLIGHT_STEP_LABELS, type HighlightStepId } from "../shared/highlight
 import { RendererCrashBreaker } from "./renderer-crash-breaker";
 import type { McpConfirmPrompt } from "./mcp-server";
 import { Runtime } from "./runtime";
+import { loadHostedOverlayConfig } from "./overlay-hosted";
 import { registerWindowIpc } from "./ipc/register";
 import { installDeskSender, isDeskSender } from "./ipc/guard";
 import { bindWindowClose, createCloseAsker, createClosePrompt, type CloseAsker, type ClosePrompt } from "./close-prompt";
@@ -174,6 +175,8 @@ async function boot(): Promise<void> {
     openExternal: async (url) => {
       await shell.openExternal(assertAllowedExternal(url));
     },
+    // Fail-closed: a malformed hosted env throws here, before any server starts.
+    hostedOverlay: loadHostedOverlayConfig(),
   });
   if (!secretStorageAvailable()) {
     runtime.log.error("no system key store found; logins are stored as private files only");

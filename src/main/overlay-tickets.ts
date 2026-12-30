@@ -41,6 +41,21 @@ export const MAX_TICKET_TTL_S = 3600;
  */
 export const SOCKET_SESSION_CAP_S = 86_400;
 
+/**
+ * The expiry leeway a hosted verifier applies (design §3.3): a ticket is valid
+ * while `now < exp + TICKET_EXPIRY_LEEWAY_S`, invalid from `exp + 30` onward.
+ * Desktop verification keeps its strict `exp > now` posture.
+ */
+export const TICKET_EXPIRY_LEEWAY_S = 30;
+
+/**
+ * The maximum lifetime of a claim ticket (design §3.3): 30 days. The claim
+ * minter runs inside the control-plane/KEK boundary (a later wave) and the
+ * gateway has no mint endpoint, so this signer only enforces the bound when a
+ * bot verifies one.
+ */
+export const CLAIM_TICKET_MAX_TTL_S = 30 * 86_400;
+
 /** The scope enum, in one place (design §3). Unknown scopes are rejected before path dispatch. */
 export const SCOPES = ["chat", "alerts", "tts", "events", "polls", "layout", "doc", "widget"] as const;
 export type Scope = (typeof SCOPES)[number];
@@ -83,6 +98,10 @@ export interface TicketClaims {
   /** Widget instance tickets (SA-2). */
   inst?: string;
   conn?: string;
+  /** Hosted context only (design §3.2): the tenant the ticket was minted for. */
+  tnt?: string;
+  /** Hosted context only (design §3.4): the claim epoch at mint time. */
+  ep?: number;
 }
 
 /** The optional identity bindings a socket or doc ticket can carry. */
@@ -107,6 +126,12 @@ export interface TicketSigner {
   mintWidgetTicket(inst: string, conn: string): string;
   /** A per-instance document credential (design §6/SA-3): `doc`, aud bound to that widget document. */
   mintWidgetDocTicket(inst: string): string;
+  /**
+   * Verify a long-lived claim ticket (design §3.2/§3.3), or null. A desktop
+   * signer never admits one; a hosted signer requires exactly the claim shape
+   * and applies the same identity, epoch, and expiry checks as `verify`.
+   */
+  verifyClaimTicket(token: string): TicketClaims | null;
 }
 
 /** The audience a package widget's document credential is bound to. */
@@ -120,7 +145,7 @@ const VERSION = "v1";
 const STRING_CLAIM_MAX = 128;
 
 /** The only claim keys a ticket may carry (design §3). Anything else is malformed. */
-const ALLOWED_CLAIMS = new Set(["v", "scp", "exp", "orig", "preset", "layout", "ed", "aud", "inst", "conn"]);
+const ALLOWED_CLAIMS = new Set(["v", "scp", "exp", "orig", "preset", "layout", "ed", "aud", "inst", "conn", "tnt", "ep"]);
 
 /** A ticket is at most this long; anything longer is refused before any HMAC work. */
 const TOKEN_MAX_LENGTH = 1024;
@@ -138,12 +163,25 @@ const PAYLOAD_SHAPE = /^[A-Za-z0-9_-]+$/;
  */
 const ORIG_FUTURE_SKEW_S = 60;
 
+/** The hosted verification context: the tenant and the epoch current at verify time. */
+interface HostedContext {
+  tenantId: string;
+  epoch: number;
+}
+
 /**
  * Build a ticket signer for one signing key. `nowSeconds` is injectable so
- * tests control time; it defaults to the real clock.
+ * tests control time; it defaults to the real clock. `hosted` turns this into a
+ * hosted-context signer: every mint stamps `tnt`/`ep`, and verification requires
+ * both plus the current epoch. Without it the signer is the desktop signer and
+ * refuses to mint or verify any ticket carrying either claim.
  */
-export function createTicketSigner(signingKey: Buffer, options: { nowSeconds?: () => number } = {}): TicketSigner {
+export function createTicketSigner(
+  signingKey: Buffer,
+  options: { nowSeconds?: () => number; hosted?: { tenantId: string; epoch: () => number } } = {},
+): TicketSigner {
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
+  const hosted = options.hosted;
 
   const signer: TicketSigner = {
     nowSeconds,
@@ -152,14 +190,21 @@ export function createTicketSigner(signingKey: Buffer, options: { nowSeconds?: (
       // outlives every bound. Validate against the same rules `verify` applies
       // and throw a plain error naming the problem, so a bad mint is loud at the
       // mint site instead of surfacing as a mysterious refusal downstream.
-      assertMintableClaims(claims, nowSeconds());
-      const payload = Buffer.from(JSON.stringify(claims), "utf8").toString("base64url");
+      const minted = stampHostedClaims(claims, hosted);
+      assertMintableClaims(minted, nowSeconds());
+      const payload = Buffer.from(JSON.stringify(minted), "utf8").toString("base64url");
       const sig = createHmac("sha256", signingKey).update(`${VERSION}.${payload}`).digest("base64url");
       return `${VERSION}.${payload}.${sig}`;
     },
 
     verify(token: string): TicketClaims | null {
-      return verifyToken(token, signingKey, nowSeconds());
+      return verifyToken(token, signingKey, nowSeconds(), hostedContext(hosted));
+    },
+
+    verifyClaimTicket(token: string): TicketClaims | null {
+      const context = hostedContext(hosted);
+      if (!context) return null;
+      return verifyClaimToken(token, signingKey, nowSeconds(), context);
     },
 
     mintSocketTicket(scope: Scope, bindings: TicketBindings = {}, orig?: number): string {
@@ -209,6 +254,35 @@ export function createTicketSigner(signingKey: Buffer, options: { nowSeconds?: (
   return signer;
 }
 
+/** The hosted context at this instant, or undefined for the desktop signer. */
+function hostedContext(hosted: { tenantId: string; epoch: () => number } | undefined): HostedContext | undefined {
+  return hosted ? { tenantId: hosted.tenantId, epoch: hosted.epoch() } : undefined;
+}
+
+/**
+ * Desktop mints must carry neither hosted claim; hosted mints stamp both and
+ * reject a caller-supplied value that disagrees with the signer's own.
+ */
+function stampHostedClaims(
+  claims: TicketClaims,
+  hosted: { tenantId: string; epoch: () => number } | undefined,
+): TicketClaims {
+  const hasTnt = "tnt" in claims;
+  const hasEp = "ep" in claims;
+  if (!hosted) {
+    if (hasTnt || hasEp) throw new Error('A desktop ticket must not carry "tnt" or "ep".');
+    return claims;
+  }
+  const epoch = hosted.epoch();
+  if (hasTnt && claims.tnt !== hosted.tenantId) {
+    throw new Error('Ticket claim "tnt" does not match this tenant.');
+  }
+  if (hasEp && claims.ep !== epoch) {
+    throw new Error('Ticket claim "ep" does not match the current claim epoch.');
+  }
+  return { ...claims, tnt: hosted.tenantId, ep: epoch };
+}
+
 /** Only present binding fields reach the claims, so an absent binding stays absent. */
 function pickBindings(bindings: TicketBindings): Partial<TicketBindings> {
   const out: Partial<TicketBindings> = {};
@@ -248,6 +322,18 @@ function assertMintableClaims(claims: TicketClaims, nowSeconds: number): void {
       throw new Error(`Ticket claim "${key}" must be a string of at most ${STRING_CLAIM_MAX} characters.`);
     }
   }
+  if ("tnt" in row) {
+    const tnt = row.tnt;
+    if (typeof tnt !== "string" || tnt.length > STRING_CLAIM_MAX) {
+      throw new Error(`Ticket claim "tnt" must be a string of at most ${STRING_CLAIM_MAX} characters.`);
+    }
+  }
+  if ("ep" in row) {
+    const ep = row.ep;
+    if (typeof ep !== "number" || !Number.isSafeInteger(ep) || ep < 0) {
+      throw new Error('Ticket claim "ep" must be a non-negative safe integer.');
+    }
+  }
   if ("ed" in row && row.ed !== 0 && row.ed !== 1) {
     throw new Error('Ticket claim "ed" must be 0 or 1.');
   }
@@ -259,8 +345,12 @@ function assertMintableClaims(claims: TicketClaims, nowSeconds: number): void {
   }
 }
 
-/** Verify a token. Constant-time signature compare, then shape + expiry. Never throws. */
-function verifyToken(token: string, signingKey: Buffer, nowSeconds: number): TicketClaims | null {
+/**
+ * Open a token: shape, canonical base64url, and a constant-time signature
+ * compare. Returns the decoded JSON object, or null for any failure. Never
+ * throws. Shared by ordinary verification and claim-ticket verification.
+ */
+function openToken(token: string, signingKey: Buffer): Record<string, unknown> | null {
   try {
     if (typeof token !== "string") return null;
     if (token.length > TOKEN_MAX_LENGTH) return null;
@@ -299,18 +389,63 @@ function verifyToken(token: string, signingKey: Buffer, nowSeconds: number): Tic
     } catch {
       return null;
     }
-    return validateClaims(parsed, nowSeconds);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
   } catch {
     return null;
   }
+}
+
+/** Verify a token. Constant-time signature compare, then shape + expiry. Never throws. */
+function verifyToken(
+  token: string,
+  signingKey: Buffer,
+  nowSeconds: number,
+  hosted: HostedContext | undefined,
+): TicketClaims | null {
+  const row = openToken(token, signingKey);
+  if (!row) return null;
+  return validateClaims(row, nowSeconds, hosted);
+}
+
+/**
+ * Verify a long-lived claim ticket (design §3.2/§3.3). After the shared token
+ * checks, the claim keys must be EXACTLY `{v, scp, exp, tnt, ep}` (no `aud`, no
+ * bindings, no extras), `scp` must be `doc`, the tenant and current epoch must
+ * match, and `exp` must be inside both the leeway and the 30-day claim bound.
+ */
+function verifyClaimToken(
+  token: string,
+  signingKey: Buffer,
+  nowSeconds: number,
+  hosted: HostedContext,
+): TicketClaims | null {
+  const row = openToken(token, signingKey);
+  if (!row) return null;
+  const keys = Object.keys(row).sort();
+  if (keys.length !== 5 || keys[0] !== "ep" || keys[1] !== "exp" || keys[2] !== "scp" || keys[3] !== "tnt" || keys[4] !== "v") {
+    return null;
+  }
+  if (row.v !== 1) return null;
+  if (row.scp !== "doc") return null;
+  if (row.tnt !== hosted.tenantId || row.ep !== hosted.epoch) return null;
+  const exp = row.exp;
+  if (typeof exp !== "number" || !Number.isFinite(exp)) return null;
+  if (nowSeconds >= exp + TICKET_EXPIRY_LEEWAY_S) return null;
+  if (exp > nowSeconds + CLAIM_TICKET_MAX_TTL_S) return null;
+  return { v: 1, scp: "doc", exp, tnt: row.tnt as string, ep: row.ep as number };
 }
 
 /**
  * The pinned claim validation (design §3): `v` 1; `exp` a finite number and in
  * the future; `scp` in the scope enum; string claims capped at 128 chars; `ed`
  * in {0,1} when present. Anything else is a malformed ticket.
+ *
+ * Desktop context rejects any `tnt`/`ep` claim outright; hosted context requires
+ * both to match its tenant and current epoch, and applies the 30 s expiry
+ * leeway (design §3.2/§3.3).
  */
-function validateClaims(input: unknown, nowSeconds: number): TicketClaims | null {
+function validateClaims(input: unknown, nowSeconds: number, hosted: HostedContext | undefined): TicketClaims | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const row = input as Record<string, unknown>;
   // A key outside the allowlist is a malformed ticket (design §3 "anything else"),
@@ -323,10 +458,28 @@ function validateClaims(input: unknown, nowSeconds: number): TicketClaims | null
   const scp = row.scp;
   if (typeof scp !== "string" || !SCOPES.includes(scp as Scope)) return null;
 
+  if (hosted) {
+    if (row.tnt !== hosted.tenantId) return null;
+    if (row.ep !== hosted.epoch) return null;
+  } else if ("tnt" in row || "ep" in row) {
+    // Design §3.2: a desktop verifier rejects any ticket carrying a hosted
+    // claim, even one validly signed by the same key.
+    return null;
+  }
+
   const exp = row.exp;
-  if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= nowSeconds) return null;
+  if (typeof exp !== "number" || !Number.isFinite(exp)) return null;
+  if (hosted) {
+    if (nowSeconds >= exp + TICKET_EXPIRY_LEEWAY_S) return null;
+  } else if (exp <= nowSeconds) {
+    return null;
+  }
 
   const claims: TicketClaims = { v: 1, scp: scp as Scope, exp };
+  if (hosted) {
+    claims.tnt = row.tnt as string;
+    claims.ep = row.ep as number;
+  }
 
   for (const key of ["preset", "layout", "aud", "inst", "conn"] as const) {
     if (!(key in row)) continue;
