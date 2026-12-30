@@ -25,6 +25,12 @@ export interface HighlightSignals {
   version: number;
   /** Session start, wall-clock milliseconds. */
   startedAtMs: number;
+  /**
+   * When OBS's stream-live edge was first seen in this session (#934),
+   * wall-clock milliseconds. Absent on a record-only session. This is the
+   * observed content start when the recording began before the stream did.
+   */
+  streamStartedAtMs?: number;
   /** Chat-message counts in fixed 5s buckets, from `startedAtMs`. */
   buckets: number[];
   events: HighlightSignalEvent[];
@@ -61,7 +67,16 @@ export function parseHighlightSignals(text: string): HighlightSignals | null {
     const magnitude = typeof event.magnitude === "number" && Number.isFinite(event.magnitude) ? event.magnitude : undefined;
     events.push({ atMs: event.atMs, kind: event.kind as SignalKind, magnitude });
   }
-  return { version: SIGNALS_VERSION, startedAtMs: row.startedAtMs, buckets, events };
+  const streamStartedAtMs = typeof row.streamStartedAtMs === "number" && Number.isFinite(row.streamStartedAtMs)
+    ? row.streamStartedAtMs
+    : undefined;
+  return {
+    version: SIGNALS_VERSION,
+    startedAtMs: row.startedAtMs,
+    ...(streamStartedAtMs !== undefined ? { streamStartedAtMs } : {}),
+    buckets,
+    events,
+  };
 }
 
 /**
