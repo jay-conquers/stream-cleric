@@ -40,6 +40,13 @@ import { foldTitleLine, transitionReview, vodThumbnailOptionFileName, type Highl
 import { intermediateArgs, thumbnailOptionMidpoints, thumbnailOptionMidpointsBySource, thumbnailOptionMidpointsQuad } from "../../shared/highlights-render";
 import { snapSpanToSentences, type ShortlistCandidate, type ShortlistInput, type ShortlistSegment, type ShortlistWord } from "../../shared/highlights-shortlist";
 import { buildActSummaries, buildTimelineView } from "../../shared/highlights-timeline";
+import { decideHighlightsPicking, pickingDecisionLine, type HighlightsPickingDecision } from "../../shared/highlights-picking";
+import {
+  HIGHLIGHTS_TRANSCRIPT_PAGE_SEGMENTS,
+  HIGHLIGHTS_TRANSCRIPT_SEGMENT_MAX,
+  type HighlightsTranscriptPage,
+  type HighlightsTranscriptSegment,
+} from "../../shared/highlights-transcript";
 import {
   buildActSummaryPrompt,
   buildRefinementPrompt,
@@ -59,6 +66,7 @@ import {
   SELECTION_PAD_SEC,
   SPAN_REFINEMENT_MAX,
   validateSelectionPicks,
+  validateProposedSpans,
   validateTitlingLines,
   type HighlightsParked,
   type HighlightsProposal,
@@ -71,6 +79,7 @@ import {
   type SelectionPickInput,
   type SelectionPrompt,
   type SelectionPromptSource,
+  type SpanFault,
   type TitlingLinesInput,
 } from "../../shared/highlights-proposal";
 import { fetchChatCompletion } from "../ask-service";
@@ -185,6 +194,14 @@ const PICK_FAULT_MESSAGE: Record<SelectionPickFault, string> = {
 /** What an agent's titling submission is told when no title survived the shared validator. */
 const NO_TITLE_MESSAGE = "The submission has no usable title. The run is unchanged.";
 
+/** What an agent's span submission is told when the shared span validator refused a span. */
+const SPAN_FAULT_MESSAGE: Record<SpanFault, string> = {
+  range: "One of those spans falls outside the recording.",
+  length: "One of those spans is shorter than the minimum clip length.",
+  overlap: "Two of those spans overlap. Keep them distinct.",
+  "too-many-picks": "A proposal keeps at most 10 picks.",
+};
+
 /** One run the agent's polling lists: which steps wait for it, and the recording's name. Never a path. */
 export interface HighlightsPendingRun {
   runId: string;
@@ -239,7 +256,7 @@ export class HighlightsService {
     const media = options.media ?? new MediaRunner();
     const whisper = options.whisper ?? new WhisperHelper({ log: options.log });
     const runtime = options.runtime ?? new WhisperRuntime({ log: options.log });
-    this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings, index: this.index, log: options.log, sessionSignals: (sessionId) => this.sessions.readSignals(sessionId), clips: options.clips, fetchImpl: options.fetchImpl });
+    this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings, index: this.index, log: options.log, sessionSignals: (sessionId) => this.sessions.readSignals(sessionId), clips: options.clips, fetchImpl: options.fetchImpl, pickingDecision: (manifest) => this.pickingDecision(manifest) });
     this.media = media;
     this.runtime = runtime;
     this.settings = options.settings;
@@ -336,6 +353,21 @@ export class HighlightsService {
       selection: highlightsBrainFor(settings, "selection", this.linkResolves(settings.selectionModel)),
       titling: highlightsBrainFor(settings, "titling", this.linkResolves(settings.titlingModel)),
     };
+  }
+
+  /**
+   * The run's picker decision, made in the one shared function (#938). The
+   * runner calls it to choose which prep steps run; the selection step calls
+   * it again so its door matches, and the renderer calls the same function to
+   * choose its surface. A user's deliberate script fallback is recorded on the
+   * run and always wins.
+   */
+  pickingDecision(manifest: Pick<JobManifest, "sources" | "scriptFallback">): HighlightsPickingDecision {
+    return decideHighlightsPicking({
+      selectionBrain: this.brains().selection,
+      sourceCount: manifest.sources.length,
+      scriptFallback: manifest.scriptFallback === true,
+    });
   }
 
   /**
@@ -959,6 +991,23 @@ export class HighlightsService {
   }
 
   /**
+   * The explicit script-picker fallback (#938). Offered only at the point where
+   * a model-connected run's call failed; it is never taken automatically. The
+   * run records `scriptFallback`, and the runner re-opens and runs the scan
+   * and shortlist steps that LLM-first mode skipped. The picks themselves are
+   * still the user's to choose (or the model's, from the shortlist).
+   */
+  async runScriptPicker(runId: string): Promise<HighlightsRunView> {
+    this.requireRun(runId);
+    const dir = this.store.dirOf(runId);
+    const state = readReview(dir).state;
+    if (state !== "draft") throw new Error("The picks can only be changed before the review starts.");
+    this.log(`highlights picking mode: script (user-chose-script-after-failure) for ${runId}`);
+    const manifest = await this.runner.runScriptPicker(runId);
+    return this.withAwaiting(viewFromManifest(manifest), this.brains());
+  }
+
+  /**
    * The transcription setup row's live state (#655). Local reads only: the
    * installed marker, the selected model's cache layout, and whether a token is
    * saved. The token itself never leaves main.
@@ -1240,6 +1289,48 @@ export class HighlightsService {
     return readCandidateList(this.store.dirOf(runId));
   }
 
+  /**
+   * The run's transcript in bounded pages (#938), for an external agent that
+   * picks clips straight from it. The segments are the run's own transcript
+   * (a VOD's clip transcript where one exists), in source order for a
+   * compilation, each carrying its source's key and display name on a
+   * multi-stream run. A page is clamped to the run's own page count; a run
+   * with no transcript answers one empty page. No path crosses.
+   */
+  transcriptPage(runId: string, page = 1): HighlightsTranscriptPage {
+    const manifest = this.store.read(runId);
+    if (!manifest) throw new Error("That run could not be found.");
+    const dir = this.store.dirOf(runId);
+    const multi = manifest.sources.length > 1;
+    const segments: HighlightsTranscriptSegment[] = [];
+    for (const runSource of manifest.sources) {
+      const sourceDir = sourceArtifactDir(dir, manifest.sources, runSource.key);
+      const clipTranscript = path.join(sourceDir, "clip-transcript.json");
+      const transcript = runSource.source.kind === "twitch-vod" && fs.existsSync(clipTranscript)
+        ? readTranscriptSegments(clipTranscript)
+        : readTranscriptSegments(path.join(sourceDir, "transcript.json"));
+      for (const segment of transcript) {
+        segments.push({
+          ...(multi ? { sourceKey: runSource.key, sourceName: sourceDisplayName(runSource.source) } : {}),
+          startSec: segment.start,
+          endSec: segment.end,
+          text: segment.text.slice(0, HIGHLIGHTS_TRANSCRIPT_SEGMENT_MAX),
+        });
+      }
+    }
+    const pageCount = Math.max(1, Math.ceil(segments.length / HIGHLIGHTS_TRANSCRIPT_PAGE_SEGMENTS));
+    const bounded = Math.min(Math.max(1, Math.trunc(Number.isFinite(page) ? page : 1)), pageCount);
+    const start = (bounded - 1) * HIGHLIGHTS_TRANSCRIPT_PAGE_SEGMENTS;
+    return {
+      runId,
+      page: bounded,
+      pageCount,
+      hasMore: bounded < pageCount,
+      durationSec: this.spanDurationSec(dir, manifest),
+      segments: segments.slice(start, start + HIGHLIGHTS_TRANSCRIPT_PAGE_SEGMENTS),
+    };
+  }
+
   /** The persisted model drafts for this run. A missing or broken file is an empty proposal. */
   readProposal(runId: string): HighlightsProposal {
     this.requireRun(runId);
@@ -1249,11 +1340,16 @@ export class HighlightsService {
   /**
    * Run the selection step, with whatever brain the step is set to.
    *
-   * Model: ask the model to choose the starting picks from the run's
-   * shortlist. The picks become selection.json only after the whole reply
-   * validates; a provider error, a timeout, an unreadable reply, or zero
-   * valid picks leaves both selection.json and proposal.json exactly as they
-   * were.
+   * #938: which picker runs is decided in one place, `pickingDecision`. With a
+   * model connected (and no deliberate script fallback) the run is LLM-first:
+   * the model reads the transcript itself and proposes spans. The heuristic
+   * shortlist is not consulted, and a failure is surfaced loudly — never
+   * quietly replaced by the script picker. The user may choose the script
+   * picker afterwards through `runScriptPicker`.
+   *
+   * Script mode is today's door, unchanged: the model chooses from the run's
+   * shortlist. A provider error, a timeout, an unreadable reply, or zero valid
+   * picks leaves both selection.json and proposal.json exactly as they were.
    *
    * Agent (#539): call nothing and land nothing. The run parks for the agent,
    * which finds it in `highlights_pending` and submits its picks through
@@ -1277,33 +1373,32 @@ export class HighlightsService {
       throw new Error(`This cut is ${state}, so the picks can no longer be changed.`);
     }
     const manifest = this.store.read(runId);
-    const candidates = readCandidateList(dir);
-    const sources = manifest && manifest.sources.length > 1 ? this.selectionPromptSources(manifest, dir) : [];
-    const flat = sources.length > 0 ? sources.flatMap((source) => source.candidates) : candidates;
-    if (flat.length === 0) throw new Error("This run has no shortlist to choose from.");
+    if (!manifest) throw new Error("That run could not be found.");
     const brain = this.brains().selection;
     if (brain === "agent") return this.park(runId, "selection");
     if (brain === "none") throw new Error(highlightsAgentRefusal("none-brain", "selection"));
+    const decision = this.pickingDecision(manifest);
+    this.log(pickingDecisionLine(decision));
     const target = this.modelTarget(this.settings().selectionModel, "Selection");
+    if (decision.mode === "llm") {
+      // No shortlist exists in this mode, by design. The model reads the
+      // transcript and pulls spans straight out of it. Any failure propagates:
+      // there is no candidate-door fallback here.
+      const picks = await this.transcriptProposal(runId, dir, manifest, target);
+      return this.landSelection(dir, { kind: "model", connectionLabel: target.connection.label, model: target.model }, picks);
+    }
+    const candidates = readCandidateList(dir);
+    const sources = manifest.sources.length > 1 ? this.selectionPromptSources(manifest, dir) : [];
+    const flat = sources.length > 0 ? sources.flatMap((source) => source.candidates) : candidates;
+    if (flat.length === 0) throw new Error("This run has no shortlist to choose from.");
     // On a compilation the pick count follows the soft target, not the
     // single-reel cap (#753 MS-8, Q9). With no target the old cap stays.
     const targetMinutes = sources.length > 0 ? this.effectiveTargetMinutes(readReview(dir)) : 0;
     const maxPicks = sources.length > 0 && targetMinutes > 0 ? flat.length : MAX_PROPOSED_PICKS;
-    // #903B: a single-source run with a transcript tries the event-span door
-    // first. Any failure — no transcript, no usable spans, a bad reply, a
-    // provider error — falls through to today's candidate door below, whose
-    // bytes and error behaviour are unchanged. Compilations never take this
-    // path: their grouped prompt stays exactly as it was.
-    if (sources.length === 0 && manifest) {
-      const spanned = await this.trySpanProposal(runId, dir, manifest, target, maxPicks);
-      if (spanned && spanned.length > 0) {
-        return this.landSelection(dir, { kind: "model", connectionLabel: target.connection.label, model: target.model }, spanned);
-      }
-    }
     const prompt = buildSelectionPrompt({
       candidates: flat,
       transcript: readTranscript(dir),
-      sourceName: manifest ? sourceNameOf(primarySourceOf(manifest)) : undefined,
+      sourceName: sourceNameOf(primarySourceOf(manifest)),
       aiPreferences: this.settings().aiPreferences,
       ...(sources.length > 0 ? { sources, targetMinutes } : {}),
     });
@@ -1318,120 +1413,114 @@ export class HighlightsService {
   }
 
   /**
-   * #903B: the event-span door. A single-source run with a transcript reads a
-   * whole-run timeline and asks the model for event spans of any length. Over
-   * the soft token budget, each half-hour act is summarised first and the span
-   * prompt reads the summaries. Each of the first `SPAN_REFINEMENT_MAX`
-   * accepted spans is then refined against the word-level transcript; a
-   * refused or failed refinement keeps the original span snapped mechanically
-   * to sentence boundaries.
+   * The LLM-first selection door (#938). A single-source run reads its whole
+   * transcript as a timeline and asks the model for spans pulled straight from
+   * it. Over the soft token budget, each half-hour act is summarised first.
+   * Each of the first `SPAN_REFINEMENT_MAX` accepted spans is refined against
+   * the word-level transcript, and a refused or failed refinement keeps the
+   * span mechanically snapped to sentence boundaries.
    *
-   * Returns null on any failure, including no transcript, no usable spans, a
-   * provider error, or a malformed refinement. The caller then runs today's
-   * candidate door unchanged, which is also where its error is raised.
+   * Every failure — no transcript, no recording length, a provider error, an
+   * unreadable reply, zero usable spans — throws. This door never falls back to
+   * the shortlist or the candidate prompt; the caller surfaces the failure and
+   * the user may choose the script picker itself.
    */
-  private async trySpanProposal(
+  private async transcriptProposal(
     runId: string,
     dir: string,
     manifest: JobManifest,
     target: { connection: HighlightsConnection; model: string },
-    maxPicks: number,
-  ): Promise<ProposedPick[] | null> {
+  ): Promise<ProposedPick[]> {
     const source = primarySourceOf(manifest);
     const clipTranscript = path.join(dir, "clip-transcript.json");
     const transcript = source.kind === "twitch-vod" && fs.existsSync(clipTranscript)
       ? readTranscript(dir, "clip-transcript.json")
       : readTranscript(dir);
     if (transcript.length === 0) {
-      this.log(`span door: no transcript for ${runId}, using the candidate door`);
-      return null;
+      throw new Error("This run has no transcript for the model to read, so there are no picks yet.");
     }
-    try {
-      const durationSec = this.spanDurationSec(dir, manifest);
-      if (!(durationSec > 0)) {
-        this.log(`span door: no recording length for ${runId}, using the candidate door`);
-        return null;
+    const durationSec = this.spanDurationSec(dir, manifest);
+    if (!(durationSec > 0)) {
+      throw new Error("This run has no recording length, so the model cannot place picks.");
+    }
+    const input = this.timelineInput(dir, manifest, transcript, durationSec);
+    const view = buildTimelineView(input, durationSec);
+    this.log(`transcript door: attempting spans for ${runId}, timeline ${view.estTokens} estimated tokens (${view.overBudget ? "over" : "under"} budget)`);
+    const sourceName = sourceNameOf(source);
+    const aiPreferences = this.settings().aiPreferences;
+    const tasteExamples = this.tasteExamples(runId, manifest);
+    let prompt: SelectionPrompt;
+    if (view.overBudget) {
+      const acts = buildActSummaries(input, durationSec);
+      const summaries = [];
+      for (const act of acts) {
+        const summary = await this.callModel(target.connection, target.model, buildActSummaryPrompt({
+          actText: act.text,
+          actIndex: act.index,
+          actCount: act.count,
+          aiPreferences,
+        }));
+        summaries.push({
+          index: act.index,
+          count: act.count,
+          startSec: act.startSec,
+          endSec: act.endSec,
+          summary,
+          statsLine: act.statsLine,
+        });
       }
-      const input = this.timelineInput(dir, manifest, transcript, durationSec);
-      const view = buildTimelineView(input, durationSec);
-      this.log(`span door: attempting event spans for ${runId}, timeline ${view.estTokens} estimated tokens (${view.overBudget ? "over" : "under"} budget)`);
-      const sourceName = sourceNameOf(primarySourceOf(manifest));
-      const aiPreferences = this.settings().aiPreferences;
-      const tasteExamples = this.tasteExamples(runId, manifest);
-      let prompt: SelectionPrompt;
-      if (view.overBudget) {
-        const acts = buildActSummaries(input, durationSec);
-        const summaries = [];
-        for (const act of acts) {
-          const summary = await this.callModel(target.connection, target.model, buildActSummaryPrompt({
-            actText: act.text,
-            actIndex: act.index,
-            actCount: act.count,
+      this.log(`transcript door: summarised ${acts.length} act(s) for ${runId}`);
+      prompt = buildSpanPrompt({ sourceName, aiPreferences, tasteExamples, actSummaries: summaries });
+    } else {
+      prompt = buildSpanPrompt({ timelineText: view.text, sourceName, aiPreferences, tasteExamples });
+    }
+    const reply = await this.callModel(target.connection, target.model, prompt);
+    const checked = parseSpanReply(reply, durationSec, MAX_PROPOSED_PICKS);
+    const proposed = checked.picks.length + checked.issues.length;
+    this.log(`transcript door: ${proposed} span(s) proposed, ${checked.picks.length} accepted, ${checked.issues.length} refused for ${runId}`);
+    if (checked.picks.length === 0) {
+      throw new Error("The model did not return a usable pick. The run is unchanged.");
+    }
+
+    const words = transcript.flatMap((segment) => segment.words ?? []);
+    const frameTimes = spanFrameTimes(dir);
+    const selected: ProposedPick[] = [];
+    let refinedCount = 0;
+    for (let index = 0; index < checked.picks.length; index += 1) {
+      const pick = checked.picks[index];
+      if (!pick) continue;
+      const original = { startSec: pick.startSec, endSec: pick.endSec };
+      let range = original;
+      if (index < SPAN_REFINEMENT_MAX && words.length > 0) {
+        try {
+          const refinementReply = await this.callModel(target.connection, target.model, buildRefinementPrompt({
+            span: original,
+            words,
+            frameTimes,
             aiPreferences,
           }));
-          summaries.push({
-            index: act.index,
-            count: act.count,
-            startSec: act.startSec,
-            endSec: act.endSec,
-            summary,
-            statsLine: act.statsLine,
-          });
-        }
-        this.log(`span door: summarised ${acts.length} act(s) for ${runId}`);
-        prompt = buildSpanPrompt({ sourceName, aiPreferences, tasteExamples, actSummaries: summaries });
-      } else {
-        prompt = buildSpanPrompt({ timelineText: view.text, sourceName, aiPreferences, tasteExamples });
-      }
-      const reply = await this.callModel(target.connection, target.model, prompt);
-      const checked = parseSpanReply(reply, durationSec, maxPicks);
-      const proposed = checked.picks.length + checked.issues.length;
-      this.log(`span door: ${proposed} span(s) proposed, ${checked.picks.length} accepted, ${checked.issues.length} refused for ${runId}`);
-      if (checked.picks.length === 0) return null;
-
-      const words = transcript.flatMap((segment) => segment.words ?? []);
-      const frameTimes = spanFrameTimes(dir);
-      const selected: ProposedPick[] = [];
-      let refinedCount = 0;
-      for (let index = 0; index < checked.picks.length; index += 1) {
-        const pick = checked.picks[index];
-        if (!pick) continue;
-        const original = { startSec: pick.startSec, endSec: pick.endSec };
-        let range = original;
-        if (index < SPAN_REFINEMENT_MAX && words.length > 0) {
-          try {
-            const refinementReply = await this.callModel(target.connection, target.model, buildRefinementPrompt({
-              span: original,
-              words,
-              frameTimes,
-              aiPreferences,
-            }));
-            const refined = parseRefinementReply(refinementReply, original, durationSec);
-            if (refined) {
-              range = refined;
-              refinedCount += 1;
-            } else {
-              range = snapSpanToSentences(original.startSec, original.endSec, transcript, durationSec);
-              this.log("span door: a refinement was refused; keeping the span snapped to sentences");
-            }
-          } catch (err) {
+          const refined = parseRefinementReply(refinementReply, original, durationSec);
+          if (refined) {
+            range = refined;
+            refinedCount += 1;
+          } else {
             range = snapSpanToSentences(original.startSec, original.endSec, transcript, durationSec);
-            this.log(`span door: a refinement failed (${err instanceof Error ? err.message : String(err)}); keeping the span snapped to sentences`);
+            this.log("transcript door: a refinement was refused; keeping the span snapped to sentences");
           }
-        } else {
+        } catch (err) {
           range = snapSpanToSentences(original.startSec, original.endSec, transcript, durationSec);
+          this.log(`transcript door: a refinement failed (${err instanceof Error ? err.message : String(err)}); keeping the span snapped to sentences`);
         }
-        selected.push({ ...pick, startSec: range.startSec, endSec: range.endSec });
+      } else {
+        range = snapSpanToSentences(original.startSec, original.endSec, transcript, durationSec);
       }
-      this.log(`span door: refined ${refinedCount} of ${selected.length} span(s) for ${runId}`);
-      return selected;
-    } catch (err) {
-      this.log(`span door: fell back to the candidate door for ${runId} (${err instanceof Error ? err.message : String(err)})`);
-      return null;
+      selected.push({ ...pick, startSec: range.startSec, endSec: range.endSec });
     }
+    this.log(`transcript door: refined ${refinedCount} of ${selected.length} span(s) for ${runId}`);
+    return selected;
   }
 
-  /** The span door's recording length: the probe or the manifest, then the shortlist's furthest end. */
+  /** The LLM selection door's recording length: the probe or the manifest, then the shortlist's furthest end. */
   private spanDurationSec(dir: string, manifest: JobManifest): number {
     const source = primarySourceOf(manifest);
     const probed = source.kind === "twitch-vod" ? source.vodDurationSec : readProbeDurationSec(dir);
@@ -1658,14 +1747,41 @@ export class HighlightsService {
     const row = content && typeof content === "object" && !Array.isArray(content) ? (content as Record<string, unknown>) : {};
     let landed: ProposeSelectionResult | HighlightsProposal;
     if (step === "selection") {
-      const ids = Array.isArray(row.candidateIds) ? row.candidateIds : [];
-      const candidates = readCandidateList(dir);
-      const maxPicks = this.proposalPickCap(this.store.read(runId), dir, candidates.length);
-      const checked = validateSelectionPicks(this.agentPickInputs(runId, dir, ids), candidates, SELECTION_PAD_SEC, maxPicks);
-      const issue = checked.issues[0];
-      if (issue) throw new Error(PICK_FAULT_MESSAGE[issue.fault]);
-      if (checked.picks.length === 0) throw new Error("Name the moments to pick, in order.");
-      landed = await this.landSelection(dir, author, checked.picks);
+      if (Array.isArray(row.spans)) {
+        // #938: the LLM-first agent door. The agent read the transcript and
+        // proposed spans. They go through the same span validator and the same
+        // sentence snapping as an in-app model's reply; length outside 30–90s
+        // is not a refusal and never forces a refinement.
+        const manifest = this.store.read(runId);
+        if (!manifest) throw new Error("That run could not be found.");
+        if (manifest.sources.length > 1) {
+          throw new Error("Spans are accepted for a single-stream run. Pick candidate ids for a compilation.");
+        }
+        const durationSec = this.spanDurationSec(dir, manifest);
+        const checked = validateProposedSpans(agentSpanInputs(row.spans), durationSec, MAX_PROPOSED_PICKS);
+        const fault = checked.issues[0];
+        if (fault) throw new Error(SPAN_FAULT_MESSAGE[fault.fault]);
+        if (checked.picks.length === 0) throw new Error("Name the moments to pick, in order.");
+        const source = primarySourceOf(manifest);
+        const clipTranscript = path.join(dir, "clip-transcript.json");
+        const transcript = source.kind === "twitch-vod" && fs.existsSync(clipTranscript)
+          ? readTranscript(dir, "clip-transcript.json")
+          : readTranscript(dir);
+        const snapped = checked.picks.map((pick) => ({
+          ...pick,
+          ...snapSpanToSentences(pick.startSec, pick.endSec, transcript, durationSec),
+        }));
+        landed = await this.landSelection(dir, author, snapped);
+      } else {
+        const ids = Array.isArray(row.candidateIds) ? row.candidateIds : [];
+        const candidates = readCandidateList(dir);
+        const maxPicks = this.proposalPickCap(this.store.read(runId), dir, candidates.length);
+        const checked = validateSelectionPicks(this.agentPickInputs(runId, dir, ids), candidates, SELECTION_PAD_SEC, maxPicks);
+        const issue = checked.issues[0];
+        if (issue) throw new Error(PICK_FAULT_MESSAGE[issue.fault]);
+        if (checked.picks.length === 0) throw new Error("Name the moments to pick, in order.");
+        landed = await this.landSelection(dir, author, checked.picks);
+      }
     } else {
       const draft = validateTitlingLines({
         titles: stringItems(row.titles),
@@ -1764,7 +1880,7 @@ export class HighlightsService {
       },
       timeoutMs: HIGHLIGHTS_LLM_TIMEOUT_MS,
     });
-    if (result.timedOut) throw new Error("The model did not answer in time. The heuristic shortlist is still here.");
+    if (result.timedOut) throw new Error("The model did not answer in time. The run is waiting and nothing was changed.");
     if (result.status === null || result.status === 0) {
       throw new Error("The model could not be reached. Check the connection under Voice → Ask.");
     }
@@ -3814,6 +3930,24 @@ function savedBrain(settings: HighlightsSettings, step: HighlightsAgentStep): Hi
 /** The strings in a submitted list. Anything else in it is left out, as the shared validator would leave it out anyway. */
 function stringItems(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+/**
+ * One agent span row in the shape the shared span validator reads. The agent
+ * door shapes; `validateProposedSpans` judges. A row that is not an object is
+ * shaped as an unusable range, so the agent gets a named fault rather than a
+ * silent drop.
+ */
+function agentSpanInputs(value: readonly unknown[]): { startSec: number; endSec: number; reason: string }[] {
+  return value.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return { startSec: NaN, endSec: NaN, reason: "" };
+    const row = item as Record<string, unknown>;
+    return {
+      startSec: typeof row.startSec === "number" && Number.isFinite(row.startSec) ? row.startSec : NaN,
+      endSec: typeof row.endSec === "number" && Number.isFinite(row.endSec) ? row.endSec : NaN,
+      reason: typeof row.reason === "string" ? row.reason : "",
+    };
+  });
 }
 
 function readTranscript(dir: string, file = "transcript.json"): ShortlistSegment[] {

@@ -467,6 +467,12 @@ export interface StreamClericApi {
   highlightsCancelRun(runId: string): Promise<HighlightsRunView>;
   /** Re-run the step a failed or interrupted run stopped on, then continue. */
   highlightsRetryRun(runId: string): Promise<HighlightsRunView>;
+  /**
+   * The explicit script-picker fallback (#938): re-open and run the scan and
+   * shortlist steps an LLM-first run skipped. Offered only after a model
+   * failure; never taken automatically.
+   */
+  highlightsRunScriptPicker(runId: string): Promise<HighlightsRunView>;
   /** Remove a terminal run's directory and manifest. Cancel a running run first. */
   highlightsDiscardRun(runId: string): Promise<void>;
   /** Video files in the remembered recordings folder, plus a note when it cannot be read. */

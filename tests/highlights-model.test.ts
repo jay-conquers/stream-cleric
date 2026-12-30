@@ -98,6 +98,10 @@ function harness(options: HarnessOptions = {}) {
     step: "shortlist",
     steps: { ...emptySteps(), shortlist: { status: "done" } },
     heartbeat: 2_000,
+    // #938: this suite exercises the script door, which is the model's
+    // candidate picker. A model-connected run without this deliberate fallback
+    // would be LLM-first and read the transcript itself.
+    scriptFallback: true,
     report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: 2_000 },
   };
   fs.writeFileSync(path.join(runDir, "job.json"), JSON.stringify(manifest));
@@ -147,10 +151,10 @@ describe("highlights selection proposal", () => {
     const outcome = await service.proposeSelection(runId);
     const result = modelProposal(outcome);
 
-    // #903B: the span door runs first. This reply carries no spans, so the
-    // candidate door runs second and lands the pick exactly as before.
-    expect(calls).toHaveLength(2);
-    const candidateCall = calls[1]!;
+    // #938: with the deliberate script fallback recorded, the script door
+    // runs straight away. The span door belongs to LLM-first mode only.
+    expect(calls).toHaveLength(1);
+    const candidateCall = calls[0]!;
     expect(candidateCall.url).toBe(ENDPOINT);
     expect(candidateCall.apiKey).toBe(FAKE_KEY);
     expect(candidateCall.timeoutMs).toBe(HIGHLIGHTS_LLM_TIMEOUT_MS);

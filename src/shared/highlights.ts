@@ -598,6 +598,12 @@ export interface JobManifest {
   noTranscript?: boolean;
   /** Source keys whose transcription degraded (the per-source behavior is a later batch). */
   noTranscriptSources?: string[];
+  /**
+   * The user deliberately chose the script picker after a model failure (#938).
+   * Absent means the run follows the selection brain's own picker. Set only by
+   * the explicit fallback action; the run never falls back on its own.
+   */
+  scriptFallback?: true;
   report?: RunReport;
   /** Auto-delete records, one per sweep that acted on this run (#444). */
   cleanup?: CleanupEvent[];
@@ -625,6 +631,8 @@ export interface HighlightsRunView {
   stepDetail?: string;
   /** The run degraded to activity signals because transcription was unavailable. */
   noTranscript?: boolean;
+  /** The user deliberately chose the script picker after a model failure (#938). */
+  scriptFallback?: true;
   report?: RunReport;
   /** The auto-delete records, so the page can show what the sweep did (#444). */
   cleanup?: CleanupEvent[];

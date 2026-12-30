@@ -90,7 +90,7 @@ type PromptKind = "span" | "summary" | "refinement" | "candidate" | "other";
 function promptKind(body: Record<string, unknown>): PromptKind {
   const messages = body.messages as { role: string; content: string }[] | undefined;
   const system = messages?.[0]?.content ?? "";
-  if (system.includes("event-length")) return "span";
+  if (system.includes("reading the recording's transcript")) return "span";
   if (system.includes("summarise part of a stream recording")) return "summary";
   if (system.includes("refine the boundaries")) return "refinement";
   if (system.toLowerCase().includes("choose highlight moments")) return "candidate";
@@ -171,29 +171,30 @@ describe("event-span door (#903B)", () => {
       { startSec: 12, endSec: 698, reason: "the whole boss fight" },
     ]);
     expect(h.calls.map((call) => promptKind(call.body))).toEqual(["span", "refinement"]);
-    expect(h.logs.some((line) => line.includes("span door:"))).toBe(true);
+    expect(h.logs.some((line) => line.includes("transcript door:"))).toBe(true);
   });
 
-  it("falls back to today's candidate door when the span path fails", async () => {
+  it("stops loudly when the model call fails instead of running the script picker", async () => {
     const h = singleHarness((body) => {
       if (promptKind(body) === "span") return timeout();
       return reply(JSON.stringify({ picks: [{ candidateIndex: 1, startSec: 62, endSec: 95, reason: "the payoff" }] }));
     });
 
-    const outcome = await h.service.proposeSelection(h.runId);
-    if ("parked" in outcome) throw new Error("expected a landed proposal");
-    expect(outcome.selection.picks).toEqual([{ startSec: 62, endSec: 95 }]);
-    expect(h.calls.map((call) => promptKind(call.body))).toEqual(["span", "candidate"]);
-    expect(h.logs.some((line) => line.includes("fell back to the candidate door"))).toBe(true);
+    await expect(h.service.proposeSelection(h.runId)).rejects.toThrow(/did not answer in time/);
+    // The candidate door never runs: the failure is surfaced, not papered over.
+    expect(h.calls.map((call) => promptKind(call.body))).toEqual(["span"]);
+    expect(h.logs.some((line) => line.includes("fell back to the candidate door"))).toBe(false);
+    expect(fs.existsSync(path.join(h.runDir, "selection.json"))).toBe(false);
   });
 
-  it("falls back when the span reply names no usable span, keeping today's error otherwise", async () => {
+  it("stops loudly when the span reply names no usable span, without falling back", async () => {
     const h = singleHarness((body) => {
       if (promptKind(body) === "span") return reply(JSON.stringify({ spans: [{ startSec: 10, endSec: 15, reason: "too short" }] }));
       return reply("not json");
     });
     await expect(h.service.proposeSelection(h.runId)).rejects.toThrow(/did not return a usable pick/);
-    expect(h.calls.map((call) => promptKind(call.body))).toEqual(["span", "candidate"]);
+    expect(h.calls.map((call) => promptKind(call.body))).toEqual(["span"]);
+    expect(fs.existsSync(path.join(h.runDir, "selection.json"))).toBe(false);
   });
 
   it("never takes the span path on a compilation", async () => {

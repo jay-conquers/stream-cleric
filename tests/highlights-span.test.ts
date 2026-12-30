@@ -101,11 +101,12 @@ describe("span validation (#903B)", () => {
 describe("span prompts (#903B)", () => {
   const guide = "Name every episode 'Game — Moment'.";
 
-  it("asks for spans of any length and states there is no 90-second limit", () => {
+  it("targets 30–90 seconds as a weighted guide, not a hard limit", () => {
     const prompt = buildSpanPrompt({ timelineText: "[0:00] loud avg -20.0 dB peak -10.0 dB scenes 0 chat 0", sourceName: "stream.mp4" });
-    expect(prompt.user).toContain("event-length");
-    expect(prompt.user).toContain("NO 90-second limit");
-    expect(prompt.user).toContain("at least 10 seconds");
+    expect(prompt.user).toContain("Pull clips straight from the transcript");
+    expect(prompt.user).toContain("Aim for 30 to 90 seconds");
+    expect(prompt.user).toContain("weighted guide, not a hard limit");
+    expect(prompt.user).toContain("Go under 30 seconds or over 90");
     expect(prompt.user).toContain("stream.mp4");
     expect(prompt.user).toContain('{"spans"');
   });
@@ -137,7 +138,7 @@ describe("span prompts (#903B)", () => {
     expect(prompt.user).toContain("summaries of its half-hour acts");
     expect(prompt.user).toContain("Act 1/2 0:00–0:30 · scenes 2");
     expect(prompt.user).toContain("A long story about the first raid.");
-    expect(prompt.user).toContain("NO 90-second limit");
+    expect(prompt.user).toContain("Aim for 30 to 90 seconds");
   });
 
   it("carries the standing brief into the act summary and refinement prompts", () => {

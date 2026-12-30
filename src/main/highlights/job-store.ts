@@ -119,6 +119,7 @@ export function parseManifest(text: string): JobManifest | null {
     heartbeat: row.heartbeat,
     ...(row.noTranscript === true ? { noTranscript: true } : {}),
     ...(noTranscriptSources ? { noTranscriptSources } : {}),
+    ...(row.scriptFallback === true ? { scriptFallback: true as const } : {}),
     report,
     ...(cleanup ? { cleanup } : {}),
   };
@@ -286,6 +287,7 @@ export function viewFromManifest(manifest: JobManifest): HighlightsRunView {
     heartbeat: manifest.heartbeat,
     ...(detail ? { stepDetail: detail } : {}),
     ...(manifest.noTranscript ? { noTranscript: true } : {}),
+    ...(manifest.scriptFallback === true ? { scriptFallback: true } : {}),
     report: manifest.report,
     ...(manifest.cleanup ? { cleanup: manifest.cleanup } : {}),
   };

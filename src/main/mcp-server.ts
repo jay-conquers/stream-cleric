@@ -43,6 +43,7 @@ import {
   redactHighlightsSelection,
   redactHighlightsSettings,
   redactHighlightsSources,
+  redactHighlightsTranscript,
   highlightsBundleName,
   highlightsExportAudit,
   highlightsPoolAudit,
@@ -109,6 +110,7 @@ import {
   planCategorySearch,
   planAskMemoryRead,
   planHighlightsRunArgs,
+  planHighlightsTranscriptArgs,
   toolCategory,
   toolClass,
   toolGranted,
@@ -262,6 +264,8 @@ export interface McpReadDesk {
   highlightsCandidateList?(runId: string): unknown;
   /** One run's shortlist with transcript excerpts and cached frames. */
   highlightsCandidates?(runId: string): Promise<unknown>;
+  /** One run's transcript in bounded pages (#938). No path crosses. */
+  highlightsTranscript?(runId: string, page: number): unknown;
   /** One run's saved ordered picks. */
   highlightsSelection?(runId: string): unknown;
   /** One run's persisted model proposal. */
@@ -554,9 +558,9 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   highlights_thumbnail_choose: "Persist one of the two generated thumbnail options. The target is the reel or a VOD; a VOD target names the stream by its source key on a compilation. Confirmed in the app unless this token opts out.",
   highlights_selection_save: "Replace a highlights run's ordered picks by candidate id. Unknown ids refuse before the dialog and at dispatch. On a multi-stream run each pick keeps the source its candidate belongs to. Confirmed in the app unless this token opts out.",
   highlights_preferences_save: "Replace the Highlights AI preferences: the free-text style guide the moment-picking and titling prompts follow. The whole text is replaced each call; an empty text clears it. Longer than 10,000 characters refuses rather than truncating. Confirmed in the app unless this token opts out.",
-  highlights_propose_selection: "Run the selection step of a highlights run. With a model as that step's brain, the model drafts the starting picks from the shortlist and this spends the person's model money. With the person's agent as the brain, the run parks and waits for the agent to submit through highlights_proposal_submit instead; no model is called. With none, the call refuses.",
+  highlights_propose_selection: "Run the selection step of a highlights run. With a model as that step's brain, the model pulls clips straight from the run's transcript and this spends the person's model money. With the person's agent as the brain, the run parks and waits for the agent to read the transcript and submit through highlights_proposal_submit instead; no model is called. With none, the call refuses.",
   highlights_titles_draft: "Run the titling step of a highlights run. With a model as that step's brain, the model drafts titles and thumbnail lines from the current picks and this spends the person's model money. With the person's agent as the brain, the run parks and waits for the agent to submit instead; with none, the call refuses.",
-  highlights_proposal_submit: "Submit picks or titles for a highlights run as the person's agent, for a step the run is parked waiting on. Pick moments by candidate id in play order; give titles and thumbnail lines as text, which is scrubbed and cut to the lengths the reel keeps. The same validation as a model draft applies, the proposal records the agent as its author, and the person still reviews and approves it in the app. Confirmed in the app unless this token opts out.",
+  highlights_proposal_submit: "Submit picks or titles for a highlights run as the person's agent, for a step the run is parked waiting on. Read the full transcript with highlights_transcript_read and submit spans by start, end, and reason; on a run with a shortlist you may instead pick moments by candidate id in play order. Give titles and thumbnail lines as text, which is scrubbed and cut to the lengths the reel keeps. The same validation as a model draft applies: 30–90 seconds is a guide, never a rejection. The proposal records the agent as its author, and the person still reviews and approves it in the app. Confirmed in the app unless this token opts out.",
   highlights_proposal_revise: "Replace the picks or titles submitted for a highlights run by the person's agent, while the review is still a draft and that step is still set to the agent. The same validation applies. It refuses over a model's draft or a reassigned step. Confirmed in the app unless this token opts out.",
   highlights_export: "Copy a rendered highlights run's bundle — its reel, the thumbnails that exist, and a title-options file — into the export folder saved in the app. The folder is never an argument and is not reported back. Confirmed in the app unless this token opts out.",
   highlights_pool_save: "Save a highlights run's current picks to the compilation pool, tagged with the collection ids given. Re-saving a run that already has saved moments replaces them and deletes their copied media, which needs the deletes permission. Confirmed in the app unless this token opts out.",
@@ -1175,6 +1179,13 @@ function candidateRowFor(runId: string, input: unknown, groupKey: string | undef
  * so no file path, frame byte, key, or folder value can leave.
  */
 async function readHighlightsTool(desk: McpReadDesk, name: ReadToolName, args: unknown): Promise<unknown> {
+  // The transcript read takes an optional page as well as the run id (#938).
+  if (name === "highlights_transcript_read") {
+    const planned = planHighlightsTranscriptArgs(args);
+    if (!planned.ok) throw new Error(planned.message);
+    const page = await must(desk.highlightsTranscript, "Highlights is still starting.")(planned.runId, planned.page);
+    return redactHighlightsTranscript(page);
+  }
   let runId = "";
   if ((HIGHLIGHTS_RUN_READ_TOOL_NAMES as readonly string[]).includes(name)) {
     const planned = planHighlightsRunArgs(args);
@@ -2307,6 +2318,22 @@ async function highlightsAgentPreflight(desk: McpReadDesk, call: AgentProposalCa
     return highlightsAgentRefusal("not-agent-authored", step);
   }
   if (step === "selection") {
+    // #938: an LLM-first agent submits spans, not candidate ids. The
+    // preflight checks the count; the service runs the shared span validator
+    // at dispatch, where the run's recording length is known.
+    if ("spans" in call) {
+      const run = await readHighlightRun(desk, call.runId);
+      if (run.ok && (run.run.sourceCount ?? 1) > 1) {
+        return "Spans are accepted for a single-stream run. Pick candidate ids for a compilation.";
+      }
+      const maxPicks = proposalPickCap(
+        run.ok ? (run.run.sourceCount ?? 1) : 1,
+        prepared.review.targetDurationMinutes ?? 0,
+        0,
+      );
+      if (call.spans.length > maxPicks) return `A proposal keeps at most ${maxPicks} picks.`;
+      return null;
+    }
     const table = await readHighlightCandidates(desk, call.runId);
     if (!table.ok) return table.message;
     if (!call.candidateIds.every((id) => table.rows.some((row) => row.id === id))) {
@@ -3113,7 +3140,11 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
       case "highlights_proposal_submit":
       case "highlights_proposal_revise": {
         const prepared = await readHighlightRun(desk, call.runId);
-        const labels = call.step === "selection" ? await resolvePickLabels(desk, call.runId, call.candidateIds) : undefined;
+        const labels = call.step === "selection"
+          ? ("candidateIds" in call
+            ? await resolvePickLabels(desk, call.runId, call.candidateIds)
+            : call.spans.map((span) => timeRangeLabel(span.startSec, span.endSec)))
+          : undefined;
         return {
           ...(prepared.ok ? { name: prepared.run.sourceName } : {}),
           ...(labels ? { pickLabels: labels } : {}),
@@ -5007,7 +5038,9 @@ function parkedOf(value: unknown): McpHighlightsAwaiting | undefined {
 
 /** The agent's content in the shape the service's agent door reads for that step. */
 function agentProposalContent(call: AgentProposalCall): Record<string, unknown> {
-  if (call.step === "selection") return { candidateIds: call.candidateIds };
+  if (call.step === "selection") {
+    return "candidateIds" in call ? { candidateIds: call.candidateIds } : { spans: call.spans };
+  }
   return { titles: call.titles, reelThumbnailLines: call.reelThumbnailLines, vodThumbnailLines: call.vodThumbnailLines };
 }
 
