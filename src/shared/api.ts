@@ -75,8 +75,10 @@ export interface SettingsPatch {
   appearance?: Appearance;
   optionalCounts?: OptionalCountSettings;
   overlayNotice?: OverlayNoticeSettings;
-  /** The whole thumbnail style profile, or null to clear it. */
-  thumbnailStyle?: ThumbnailStyleProfile | null;
+  /** The whole Reel thumbnail style profile, or null to clear it. */
+  reelThumbnailStyle?: ThumbnailStyleProfile | null;
+  /** The whole VOD thumbnail style profile, or null to clear it. */
+  vodThumbnailStyle?: ThumbnailStyleProfile | null;
 }
 
 export interface ActionsScreen {

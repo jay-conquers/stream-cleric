@@ -945,7 +945,10 @@ export function App() {
           highlights={settings.highlights}
           onSaveHighlights={saveHighlightsSettings}
           onOpenThumbnailStyle={() => openSettingsField("highlights", "settings-thumbnail-style")}
-          thumbnailStyleActive={settings.thumbnailStyle !== null}
+          thumbnailStyleActive={{
+            reel: settings.reelThumbnailStyle !== null,
+            vod: settings.vodThumbnailStyle !== null,
+          }}
         />
       ) : shownView === "chat" ? (
         <ChatOverlayView

@@ -1293,7 +1293,7 @@ function HighlightReviewSection({
   exportFolder,
   onRendered,
   onOpenThumbnailStyle,
-  thumbnailStyleActive,
+  thumbnailStyleActive = { reel: false, vod: false },
 }: {
   runId: string;
   /** The run's row, for the pool's collection proposal and source labels. */
@@ -1310,8 +1310,8 @@ function HighlightReviewSection({
   onRendered?: () => void;
   /** The publish-flow shortcut to Settings → Highlights (#913 PR 2). No editing happens here. */
   onOpenThumbnailStyle?: () => void;
-  /** True when a thumbnail style profile is saved, so the shortcut can say it is active. */
-  thumbnailStyleActive?: boolean;
+  /** Which output types have a saved thumbnail style profile (#965). */
+  thumbnailStyleActive?: { reel: boolean; vod: boolean };
 }) {
   const [review, setReview] = useState<HighlightsReviewView | null>(null);
   const [reviewError, setReviewError] = useState("");
@@ -1876,9 +1876,13 @@ function HighlightReviewSection({
               Customize thumbnail style in Settings
             </button>
             <span className="count" data-testid="highlight-thumbnail-style-note">
-              {thumbnailStyleActive
-                ? "A saved style applies to thumbnails you generate."
-                : "Choose a style in Settings → Highlights to use it on thumbnails you generate."}
+              {thumbnailStyleActive.reel && thumbnailStyleActive.vod
+                ? "Saved Reel and VOD styles apply to thumbnails you generate."
+                : thumbnailStyleActive.reel
+                  ? "A saved Reel style applies to thumbnails you generate."
+                  : thumbnailStyleActive.vod
+                    ? "A saved VOD style applies to thumbnails you generate."
+                    : "Choose a style in Settings → Highlights to use it on thumbnails you generate."}
             </span>
           </div>
         ) : null}
@@ -2072,14 +2076,14 @@ export function HighlightsView({
   highlights,
   onSaveHighlights,
   onOpenThumbnailStyle,
-  thumbnailStyleActive = false,
+  thumbnailStyleActive = { reel: false, vod: false },
 }: {
   highlights: HighlightsSettings;
   onSaveHighlights: (patch: HighlightsPatch) => Promise<void>;
   /** Jump to Settings → Highlights; the publish flow never edits the style in place (#913 PR 2). */
   onOpenThumbnailStyle?: () => void;
-  /** True when a saved style profile exists, so the shortcut can note it is active. */
-  thumbnailStyleActive?: boolean;
+  /** Which output types have a saved style profile, so the shortcut can note each one. */
+  thumbnailStyleActive?: { reel: boolean; vod: boolean };
 }) {
   const [now, setNow] = useState(() => Date.now());
   const [sources, setSources] = useState<HighlightsSourceListing | null>(null);

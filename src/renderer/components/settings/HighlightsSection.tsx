@@ -1,10 +1,15 @@
 /**
- * Settings → Highlights: the thumbnail-style designer (#913 PR 2).
+ * Settings → Highlights: the thumbnail-style designer (#913 PR 2, #965).
  *
- * The section edits a draft of `ThumbnailStyleProfile` and saves it through the
- * normal `app:update-settings` path (`thumbnailStyle: null` means the app's
- * built-in thumbnails). The preview renders that draft over a real frame from
- * one of the user's own finished highlights runs — never a placeholder image.
+ * The section reuses one editor twice: once for the Reel thumbnail profile and
+ * once for the VOD thumbnail profile. Each editor edits a draft of
+ * `ThumbnailStyleProfile` and saves it through the normal
+ * `app:update-settings` path on its own key (`reelThumbnailStyle` /
+ * `vodThumbnailStyle`; null means the app's built-in thumbnails for that
+ * output type). The two drafts and saves are independent.
+ *
+ * The preview renders that draft over a real frame from one of the user's own
+ * finished highlights runs — never a placeholder image.
  *
  * The save rule is deliberately small: when a preview frame exists, Save stays
  * disabled until the current session has rendered at least one preview, and it
@@ -163,11 +168,20 @@ async function loadPreviewFrames(): Promise<FrameLookup> {
   return { frames: [], failed: true };
 }
 
-export function HighlightsSection() {
+function ThumbnailStyleEditor({
+  kind,
+  saved,
+  active,
+}: {
+  kind: ThumbnailFormat;
+  saved: ThumbnailStyleProfile | null;
+  /** False while this type's editor is behind the other tab; it then skips preview work. */
+  active: boolean;
+}) {
   const vm = useSettingsView();
-  const saved = vm.settings.thumbnailStyle;
+  const idPrefix = `settings-thumbnail-${kind}`;
   const [draft, setDraft] = useState<ThumbnailStyleProfile | null>(() => (saved ? cloneProfile(saved) : null));
-  const [format, setFormat] = useState<ThumbnailFormat>("reel");
+  const [format, setFormat] = useState<ThumbnailFormat>(kind);
   const [lines, setLines] = useState(DEFAULT_LINES);
   const [frames, setFrames] = useState<PreviewFrame[]>([]);
   const [framesState, setFramesState] = useState<"loading" | "ready">("loading");
@@ -207,7 +221,7 @@ export function HighlightsSection() {
   }, []);
 
   useEffect(() => {
-    if (!draft || !currentFrame || framesLookupFailed) {
+    if (!active || !draft || !currentFrame || framesLookupFailed) {
       previewSeq.current += 1;
       return;
     }
@@ -238,7 +252,7 @@ export function HighlightsSection() {
       });
     }, PREVIEW_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [currentFrame, draft, format, framesLookupFailed, lines, previewKey]);
+  }, [active, currentFrame, draft, format, framesLookupFailed, lines, previewKey]);
 
   const dirty = profileKey(draft) !== profileKey(saved ?? null);
   const hasFrames = framesState === "ready" && frames.length > 0;
@@ -297,7 +311,7 @@ export function HighlightsSection() {
 
   async function save(): Promise<void> {
     if (saveLocked) throw new Error(saveHint ?? "The preview is not ready yet.");
-    await vm.onSave({ thumbnailStyle: draft });
+    await vm.onSave(kind === "reel" ? { reelThumbnailStyle: draft } : { vodThumbnailStyle: draft });
   }
 
   function discard(): void {
@@ -329,10 +343,11 @@ export function HighlightsSection() {
   const previewLabel = dirty ? "Preview — unsaved" : "Preview";
 
   return (
-    <SettingsSection id="highlights">
-      <div className="thumbnail-designer" id="settings-thumbnail-style" data-testid="thumbnail-designer" tabIndex={-1}>
+    <>
+      <div className="thumbnail-designer" data-testid={`thumbnail-designer-${kind}`} data-thumbnail-kind={kind}>
         <p className="form-note">
-          One thumbnail style is used for every reel and VOD thumbnail the app makes. Your title and subtitle
+          {kind === "reel" ? "Reel" : "VOD"} thumbnails have their own style. This editor changes only the{" "}
+          {kind === "reel" ? "Reel" : "VOD"} profile; the other type keeps its own settings. Your title and subtitle
           lines still come from each run.
         </p>
 
@@ -348,7 +363,7 @@ export function HighlightsSection() {
         <section className="thumbnail-group" data-testid="thumbnail-enable">
           <h4>Style</h4>
           <CheckRow
-            id="settings-thumbnail-enable"
+            id={`${idPrefix}-enable`}
             testId="thumbnail-enable-toggle"
             checked={draft !== null}
             onChange={(on) => {
@@ -417,7 +432,7 @@ export function HighlightsSection() {
                   next.text.fill = value;
                 })} />
                 <CheckRow
-                  id="settings-thumbnail-accent"
+                  id={`${idPrefix}-accent`}
                   testId="thumbnail-accent-toggle"
                   checked={draft.text.accent !== null}
                   onChange={(on) => edit((next) => {
@@ -451,7 +466,7 @@ export function HighlightsSection() {
                   })}
                 />
                 <CheckRow
-                  id="settings-thumbnail-shadow"
+                  id={`${idPrefix}-shadow`}
                   testId="thumbnail-shadow"
                   checked={draft.text.shadow}
                   onChange={(on) => edit((next) => {
@@ -471,7 +486,7 @@ export function HighlightsSection() {
                     <div key={role} className="thumbnail-line" data-testid={`thumbnail-line-${role}`}>
                       <strong>{role === "title" ? "Title line" : "Subtitle line"}</strong>
                       <CheckRow
-                        id={`settings-thumbnail-${role}-show`}
+                        id={`${idPrefix}-${role}-show`}
                         testId={`thumbnail-${role}-show`}
                         checked={line.show}
                         onChange={(on) => edit((next) => {
@@ -609,7 +624,7 @@ export function HighlightsSection() {
                   </>
                 ) : null}
                 <CheckRow
-                  id="settings-thumbnail-logo-always"
+                  id={`${idPrefix}-logo-always`}
                   testId="thumbnail-logo-always"
                   checked={draft.logo.alwaysShow}
                   onChange={(on) => edit((next) => {
@@ -746,7 +761,7 @@ export function HighlightsSection() {
               <section className="thumbnail-group" data-testid="thumbnail-format-panel">
                 <h4>{format === "reel" ? "Reel" : "VOD"} panel</h4>
                 <CheckRow
-                  id="settings-thumbnail-panel-enabled"
+                  id={`${idPrefix}-panel-enabled`}
                   testId="thumbnail-panel-enabled"
                   checked={style.panel.enabled}
                   onChange={(on) => edit((next) => {
@@ -842,7 +857,7 @@ export function HighlightsSection() {
                   />
                 )}
                 <CheckRow
-                  id="settings-thumbnail-divider"
+                  id={`${idPrefix}-divider`}
                   testId="thumbnail-divider"
                   checked={style.panel.divider.enabled}
                   disabled={!style.panel.enabled}
@@ -947,6 +962,49 @@ export function HighlightsSection() {
         </div>
       </div>
       {leave.dialog}
+    </>
+  );
+}
+
+/**
+ * Settings → Highlights (#965). One clearly labeled switch chooses which
+ * output type's profile the reused editor is editing; both editors stay
+ * mounted so a draft survives a trip to the other type. Each saves only its
+ * own settings key.
+ */
+export function HighlightsSection() {
+  const vm = useSettingsView();
+  const [kind, setKind] = useState<ThumbnailFormat>("reel");
+  const savedReel = vm.settings.reelThumbnailStyle;
+  const savedVod = vm.settings.vodThumbnailStyle;
+
+  return (
+    <SettingsSection id="highlights">
+      <div className="thumbnail-designer" id="settings-thumbnail-style" data-testid="thumbnail-designer" tabIndex={-1}>
+        <div className="thumbnail-format-row" data-testid="thumbnail-profile-switch">
+          <span className="count">Editing:</span>
+          <div className="chips">
+            {(["reel", "vod"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                className="chip"
+                data-testid={`thumbnail-profile-${value}`}
+                aria-pressed={kind === value}
+                onClick={() => setKind(value)}
+              >
+                {value === "reel" ? "Reel thumbnail style" : "VOD thumbnail style"}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div data-testid="thumbnail-profile-section-reel" hidden={kind !== "reel"}>
+          <ThumbnailStyleEditor kind="reel" saved={savedReel} active={kind === "reel"} />
+        </div>
+        <div data-testid="thumbnail-profile-section-vod" hidden={kind !== "vod"}>
+          <ThumbnailStyleEditor kind="vod" saved={savedVod} active={kind === "vod"} />
+        </div>
+      </div>
     </SettingsSection>
   );
 }

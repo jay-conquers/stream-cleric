@@ -105,5 +105,6 @@
   "overlayNotice": {
     "dismissed": false
   },
-  "thumbnailStyle": null
+  "reelThumbnailStyle": null,
+  "vodThumbnailStyle": null
 }

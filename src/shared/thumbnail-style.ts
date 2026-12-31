@@ -1,15 +1,17 @@
 /**
- * The per-user thumbnail style profile (#913, PR 1 of 2).
+ * The per-output-type thumbnail style profile (#913, #965).
  *
- * One profile is shared across every generated reel and VOD thumbnail. The
- * shared core holds the font, the text treatment, and the one logo/watermark
- * element. The `reel` and `vod` format blocks override the things that may
- * differ per format: the panel, the two line layouts, and the logo corner.
+ * A Settings file holds two independent profiles: one for Reels and one for
+ * VODs. Each profile is a complete `ThumbnailStyleProfile`; the `reel` and
+ * `vod` format blocks override the things that may differ per format inside
+ * that profile (the panel, the two line layouts, and the logo corner). The
+ * saved output type decides which profile a render reads; the format block
+ * still decides how that type's thumbnail is drawn.
  *
- * `null` is the absence of a profile and means the legacy thumbnail recipe
- * (`thumbnailArgs`) runs untouched. This module is data and sanitizing only —
- * drawing decisions live in `thumbnail-overlay-spec.ts` and the canvas
- * executor in the main process.
+ * `null` is the absence of a profile for that output type and means the legacy
+ * thumbnail recipe (`thumbnailArgs`) runs untouched for it. This module is
+ * data and sanitizing only — drawing decisions live in
+ * `thumbnail-overlay-spec.ts` and the canvas executor in the main process.
  *
  * The API surface here is what PR 2's designer UI consumes: the profile type,
  * the bundled-font list, the defaults, the presets, and one strict sanitizer.

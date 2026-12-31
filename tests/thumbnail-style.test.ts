@@ -11,9 +11,10 @@ import {
 import { tempDir } from "./helpers/tmp";
 
 describe("thumbnail style profile", () => {
-  it("starts null with a complete default profile available for the designer", () => {
+  it("starts with no Reel or VOD profile with a complete default profile available for the designer", () => {
     const store = new SettingsStore(tempDir("cleric-thumb-style-"));
-    expect(store.load().thumbnailStyle).toBeNull();
+    expect(store.load().reelThumbnailStyle).toBeNull();
+    expect(store.load().vodThumbnailStyle).toBeNull();
     expect(defaultThumbnailStyleProfile().version).toBe(THUMBNAIL_STYLE_VERSION);
   });
 
@@ -23,18 +24,19 @@ describe("thumbnail style profile", () => {
     const profile = thumbnailStylePresets()[1]?.profile;
     if (!profile) throw new Error("expected the Panel preset");
 
-    await store.update(asSettingsPatch({ thumbnailStyle: profile }), { commit: true });
+    await store.update(asSettingsPatch({ reelThumbnailStyle: profile }), { commit: true });
     await store.update(asSettingsPatch({ appearance: "light" }), { commit: true });
 
     const reloaded = new SettingsStore(dir).load();
     expect(reloaded.appearance).toBe("light");
-    expect(reloaded.thumbnailStyle).toEqual(profile);
+    expect(reloaded.reelThumbnailStyle).toEqual(profile);
+    expect(reloaded.vodThumbnailStyle).toBeNull();
 
-    await store.update(asSettingsPatch({ thumbnailStyle: null }), { commit: true });
+    await store.update(asSettingsPatch({ reelThumbnailStyle: null }), { commit: true });
     await store.update(asSettingsPatch({ appearance: "dark" }), { commit: true });
     const cleared = new SettingsStore(dir).load();
     expect(cleared.appearance).toBe("dark");
-    expect(cleared.thumbnailStyle).toBeNull();
+    expect(cleared.reelThumbnailStyle).toBeNull();
   });
 
   it("sanitizes bad colours, out-of-range numbers, unknown enums, and unknown keys", () => {
@@ -86,9 +88,9 @@ describe("thumbnail style profile", () => {
     const store = new SettingsStore(dir);
     const current = thumbnailStylePresets()[2]?.profile;
     if (!current) throw new Error("expected the Full-bleed bold preset");
-    await store.update(asSettingsPatch({ thumbnailStyle: current }), { commit: true });
-    await store.update(asSettingsPatch({ thumbnailStyle: { text: { accent: "#00ff00" } } }), { commit: true });
-    const reloaded = new SettingsStore(dir).load().thumbnailStyle;
+    await store.update(asSettingsPatch({ reelThumbnailStyle: current }), { commit: true });
+    await store.update(asSettingsPatch({ reelThumbnailStyle: { text: { accent: "#00ff00" } } }), { commit: true });
+    const reloaded = new SettingsStore(dir).load().reelThumbnailStyle;
     expect(reloaded?.text.accent).toBe("#00ff00");
     expect(reloaded?.font).toEqual(current.font);
     expect(reloaded?.reel).toEqual(current.reel);
@@ -98,7 +100,7 @@ describe("thumbnail style profile", () => {
     const dir = tempDir("cleric-thumb-style-invalid-");
     const store = new SettingsStore(dir);
     const patch = asSettingsPatch({
-      thumbnailStyle: {
+      reelThumbnailStyle: {
         version: 1,
         text: { fill: "#ffffff", outline: "#000000", outlineWidth: 999 },
         logo: { path: "/private/logo.png", opacity: 500, sizePercent: 500 },
@@ -106,7 +108,7 @@ describe("thumbnail style profile", () => {
       },
     });
     await store.update(patch, { commit: true });
-    const saved = new SettingsStore(dir).load().thumbnailStyle;
+    const saved = new SettingsStore(dir).load().reelThumbnailStyle;
     expect(saved).not.toBeNull();
     expect(saved?.text.outlineWidth).toBe(20);
     expect(saved?.logo.opacity).toBe(100);
@@ -116,9 +118,10 @@ describe("thumbnail style profile", () => {
     expect(saved?.logo.path).toBe("/private/logo.png");
   });
 
-  it("drops an invalid typed patch instead of storing a string or an array", () => {
-    expect(asSettingsPatch({ thumbnailStyle: "preset" })).toEqual({});
-    expect(asSettingsPatch({ thumbnailStyle: [defaultThumbnailStyleProfile()] })).toEqual({});
+  it("drops an invalid typed patch and never revives the retired single-profile key", () => {
+    expect(asSettingsPatch({ reelThumbnailStyle: "preset" })).toEqual({});
+    expect(asSettingsPatch({ vodThumbnailStyle: [defaultThumbnailStyleProfile()] })).toEqual({});
+    expect(asSettingsPatch({ thumbnailStyle: defaultThumbnailStyleProfile() })).toEqual({});
   });
 
   it("rebuilds a profile from its own sanitizer without changing it", () => {
