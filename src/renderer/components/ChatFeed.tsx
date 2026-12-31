@@ -82,11 +82,12 @@ export function ChatFeed({
   }, [menu]);
 
   function place(event: { clientX: number; clientY: number }): { x: number; y: number } {
+    // An initial guess only: ModMenu measures its real size and self-corrects
+    // against the viewport, including its full height when confirm/warn open.
     const maxX = Math.max(8, window.innerWidth - 248);
-    const maxY = Math.max(8, window.innerHeight - 320);
     return {
       x: Math.min(Math.max(8, event.clientX), maxX),
-      y: Math.min(Math.max(8, event.clientY), maxY),
+      y: Math.max(8, event.clientY),
     };
   }
 
