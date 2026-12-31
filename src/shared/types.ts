@@ -172,11 +172,17 @@ export interface Settings {
    */
   overlayNotice: OverlayNoticeSettings;
   /**
-   * The streamer's thumbnail style profile (#913). Null means no profile, and
-   * thumbnail generation keeps the legacy recipe byte-for-byte. It holds user
-   * file paths, so it never crosses the MCP settings surface.
+   * The streamer's Reel thumbnail style profile (#965). Null means no profile
+   * for reels, and reel generation keeps the legacy recipe byte-for-byte. It
+   * holds user file paths, so it never crosses the MCP settings surface.
    */
-  thumbnailStyle: ThumbnailStyleProfile | null;
+  reelThumbnailStyle: ThumbnailStyleProfile | null;
+  /**
+   * The streamer's VOD thumbnail style profile (#965). Null means no profile
+   * for VODs, and VOD generation keeps the legacy recipe byte-for-byte. It is
+   * independent of the Reel profile. It never crosses the MCP settings surface.
+   */
+  vodThumbnailStyle: ThumbnailStyleProfile | null;
   /**
    * Last page opened from a top-bar group. Missing opens Overlay for On stream.
    * Older files omit this. A saved Channel points name is read as Events.

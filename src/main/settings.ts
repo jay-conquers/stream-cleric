@@ -46,7 +46,8 @@ export const DEFAULT_SETTINGS: Settings = {
   optionalCounts: defaultOptionalCounts(),
   highlights: defaultHighlights(),
   overlayNotice: defaultOverlayNotice(),
-  thumbnailStyle: null,
+  reelThumbnailStyle: null,
+  vodThumbnailStyle: null,
 };
 
 /**
@@ -88,9 +89,13 @@ export class SettingsStore {
     }
     const record = read.value;
     const keyPresent = Object.prototype.hasOwnProperty.call(record, "platforms");
+    // #965: the old single `thumbnailStyle` is copied once into both per-type
+    // profiles below. The key itself is never carried forward.
+    const legacyThumbnailStylePresent = Object.prototype.hasOwnProperty.call(record, "thumbnailStyle");
     try {
       const rest = { ...record };
       delete rest.platforms;
+      delete rest.thumbnailStyle;
       const merged = mergeSettings(DEFAULT_SETTINGS, rest as Partial<Settings>);
       const selection = resolvePlatformSelection({
         fileExisted: true,
@@ -102,6 +107,17 @@ export class SettingsStore {
         ...merged,
         platforms: { confirmed: selection.confirmed, enabled: [...selection.enabled], kickAcknowledged: selection.kickAcknowledged },
       };
+      if (legacyThumbnailStylePresent) {
+        // Copy each missing per-type profile from the legacy shape, once. An
+        // explicit null already saved under a new key is a real clear and is
+        // never overwritten. After this load the two profiles are independent.
+        if (!Object.prototype.hasOwnProperty.call(record, "reelThumbnailStyle")) {
+          next.reelThumbnailStyle = thumbnailStyleFromPatch(record.thumbnailStyle, null);
+        }
+        if (!Object.prototype.hasOwnProperty.call(record, "vodThumbnailStyle")) {
+          next.vodThumbnailStyle = thumbnailStyleFromPatch(record.thumbnailStyle, null);
+        }
+      }
       // Tab show/hide is retired. A file from an older build may still carry its list
       // of hidden panels (`tabs`). The list is read here, once, to move the remembered
       // On stream page off a panel that list had hidden. It is not carried into these
@@ -110,7 +126,7 @@ export class SettingsStore {
         const nav = resolveLegacyNav(merged.nav, parseLegacyTabs(record.tabs));
         if (nav) next.nav = nav;
       }
-      if (!keyPresent) {
+      if (!keyPresent || legacyThumbnailStylePresent) {
         // The file already loaded. A slow or failed migration write must not turn that into a backup.
         // That write is the app's own change to the file, against what the file held as it was read.
         this.note(record, next);
@@ -211,7 +227,8 @@ export function mergeSettings(current: Settings, patch: SettingsUpdate): Setting
     optionalCounts: optionalCountsFrom(patch.optionalCounts, current.optionalCounts ?? defaultOptionalCounts()),
     highlights: highlightsFromPatch(current.highlights, patch.highlights),
     overlayNotice: overlayNoticeFrom(patch.overlayNotice, current.overlayNotice ?? defaultOverlayNotice()),
-    thumbnailStyle: thumbnailStyleFromPatch(patch.thumbnailStyle, current.thumbnailStyle ?? null),
+    reelThumbnailStyle: thumbnailStyleFromPatch(patch.reelThumbnailStyle, current.reelThumbnailStyle ?? null),
+    vodThumbnailStyle: thumbnailStyleFromPatch(patch.vodThumbnailStyle, current.vodThumbnailStyle ?? null),
     windowBounds: patch.windowBounds !== undefined ? patch.windowBounds : current.windowBounds,
   };
   const nav = navFromPatch(current.nav, patch.nav);

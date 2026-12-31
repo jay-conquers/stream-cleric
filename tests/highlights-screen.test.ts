@@ -1643,7 +1643,7 @@ describe("Highlights view", () => {
       onOpenThumbnailStyle: () => {
         opened += 1;
       },
-      thumbnailStyleActive: true,
+      thumbnailStyleActive: { reel: true, vod: false },
     }));
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));

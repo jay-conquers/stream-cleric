@@ -96,14 +96,15 @@ function makeRun(): { configDir: string; runId: string } {
 function serviceFor(
   configDir: string,
   media: RecordedMedia,
-  options: { style?: ThumbnailStyleProfile | null; renderer?: ThumbnailOverlayRenderer } = {},
+  options: { reelStyle?: ThumbnailStyleProfile | null; vodStyle?: ThumbnailStyleProfile | null; renderer?: ThumbnailOverlayRenderer } = {},
 ): HighlightsService {
   return new HighlightsService({
     configDir,
     settings: () => defaultHighlights(),
     media,
     whisper: fakeWhisper(),
-    thumbnailStyle: () => options.style ?? null,
+    reelThumbnailStyle: () => options.reelStyle ?? null,
+    vodThumbnailStyle: () => options.vodStyle ?? null,
     thumbnailRenderer: options.renderer,
   });
 }
@@ -123,7 +124,7 @@ describe("thumbnail style path selection (#913)", () => {
         return transparentPng(1280, 720);
       },
     };
-    const service = serviceFor(configDir, media, { style: null, renderer });
+    const service = serviceFor(configDir, media, { reelStyle: null, vodStyle: null, renderer });
     await service.generateThumbnails(runId, { reelTitleLine: "Reel line", vodTitleLine: "VOD line" });
 
     expect(calls).toBe(0);
@@ -149,7 +150,7 @@ describe("thumbnail style path selection (#913)", () => {
     };
     const style = thumbnailStylePresets()[0]?.profile;
     if (!style) throw new Error("expected a preset");
-    const service = serviceFor(configDir, media, { style, renderer });
+    const service = serviceFor(configDir, media, { reelStyle: style, vodStyle: style, renderer });
     await service.generateThumbnails(runId, { reelTitleLine: "Reel line", vodTitleLine: "VOD line" });
 
     expect(formats).toEqual(["reel", "reel", "vod", "vod"]);
@@ -173,7 +174,7 @@ describe("thumbnail style path selection (#913)", () => {
         throw new Error("The thumbnail overlay did not render.");
       },
     };
-    const service = serviceFor(configDir, media, { style, renderer });
+    const service = serviceFor(configDir, media, { reelStyle: style, vodStyle: style, renderer });
     await expect(service.generateThumbnails(runId, { reelTitleLine: "A", vodTitleLine: "B" }))
       .rejects.toThrow("did not render");
     // The legacy path never ran as a cover-up.

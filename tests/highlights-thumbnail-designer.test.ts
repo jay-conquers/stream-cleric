@@ -38,9 +38,9 @@ function tempDir(): string {
   return dir;
 }
 
-async function settingsWith(thumbnailStyle: Settings["thumbnailStyle"]): Promise<Settings> {
+async function settingsWith(reelThumbnailStyle: Settings["reelThumbnailStyle"], vodThumbnailStyle: Settings["vodThumbnailStyle"] = null): Promise<Settings> {
   const store = new SettingsStore(tempDir());
-  return store.update({ thumbnailStyle });
+  return store.update({ reelThumbnailStyle, vodThumbnailStyle });
 }
 
 const RUN: HighlightsRunView = {
@@ -220,7 +220,7 @@ describe("thumbnail style designer (#913 PR 2)", () => {
     });
     await settle();
 
-    expect(saved).toEqual([{ thumbnailStyle: null }]);
+    expect(saved).toEqual([{ reelThumbnailStyle: null }]);
   });
 
   it("sends the sanitized draft profile through the settings save path", async () => {
@@ -241,11 +241,11 @@ describe("thumbnail style designer (#913 PR 2)", () => {
     expect(saved).toHaveLength(1);
     const patch = asSettingsPatch(saved[0]);
     const expected = sanitizeThumbnailStyleProfile(bold);
-    expect(patch.thumbnailStyle).toEqual(expected);
+    expect(patch.reelThumbnailStyle).toEqual(expected);
     // The real main-process path: the allowlist accepts the slice and the
     // settings store rebuilds it through PR 1's sanitizer.
     const persisted = await new SettingsStore(tempDir()).update(patch, { commit: true });
-    expect(persisted.thumbnailStyle).toEqual(expected);
+    expect(persisted.reelThumbnailStyle).toEqual(expected);
   });
 
   it("locks Save until a preview renders when a real frame is available", async () => {
@@ -525,11 +525,11 @@ describe("thumbnail style designer (#913 PR 2)", () => {
 
     expect(saved).toHaveLength(1);
     const patch = asSettingsPatch(saved[0]);
-    const style = patch.thumbnailStyle;
+    const style = patch.reelThumbnailStyle;
     if (!style) throw new Error("expected a profile in the patch");
     expect(style.reel.panel.side).toBe("top");
     const persisted = await new SettingsStore(tempDir()).update(patch, { commit: true });
-    expect(persisted.thumbnailStyle?.reel.panel.side).toBe("top");
+    expect(persisted.reelThumbnailStyle?.reel.panel.side).toBe("top");
   });
 
   it("offers panel anchors and x/y nudges for the logo and lines (#929)", async () => {
@@ -575,7 +575,7 @@ describe("thumbnail style designer (#913 PR 2)", () => {
 
     expect(saved).toHaveLength(1);
     const patch = asSettingsPatch(saved[0]);
-    const style = patch.thumbnailStyle;
+    const style = patch.reelThumbnailStyle;
     if (!style) throw new Error("expected a profile in the patch");
     expect(style.logo.anchor).toBe("panel-top-center");
     expect(style.logo.offsetX).toBe(40);
@@ -607,5 +607,42 @@ describe("thumbnail style designer (#913 PR 2)", () => {
     expect(calls).toBe(2);
     expect(page.querySelector('[data-testid="thumbnail-preview-label"]')?.textContent).toBe("Preview — unsaved");
     expect(page.querySelector('[data-testid="thumbnail-preview-image"]')).not.toBeNull();
+  });
+
+  it("edits and saves the Reel and VOD profiles independently (#965)", async () => {
+    const reel = thumbnailStylePresets()[0]?.profile;
+    const vod = thumbnailStylePresets()[2]?.profile;
+    if (!reel || !vod) throw new Error("expected two presets");
+    window.streamCleric = bridge();
+    const page = await mount(await settingsWith(reel, vod));
+
+    expect(button(page, "thumbnail-profile-reel").textContent).toBe("Reel thumbnail style");
+    expect(button(page, "thumbnail-profile-vod").textContent).toBe("VOD thumbnail style");
+    const reelSection = page.querySelector<HTMLElement>('[data-testid="thumbnail-profile-section-reel"]');
+    const vodSection = page.querySelector<HTMLElement>('[data-testid="thumbnail-profile-section-vod"]');
+    expect(reelSection?.hidden).toBe(false);
+    expect(vodSection?.hidden).toBe(true);
+
+    await act(async () => {
+      button(page, "thumbnail-profile-vod").click();
+    });
+    expect(reelSection?.hidden).toBe(true);
+    expect(vodSection?.hidden).toBe(false);
+
+    const vodToggle = vodSection?.querySelector<HTMLInputElement>('[data-testid="thumbnail-enable-toggle"]');
+    if (!vodToggle) throw new Error("missing the VOD enable toggle");
+    await act(async () => {
+      vodToggle.click();
+    });
+    await settle();
+    const vodSave = vodSection?.querySelector<HTMLButtonElement>('[data-testid="unsaved-save"]');
+    if (!vodSave) throw new Error("missing the VOD save button");
+    await act(async () => {
+      vodSave.click();
+    });
+    await settle();
+
+    // Saving the VOD clear carries only its own key; the Reel profile is untouched.
+    expect(saved).toEqual([{ vodThumbnailStyle: null }]);
   });
 });

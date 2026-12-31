@@ -35,13 +35,18 @@ export function asSettingsPatch(value: unknown): SettingsPatch {
   if (row.overlayNotice && typeof row.overlayNotice === "object" && !Array.isArray(row.overlayNotice)) {
     patch.overlayNotice = row.overlayNotice as SettingsPatch["overlayNotice"];
   }
-  // The profile holds user file paths. A null clears it; an object is
-  // allowlisted here and rebuilt field by field in the store's normalizer, the
-  // same way every other slice is sanitized.
-  if (row.thumbnailStyle === null) {
-    patch.thumbnailStyle = null;
-  } else if (row.thumbnailStyle && typeof row.thumbnailStyle === "object" && !Array.isArray(row.thumbnailStyle)) {
-    patch.thumbnailStyle = row.thumbnailStyle as SettingsPatch["thumbnailStyle"];
+  // The profiles hold user file paths. A null clears one type's profile; an
+  // object is allowlisted here and rebuilt field by field in the store's
+  // normalizer, the same way every other slice is sanitized. The retired
+  // single `thumbnailStyle` key is not read here, so an old patch cannot
+  // re-create the Reel/VOD coupling.
+  for (const key of ["reelThumbnailStyle", "vodThumbnailStyle"] as const) {
+    const value = row[key];
+    if (value === null) {
+      patch[key] = null;
+    } else if (value && typeof value === "object" && !Array.isArray(value)) {
+      patch[key] = value as SettingsPatch[typeof key];
+    }
   }
   return patch;
 }

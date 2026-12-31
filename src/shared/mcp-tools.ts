@@ -339,7 +339,8 @@ export const SETTINGS_BUCKETS = {
   dashboardLayout: "full",
   highlights: "excluded",
   overlayNotice: "excluded",
-  thumbnailStyle: "excluded",
+  reelThumbnailStyle: "excluded",
+  vodThumbnailStyle: "excluded",
   nav: "excluded",
   windowBounds: "excluded",
 } as const satisfies Record<keyof Settings, SettingsBucket>;

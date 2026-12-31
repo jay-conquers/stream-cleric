@@ -160,10 +160,15 @@ export interface HighlightsServiceOptions {
   /** The setup-time model fetch. The default spawns the helper's `--fetch-model`; tests inject a fake. */
   fetchModel?: (request: WhisperModelFetchRequest) => Promise<WhisperModelFetchResult>;
   /**
-   * The thumbnail style profile (#913). Null (or absent) keeps the legacy
-   * thumbnail recipe. Tests inject this to prove each path.
+   * The Reel thumbnail style profile (#965). Null (or absent) keeps the legacy
+   * thumbnail recipe for reels. Tests inject this to prove each path.
    */
-  thumbnailStyle?: () => ThumbnailStyleProfile | null;
+  reelThumbnailStyle?: () => ThumbnailStyleProfile | null;
+  /**
+   * The VOD thumbnail style profile (#965). Null (or absent) keeps the legacy
+   * thumbnail recipe for VODs. Independent of the Reel profile.
+   */
+  vodThumbnailStyle?: () => ThumbnailStyleProfile | null;
   /** The overlay renderer. Default is a hidden Electron window; tests inject a real canvas. */
   thumbnailRenderer?: ThumbnailOverlayRenderer;
   /** The archived-VOD seam for session binding (Part 4). No provider → sessions stay unbound. */
@@ -280,8 +285,9 @@ export class HighlightsService {
   private readonly media: MediaRunner;
   private readonly runtime: WhisperRuntime;
   private readonly settings: () => HighlightsSettings;
-  private readonly thumbnailStyle: () => ThumbnailStyleProfile | null;
   private readonly thumbnailRenderer: ThumbnailOverlayRenderer | null;
+  private readonly reelThumbnailStyle: () => ThumbnailStyleProfile | null;
+  private readonly vodThumbnailStyle: () => ThumbnailStyleProfile | null;
   private readonly connections: HighlightsConnections;
   private readonly fetchCompletion: typeof fetchChatCompletion;
   private readonly fetchImpl: typeof fetch;
@@ -329,7 +335,8 @@ export class HighlightsService {
     this.media = media;
     this.runtime = runtime;
     this.settings = options.settings;
-    this.thumbnailStyle = options.thumbnailStyle ?? (() => null);
+    this.reelThumbnailStyle = options.reelThumbnailStyle ?? (() => null);
+    this.vodThumbnailStyle = options.vodThumbnailStyle ?? (() => null);
     this.thumbnailRenderer = options.thumbnailRenderer ?? null;
     this.connections = options.connections ?? NO_CONNECTIONS;
     this.fetchCompletion = options.fetchCompletion ?? fetchChatCompletion;
@@ -3524,11 +3531,13 @@ export class HighlightsService {
 
     const manifest = this.store.read(runId);
     const picks = readSelection(dir).picks;
-    // #913: a saved profile switches every option to the styled composition.
-    // No profile keeps `thumbnailArgs` and the bundled Noto Sans path exactly.
-    const style = this.thumbnailStyle();
+    // #965: Reel and VOD each have their own saved profile. A null profile for
+    // a type keeps `thumbnailArgs` and the bundled Noto Sans path exactly; the
+    // other type can still be styled. A styled type with no renderer fails
+    // loudly, and an unstyled type still renders.
+    const reelStyle = this.reelThumbnailStyle();
+    const vodStyle = this.vodThumbnailStyle();
     const renderer = this.thumbnailRenderer;
-    if (style && !renderer) throw new Error("The thumbnail renderer is not available.");
     let legacyFontPath: string | null = null;
     const legacyRecipe = (line1: string, line2: string) => ({
       line1,
@@ -3544,7 +3553,9 @@ export class HighlightsService {
       line2: string,
       format: ThumbnailFormat,
     ): Promise<{ ok: true } | MediaFailure> => {
-      if (!style || !renderer) return renderThumbnail(this.media, sourcePath, midSec, outPath, legacyRecipe(line1, line2));
+      const style = format === "reel" ? reelStyle : vodStyle;
+      if (!style) return renderThumbnail(this.media, sourcePath, midSec, outPath, legacyRecipe(line1, line2));
+      if (!renderer) throw new Error("The thumbnail renderer is not available.");
       return renderStyledThumbnail(this.media, sourcePath, midSec, outPath, renderer, style, format, line1, line2);
     };
     const thumbnailsDir = path.join(dir, "thumbnails");

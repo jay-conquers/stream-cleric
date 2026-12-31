@@ -38,10 +38,11 @@ describe("IPC argument parsers", () => {
       nav: {},
       appearance: "dark",
       optionalCounts: {},
-      thumbnailStyle: null,
+      reelThumbnailStyle: null,
+      vodThumbnailStyle: null,
     } satisfies Record<keyof SettingsPatch, unknown>;
     const keys = Object.keys(samples) as (keyof SettingsPatch)[];
-    expect(keys).toHaveLength(18);
+    expect(keys).toHaveLength(19);
     for (const key of keys) {
       expect(asSettingsPatch({ [key]: samples[key] }), key).toHaveProperty(key);
     }
