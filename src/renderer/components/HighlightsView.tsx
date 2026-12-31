@@ -1271,6 +1271,17 @@ function vodThumbnailLine(outcome: HighlightsReviewView["vodThumbnail"], note: H
   return "";
 }
 
+/** The VOD title outcome in plain words, with the surfaced reason when there is one (#914 follow-up). */
+function vodTitleStatusLine(outcome: HighlightsReviewView["vodTitleOutcome"], note: HighlightsReviewView["vodTitleNote"]): string {
+  const reason = note?.trim() ? ` — ${note.trim()}` : "";
+  if (outcome === "set") return "VOD title set.";
+  if (outcome === "skipped-no-title") return "VOD title: none was chosen, so the VOD kept its title.";
+  if (outcome === "skipped-not-identified") return `VOD title: the stream's VOD could not be identified${reason}`;
+  if (outcome === "skipped-unchanged") return "VOD title: already matched, so it was left as-is.";
+  if (outcome === "failed") return `VOD title could not be updated${reason}`;
+  return "";
+}
+
 /** One source's VOD outcome line, labelled by its manifest position (#753 MS-7). */
 function sourceVodThumbnailLine(index: number, row: NonNullable<HighlightsReviewView["vodThumbnails"]>[number]): string {
   if (row.note?.trim()) return row.note.trim();
@@ -1857,6 +1868,9 @@ function HighlightReviewSection({
                   <p data-testid="highlights-published-vod-thumbnail">{vodThumbnailLine(review.vodThumbnail, review.vodThumbnailNote)}</p>
                 ) : null}
               </div>
+              {vodTitleStatusLine(review.vodTitleOutcome, review.vodTitleNote) ? (
+                <p data-testid="highlights-published-vod-title">{vodTitleStatusLine(review.vodTitleOutcome, review.vodTitleNote)}</p>
+              ) : null}
             </div>
           ) : null}
         </div>

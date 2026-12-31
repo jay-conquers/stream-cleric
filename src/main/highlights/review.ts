@@ -112,6 +112,8 @@ export function buildReviewView(runId: string, runDir: string, review: Highlight
     publishedVideoId: review.publishedVideoId ?? null,
     vodThumbnail: review.vodThumbnail ?? null,
     vodThumbnailNote: review.vodThumbnailNote ?? null,
+    vodTitleOutcome: review.vodTitleOutcome ?? null,
+    vodTitleNote: review.vodTitleNote ?? null,
     vodThumbnails: review.vodThumbnails ?? null,
     reelThumbnail: review.reelThumbnail ?? null,
     reelThumbnailNote: review.reelThumbnailNote ?? null,

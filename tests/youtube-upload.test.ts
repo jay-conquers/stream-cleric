@@ -398,6 +398,38 @@ describe("youtube upload client", () => {
     await expect(client.setThumbnail({ videoId: "video-1", bytes: new Uint8Array([1]), contentType: "image/jpeg" }))
       .rejects.toThrow("YouTube refused the thumbnail (HTTP 400): The image is not a valid JPEG.");
   });
+
+  it("reads a video's current snippet before a title-only update, charging 1 unit (#914 follow-up)", async () => {
+    const meter = sharedQuotaMeter();
+    meter.usedUnits = 0;
+    let captured: { url: string; method: string } = { url: "", method: "" };
+    const fetchImpl = fakeFetch(async (url, init) => {
+      captured = { url, method: init?.method ?? "GET" };
+      return new Response(JSON.stringify({
+        items: [{
+          snippet: {
+            title: "The stream's original title",
+            description: "Original description with links",
+            tags: ["kingdom come", "part 24"],
+            categoryId: "20",
+          },
+        }],
+      }), { status: 200 });
+    });
+    const client = new YoutubeUploadClient({ token: async () => "ya29.token", fetchImpl, meter });
+
+    const metadata = await client.getVideoMetadata({ videoId: "vod-9" });
+
+    expect(captured.method).toBe("GET");
+    expect(captured.url).toBe("https://www.googleapis.com/youtube/v3/videos?part=snippet&id=vod-9");
+    expect(metadata).toEqual({
+      title: "The stream's original title",
+      description: "Original description with links",
+      tags: ["kingdom come", "part 24"],
+      categoryId: "20",
+    });
+    expect(meter.usedUnits).toBe(YOUTUBE_QUOTA_COSTS.videosList);
+  });
 });
 
 function fixedSource(totalBytes: number): YoutubeUploadSource {
