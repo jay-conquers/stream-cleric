@@ -257,7 +257,10 @@ export class HighlightsRunner {
       this.controllers.set(manifest.runId, controller);
       this.log(`highlights run started: ${manifest.runId} (${sources.map(sourceNameOf).join(", ")})`);
       const prepared = onCreated ? Promise.resolve(onCreated(manifest.runId)) : Promise.resolve();
-      return prepared.then(() => this.execute(manifest, controller.signal)).finally(() => {
+      // The callback may have changed the run before prep (a pool-assembled
+      // compilation's marker and seeded selection, #966), so run the stored
+      // manifest when it is readable.
+      return prepared.then(() => this.execute(this.store.read(manifest.runId) ?? manifest, controller.signal)).finally(() => {
         this.controllers.delete(manifest.runId);
       });
     });
@@ -545,12 +548,8 @@ export class HighlightsRunner {
   }
 
   private async execute(manifest: JobManifest, signal: AbortSignal): Promise<JobManifest> {
-    // The creation callback may have written to the run before prep begins
-    // (a pool-assembled compilation's marker and seeded selection, #966), so
-    // start from the stored manifest when it is readable.
-    const stored = this.store.read(manifest.runId);
-    let current: JobManifest = stored ? { ...stored } : { ...manifest };
-    const artifacts: Record<string, string> = current.report?.artifacts ? { ...current.report.artifacts } : {};
+    let current: JobManifest = { ...manifest };
+    const artifacts: Record<string, string> = manifest.report?.artifacts ? { ...manifest.report.artifacts } : {};
     // #934: one content-start boundary per run, recorded before any picker
     // sees the material. A retry keeps the recorded boundary so picks cannot
     // move under a setting changed after the run began.
