@@ -1082,6 +1082,20 @@ describe("HighlightsService.publishRun", () => {
         expect(result.vodTitle).toBe("skipped-unchanged");
         expect(result.review.vodTitleOutcome).toBe("skipped-unchanged");
       });
+
+      it("binds the VOD title read and write to the publish identity guard (#866)", async () => {
+        const { configDir, runId } = makeRun(review("rendered", { vodTitle: "A new VOD title" }));
+        const guard = { channelId: "channel-1", canUpload: true };
+        const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+        const getVideoMetadata = vi.fn(async () => sourceSnippet);
+        const updateVideoMetadata = vi.fn(async () => undefined);
+        const service = makeService(configDir, provider({ identifyVod, getVideoMetadata, updateVideoMetadata, publishGuard: () => guard }));
+
+        await service.publishRun(runId);
+
+        expect(getVideoMetadata).toHaveBeenCalledWith({ videoId: "vod-9", guard });
+        expect(updateVideoMetadata).toHaveBeenCalledWith(expect.objectContaining({ videoId: "vod-9", guard }));
+      });
     });
   });
 });
