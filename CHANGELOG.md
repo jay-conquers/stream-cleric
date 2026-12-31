@@ -4,7 +4,7 @@
 
 ## 0.48.1
 
-Dec 30, 2026. A patch of fixes from the Dec 30 stream test. Publishing a highlights reel now also applies the title to the source VOD, instead of titling only the reel and leaving the VOD under its stream title. A compilation's review now shows only the clips you picked for it — the full candidate list no longer crowds the review, so what you see is exactly what renders. The thumbnail designer splits into two style profiles, one for the Reel and one for the VOD, and each publish path honors its own. And the chat moderation menu behaves near the bottom of the window: it opens on-screen with every action reachable, long usernames truncate instead of spilling out, and the platform label stays inside the box.
+Dec 30, 2026. A patch of fixes from the Dec 30 stream test. Publishing a highlights reel now also applies the title to the source VOD, instead of titling only the reel and leaving the VOD under its stream title. A compilation's review now shows only the clips you picked for it — the full candidate list no longer crowds the review, so what you see is exactly what renders. The thumbnail designer splits into two style profiles, one for the Reel and one for the VOD, and each publish path honors its own. And the chat moderation menu behaves near the bottom of the window: it opens on-screen with every action reachable, long usernames truncate instead of spilling out, and the platform label stays inside the box. The release also clears new high-severity advisories in two bundled dependencies (js-yaml and ws) that were published the same day: the first release run's dependency audit caught them and stopped the build, the patched versions are pinned in, and no audit rule was relaxed to ship.
 
 ## 0.48.0
 
