@@ -1189,8 +1189,13 @@ export class HighlightsService {
     }
     const keyByIdentity = new Map(distinct.map((item, index) => [item.identity, `s${index + 1}`]));
     const manifest = await this.runner.startRunFromSources(distinct.map((item) => item.source), async (runId) => {
-      const runManifest = this.store.read(runId);
-      if (!runManifest) throw new Error("That run could not be found.");
+      const created = this.store.read(runId);
+      if (!created) throw new Error("That run could not be found.");
+      // #966: this durable marker is what tells the review and the finish
+      // summary that the selection is already final. It is written before prep
+      // begins, so both readers see it on the first pass.
+      const runManifest: JobManifest = { ...created, assembledFromPool: true };
+      await this.store.write(runManifest);
       const dir = this.store.dirOf(runId);
       // Copy an existing origin's artifacts first, so the prep steps that run
       // next see complete work and skip it. A self-contained entry's source is
@@ -1219,6 +1224,9 @@ export class HighlightsService {
           ...(canonical ? { sourceKey: canonical } : {}),
         };
       });
+      // Keep the seeded set separately from the live selection: the review's
+      // visible clips stay fixed when the person unpicks one to re-pick later.
+      await this.store.write({ ...runManifest, assembledPicks: picks });
       await writeSelection(dir, picks, this.now());
       for (const { entry } of selected) {
         if (entry.origin.source.kind !== "twitch-vod") continue;

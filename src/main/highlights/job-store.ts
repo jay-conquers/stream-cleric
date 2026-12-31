@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { enqueueDurableTransform, enqueueDurableWrite, flushDurableWrites } from "../../shared/durable-write";
 import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type CleanupDeleted, type CleanupEvent, type CleanupSkipped, type HighlightsRunView, type HighlightStepId, type HostedReport, type HostedReportSource, type JobManifest, type JobSource, type RunReport, type RunSource, type StepRecord } from "../../shared/highlights";
+import { parsePick, type HighlightPick } from "../../shared/highlights-selection";
 import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
 import { primarySourceOf, runSourceLabel, sourceNamesOf, sourcePathOf } from "./source";
 import { sourceArtifactDir } from "./source-artifacts";
@@ -108,6 +109,17 @@ export function parseManifest(text: string): JobManifest | null {
     }
     noTranscriptSources = keys;
   }
+  let assembledPicks: HighlightPick[] | undefined;
+  if (row.assembledPicks !== undefined) {
+    if (!Array.isArray(row.assembledPicks)) return null;
+    const picks: HighlightPick[] = [];
+    for (const item of row.assembledPicks) {
+      const pick = parsePick(item);
+      if (!pick) return null;
+      picks.push(pick);
+    }
+    assembledPicks = picks;
+  }
   const contentStart = parseContentStart(row.contentStart);
   return {
     version: 3,
@@ -121,6 +133,8 @@ export function parseManifest(text: string): JobManifest | null {
     ...(row.noTranscript === true ? { noTranscript: true } : {}),
     ...(noTranscriptSources ? { noTranscriptSources } : {}),
     ...(row.scriptFallback === true ? { scriptFallback: true as const } : {}),
+    ...(row.assembledFromPool === true ? { assembledFromPool: true as const } : {}),
+    ...(assembledPicks ? { assembledPicks } : {}),
     ...(contentStart ? { contentStart } : {}),
     report,
     ...(cleanup ? { cleanup } : {}),

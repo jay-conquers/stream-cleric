@@ -9,6 +9,7 @@
 import type { HighlightsAwaiting } from "./highlights-awaiting";
 import type { ContentStartRecord } from "./highlights-content-start";
 import type { HostedRunBlock } from "./cantrip";
+import type { HighlightPick } from "./highlights-selection";
 import type { WhisperModelName } from "./whisper-release";
 
 /**
@@ -667,6 +668,20 @@ export interface JobManifest {
    * prep, and kept on retry so the picks never move under a changed setting.
    */
   contentStart?: ContentStartRecord;
+  /**
+   * True when the run was assembled from saved pool moments (#966). The
+   * selection is already final, so the review shows only those seeded picks
+   * and the finish summary announces the assembly rather than a pending model
+   * pick. Runs created any other way never carry it.
+   */
+  assembledFromPool?: true;
+  /**
+   * The picks the assembly seeded (#966), kept apart from the live selection
+   * so unpicking a shown clip never removes its card from the review. The
+   * person can unpick and re-pick exactly the clips the compilation was built
+   * from. Absent on every other run.
+   */
+  assembledPicks?: HighlightPick[];
   report?: RunReport;
   /** Auto-delete records, one per sweep that acted on this run (#444). */
   cleanup?: CleanupEvent[];

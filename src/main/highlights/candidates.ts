@@ -23,7 +23,7 @@ import {
 } from "../../shared/highlights-candidates";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
 import { normalizeSourceKey, PRIMARY_SOURCE_KEY, canonicalSourceKey } from "../../shared/highlights-source-key";
-import { pickIndexForCandidate } from "../../shared/highlights-selection";
+import { pickIndexForCandidate, type HighlightPick } from "../../shared/highlights-selection";
 import type { JobManifest, RunSource } from "../../shared/highlights";
 import type { MediaRunner } from "./media";
 import { sourceDisplayName } from "./source";
@@ -66,10 +66,20 @@ export interface ReadCandidatesOptions {
 }
 
 export async function readCandidates(options: ReadCandidatesOptions): Promise<HighlightsCandidatesView> {
-  const candidates = parseCandidates(readJson(path.join(options.runDir, "candidates.json")));
+  const parsed = parseCandidates(readJson(path.join(options.runDir, "candidates.json")));
   const durationSec = readDurationSec(path.join(options.runDir, "probe.json"));
   const frames = path.join(options.runDir, "frames");
   const multi = options.sources.length > 1;
+  // #966: a pool-assembled compilation's selection is final. Its review shows
+  // exactly the seeded picks, never the wider origin list copied alongside
+  // them. The candidate file stays whole for thumbnail midpoints and
+  // per-source consumers; only this view model is narrowed.
+  const assembled = options.manifest?.assembledFromPool === true;
+  const picks = assembled || multi ? readSelection(options.runDir).picks : [];
+  // The seeded set is the visible set, so an unpicked clip can be re-picked.
+  // A marker written without the seed list falls back to the live selection.
+  const seeds = assembled ? options.manifest?.assembledPicks ?? picks : picks;
+  const candidates = assembled ? parsed.filter((candidate) => candidateIsSeed(candidate, seeds)) : parsed;
   const views: HighlightsCandidateView[] = [];
   for (const candidate of candidates) {
     const key = normalizeSourceKey(candidate.sourceKey);
@@ -78,16 +88,19 @@ export async function readCandidates(options: ReadCandidatesOptions): Promise<Hi
   if (!multi) {
     return { runId: options.runId, durationSec, candidates: views };
   }
-  const picks = readSelection(options.runDir).picks;
   const groups: HighlightsCandidateGroup[] = [];
   for (const runSource of options.sources) {
     const key = runSource.key;
     const sourceDir = sourceArtifactDir(options.runDir, options.sources, key);
     const sourceName = sourceDisplayName(runSource.source);
+    const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === key);
+    const sourceSeeds = seeds.filter((pick) => normalizeSourceKey(pick.sourceKey) === key);
+    // A group with no seeded pick has nothing to show on an assembled run.
+    if (assembled && sourceSeeds.length === 0) continue;
     // A multi-source run persists each source's own list (MS-2). Prefer it so
     // the groups stay truthful even if the merged root is missing or partial.
     const perSourceFile = path.join(sourceDir, "candidates.json");
-    const own = fs.existsSync(perSourceFile)
+    const ownAll = fs.existsSync(perSourceFile)
       ? parseCandidates(readJson(perSourceFile)).map((candidate) => {
         const copy = { ...candidate };
         delete copy.sourceKey;
@@ -96,11 +109,11 @@ export async function readCandidates(options: ReadCandidatesOptions): Promise<Hi
         return copy;
       })
       : candidates.filter((candidate) => normalizeSourceKey(candidate.sourceKey) === key);
+    const own = assembled ? ownAll.filter((candidate) => candidateIsSeed(candidate, seeds)) : ownAll;
     const groupViews: HighlightsCandidateView[] = [];
     for (const candidate of own) {
       groupViews.push(await candidateView(options, candidate, key, frames));
     }
-    const sourcePicks = picks.filter((pick) => normalizeSourceKey(pick.sourceKey) === key);
     groups.push({
       key,
       name: sourceName,
@@ -268,6 +281,22 @@ function readJson(file: string): unknown {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether a candidate is one of the picks a compilation was assembled from
+ * (#966), matched by source key and the exact start/end seconds the seeded
+ * selection saved.
+ */
+function candidateIsSeed(candidate: ShortlistCandidate, picks: readonly HighlightPick[]): boolean {
+  const key = normalizeSourceKey(candidate.sourceKey);
+  const startMs = Math.round(candidate.startSec * 1000);
+  const endMs = Math.round(candidate.endSec * 1000);
+  return picks.some((pick) => (
+    normalizeSourceKey(pick.sourceKey) === key
+    && Math.round(pick.startSec * 1000) === startMs
+    && Math.round(pick.endSec * 1000) === endMs
+  ));
 }
 
 function parseCandidates(value: unknown): ShortlistCandidate[] {
