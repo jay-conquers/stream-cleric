@@ -257,7 +257,10 @@ export class HighlightsRunner {
       this.controllers.set(manifest.runId, controller);
       this.log(`highlights run started: ${manifest.runId} (${sources.map(sourceNameOf).join(", ")})`);
       const prepared = onCreated ? Promise.resolve(onCreated(manifest.runId)) : Promise.resolve();
-      return prepared.then(() => this.execute(manifest, controller.signal)).finally(() => {
+      // The callback may have changed the run before prep (a pool-assembled
+      // compilation's marker and seeded selection, #966), so run the stored
+      // manifest when it is readable.
+      return prepared.then(() => this.execute(this.store.read(manifest.runId) ?? manifest, controller.signal)).finally(() => {
         this.controllers.delete(manifest.runId);
       });
     });
@@ -580,13 +583,20 @@ export class HighlightsRunner {
       current = await this.closeHeuristicSteps(current);
     }
     const quiet = readCandidates(path.join(this.store.dirOf(current.runId), "candidates.json")) === 0;
-    const summary = decision.mode === "llm"
-      ? "The run finished and is ready for the model to pick its clips from the transcript."
-      : quiet
-        ? "The run finished. The stream was quiet, so there are no candidates."
-        : current.noTranscript
-          ? SIGNALS_ONLY_SUMMARY
-          : "The run finished and produced its shortlist.";
+    // #966: an assembled compilation's selection is already final. Its summary
+    // says what was built; it never invites a model to pick from the transcript.
+    const assembledCount = current.assembledFromPool === true
+      ? current.assembledPicks?.length ?? readSelection(this.store.dirOf(current.runId)).picks.length
+      : 0;
+    const summary = current.assembledFromPool === true
+      ? `The compilation was assembled from ${assembledCount} selected saved moment${assembledCount === 1 ? "" : "s"}. It's ready to review and render.`
+      : decision.mode === "llm"
+        ? "The run finished and is ready for the model to pick its clips from the transcript."
+        : quiet
+          ? "The run finished. The stream was quiet, so there are no candidates."
+          : current.noTranscript
+            ? SIGNALS_ONLY_SUMMARY
+            : "The run finished and produced its shortlist.";
     return this.finish(current, artifacts, "success", summary, undefined, "");
   }
 
