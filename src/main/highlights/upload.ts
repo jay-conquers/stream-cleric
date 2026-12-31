@@ -399,6 +399,11 @@ export interface UploadsProvider {
   findUploadedReel(input: { title: string; durationSec: number; notBeforeMs: number }): Promise<UploadedReelMatch>;
   /** Apply rebuilt metadata to a video created by an earlier attempt (#827). */
   updateVideoMetadata?(input: { videoId: string; metadata: YoutubeUploadMetadata; guard?: YoutubeUploadIdentityGuard }): Promise<void>;
+  /**
+   * Read a video's current snippet so a title-only update can preserve its
+   * description, tags, and category (#914 follow-up).
+   */
+  getVideoMetadata?(input: { videoId: string; guard?: YoutubeUploadIdentityGuard }): Promise<YoutubeUploadMetadata>;
   /** Begin a publish attempt so the uploads listing is fetched once and reused (#826). */
   beginPublish?(): void;
   /** End a publish attempt; the reused listing is released. */
@@ -510,6 +515,7 @@ export function uploadsProvider(deps: UploadsProviderDeps): UploadsProvider {
   provider.updateVideoMetadata = async ({ videoId, metadata, guard }) => {
     await deps.client(guard).updateVideoMetadata({ videoId, metadata });
   };
+  provider.getVideoMetadata = async ({ videoId, guard }) => deps.client(guard).getVideoMetadata({ videoId });
   return provider;
 }
 

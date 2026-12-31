@@ -987,6 +987,116 @@ describe("HighlightsService.publishRun", () => {
         expect(setThumbnail).not.toHaveBeenCalled();
       });
     });
+
+    describe("VOD title applied to the source VOD (#914 follow-up)", () => {
+      const sourceSnippet = {
+        title: "The stream's original title — Part 24",
+        description: "Original description with links",
+        tags: ["kingdom come", "part 24"],
+        categoryId: "20",
+      };
+
+      it("writes only the title to the identified VOD, preserving description, tags, and category", async () => {
+        const { configDir, runId } = makeRun(review("rendered", { vodTitle: "He Beat Me With Three Arrows in Him" }));
+        const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+        const getVideoMetadata = vi.fn(async () => sourceSnippet);
+        const updateVideoMetadata = vi.fn(async () => undefined);
+        const service = makeService(configDir, provider({ identifyVod, getVideoMetadata, updateVideoMetadata }));
+
+        const result = await service.publishRun(runId);
+
+        expect(getVideoMetadata).toHaveBeenCalledWith({ videoId: "vod-9" });
+        expect(updateVideoMetadata).toHaveBeenCalledTimes(1);
+        expect(updateVideoMetadata).toHaveBeenCalledWith({
+          videoId: "vod-9",
+          metadata: {
+            title: "He Beat Me With Three Arrows in Him",
+            description: "Original description with links",
+            tags: ["kingdom come", "part 24"],
+            categoryId: "20",
+          },
+        });
+        expect(result.vodTitle).toBe("set");
+        expect(result.vodTitleNote).toBeUndefined();
+        expect(result.review.state).toBe("published");
+      });
+
+      it("makes no title metadata call when no VOD title was chosen", async () => {
+        const { configDir, runId } = makeRun(review("rendered"));
+        const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+        const getVideoMetadata = vi.fn(async () => sourceSnippet);
+        const updateVideoMetadata = vi.fn(async () => undefined);
+        const service = makeService(configDir, provider({ identifyVod, getVideoMetadata, updateVideoMetadata }));
+
+        const result = await service.publishRun(runId);
+
+        expect(getVideoMetadata).not.toHaveBeenCalled();
+        expect(updateVideoMetadata).not.toHaveBeenCalled();
+        expect(result.vodTitle).toBe("skipped-no-title");
+        expect(result.review.state).toBe("published");
+      });
+
+      it("skips with the identification reason when no VOD is identified, without aborting the publish", async () => {
+        const { configDir, runId } = makeRun(review("rendered", { vodTitle: "A new VOD title" }));
+        const getVideoMetadata = vi.fn(async () => sourceSnippet);
+        const updateVideoMetadata = vi.fn(async () => undefined);
+        const service = makeService(configDir, provider({ getVideoMetadata, updateVideoMetadata }));
+
+        const result = await service.publishRun(runId);
+
+        expect(getVideoMetadata).not.toHaveBeenCalled();
+        expect(updateVideoMetadata).not.toHaveBeenCalled();
+        expect(result.vodTitle).toBe("skipped-not-identified");
+        expect(result.vodTitleNote).toBe("No upload matches this stream.");
+        expect(result.review.state).toBe("published");
+      });
+
+      it("surfaces a failed title update without aborting the publish", async () => {
+        const { configDir, runId } = makeRun(review("rendered", { vodTitle: "A new VOD title" }));
+        const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+        const getVideoMetadata = vi.fn(async () => sourceSnippet);
+        const updateVideoMetadata = vi.fn(async () => {
+          throw new Error("quota exceeded");
+        });
+        const service = makeService(configDir, provider({ identifyVod, getVideoMetadata, updateVideoMetadata }));
+
+        const result = await service.publishRun(runId);
+
+        expect(result.vodTitle).toBe("failed");
+        expect(result.vodTitleNote).toContain("quota exceeded");
+        expect(result.review.state).toBe("published");
+        expect(result.review.publishedVideoId).toBe("video-1");
+      });
+
+      it("does not write when the VOD already has the chosen title", async () => {
+        const { configDir, runId } = makeRun(review("rendered", { vodTitle: "Same title" }));
+        const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+        const getVideoMetadata = vi.fn(async () => ({ ...sourceSnippet, title: "Same title" }));
+        const updateVideoMetadata = vi.fn(async () => undefined);
+        const service = makeService(configDir, provider({ identifyVod, getVideoMetadata, updateVideoMetadata }));
+
+        const result = await service.publishRun(runId);
+
+        expect(getVideoMetadata).toHaveBeenCalledTimes(1);
+        expect(updateVideoMetadata).not.toHaveBeenCalled();
+        expect(result.vodTitle).toBe("skipped-unchanged");
+        expect(result.review.vodTitleOutcome).toBe("skipped-unchanged");
+      });
+
+      it("binds the VOD title read and write to the publish identity guard (#866)", async () => {
+        const { configDir, runId } = makeRun(review("rendered", { vodTitle: "A new VOD title" }));
+        const guard = { channelId: "channel-1", canUpload: true };
+        const identifyVod = vi.fn(async (): Promise<VodIdentification> => ({ kind: "identified", videoId: "vod-9" }));
+        const getVideoMetadata = vi.fn(async () => sourceSnippet);
+        const updateVideoMetadata = vi.fn(async () => undefined);
+        const service = makeService(configDir, provider({ identifyVod, getVideoMetadata, updateVideoMetadata, publishGuard: () => guard }));
+
+        await service.publishRun(runId);
+
+        expect(getVideoMetadata).toHaveBeenCalledWith({ videoId: "vod-9", guard });
+        expect(updateVideoMetadata).toHaveBeenCalledWith(expect.objectContaining({ videoId: "vod-9", guard }));
+      });
+    });
   });
 });
 

@@ -37,7 +37,7 @@ import { parsePicks, previewNameForPick, type HighlightsSelection, type Highligh
 import { canonicalSourceKey, normalizeSourceKey } from "../../shared/highlights-source-key";
 import type { PoolAvailability, PoolCantripState, PoolCollection, PoolEntry, PoolEntryState, PoolMaterial, PoolRunState } from "../../shared/highlights-pool";
 import type { CantripPoolFingerprint, CantripPoolQuota, PoolShelf } from "../../shared/cantrip-pool";
-import { foldTitleLine, transitionReview, vodThumbnailOptionFileName, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView, type VodThumbnailResult } from "../../shared/highlights-review";
+import { foldTitleLine, transitionReview, vodThumbnailOptionFileName, type HighlightsPublishResult, type HighlightsReview, type HighlightsReviewPick, type HighlightsReviewSourceSummary, type HighlightsReviewView, type VodThumbnailResult, type VodTitleOutcome } from "../../shared/highlights-review";
 import { intermediateArgs, concatList, thumbnailOptionMidpoints, thumbnailOptionMidpointsBySource, thumbnailOptionMidpointsQuad } from "../../shared/highlights-render";
 import { snapSpanToSentences, type ShortlistCandidate, type ShortlistInput, type ShortlistSegment, type ShortlistWord } from "../../shared/highlights-shortlist";
 import {
@@ -2844,6 +2844,11 @@ export class HighlightsService {
       ? identified
       : await this.identifyVodSafe(provider, dir, manifest, videoId);
     const { reelThumbnail, reelThumbnailNote, vodThumbnail, vodThumbnailNote, thumbnailError } = await this.publishThumbnails(provider, dir, review, videoId, thumbnailIdentified, guard);
+    // #914 follow-up: the chosen VOD title is published to the source VOD
+    // itself. This is the single-source path only; a compilation leaves every
+    // source's title alone (no per-source titling scheme is invented). A
+    // failure is recorded, never allowed to abort the publish.
+    const vodTitleOutcome = await this.applyVodTitle(provider, review, thumbnailIdentified, guard);
 
     // 5. Persist the publish through the serialized read-modify-write lane
     // (#775), so a concurrent `exportedAt` stamp or pick change that landed
@@ -2857,6 +2862,8 @@ export class HighlightsService {
       ...(reelThumbnailNote ? { reelThumbnailNote } : {}),
       vodThumbnail,
       ...(vodThumbnailNote ? { vodThumbnailNote } : {}),
+      vodTitleOutcome: vodTitleOutcome.outcome,
+      ...(vodTitleOutcome.note ? { vodTitleNote: vodTitleOutcome.note } : {}),
     }));
     // The publish transform has now landed, and the session's video id has been
     // folded into review.json, so a later publish reads `published` and refuses
@@ -2867,6 +2874,8 @@ export class HighlightsService {
       review: this.reviewView(runId, dir),
       ...(thumbnailError ? { thumbnailError } : {}),
       ...(metadataNote ? { metadataNote } : {}),
+      vodTitle: vodTitleOutcome.outcome,
+      ...(vodTitleOutcome.note ? { vodTitleNote: vodTitleOutcome.note } : {}),
     };
   }
 
@@ -3182,6 +3191,47 @@ export class HighlightsService {
       this.now(),
     );
     return { videoId, ...(await this.applyResumedMetadata(provider, metadata, videoId, metadataNeedsPatch, guard)) };
+  }
+
+  /**
+   * Apply the review's chosen VOD title to the identified source VOD (#914
+   * follow-up). A `videos.update` replaces the whole snippet, so the VOD's
+   * current description, tags, and category are read back and carried through
+   * verbatim; only the title changes. Nothing is written when the title is
+   * empty or already correct, and a failure is recorded on its own outcome —
+   * it never aborts the publish.
+   */
+  private async applyVodTitle(
+    provider: UploadsProvider,
+    review: HighlightsReview,
+    identified: VodIdentification,
+    guard?: YoutubeUploadIdentityGuard,
+  ): Promise<{ outcome: VodTitleOutcome; note?: string }> {
+    const desired = review.vodTitle.trim();
+    if (!desired) return { outcome: "skipped-no-title" };
+    if (identified.kind !== "identified") return { outcome: "skipped-not-identified", note: identified.reason };
+    if (!provider.getVideoMetadata || !provider.updateVideoMetadata) {
+      return { outcome: "failed", note: "This build cannot update the VOD's title." };
+    }
+    let current;
+    try {
+      current = await provider.getVideoMetadata({ videoId: identified.videoId, ...(guard ? { guard } : {}) });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "the read failed";
+      return { outcome: "failed", note: `The VOD's title could not be updated (${reason}).` };
+    }
+    if (current.title.trim() === desired) return { outcome: "skipped-unchanged" };
+    try {
+      await provider.updateVideoMetadata({
+        videoId: identified.videoId,
+        metadata: { ...current, title: desired },
+        ...(guard ? { guard } : {}),
+      });
+      return { outcome: "set" };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "the update failed";
+      return { outcome: "failed", note: `The VOD's title could not be updated (${reason}).` };
+    }
   }
 
   /**

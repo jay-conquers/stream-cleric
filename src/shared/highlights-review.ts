@@ -36,6 +36,14 @@ export interface ClipPickState {
 /** A VOD thumbnail outcome, shared by the singular field and the per-source rows (#433, #753 MS-7). */
 export type VodThumbnailOutcome = "set" | "skipped-no-pick" | "skipped-not-identified" | "failed";
 
+/**
+ * The outcome of applying the review's `vodTitle` to the identified source VOD
+ * (#914 follow-up). A title that is empty or already correct makes no write;
+ * an unidentified VOD cannot receive one; a failed write never aborts the
+ * publish, it is surfaced with its reason.
+ */
+export type VodTitleOutcome = "set" | "skipped-no-title" | "skipped-not-identified" | "skipped-unchanged" | "failed";
+
 /** One source's VOD thumbnail outcome (#753 MS-7, design §8.2). */
 export interface VodThumbnailResult {
   /** The run source this outcome belongs to. */
@@ -114,6 +122,10 @@ export interface HighlightsReview {
   vodThumbnail?: VodThumbnailOutcome;
   /** The surfaced reason when the VOD thumbnail was skipped or failed (#433). */
   vodThumbnailNote?: string;
+  /** The outcome of applying `vodTitle` to the identified VOD (#914 follow-up). */
+  vodTitleOutcome?: VodTitleOutcome;
+  /** The surfaced reason when the VOD title was skipped or could not be applied (#914 follow-up). */
+  vodTitleNote?: string;
   /** Per-source VOD thumbnail outcomes (#753 MS-7). Multi-source runs only. */
   vodThumbnails?: VodThumbnailResult[];
   /** The reel thumbnail outcome (#433). */
@@ -282,6 +294,8 @@ export function parseReview(value: unknown): HighlightsReview | null {
   if (typeof row.publishedVideoId === "string") review.publishedVideoId = row.publishedVideoId;
   if (row.vodThumbnail === "set" || row.vodThumbnail === "skipped-no-pick" || row.vodThumbnail === "skipped-not-identified" || row.vodThumbnail === "failed") review.vodThumbnail = row.vodThumbnail;
   if (typeof row.vodThumbnailNote === "string") review.vodThumbnailNote = row.vodThumbnailNote;
+  if (row.vodTitleOutcome === "set" || row.vodTitleOutcome === "skipped-no-title" || row.vodTitleOutcome === "skipped-not-identified" || row.vodTitleOutcome === "skipped-unchanged" || row.vodTitleOutcome === "failed") review.vodTitleOutcome = row.vodTitleOutcome;
+  if (typeof row.vodTitleNote === "string") review.vodTitleNote = row.vodTitleNote;
   if (row.reelThumbnail === "set" || row.reelThumbnail === "skipped-no-pick" || row.reelThumbnail === "failed") review.reelThumbnail = row.reelThumbnail;
   if (typeof row.reelThumbnailNote === "string") review.reelThumbnailNote = row.reelThumbnailNote;
   if (typeof row.thumbnailOptionsNote === "string") review.thumbnailOptionsNote = row.thumbnailOptionsNote;
@@ -333,6 +347,10 @@ export interface HighlightsReviewView {
   vodThumbnail?: VodThumbnailOutcome | null;
   /** The surfaced reason when the VOD thumbnail was skipped or failed (#433). */
   vodThumbnailNote?: string | null;
+  /** The outcome of applying `vodTitle` to the identified VOD (#914 follow-up). */
+  vodTitleOutcome?: VodTitleOutcome | null;
+  /** The surfaced reason when the VOD title was skipped or could not be applied (#914 follow-up). */
+  vodTitleNote?: string | null;
   /** Per-source VOD thumbnail outcomes (#753 MS-7). Multi-source runs only. */
   vodThumbnails?: VodThumbnailResult[] | null;
   /** The reel thumbnail outcome (#433). */
@@ -422,4 +440,8 @@ export interface HighlightsPublishResult {
    * the details it was created with (#827). Never a silent drop.
    */
   metadataNote?: string;
+  /** The outcome of applying the review's VOD title to the identified VOD (#914 follow-up). */
+  vodTitle?: VodTitleOutcome;
+  /** The surfaced reason when the VOD title was skipped or could not be applied. */
+  vodTitleNote?: string;
 }

@@ -358,6 +358,49 @@ export class YoutubeUploadClient {
   }
 
   /**
+   * Read an existing video's snippet (#914 follow-up). A `videos.update`
+   * replaces the whole snippet, so applying a title to the source VOD must
+   * first read its current description, tags, and category and carry them
+   * through unchanged. Uses the same token getter, including the publish
+   * identity guard (#866).
+   */
+  async getVideoMetadata(input: { videoId: string }): Promise<YoutubeUploadMetadata> {
+    this.deps.meter?.add(YOUTUBE_QUOTA_COSTS.videosList);
+    const token = await this.deps.token();
+    const url = new URL("https://www.googleapis.com/youtube/v3/videos");
+    url.searchParams.set("part", "snippet");
+    url.searchParams.set("id", input.videoId);
+    const fetchImpl = this.deps.fetchImpl ?? fetch;
+    let response: Response;
+    try {
+      response = await fetchImpl(url.toString(), {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (err) {
+      throw new Error(`The VOD's current details could not be read: ${redact(err instanceof Error ? err.message : "network")}`);
+    }
+    if (!response.ok) {
+      throw new Error(`YouTube refused the VOD's current details (HTTP ${response.status}).`);
+    }
+    const json = (await response.json().catch(() => ({}))) as {
+      items?: Array<{ snippet?: Record<string, unknown> }>;
+    };
+    const snippet = json.items?.[0]?.snippet;
+    if (!snippet) throw new Error("YouTube did not return the VOD's current details.");
+    return {
+      title: typeof snippet.title === "string" ? snippet.title : "",
+      description: typeof snippet.description === "string" ? snippet.description : "",
+      tags: Array.isArray(snippet.tags) ? snippet.tags.filter((tag): tag is string => typeof tag === "string") : [],
+      categoryId: typeof snippet.categoryId === "string" ? snippet.categoryId : "",
+    };
+  }
+
+  /**
    * Apply rebuilt metadata to an already-created video (#827). A resumed
    * resumable session cannot change the metadata its initiate request carried,
    * so after the upload completes (or is adopted) the caller patches the

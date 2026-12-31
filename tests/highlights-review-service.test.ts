@@ -227,6 +227,46 @@ describe("highlights thumbnail line rule", () => {
     expect(drawtext).not.toContain("Published title");
   });
 
+  it("renders each VOD option from vodTitleLine even when the VOD title differs (#914)", async () => {
+    const { configDir, runId } = makeRun();
+    const runDir = path.join(configDir, "highlights", "runs", runId);
+    const picks = [
+      { startSec: 10, endSec: 30 },
+      { startSec: 50, endSec: 70 },
+      { startSec: 90, endSec: 110 },
+      { startSec: 130, endSec: 150 },
+    ];
+    fs.writeFileSync(path.join(runDir, HIGHLIGHTS_SELECTION_FILE), JSON.stringify({ version: 1, picks, updatedAt: 2 }));
+    fs.writeFileSync(path.join(runDir, "candidates.json"), JSON.stringify({
+      candidates: picks.map((pick, index) => ({ ...pick, score: 0.9 - index * 0.2 })),
+    }));
+    const base = fakeMedia();
+    const runs: string[][] = [];
+    const media = {
+      probe: base.probe,
+      run: async (binary: "ffmpeg" | "ffprobe", args: string[]) => {
+        runs.push(args);
+        return base.run(binary, args);
+      },
+    } as MediaRunner;
+    const service = makeService(configDir, media);
+
+    await service.generateThumbnails(runId, {
+      reelTitleLine: "Reel line",
+      vodTitleLine: "Thumbnail line",
+      vodTitle: "Published title",
+    });
+
+    const vodRuns = runs.filter((args) => {
+      const output = args[args.length - 1];
+      return typeof output === "string" && /vod-option-[ab]\.jpg$/.test(output);
+    });
+    expect(vodRuns).toHaveLength(2);
+    const vodDrawtext = vodRuns.map((args) => args.join(" ")).join("\n");
+    expect(vodDrawtext).toContain("Thumbnail line");
+    expect(vodDrawtext).not.toContain("Published title");
+  });
+
   it("persists the chosen option", async () => {
     const { configDir, runId } = makeRun();
     const service = makeService(configDir);
