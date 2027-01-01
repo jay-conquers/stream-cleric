@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2027-01-01 — Flash — #983 Shoutout clips volume slider mirrored into the Shoutout settings (branch `wave/983-shoutout-volume-mirror`, not merged)
+
+- **Branch `wave/983-shoutout-volume-mirror`, commit `cd2d4a99`. Not pushed, no PR** (coordinator audits first).
+- **What changed:** the Shoutout clips volume slider was only on Overlay → Audio, so it was not findable while setting up shoutouts. It is now one shared renderer component, `src/renderer/components/ShoutoutVolumeControl.tsx` (props `label`, `testId`, `disabled`), rendered by both hosts: the mixer keeps "Shoutout clips" / testid `mixer-shoutouts`, and the Bot library's `ShoutoutClipFields` gains "Clip volume" / testid `shoutout-volume` (disabled while `busy`) just above the Level clip loudness row. Both read `shoutoutClipState()` on mount and write `saveShoutoutVolume` only; the volume never goes through `saveShoutoutClips`, and no renderer store, cache, or settings field was added. UI only — nothing under `src/main`, `src/preload`, or `src/shared` changed. The mixer keeps its own normalize row/`mixer-shoutout-normalize` and now loads that flag alone.
+- **Copy:** the Shoutout section's note now reads "On by default. The Clip volume slider here sets how loud the leveled clip is. The same slider is on Overlay → Audio. The official Twitch player can't use it."
+- **Verified:** `tests/shoutout-volume.test.ts` (4 tests) — mirrored slider renders 35 from a stubbed 0.35, a commit saves the 0–1 fraction through `saveShoutoutVolume` (and never `saveShoutoutClips`), the mixer slider still renders off the same state, and the note copy. Stash proof on unmodified main: 3 of 4 fail (missing `shoutout-volume`, old copy); the mixer test passes there by design — it is the regression guard for the refactor. Gates on the final tree: typecheck + typecheck:packages clean, lint exit 0 with 136 warnings / 0 errors (ratchet 136, none added), suite 4,695 passed / 1 failed (standing-waived macOS `widget-registry` Puppeteer timeout).
+- **Do not undo:** `saveShoutoutVolume` stays the only volume save path; `volume` must not be added to `ShoutoutClipSettings`; the shared component stays slider-only (the normalize switch belongs to each host section, with its own id).
+
+---
+
 ## 2026-12-29 — Muse coordinator — v0.48.0 released
 
 - **Release:** v0.48.0 (tag on 003d033, bump commit touching the usual six files). Release workflow run 52676069893 fully green: gate, windows, macos, appimage, publish all success. Release page live, not draft: StreamCleric-0.48.0.AppImage (sha256 b341c02767feb849982395a44198fd00ee57b8181fa6bf455a5f71d27caefcfd), win-x64 exe, mac-arm64 dmg, SHA256SUMS.txt.

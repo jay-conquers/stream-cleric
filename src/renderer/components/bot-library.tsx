@@ -6,6 +6,7 @@ import { SYNTHETIC_TAG_PREFIX } from "../../shared/bot-invoke";
 import { defaultShoutoutClips, type ClipChoice, type ClipPlayerPreference, type ShoutoutClipSettings } from "../../shared/shoutout-play";
 import { CheckRow } from "./CheckRow";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
+import { ShoutoutVolumeControl } from "./ShoutoutVolumeControl";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { PlatformChecks, TimerEditor } from "./bot-editors";
 
@@ -501,6 +502,7 @@ function ShoutoutClipFields({
         />
       </label>
       <p className="form-note">0 plays a clip for every raid. The clip waits for the raid delay, then for the raid thank-you if one is being read aloud.</p>
+      <ShoutoutVolumeControl label="Clip volume" testId="shoutout-volume" disabled={busy} />
       <CheckRow
         id="shoutout-normalize"
         checked={clips.normalizeLoudness}
@@ -509,7 +511,7 @@ function ShoutoutClipFields({
       >
         Level clip loudness
       </CheckRow>
-      <p className="form-note">On by default. The Shoutout clips slider on Overlay → Audio sets how loud the leveled clip is. The official Twitch player can't use it.</p>
+      <p className="form-note">On by default. The Clip volume slider here sets how loud the leveled clip is. The same slider is on Overlay → Audio. The official Twitch player can't use it.</p>
       <p className="form-note">Position and resize the clip on the Shoutout widget.</p>
       <OverlayJump pane="layout" widgetType="builtin.shoutout" testId="shoutout-open-overlay" onOpen={onOpenOverlay}>
         Open the Shoutout widget

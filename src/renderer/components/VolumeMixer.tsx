@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { AlertVolumeControl } from "./AlertVolumeControl";
 import { CheckRow } from "./CheckRow";
+import { ShoutoutVolumeControl } from "./ShoutoutVolumeControl";
 import { SliderField } from "./SliderField";
 
 /**
@@ -20,7 +21,6 @@ export function VolumeMixer({
 }) {
   const [speech, setSpeech] = useState(100);
   const [sounds, setSounds] = useState(100);
-  const [clips, setClips] = useState(100);
   const [normalize, setNormalize] = useState(true);
   const [speechReady, setSpeechReady] = useState(false);
 
@@ -33,7 +33,6 @@ export function VolumeMixer({
       if (state) setSounds(Math.round(state.volume * 100));
     }).catch(() => undefined);
     void api()?.shoutoutClipState?.().then((state) => {
-      setClips(Math.round(state.volume * 100));
       setNormalize(state.normalizeLoudness !== false);
     }).catch(() => undefined);
   }, []);
@@ -69,15 +68,7 @@ export function VolumeMixer({
           void api()?.saveSoundTimerAudio({ volume: next / 100 });
         }}
       />
-      <MixerSlider
-        label="Shoutout clips"
-        testId="mixer-shoutouts"
-        value={clips}
-        onCommit={(next) => {
-          setClips(next);
-          void api()?.saveShoutoutVolume(next / 100);
-        }}
-      />
+      <ShoutoutVolumeControl label="Shoutout clips" testId="mixer-shoutouts" />
       <CheckRow
         id="mixer-shoutout-normalize"
         checked={normalize}
