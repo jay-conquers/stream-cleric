@@ -178,6 +178,9 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   timer_set_enabled: "botconfig",
   hook_save: "botconfig",
   sound_timers_save: "botconfig",
+  bot_start: "botconfig",
+  bot_stop: "botconfig",
+  bot_restart: "botconfig",
   sound_timers_delete: "deletes",
   event_alerts_save: "overlays",
   volumes_set: "settings",
@@ -309,6 +312,9 @@ export type McpCall =
   | { tool: "alert_clear" }
   | { tool: "highlights_marker" }
   | { tool: "actions_panic" }
+  | { tool: "bot_start" }
+  | { tool: "bot_stop" }
+  | { tool: "bot_restart" }
   | { tool: "chat_send"; text: string; platforms: PlatformName[] }
   | { tool: "chat_send_self"; text: string; platforms: PlatformName[] }
   | { tool: "chat_pin"; messageId: string; durationSeconds: number | null }
@@ -1462,6 +1468,12 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to delete the hook "${displayOrId(detail?.name, call.id)}". This cannot be undone.`;
     case "actions_panic":
       return `${who} wants to stop all actions and turn them off.`;
+    case "bot_start":
+      return `${who} wants to start the embedded bot.`;
+    case "bot_stop":
+      return `${who} wants to stop the embedded bot. Chat, commands, timers, and hooks stop until it is started again.`;
+    case "bot_restart":
+      return `${who} wants to restart the embedded bot, stopping it and starting it again.`;
     case "moderate_delete":
       return target
         ? `${who} wants to delete a message from ${person}${forSnippet}.`
@@ -2253,6 +2265,9 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
     name === "alert_clear" ||
     name === "highlights_marker" ||
     name === "actions_panic" ||
+    name === "bot_start" ||
+    name === "bot_stop" ||
+    name === "bot_restart" ||
     name === "polls_end" ||
     name === "polls_cancel"
   ) {

@@ -11,6 +11,7 @@ import type { LayoutWidget, OverlayCanvasPatch, OverlayLayoutScreen, SceneBindin
 import type { TtsPanel } from "../shared/tts";
 import type { ShortcutHooks } from "./stages/chat";
 import { startStages, stopStages } from "./stages";
+import { startEmbeddedBot, stopEmbeddedBot } from "./stages/bot";
 import { overlayEndpoint } from "../shared/overlay-address";
 import { flushDurableWrites } from "../shared/durable-write";
 import path from "node:path";
@@ -104,6 +105,8 @@ export class Runtime extends RuntimeBot {
     testAskText: (id, question, personaId) => this.askTestText(id, question, personaId),
     botState: () => this.botState(),
     botLink: () => this.botLink(),
+    startEmbeddedBot: () => startEmbeddedBot(this.stageContext()),
+    stopEmbeddedBot: () => stopEmbeddedBot(this.stageContext()),
     saveCommand: (input) => this.botSaveCommand(input),
     saveTimer: (input) => this.botSaveTimer(input),
     saveHook: (input) => this.botSaveHook(input),

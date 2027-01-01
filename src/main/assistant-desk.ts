@@ -101,6 +101,9 @@ export interface AssistantDeskDeps {
   botState: () => Promise<unknown>;
   /** The bot link placement the Accounts page reads. The address and token stay in the main process. */
   botLink: () => unknown;
+  /** The same stage entry `stopEmbeddedBot`/`startEmbeddedBot` the account desk reaches. */
+  startEmbeddedBot: () => Promise<void>;
+  stopEmbeddedBot: () => Promise<void>;
   /** The same entry `app:bot-save-command` reaches. */
   saveCommand: (input: unknown) => Promise<unknown>;
   /** The same entry `app:bot-save-timer` reaches. */
@@ -278,6 +281,14 @@ export class AssistantDesk {
       testAskText: (id, question, personaId) => this.deps.testAskText(id, question, personaId ?? ""),
       bot: () => this.deps.botState(),
       botLink: () => this.deps.botLink(),
+      startEmbeddedBot: async () => {
+        await this.deps.startEmbeddedBot();
+        return this.deps.botState();
+      },
+      stopEmbeddedBot: async () => {
+        await this.deps.stopEmbeddedBot();
+        return this.deps.botState();
+      },
       polls: () => this.deps.polls(),
       audit: () => [],
       soundTimerTest: (id) => this.deps.soundTimerTest(id),

@@ -4,6 +4,8 @@ import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDes
 import { McpAudit } from "../src/main/mcp-audit";
 import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
+import { startEmbeddedBot, stopEmbeddedBot } from "../src/main/stages/bot";
+import type { AppContext } from "../src/main/stages/types";
 import { confirmSentence, planMcpCall } from "../src/shared/mcp-policy";
 import { tempDir } from "./helpers/tmp";
 import { testAuth } from "./helpers/overlay-auth";
@@ -221,5 +223,86 @@ describe("4a hook_save", () => {
     const missing = await callTool(started, "hook_save", { name: "new hook", trigger: "ask" });
     expect(missing.isError).toBe(true);
     expect(missing.text).toMatch(/address/i);
+  });
+});
+
+/* ---- 4b: bot lifecycle ---- */
+
+describe("4b bot lifecycle", () => {
+  it("plans bot_start, bot_stop, and bot_restart with no arguments", () => {
+    for (const tool of ["bot_start", "bot_stop", "bot_restart"] as const) {
+      expect(planMcpCall(tool, {})).toEqual({ ok: true, call: { tool } });
+      expect(planMcpCall(tool, { extra: true }).ok).toBe(false);
+    }
+  });
+
+  it("refuses all three when the bot link is server-connected, without calling the desk", async () => {
+    const startEmbeddedBot = vi.fn(async () => ({ commands: [], timers: [] }));
+    const stopEmbeddedBot = vi.fn(async () => ({ commands: [], timers: [] }));
+    const started = await start({
+      read: baseDesk({
+        botLink: () => ({ mode: "server", serverUrl: "https://bot.example", tokenSet: true }),
+        startEmbeddedBot,
+        stopEmbeddedBot,
+      }),
+      grants: { botconfig: true },
+    });
+    for (const tool of ["bot_start", "bot_stop", "bot_restart"]) {
+      const reply = await callTool(started, tool);
+      expect(reply.isError).toBe(true);
+      expect(reply.text).toMatch(/server-connected/i);
+    }
+    expect(startEmbeddedBot).not.toHaveBeenCalled();
+    expect(stopEmbeddedBot).not.toHaveBeenCalled();
+  });
+
+  it("starts and stops through the desk and reports the redacted bot state", async () => {
+    const startEmbeddedBot = vi.fn(async () => ({ commands: [{ name: "hi", enabled: true, cooldownSec: 5 }], timers: [{ name: "Soon", enabled: false, intervalSec: 600 }], secret: "nope" }));
+    const stopEmbeddedBot = vi.fn(async () => ({ commands: [], timers: [] }));
+    const started = await start({ read: baseDesk({ startEmbeddedBot, stopEmbeddedBot }), grants: { botconfig: true } });
+
+    const startReply = await callTool(started, "bot_start");
+    expect(startReply.isError).toBe(false);
+    expect(JSON.parse(startReply.text)).toEqual({ ok: true, bot: { commands: [{ name: "hi", enabled: true, cooldownSec: 5, userCooldownSec: 0 }], timers: [{ name: "Soon", enabled: false, intervalSec: 600 }] } });
+    expect(startReply.text).not.toContain("nope");
+    expect(startEmbeddedBot).toHaveBeenCalledTimes(1);
+
+    const stopReply = await callTool(started, "bot_stop");
+    expect(stopReply.isError).toBe(false);
+    expect(stopEmbeddedBot).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(stopReply.text)).toEqual({ ok: true, bot: { commands: [], timers: [] } });
+  });
+
+  it("restarts stop-then-start and reports the final state", async () => {
+    const order: string[] = [];
+    const startEmbeddedBot = vi.fn(async () => {
+      order.push("start");
+      return { commands: [{ name: "back", enabled: true }], timers: [] };
+    });
+    const stopEmbeddedBot = vi.fn(async () => {
+      order.push("stop");
+      return { commands: [], timers: [] };
+    });
+    const started = await start({ read: baseDesk({ startEmbeddedBot, stopEmbeddedBot }), grants: { botconfig: true } });
+    const reply = await callTool(started, "bot_restart");
+    expect(reply.isError).toBe(false);
+    expect(order).toEqual(["stop", "start"]);
+    expect(JSON.parse(reply.text)).toMatchObject({ ok: true, bot: { commands: [{ name: "back", enabled: true }] } });
+  });
+
+  it("names the lifecycle action in the confirm sentence", () => {
+    expect(confirmSentence("Cursor", { tool: "bot_start" })).toContain("start the embedded bot");
+    expect(confirmSentence("Cursor", { tool: "bot_stop" })).toContain("stop the embedded bot");
+    expect(confirmSentence("Cursor", { tool: "bot_restart" })).toContain("restart the embedded bot");
+  });
+
+  it("leaves a running bot alone on start and a stopped bot alone on stop, as the stage entries do", async () => {
+    const close = vi.fn(async () => undefined);
+    await startEmbeddedBot({ host: { bot: { close } } } as unknown as AppContext);
+    expect(close).not.toHaveBeenCalled();
+
+    const host: { bot: { close: typeof close } | null } = { bot: null };
+    await stopEmbeddedBot({ host } as unknown as AppContext);
+    expect(host.bot).toBeNull();
   });
 });

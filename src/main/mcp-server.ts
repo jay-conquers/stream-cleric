@@ -219,6 +219,10 @@ export interface McpReadDesk {
   bot(): unknown | Promise<unknown>;
   /** Where the bot runs, as the runtime's `botLink()` reports it: mode, address set, token set. */
   botLink?(): unknown;
+  /** Start the embedded bot through the same stage entry the app's account desk uses, then report the bot state. A bot already running is a no-op. */
+  startEmbeddedBot?(): Promise<unknown>;
+  /** Stop the embedded bot through the same stage entry the app's account desk uses, then report the bot state. A stopped bot is a no-op. */
+  stopEmbeddedBot?(): Promise<unknown>;
   /** The poll screen the Polls page shows: current poll, recent polls, and the saved settings. */
   polls(): unknown;
   audit(): unknown | Promise<unknown>;
@@ -516,6 +520,9 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   actions_save: "Create or edit a saved action rule. A webhook address or media file can only reuse one already saved; this cannot introduce new web addresses or files.",
   actions_set_enabled: "Turn saved actions on or off. Confirmed in the app unless this token opts out.",
   actions_panic: "Stop saved actions and turn them off. It only stops things, so it needs no confirmation.",
+  bot_start: "Start the embedded bot. A bot that is already running is left as it is, and the result reports the bot state afterwards.",
+  bot_stop: "Stop the embedded bot. Chat, commands, timers, and hooks stop until it is started again. A bot that is already stopped is left as it is, and the result reports the bot state afterwards.",
+  bot_restart: "Restart the embedded bot: stop it, then start it again. The result reports the bot state afterwards.",
   actions_delete: "Delete a saved action rule. This cannot be undone.",
   command_save: "Create or edit a saved bot command. Only the fields provided change on an edit. The reply cannot contain a web address or a file path.",
   command_set_enabled: "Turn a saved bot command on or off. Confirmed in the app unless this token opts out.",
@@ -2603,6 +2610,13 @@ async function runWriteInner(desk: McpReadDesk, ctx: McpRequestContext, call: Mc
   // must stop this write even though the tool is still registered.
   const refusedAtEntry = await grantRefusal(ctx, call, "none");
   if (refusedAtEntry) return refusedAtEntry;
+  // The embedded lifecycle controls do not apply while the bot link points at
+  // a server. Checked before the dialog and again at dispatch.
+  const botLifecycle = await botLifecycleRefusal(desk, call);
+  if (botLifecycle) {
+    await ctx.audit?.record(writeRecord(ctx, call, botLifecycle, { result: "error", confirm: "none" }));
+    return fail(botLifecycle);
+  }
   // A named voice must exist before the dialog is shown: the confirmer is
   // approving exactly the voice and line that will run, never a call that is
   // already known to name nothing.
@@ -4125,6 +4139,24 @@ async function prepareHookSave(desk: McpReadDesk, call: McpHookSaveCall): Promis
   };
 }
 
+/**
+ * The embedded lifecycle tools do not apply to a server-connected bot: those
+ * three calls would start or stop a local bot the person is not using, while
+ * the linked server keeps running. A failed link read leaves the call to the
+ * desk's own entry, which is never made when the mode is known to be server.
+ */
+async function botLifecycleRefusal(desk: McpReadDesk, call: McpCall): Promise<string | null> {
+  if (call.tool !== "bot_start" && call.tool !== "bot_stop" && call.tool !== "bot_restart") return null;
+  try {
+    const link = await desk.botLink?.();
+    return jsonObject(link)?.mode === "server"
+      ? "The embedded bot controls do not apply to a server-connected bot. Switch the bot link to embedded in the app first."
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The state-dependent check for one bot config call, or null for a tool this batch does not touch. */
 async function prepareBotCall(desk: McpReadDesk, call: McpCall): Promise<BotPrepared | null> {
   switch (call.tool) {
@@ -4442,6 +4474,8 @@ async function dispatch(
   // render must still find the review approved.
   const highlightsRefusal = await highlightsPreflight(desk, call);
   if (highlightsRefusal) throw new Error(highlightsRefusal);
+  const botLifecycle = await botLifecycleRefusal(desk, call);
+  if (botLifecycle) throw new Error(botLifecycle);
   switch (call.tool) {
     case "sound_timer_test":
       return must(desk.soundTimerTest, "Sound timers are still starting.")(call.id);
@@ -4552,6 +4586,15 @@ async function dispatch(
       return must(desk.actionsSetEnabled, "Actions are still starting.")(call.enabled);
     case "actions_panic":
       return must(desk.actionsPanic, "Actions are still starting.")();
+    case "bot_start":
+      return must(desk.startEmbeddedBot, "The embedded bot is not available.")();
+    case "bot_stop":
+      return must(desk.stopEmbeddedBot, "The embedded bot is not available.")();
+    case "bot_restart":
+      // Stop then start, in that order, through the same runtime entries the
+      // account desk uses. The start returns the state after both calls.
+      await must(desk.stopEmbeddedBot, "The embedded bot is not available.")();
+      return must(desk.startEmbeddedBot, "The embedded bot is not available.")();
     case "command_save": {
       const fresh = await prepareCommandSave(desk, call);
       if (!fresh.ok) throw new Error(fresh.message);
@@ -4970,6 +5013,9 @@ function publicResult(call: McpCall, value: unknown): unknown {
   }
   if (call.tool === "actions_set_enabled") return { ok: true, enabled: call.enabled };
   if (call.tool === "actions_panic") return { ok: true, enabled: false };
+  if (call.tool === "bot_start" || call.tool === "bot_stop" || call.tool === "bot_restart") {
+    return { ok: true, bot: redactBot(value) };
+  }
   if (call.tool === "redeem_create") {
     const row = redactRedeems([value])[0];
     return row
