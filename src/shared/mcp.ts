@@ -49,7 +49,7 @@ export const MCP_CATEGORIES = [
   {
     key: "highlights",
     label: "Edit highlights",
-    detail: "Save its picks, draft picks or titles with a model, submit or revise picks or titles as the streamer's agent, approve or reject the review, choose a thumbnail, or export its bundle. Starting, cancelling, or retrying a run, starting or rendering its review, and generating thumbnails before approval are always on for any token.",
+    detail: "Save its picks, draft picks or titles with a model, submit or revise picks or titles as the streamer's agent, approve or reject the review, choose a thumbnail, or export its bundle. It also changes the non-path Highlights settings and the Reel and VOD thumbnail style profiles, with file paths reported only as set or not set. Starting, cancelling, or retrying a run, starting or rendering its review, and generating thumbnails before approval are always on for any token.",
   },
   {
     key: "overlays",
@@ -59,7 +59,7 @@ export const MCP_CATEGORIES = [
   {
     key: "botconfig",
     label: "Change bot setup",
-    detail: "Create or edit saved action rules, bot commands, bot timers, and sound timers, turn commands and timers on or off, and change other bot settings. Running a bot command or an action, or turning actions on or off, is always on for any token.",
+    detail: "Create or edit saved action rules, bot commands, bot timers, sound timers, and chat hooks, turn commands and timers on or off, start, stop, or restart the embedded bot, and change other bot settings. Running a bot command or an action, or turning actions on or off, is always on for any token.",
   },
   {
     key: "settings",
@@ -69,7 +69,7 @@ export const MCP_CATEGORIES = [
   {
     key: "safety",
     label: "Change safety rules",
-    detail: "Replace the shared blocked-word list that bot chat filters, Speech, and Ask enforce, or read the assistant audit log.",
+    detail: "Replace the shared blocked-word list that bot chat filters, Speech, and Ask enforce, read the assistant audit log, or export it in full.",
   },
 ] as const;
 
