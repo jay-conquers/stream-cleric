@@ -201,6 +201,7 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   highlights_proposal_submit: "highlights",
   highlights_proposal_revise: "highlights",
   highlights_export: "highlights",
+  highlights_publish: "highlights",
   settings_set: "settings",
   blocked_terms_set: "safety",
 };
@@ -386,6 +387,7 @@ export type McpCall =
   | { tool: "highlights_propose_selection"; runId: string }
   | { tool: "highlights_titles_draft"; runId: string }
   | { tool: "highlights_export"; runId: string }
+  | { tool: "highlights_publish"; runId: string }
   | { tool: "highlights_proposal_submit"; runId: string; step: "selection"; candidateIds: string[] }
   | { tool: "highlights_proposal_submit"; runId: string; step: "selection"; spans: McpSelectionSpan[] }
   | { tool: "highlights_proposal_submit"; runId: string; step: "titling"; titles: string[]; reelThumbnailLines: string[]; vodThumbnailLines: string[] }
@@ -1672,6 +1674,10 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       // Names the run and the fact of export only: the destination is a saved
       // setting this surface never reads back, and nothing is published.
       return `${who} wants to export the bundle for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
+    case "highlights_publish":
+      // Names the run and says plainly where it lands and that it is public.
+      // The service decides whether this run may publish at all.
+      return `${who} wants to publish the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" to YouTube. The video posts publicly on your channel.`;
     default:
       return `${who} wants to run a tool.`;
   }
@@ -1839,7 +1845,7 @@ function durationPhrase(seconds: number): string {
  * the server resolves it against the saved runs before the dialog and again at
  * dispatch. A call with any other key is refused.
  */
-function planHighlightsRunTool(tool: "highlights_run_cancel" | "highlights_run_retry" | "highlights_run_discard" | "highlights_review_render" | "highlights_review_approve" | "highlights_review_reject" | "highlights_propose_selection" | "highlights_titles_draft" | "highlights_export", row: Record<string, unknown>): ActionPlan {
+function planHighlightsRunTool(tool: "highlights_run_cancel" | "highlights_run_retry" | "highlights_run_discard" | "highlights_review_render" | "highlights_review_approve" | "highlights_review_reject" | "highlights_propose_selection" | "highlights_titles_draft" | "highlights_export" | "highlights_publish", row: Record<string, unknown>): ActionPlan {
   const extra = Object.keys(row).filter((key) => key !== "runId");
   if (extra.length > 0) return refusedAction();
   const runId = safeId(row.runId);
@@ -2256,7 +2262,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "ask_profiles_delete") return idCall("ask_profiles_delete", row, "id", "That Ask profile is not saved.");
   if (name === "ask_memory_clear") return idCall("ask_memory_clear", row, "id", "That Ask profile is not saved.");
   if (name === "highlights_run_start") return planHighlightsRunStart(row);
-  if (name === "highlights_run_cancel" || name === "highlights_run_retry" || name === "highlights_run_discard" || name === "highlights_review_render" || name === "highlights_review_approve" || name === "highlights_review_reject" || name === "highlights_propose_selection" || name === "highlights_titles_draft" || name === "highlights_export") {
+  if (name === "highlights_run_cancel" || name === "highlights_run_retry" || name === "highlights_run_discard" || name === "highlights_review_render" || name === "highlights_review_approve" || name === "highlights_review_reject" || name === "highlights_propose_selection" || name === "highlights_titles_draft" || name === "highlights_export" || name === "highlights_publish") {
     return planHighlightsRunTool(name, row);
   }
   if (name === "highlights_thumbnail_choose") return planHighlightsThumbnailChoose(row);

@@ -126,6 +126,7 @@ const VALID_RAW: Record<string, string> = {
   highlights_proposal_submit: `{"runId":"run-1","step":"selection","candidateIds":["0123456789abcdef"]}`,
   highlights_proposal_revise: `{"runId":"run-1","step":"titling","titles":["The run"],"reelThumbnailLines":["Best"],"vodThumbnailLines":["Moments"]}`,
   highlights_export: `{"runId":"run-1"}`,
+  highlights_publish: `{"runId":"run-1"}`,
   highlights_pool_save: `{"runId":"run-1","collectionIds":["collection-1"]}`,
   highlights_pool_remove: `{"poolId":"pool-1"}`,
   highlights_compilation_start: `{"entryIds":["pool-1"]}`,
@@ -182,6 +183,7 @@ const ID_FIELD: Record<string, string> = {
   highlights_proposal_submit: "runId",
   highlights_proposal_revise: "runId",
   highlights_export: "runId",
+  highlights_publish: "runId",
   highlights_pool_save: "runId",
   highlights_pool_remove: "poolId",
 };
@@ -248,6 +250,7 @@ describe("mcp fuzz enumeration sanity", () => {
       "highlights_proposal_revise",
       "highlights_proposal_submit",
       "highlights_propose_selection",
+      "highlights_publish",
       "highlights_review_approve",
       "highlights_review_reject",
       "highlights_review_render",
