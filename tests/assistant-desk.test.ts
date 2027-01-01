@@ -51,6 +51,9 @@ function harness(patch: Partial<AssistantDeskDeps> = {}) {
     botLink: () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
     saveCommand: async (input) => input,
     saveTimer: async (input) => input,
+    saveHook: async (input) => input,
+    startEmbeddedBot: async () => undefined,
+    stopEmbeddedBot: async () => undefined,
     deleteHook: async () => undefined,
     testHook: async () => ({ ok: true, status: 200, ms: 1, detail: "ok" }),
     invokeBotCommand: async () => null,
@@ -417,24 +420,46 @@ describe("assistant desk", () => {
   it("forwards the bot config writes and the bot link read through the desk", async () => {
     const saveCommand = vi.fn(async (input: unknown) => input);
     const saveTimer = vi.fn(async (input: unknown) => input);
+    const saveHook = vi.fn(async (input: unknown) => input);
     const deleteHook = vi.fn(async (id: string) => id);
     const testHook = vi.fn(async (id: string) => ({ ok: true, status: 200, ms: 3, detail: id }));
     const desk = harness({
       botLink: () => ({ mode: "server", serverUrl: "https://bots.example", tokenSet: true }),
       saveCommand,
       saveTimer,
+      saveHook,
       deleteHook,
       testHook,
     });
     expect(desk.botLink!()).toEqual({ mode: "server", serverUrl: "https://bots.example", tokenSet: true });
     await desk.saveCommand!({ name: "hi" });
     await desk.saveTimer!({ name: "Soon" });
+    await desk.saveHook!({ name: "reader" });
     await desk.deleteHook!("hook-1");
     await desk.testHook!("hook-1");
     expect(saveCommand).toHaveBeenCalledWith({ name: "hi" });
     expect(saveTimer).toHaveBeenCalledWith({ name: "Soon" });
+    expect(saveHook).toHaveBeenCalledWith({ name: "reader" });
     expect(deleteHook).toHaveBeenCalledWith("hook-1");
     expect(testHook).toHaveBeenCalledWith("hook-1");
+  });
+
+  it("starts and stops the embedded bot through the same runtime entries and reports the state after", async () => {
+    const order: string[] = [];
+    const state = { commands: [{ name: "hi", enabled: true }], timers: [] };
+    const startEmbeddedBot = vi.fn(async () => {
+      order.push("start");
+      return state;
+    });
+    const stopEmbeddedBot = vi.fn(async () => {
+      order.push("stop");
+      return state;
+    });
+    const desk = harness({ startEmbeddedBot, stopEmbeddedBot });
+
+    await expect(desk.startEmbeddedBot!()).resolves.toEqual(state);
+    await expect(desk.stopEmbeddedBot!()).resolves.toEqual(state);
+    expect(order).toEqual(["start", "stop"]);
   });
 
   it("forwards a bot command invocation through the desk with the label the server signed it with", async () => {

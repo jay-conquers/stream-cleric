@@ -11,10 +11,33 @@ import type { BotLinkView } from "./bot-link";
 import { saveSharedBlockedWords, syncBlockedWords, replaceBotBlockedWords } from "./blocked-words";
 import type { FilterWord } from "../shared/bot-model";
 import { AccountDeskService } from "./account-desk-service";
+import { BotStore } from "../../packages/bot/src/index.ts";
 import { stopEmbeddedBot, useEmbeddedBot } from "./stages/bot";
 import type { YoutubeDeskState } from "./youtube/desk";
 import type { SettingsChangeSource } from "./settings-history";
 import { RuntimeChat } from "./runtime-chat";
+
+/**
+ * The bot state after a lifecycle call. A live bot answers with its snapshot.
+ * A stopped embedded bot has no live snapshot, so the saved state (its
+ * commands and timers) is the honest answer; a saved read that also fails
+ * leaves the two lists empty rather than turning a successful stop into an
+ * error.
+ */
+export async function botLifecycleState(
+  live: () => Promise<unknown>,
+  saved: () => { commands: unknown[]; timers: unknown[] },
+): Promise<unknown> {
+  try {
+    return await live();
+  } catch {
+    try {
+      return saved();
+    } catch {
+      return { commands: [], timers: [] };
+    }
+  }
+}
 
 export class RuntimeBot extends RuntimeChat {
   constructor(deps: ConstructorParameters<typeof RuntimeChat>[0]) {
@@ -158,6 +181,23 @@ export class RuntimeBot extends RuntimeChat {
 
   botState(): Promise<BotSnapshot> {
     return this.accounts.botState();
+  }
+
+  /**
+   * The bot state after a start or stop. A live bot answers with its snapshot.
+   * A stopped embedded bot has no live snapshot, so the saved `bot.json` is the
+   * honest state: its commands and timers are what `redactBot` reports, and the
+   * bot itself is not running. A failed read leaves the two lists empty rather
+   * than turning a successful stop into an error.
+   */
+  botLifecycleState(): Promise<unknown> {
+    return botLifecycleState(
+      () => this.botState(),
+      () => {
+        const file = new BotStore(path.dirname(this.settings.file), this.host.files).loadConfig();
+        return { commands: file.commands, timers: file.timers };
+      },
+    );
   }
 
   botLogin(): Promise<BotSnapshot> {

@@ -84,9 +84,13 @@ const VALID_RAW: Record<string, string> = {
   event_alerts_test: `{"id":"follow"}`,
   volumes_set: `{"alertVolume":50}`,
   shoutout_clips_test: `{"login":"someone"}`,
+  hook_save: `{"name":"reader","trigger":"ask","url":"https://hooks.example/in"}`,
   hook_test: `{"id":"hook-1"}`,
   hook_delete: `{"id":"hook-1"}`,
   bot_command_invoke: `{"platform":"twitch","command":"hi"}`,
+  bot_start: `{}`,
+  bot_stop: `{}`,
+  bot_restart: `{}`,
   polls_start: `{"question":"Best snack?","options":["Pizza","Tacos"],"durationSec":60}`,
   polls_end: `{}`,
   polls_cancel: `{}`,
@@ -107,6 +111,7 @@ const VALID_RAW: Record<string, string> = {
   ask_profiles_delete: `{"id":"ask"}`,
   ask_memory_clear: `{"id":"ask"}`,
   ask_test: `{"id":"ask","question":"What is a lab?"}`,
+  audit_export: `{}`,
   settings_set: `{"slice":"alwaysOnTop","value":true}`,
   blocked_terms_set: `{"words":["badword"],"bot":true}`,
   highlights_run_start: `{"sourceId":"0123456789abcdef"}`,
@@ -121,6 +126,8 @@ const VALID_RAW: Record<string, string> = {
   highlights_thumbnail_choose: `{"runId":"run-1","option":"option-a"}`,
   highlights_selection_save: `{"runId":"run-1","candidateIds":["0123456789abcdef"]}`,
   highlights_preferences_save: `{"aiPreferences":"Titles use the series format."}`,
+  highlights_settings_save: `{"leadInSkipSec":10}`,
+  thumbnail_style_save: `{"target":"reel","profile":{"text":{"fill":"#123456"}}}`,
   highlights_propose_selection: `{"runId":"run-1"}`,
   highlights_titles_draft: `{"runId":"run-1"}`,
   highlights_proposal_submit: `{"runId":"run-1","step":"selection","candidateIds":["0123456789abcdef"]}`,
@@ -230,8 +237,12 @@ describe("mcp fuzz enumeration sanity", () => {
       "ask_profiles_delete",
       "ask_profiles_save",
       "ask_test",
+      "audit_export",
       "blocked_terms_set",
       "bot_command_invoke",
+      "bot_restart",
+      "bot_start",
+      "bot_stop",
       "chat_pin",
       "chat_send",
       "chat_send_self",
@@ -260,10 +271,12 @@ describe("mcp fuzz enumeration sanity", () => {
       "highlights_run_retry",
       "highlights_run_start",
       "highlights_selection_save",
+      "highlights_settings_save",
       "highlights_thumbnail_choose",
       "highlights_thumbnail_generate",
       "highlights_titles_draft",
       "hook_delete",
+      "hook_save",
       "hook_test",
       "layout_show",
       "layouts_create",
@@ -297,6 +310,7 @@ describe("mcp fuzz enumeration sanity", () => {
       "sound_timers_save",
       "speech_settings_set",
       "stream_update",
+      "thumbnail_style_save",
       "timer_delete",
       "timer_save",
       "timer_set_enabled",
@@ -367,9 +381,19 @@ describe("extra, case-variant, refused and __proto__ keys", () => {
     const refusedKeys = ["url", "path", "secret", "token", "steps", "rule", "file", "filePath", "authorization", "URL", "Path", "Token"];
     for (const tool of WRITE_TOOLS) {
       for (const key of refusedKeys) {
+        // #975: hook_save is the one tool whose job is to set a hook's address,
+        // so `url` is its own field. A signing secret is still refused, and
+        // every other refused key keeps its floor here. The field itself is not
+        // free: the server's D3 reuse gate judges the address against the
+        // addresses already in use, exactly as it does for an action step.
+        if (tool === "hook_save" && key.toLowerCase() === "url") continue;
         expectRefused(tool, withMember(VALID_RAW[tool] ?? "{}", `${JSON.stringify(key)}:"x"`));
       }
     }
+    // The exception is a field, not a hole: hook_save's own address plans, and
+    // the server then judges it with the D3 reuse gate before the dialog and
+    // again at dispatch.
+    expect(planMcpCall("hook_save", { name: "reader", trigger: "ask", url: "https://hooks.example/in" }).ok).toBe(true);
     for (const key of refusedKeys) {
       expectRefused(
         "stream_update",

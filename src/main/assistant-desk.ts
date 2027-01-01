@@ -101,10 +101,19 @@ export interface AssistantDeskDeps {
   botState: () => Promise<unknown>;
   /** The bot link placement the Accounts page reads. The address and token stay in the main process. */
   botLink: () => unknown;
+  /**
+   * The same stage entries `startEmbeddedBot`/`stopEmbeddedBot` the account
+   * desk reaches. Each answers with the bot state afterwards: the live
+   * snapshot, or the saved commands and timers when the bot is stopped.
+   */
+  startEmbeddedBot: () => Promise<unknown>;
+  stopEmbeddedBot: () => Promise<unknown>;
   /** The same entry `app:bot-save-command` reaches. */
   saveCommand: (input: unknown) => Promise<unknown>;
   /** The same entry `app:bot-save-timer` reaches. */
   saveTimer: (input: unknown) => Promise<unknown>;
+  /** The same entry `app:bot-hook` reaches. */
+  saveHook: (input: unknown) => Promise<unknown>;
   /** The same entry `app:bot-delete-hook` reaches. */
   deleteHook: (id: string) => Promise<unknown>;
   /** The same entry `app:bot-test-hook` reaches. */
@@ -276,6 +285,8 @@ export class AssistantDesk {
       testAskText: (id, question, personaId) => this.deps.testAskText(id, question, personaId ?? ""),
       bot: () => this.deps.botState(),
       botLink: () => this.deps.botLink(),
+      startEmbeddedBot: () => this.deps.startEmbeddedBot(),
+      stopEmbeddedBot: () => this.deps.stopEmbeddedBot(),
       polls: () => this.deps.polls(),
       audit: () => [],
       soundTimerTest: (id) => this.deps.soundTimerTest(id),
@@ -367,6 +378,7 @@ export class AssistantDesk {
       timerDelete: (id) => this.deps.deleteTimer(id),
       saveCommand: (input) => this.deps.saveCommand(input),
       saveTimer: (input) => this.deps.saveTimer(input),
+      saveHook: (input) => this.deps.saveHook(input),
       deleteHook: (id) => this.deps.deleteHook(id),
       testHook: (id) => this.deps.testHook(id),
       invokeBotCommand: (input) => this.deps.invokeBotCommand(input),

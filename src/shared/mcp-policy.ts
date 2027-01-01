@@ -25,6 +25,7 @@ import type { PlatformTarget, TimerMode, UserLevel } from "./bot-model";
 import {
   ASK_TOOL_NAMES,
   GUARDED_TOOL_NAMES,
+  HOOK_LEVELS,
   LIVE_TOOL_NAMES,
   LOCAL_TOOL_NAMES,
   MCP_CATEGORY_QUERY_MAX,
@@ -43,7 +44,7 @@ import { RESOLUTION_TEXT_MAX, validResolutionText, type UnbanDecision } from "./
 import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "./poll-graph";
 import { foldTitleLine } from "./highlights-review";
 import { MAX_PROPOSED_PICKS, MAX_TITLE_OPTIONS, TITLE_LINE_MAX } from "./highlights-proposal";
-import { HIGHLIGHTS_AI_PREFERENCES_MAX } from "./highlights";
+import { HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_LEAD_IN_SKIP_MAX } from "./highlights";
 import {
   POLL_DURATION_MAX_SEC,
   POLL_DURATION_MIN_SEC,
@@ -74,6 +75,7 @@ import { APPEARANCES } from "./appearance";
 import { NOTICE_KINDS } from "./feed-toggles";
 import { DASHBOARD_PANELS } from "./dashboard";
 import { PLATFORM_CATALOG } from "./platform/selection";
+import { checkHookUrl, redactHookUrl, webhookUrlProblem } from "./hook-url";
 import type { FilterWord } from "./bot-model";
 
 export const MCP_CONFIRM_MS = 60_000;
@@ -174,7 +176,11 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   command_set_enabled: "botconfig",
   timer_save: "botconfig",
   timer_set_enabled: "botconfig",
+  hook_save: "botconfig",
   sound_timers_save: "botconfig",
+  bot_start: "botconfig",
+  bot_stop: "botconfig",
+  bot_restart: "botconfig",
   sound_timers_delete: "deletes",
   event_alerts_save: "overlays",
   volumes_set: "settings",
@@ -193,6 +199,7 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   ask_memory_clear: "speech",
   highlights_selection_save: "highlights",
   highlights_preferences_save: "highlights",
+  highlights_settings_save: "highlights",
   highlights_propose_selection: "highlights",
   highlights_titles_draft: "highlights",
   highlights_review_approve: "highlights",
@@ -202,8 +209,10 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   highlights_proposal_revise: "highlights",
   highlights_export: "highlights",
   highlights_publish: "highlights",
+  thumbnail_style_save: "highlights",
   settings_set: "settings",
   blocked_terms_set: "safety",
+  audit_export: "safety",
 };
 
 /**
@@ -218,6 +227,9 @@ const READ_CATEGORY: Partial<Record<(typeof READ_TOOL_NAMES)[number], McpCategor
   // #618 (Jay's ruling): reading the audit is a safety-category power, the
   // same gate blocked_terms_set already sits behind.
   audit_recent: "safety",
+  // #975: a thumbnail style profile is personal design state, so its read
+  // travels with the same Highlights grant as its write.
+  thumbnail_style_read: "highlights",
 };
 
 /**
@@ -306,6 +318,10 @@ export type McpCall =
   | { tool: "alert_clear" }
   | { tool: "highlights_marker" }
   | { tool: "actions_panic" }
+  | { tool: "bot_start" }
+  | { tool: "bot_stop" }
+  | { tool: "bot_restart" }
+  | { tool: "audit_export" }
   | { tool: "chat_send"; text: string; platforms: PlatformName[] }
   | { tool: "chat_send_self"; text: string; platforms: PlatformName[] }
   | { tool: "chat_pin"; messageId: string; durationSeconds: number | null }
@@ -340,6 +356,7 @@ export type McpCall =
   | { tool: "shoutout_clips_test"; login: string }
   | { tool: "command_set_enabled"; name: string; enabled: boolean }
   | { tool: "timer_set_enabled"; name: string; enabled: boolean }
+  | McpHookSaveCall
   | { tool: "hook_test"; id: string }
   | { tool: "hook_delete"; id: string }
   | { tool: "bot_command_invoke"; platform: PlatformName; command: string; args?: string }
@@ -384,10 +401,12 @@ export type McpCall =
   | { tool: "highlights_pool_remove"; collectionId: string }
   | { tool: "highlights_compilation_start"; entryIds: string[] }
   | { tool: "highlights_preferences_save"; aiPreferences: string }
+  | McpHighlightsSettingsSaveCall
   | { tool: "highlights_propose_selection"; runId: string }
   | { tool: "highlights_titles_draft"; runId: string }
   | { tool: "highlights_export"; runId: string }
   | { tool: "highlights_publish"; runId: string }
+  | McpThumbnailStyleSaveCall
   | { tool: "highlights_proposal_submit"; runId: string; step: "selection"; candidateIds: string[] }
   | { tool: "highlights_proposal_submit"; runId: string; step: "selection"; spans: McpSelectionSpan[] }
   | { tool: "highlights_proposal_submit"; runId: string; step: "titling"; titles: string[]; reelThumbnailLines: string[]; vodThumbnailLines: string[] }
@@ -413,6 +432,30 @@ export interface McpCommandSaveCall {
   keywords?: string[];
   /** When true this command is a counter, not a text command. An edit that omits it keeps the saved flag. */
   counter?: boolean;
+  platforms?: PlatformTarget;
+}
+
+/**
+ * One saved chat hook to create or edit. The same partial-merge discipline as
+ * command_save: an edit starts from the saved row and changes only the fields
+ * provided. A create needs a name, a trigger, and an address. The address is
+ * the only URL this tool carries; a signing secret is not a field at all, so
+ * this surface never writes a presence-only secret.
+ */
+export interface McpHookSaveCall {
+  tool: "hook_save";
+  id?: string;
+  name?: string;
+  trigger?: string;
+  url?: string;
+  enabled?: boolean;
+  keywords?: string[];
+  timeoutMs?: number;
+  cooldownSec?: number;
+  userCooldownSec?: number;
+  level?: UserLevel;
+  reply?: "none" | "chat";
+  allowBroadcaster?: boolean;
   platforms?: PlatformTarget;
 }
 
@@ -587,6 +630,30 @@ export interface McpSettingsSetCall {
   tool: "settings_set";
   slice: SettingsSettableKey;
   value: unknown;
+}
+
+/**
+ * The two non-path Highlights settings `highlights_settings_save` writes: the
+ * lead-in skip in whole seconds and the auto-prepare toggle. Folder paths are
+ * not fields at all; the source and export folders stay set in the app.
+ */
+export interface McpHighlightsSettingsSaveCall {
+  tool: "highlights_settings_save";
+  leadInSkipSec?: number;
+  autoPrepare?: boolean;
+}
+
+/**
+ * One thumbnail style profile to save or clear (#975). The profile is a
+ * partial patch: the server merges it over the saved profile and runs the
+ * app's own sanitizer. No `path` key is accepted at any depth, so a custom
+ * font file, the logo image, and a panel image stay set in the app. A null
+ * profile clears that format's profile.
+ */
+export interface McpThumbnailStyleSaveCall {
+  tool: "thumbnail_style_save";
+  target: "reel" | "vod";
+  profile: Record<string, unknown> | null;
 }
 
 /**
@@ -1020,6 +1087,7 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   // The bot's saves carry reply text and timer lines. They refuse a URL or a
   // path inside that text, which the flat screen only checks at the top level.
   if (name === "command_save") return planCommandSave(row);
+  if (name === "hook_save") return planHookSave(row);
   if (name === "timer_save") return planTimerSave(row);
   if (name === "sound_timers_save") return planSoundTimerSave(row);
   if (name === "event_alerts_save") return planEventAlertsSave(row);
@@ -1399,6 +1467,17 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     }
     case "shoutout_clips_test":
       return `${who} wants to play a test shoutout clip for ${scrubPublicText(call.login, 25)}.`;
+    case "hook_save": {
+      const name = scrubPublicText(detail?.name ?? call.name ?? "", 80) || "a hook";
+      const trigger = call.trigger ? ` for the command "!${scrubPublicText(call.trigger, 40)}"` : "";
+      // The address host and path are shown so the person approving sees where
+      // chat will be sent. A query string is stripped by redactHookUrl, and the
+      // audit's summary scrub removes the address from the stored record.
+      const address = call.url ? ` The hook sends chat to ${redactHookUrl(call.url)}.` : "";
+      return detail?.created === false
+        ? `${who} wants to save changes to hook "${name}"${trigger}.${address}`
+        : `${who} wants to create hook "${name}"${trigger}.${address}`;
+    }
     case "hook_test":
       return `${who} wants to test the hook "${displayOrId(detail?.name, call.id)}".`;
     case "bot_command_invoke": {
@@ -1422,6 +1501,14 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to delete the hook "${displayOrId(detail?.name, call.id)}". This cannot be undone.`;
     case "actions_panic":
       return `${who} wants to stop all actions and turn them off.`;
+    case "bot_start":
+      return `${who} wants to start the embedded bot.`;
+    case "bot_stop":
+      return `${who} wants to stop the embedded bot. Chat, commands, timers, and hooks stop until it is started again.`;
+    case "bot_restart":
+      return `${who} wants to restart the embedded bot, stopping it and starting it again.`;
+    case "audit_export":
+      return `${who} wants to export the full audit log. This returns the log's complete text; it does not clear or write a file.`;
     case "moderate_delete":
       return target
         ? `${who} wants to delete a message from ${person}${forSnippet}.`
@@ -1590,6 +1677,18 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return call.aiPreferences === ""
         ? `${who} wants to clear the Highlights AI preferences.`
         : `${who} wants to set the Highlights AI preferences to "${faithfulDigest(call.aiPreferences, 300)}" (guidance for picking and titling).`;
+    case "highlights_settings_save": {
+      const changes: string[] = [];
+      if (call.leadInSkipSec !== undefined) changes.push(`set the lead-in skip to ${call.leadInSkipSec} seconds`);
+      if (call.autoPrepare !== undefined) changes.push(call.autoPrepare ? "turn auto-prepare on" : "turn auto-prepare off");
+      return `${who} wants to ${changes.join(" and ")}.`;
+    }
+    case "thumbnail_style_save": {
+      const which = call.target === "reel" ? "Reel" : "VOD";
+      return call.profile === null
+        ? `${who} wants to clear the ${which} thumbnail style profile.`
+        : `${who} wants to save the ${which} thumbnail style profile.`;
+    }
     case "highlights_propose_selection":
       // With the agent as the step's brain the call parks the run and calls no
       // model, so the sentence must not speak of a model or of spending.
@@ -2081,6 +2180,86 @@ function planHighlightsPreferencesSave(row: Record<string, unknown>): ActionPlan
 }
 
 /**
+ * The two non-path Highlights settings a save accepts. At least one field is
+ * required. The lead-in skip is a finite number of seconds, zero or more, and
+ * no more than the app's own stored maximum; the app truncates a fraction to
+ * whole seconds, and this layer does the same so the sentence names what will
+ * be stored. The auto-prepare toggle is a boolean. Folder fields are not
+ * accepted at all.
+ */
+function planHighlightsSettingsSave(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "leadInSkipSec" && key !== "autoPrepare");
+  if (extra.length > 0) return refusedAction();
+  const fields: Partial<McpHighlightsSettingsSaveCall> = {};
+  if (row.leadInSkipSec !== undefined) {
+    if (typeof row.leadInSkipSec !== "number" || !Number.isFinite(row.leadInSkipSec) || row.leadInSkipSec < 0) {
+      return incompleteAction("Enter the lead-in skip as a number of seconds, zero or more.");
+    }
+    if (row.leadInSkipSec > HIGHLIGHTS_LEAD_IN_SKIP_MAX) {
+      return incompleteAction(`The lead-in skip is limited to ${HIGHLIGHTS_LEAD_IN_SKIP_MAX.toLocaleString("en-US")} seconds.`);
+    }
+    fields.leadInSkipSec = Math.trunc(row.leadInSkipSec);
+  }
+  if (row.autoPrepare !== undefined) {
+    if (typeof row.autoPrepare !== "boolean") return refusedAction();
+    fields.autoPrepare = row.autoPrepare;
+  }
+  if (Object.keys(fields).length === 0) return incompleteAction("Choose a Highlight setting to change.");
+  return { ok: true, call: { tool: "highlights_settings_save", ...fields } };
+}
+
+/**
+ * One thumbnail style profile save or clear. The target picks the Reel or VOD
+ * profile, and the whole profile is a patch the server merges over the saved
+ * one before the app's sanitizer runs. A null profile clears that format's
+ * profile. File paths are not accepted at any depth: a custom font file, the
+ * logo image, and a panel image are set in the app, and the read reports only
+ * whether one is set.
+ */
+function planThumbnailStyleSave(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "target" && key !== "profile");
+  if (extra.length > 0) return refusedAction();
+  if (row.target !== "reel" && row.target !== "vod") {
+    return incompleteAction("Choose the Reel or VOD thumbnail style profile.");
+  }
+  if (!Object.prototype.hasOwnProperty.call(row, "profile")) {
+    return incompleteAction("Give the profile to save, or null to clear it.");
+  }
+  if (row.profile === null) {
+    return { ok: true, call: { tool: "thumbnail_style_save", target: row.target, profile: null } };
+  }
+  const profile = jsonObject(row.profile);
+  if (!profile) return refusedAction();
+  const pathProblem = thumbnailStylePathProblem(profile);
+  if (pathProblem) return incompleteAction(pathProblem);
+  return { ok: true, call: { tool: "thumbnail_style_save", target: row.target, profile } };
+}
+
+/** The sentence a path-bearing thumbnail profile is refused with, or null when it carries none. */
+function thumbnailStylePathProblem(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const problem = thumbnailStylePathProblem(item);
+      if (problem) return problem;
+    }
+    return null;
+  }
+  const row = value as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(row, "path")) return THUMBNAIL_PATH_REFUSAL;
+  // A file font and an image panel fill are path-bearing modes even when the
+  // caller left the path itself out.
+  if (row.kind === "file" || row.kind === "image") return THUMBNAIL_PATH_REFUSAL;
+  for (const item of Object.values(row)) {
+    const problem = thumbnailStylePathProblem(item);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+const THUMBNAIL_PATH_REFUSAL = "A thumbnail profile's file paths are set in the app; this tool does not accept or report them.";
+
+/**
  * An agent's work for one judgment step (#539): `highlights_proposal_submit`
  * lands it for a step the run is parked on, and `highlights_proposal_revise`
  * replaces the agent's own landed work. Both take the same content, so one
@@ -2213,6 +2392,10 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
     name === "alert_clear" ||
     name === "highlights_marker" ||
     name === "actions_panic" ||
+    name === "bot_start" ||
+    name === "bot_stop" ||
+    name === "bot_restart" ||
+    name === "audit_export" ||
     name === "polls_end" ||
     name === "polls_cancel"
   ) {
@@ -2265,6 +2448,8 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "highlights_run_cancel" || name === "highlights_run_retry" || name === "highlights_run_discard" || name === "highlights_review_render" || name === "highlights_review_approve" || name === "highlights_review_reject" || name === "highlights_propose_selection" || name === "highlights_titles_draft" || name === "highlights_export" || name === "highlights_publish") {
     return planHighlightsRunTool(name, row);
   }
+  if (name === "highlights_settings_save") return planHighlightsSettingsSave(row);
+  if (name === "thumbnail_style_save") return planThumbnailStyleSave(row);
   if (name === "highlights_thumbnail_choose") return planHighlightsThumbnailChoose(row);
   if (name === "highlights_selection_save") return planHighlightsSelectionSave(row);
   if (name === "highlights_pool_save") return planHighlightsPoolSave(row);
@@ -3172,6 +3357,117 @@ function planCommandSave(row: Record<string, unknown>): ActionPlan {
     fields.platforms = parsed.value;
   }
   return { ok: true, call: { tool: "command_save", name, ...fields } };
+}
+
+/** The keys hook_save accepts. `secret` is deliberately absent: this surface never writes a presence-only secret. */
+const HOOK_SAVE_KEYS = [
+  "id",
+  "name",
+  "trigger",
+  "url",
+  "enabled",
+  "keywords",
+  "timeoutMs",
+  "cooldownSec",
+  "userCooldownSec",
+  "level",
+  "reply",
+  "allowBroadcaster",
+  "platforms",
+] as const;
+
+/**
+ * One saved chat hook to create or edit. Shape only: the server decides create
+ * versus edit from the saved hooks by id or name, exactly as the bot's own save
+ * entry does. The address is checked by the same shared URL rule the bot's
+ * normalizer calls, so the planner cannot accept what the save would refuse.
+ * The level uses the shared HOOK_LEVELS list, and no second hook validator is
+ * written here. A create's required name, trigger, and address are left for
+ * the server to judge against the saved list.
+ */
+function planHookSave(row: Record<string, unknown>): ActionPlan {
+  for (const key of Object.keys(row)) {
+    if (!(HOOK_SAVE_KEYS as readonly string[]).includes(key)) return refusedAction();
+  }
+  const fields: Partial<McpHookSaveCall> = {};
+  if (row.id !== undefined) {
+    const id = safeId(row.id);
+    if (id === "refused") return refusedAction();
+    if (id) fields.id = id;
+  }
+  if (row.name !== undefined) {
+    const name = hookName(row.name);
+    if (name === "refused") return refusedAction();
+    if (!name) return incompleteAction("Every hook needs a name.");
+    fields.name = name;
+  }
+  if (row.trigger !== undefined) {
+    const trigger = actionCommand(row.trigger);
+    if (trigger === "refused") return refusedAction();
+    if (!trigger) return incompleteAction("Every hook needs a command such as !ask.");
+    fields.trigger = trigger;
+  }
+  if (row.url !== undefined) {
+    if (typeof row.url !== "string") return refusedAction();
+    const problem = webhookUrlProblem(row.url);
+    if (problem) return incompleteAction(problem);
+    fields.url = checkHookUrl(row.url);
+  }
+  if (row.enabled !== undefined) {
+    if (typeof row.enabled !== "boolean") return refusedAction();
+    fields.enabled = row.enabled;
+  }
+  if (row.allowBroadcaster !== undefined) {
+    if (typeof row.allowBroadcaster !== "boolean") return refusedAction();
+    fields.allowBroadcaster = row.allowBroadcaster;
+  }
+  if (row.reply !== undefined) {
+    if (row.reply !== "none" && row.reply !== "chat") return incompleteAction("Choose whether the hook replies in chat or not.");
+    fields.reply = row.reply;
+  }
+  if (row.keywords !== undefined) {
+    const parsed = botKeywords(row.keywords);
+    if (!parsed.ok) return parsed;
+    fields.keywords = parsed.values;
+  }
+  const timeout = row.timeoutMs;
+  if (timeout !== undefined) {
+    const parsed = botWholeNumber(timeout, 500, 15_000, "Enter a timeout from 500 to 15,000 milliseconds.");
+    if (!parsed.ok) return parsed;
+    fields.timeoutMs = parsed.value;
+  }
+  for (const key of ["cooldownSec", "userCooldownSec"] as const) {
+    if (row[key] === undefined) continue;
+    const parsed = botWholeNumber(row[key], 0, BOT_COOLDOWN_MAX, "Enter a cooldown from 0 to 86,400 seconds.");
+    if (!parsed.ok) return parsed;
+    fields[key] = parsed.value;
+  }
+  if (row.level !== undefined) {
+    if (typeof row.level !== "string" || !(HOOK_LEVELS as readonly string[]).includes(row.level)) {
+      return incompleteAction("Choose a level: everyone, regular, sub, vip, mod, or broadcaster.");
+    }
+    fields.level = row.level as UserLevel;
+  }
+  if (row.platforms !== undefined) {
+    const parsed = botPlatform(row.platforms);
+    if (!parsed.ok) return parsed;
+    fields.platforms = parsed.value;
+  }
+  return { ok: true, call: { tool: "hook_save", ...fields } };
+}
+
+/**
+ * A hook's display name under the bot's own `cleanName` rule: trimmed, one
+ * space between words, 40 characters. A URL or path shape is refused because
+ * the name reaches the confirm sentence and the audit.
+ */
+function hookName(value: unknown): string {
+  if (typeof value !== "string") return "refused";
+  const raw = stripControl(value).trim().replace(/\s+/g, " ");
+  if (!raw) return "";
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return "refused";
+  if (Array.from(raw).length > 40) return "refused";
+  return scrubPublicText(raw, 40);
 }
 
 /**

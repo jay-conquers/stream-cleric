@@ -444,13 +444,13 @@ describe("mcp category flags", () => {
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant.")).toBe(true);
   });
 
-  it("keeps the catalog counts: 38 reads, 8 local, 31 live, and 49 guarded", () => {
-    expect(READ_TOOL_NAMES).toHaveLength(38);
+  it("keeps the catalog counts: 39 reads, 8 local, 31 live, and 56 guarded", () => {
+    expect(READ_TOOL_NAMES).toHaveLength(39);
     expect(LOCAL_TOOL_NAMES).toHaveLength(8);
     expect(LIVE_TOOL_NAMES).toHaveLength(31);
-    expect(GUARDED_TOOL_NAMES).toHaveLength(49);
-    // 126 across the four classes, plus the two Ask-session tools.
-    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(126);
+    expect(GUARDED_TOOL_NAMES).toHaveLength(56);
+    // 134 across the four classes, plus the two Ask-session tools.
+    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(134);
   });
 
   it("states the same catalog counts in the README and the design doc as the code holds", () => {

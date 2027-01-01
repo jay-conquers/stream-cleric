@@ -36,12 +36,15 @@ import {
   redactHighlightsPending,
   redactHighlightsPool,
   redactHighlightsPreferences,
+  redactHighlightsSettingsSlice,
   redactHighlightsProposal,
   redactHighlightsReview,
   redactHighlightsRun,
   redactHighlightsRuns,
   redactHighlightsSelection,
   redactHighlightsSettings,
+  redactThumbnailStyleProfile,
+  redactThumbnailStyles,
   redactHighlightsSources,
   redactHighlightsTranscript,
   highlightsBundleName,
@@ -78,6 +81,7 @@ import {
   type McpAuditStreamRow,
   type McpAskProfileRow,
   type McpBotCommandRow,
+  type McpBotHookRow,
   type McpBotInvokeAudit,
   type McpBotTimerRow,
   type AuditedReadToolName,
@@ -124,6 +128,8 @@ import {
   type McpCommandSaveCall,
   type McpConfirmDetail,
   type McpEventAlertsSaveCall,
+  type McpHookSaveCall,
+  type McpThumbnailStyleSaveCall,
   type McpSoundTimerSaveCall,
   type McpTimerSaveCall,
 } from "../shared/mcp-policy";
@@ -149,6 +155,7 @@ import { localAlertMedia } from "./alert-media";
 import { candidateIdFor } from "./highlights/candidate-id";
 import { formatYmd } from "./highlights/source";
 import { proposalPickCap } from "../shared/highlights-proposal";
+import { defaultThumbnailStyleProfile, sanitizeThumbnailStyleProfile, type ThumbnailStyleProfile } from "../shared/thumbnail-style";
 import type { Logger } from "./logger";
 import { McpAudit, type McpAuditConfirm, type McpAuditDetail, type McpAuditRecord } from "./mcp-audit";
 import { AskSessions } from "./mcp-sessions";
@@ -217,6 +224,10 @@ export interface McpReadDesk {
   bot(): unknown | Promise<unknown>;
   /** Where the bot runs, as the runtime's `botLink()` reports it: mode, address set, token set. */
   botLink?(): unknown;
+  /** Start the embedded bot through the same stage entry the app's account desk uses, then report the bot state. A bot already running is a no-op. */
+  startEmbeddedBot?(): Promise<unknown>;
+  /** Stop the embedded bot through the same stage entry the app's account desk uses, then report the bot state. A stopped bot is a no-op. */
+  stopEmbeddedBot?(): Promise<unknown>;
   /** The poll screen the Polls page shows: current poll, recent polls, and the saved settings. */
   polls(): unknown;
   audit(): unknown | Promise<unknown>;
@@ -412,6 +423,8 @@ export interface McpReadDesk {
   saveCommand?(input: unknown): Promise<unknown>;
   /** Save one bot timer through the same entry the Bot page uses. The row it receives is the full merged row. */
   saveTimer?(input: unknown): Promise<unknown>;
+  /** Save one chat hook through the same entry `app:bot-hook` reaches. The row it receives is the full merged hook. */
+  saveHook?(input: unknown): Promise<unknown>;
   /** Delete one saved chat hook through the same entry the Bot page uses. */
   deleteHook?(id: string): Promise<unknown>;
   /** Send a test request to one saved chat hook through the same entry the Bot page uses. */
@@ -512,6 +525,9 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   actions_save: "Create or edit a saved action rule. A webhook address or media file can only reuse one already saved; this cannot introduce new web addresses or files.",
   actions_set_enabled: "Turn saved actions on or off. Confirmed in the app unless this token opts out.",
   actions_panic: "Stop saved actions and turn them off. It only stops things, so it needs no confirmation.",
+  bot_start: "Start the embedded bot. A bot that is already running is left as it is, and the result reports the bot state afterwards.",
+  bot_stop: "Stop the embedded bot. Chat, commands, timers, and hooks stop until it is started again. A bot that is already stopped is left as it is, and the result reports the bot state afterwards.",
+  bot_restart: "Restart the embedded bot: stop it, then start it again. The result reports the bot state afterwards.",
   actions_delete: "Delete a saved action rule. This cannot be undone.",
   command_save: "Create or edit a saved bot command. Only the fields provided change on an edit. The reply cannot contain a web address or a file path.",
   command_set_enabled: "Turn a saved bot command on or off. Confirmed in the app unless this token opts out.",
@@ -524,6 +540,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   volumes_set: "Set the alert volume, the shoutout volume, or both, as whole percentages.",
   shoutout_clips_test: "Play a test shoutout clip for one Twitch channel on the overlay. Viewers can see and hear it.",
   bot_command_invoke: "Run one saved bot command or built-in bot command on one platform through the bot engine, with a viewer's permissions: nothing runs that needs mod, vip, subscriber, or streamer rights, and moderation commands never run. Cooldowns apply. If the command runs, its reply posts as the account the bot is set to post as on that platform, which can be the channel's own account. Confirmed in the app unless this token opts out.",
+  hook_save: "Create or edit a saved chat hook. Only the fields provided change on an edit. Its address can only reuse one already saved in a saved rule or hook; turn on new webhook addresses for this token in Settings to allow a new one. The address goes through the bot's own URL check and is never returned, and a signing secret is neither accepted nor returned. Confirmed in the app unless this token opts out.",
   hook_test: "Send a test request to one saved chat hook. The reply is redacted, and no address or secret is returned.",
   hook_delete: "Delete a saved chat hook. This cannot be undone.",
   polls_start: "Start a chat poll with a question, two to eight options, and a duration. Viewers vote with !a, !b, and so on.",
@@ -558,17 +575,20 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   highlights_thumbnail_choose: "Persist one of the two generated thumbnail options. The target is the reel or a VOD; a VOD target names the stream by its source key on a compilation. Confirmed in the app unless this token opts out.",
   highlights_selection_save: "Replace a highlights run's ordered picks by candidate id. Unknown ids refuse before the dialog and at dispatch. On a multi-stream run each pick keeps the source its candidate belongs to. Confirmed in the app unless this token opts out.",
   highlights_preferences_save: "Replace the Highlights AI preferences: the free-text style guide the moment-picking and titling prompts follow. The whole text is replaced each call; an empty text clears it. Longer than 10,000 characters refuses rather than truncating. Confirmed in the app unless this token opts out.",
+  highlights_settings_save: "Change the Highlights settings that are not folder paths: the lead-in skip seconds and the auto-prepare toggle. Folder paths are never accepted. Set the source and export folders in the app. Confirmed in the app unless this token opts out.",
   highlights_propose_selection: "Run the selection step of a highlights run. With a model as that step's brain, the model pulls clips straight from the run's transcript and this spends the person's model money. With the person's agent as the brain, the run parks and waits for the agent to read the transcript and submit through highlights_proposal_submit instead; no model is called. With none, the call refuses.",
   highlights_titles_draft: "Run the titling step of a highlights run. With a model as that step's brain, the model drafts titles and thumbnail lines from the current picks and this spends the person's model money. With the person's agent as the brain, the run parks and waits for the agent to submit instead; with none, the call refuses.",
   highlights_proposal_submit: "Submit picks or titles for a highlights run as the person's agent, for a step the run is parked waiting on. Read the full transcript with highlights_transcript_read and submit spans by start, end, and reason; on a run with a shortlist you may instead pick moments by candidate id in play order. Give titles and thumbnail lines as text, which is scrubbed and cut to the lengths the reel keeps. The same validation as a model draft applies: 30–90 seconds is a guide, never a rejection. The proposal records the agent as its author, and the person still reviews and approves it in the app. Confirmed in the app unless this token opts out.",
   highlights_proposal_revise: "Replace the picks or titles submitted for a highlights run by the person's agent, while the review is still a draft and that step is still set to the agent. The same validation applies. It refuses over a model's draft or a reassigned step. Confirmed in the app unless this token opts out.",
   highlights_export: "Copy a rendered highlights run's bundle — its reel, the thumbnails that exist, and a title-options file — into the export folder saved in the app. The folder is never an argument and is not reported back. Confirmed in the app unless this token opts out.",
   highlights_publish: "Publish a highlights run: upload its rendered reel to YouTube through your own connected account and apply the VOD title and thumbnails you chose. Only a rendered run can be published, and the video posts publicly. Confirmed in the app unless this token opts out.",
+  thumbnail_style_save: "Save or clear one thumbnail style profile, Reel or VOD. The profile is validated by the app's own thumbnail-style normalizer. A custom font file, the logo image, and a panel image are file paths: this tool never accepts or reports them, so set them in the app. Confirmed in the app unless this token opts out.",
   highlights_pool_save: "Save a highlights run's current picks to the compilation pool, tagged with the collection ids given. Re-saving a run that already has saved moments replaces them and deletes their copied media, which needs the deletes permission. Confirmed in the app unless this token opts out.",
   highlights_pool_remove: "Remove one saved moment or one named collection from the compilation pool. Removing a moment deletes its copied media; removing a collection keeps the moments and makes them unsorted. This cannot be undone.",
   highlights_compilation_start: "Assemble a compilation from saved moments in the pool, by their entry ids. A moment whose media is unavailable refuses the whole assembly. Confirmed in the app unless this token opts out.",
   settings_set: "Change one allowlisted app setting. The value goes through the app's own settings save, so its validation and normalization are the app's. A file path is never accepted.",
   blocked_terms_set: "Replace the shared blocked-word list. Each word goes through the store's own parser and the list is capped at its bounds; Bot, Speech, and Ask project from the one list.",
+  audit_export: "Export the full MCP audit log: the file name and the complete text the app's own export button would save. The call returns the text; it does not save or write a file, and it never clears the log. Needs the safety grant. Confirmed in the app unless this token opts out.",
 };
 
 const noArgs = fromJsonSchema<Record<string, never>>({ type: "object", properties: {} });
@@ -870,10 +890,21 @@ function buildServer(desk: McpReadDesk, version: string, board: AskBoard, grants
       continue;
     }
     if ((HIGHLIGHTS_READ_TOOL_NAMES as readonly string[]).includes(name)) {
+      // #975: a Highlights read may now sit behind the Highlights grant too
+      // (thumbnail_style_read). Re-check it on every call the way the plain
+      // read branch does, because a session server keeps the tools it opened
+      // with.
+      const categoryRead = toolCategory(name) !== null;
       server.registerTool(
         name,
         { description: readToolDescription(name as ReadToolName), inputSchema: anyArgs },
-        async (args) => toolResult(readHighlightsTool(desk, name as ReadToolName, args ?? {})),
+        async (args) => {
+          if (categoryRead) {
+            const fresh = requestContext.getStore()?.refreshToken() ?? null;
+            if (!fresh || !toolGranted(fresh.grants, name)) return fail(`Tool ${name} not found`);
+          }
+          return toolResult(readHighlightsTool(desk, name as ReadToolName, args ?? {}));
+        },
       );
       continue;
     }
@@ -1233,6 +1264,8 @@ async function readHighlightsTool(desk: McpReadDesk, name: ReadToolName, args: u
       const brains = await readHighlightBrains(desk);
       return redactHighlightsSettings({ ...saved, selectionBrain: brains.selection, titlingBrain: brains.titling });
     }
+    case "thumbnail_style_read":
+      return redactThumbnailStyles(await must(desk.settings, "The saved settings are not available.")());
     default:
       throw new Error("That tool takes arguments.");
   }
@@ -2598,6 +2631,13 @@ async function runWriteInner(desk: McpReadDesk, ctx: McpRequestContext, call: Mc
   // must stop this write even though the tool is still registered.
   const refusedAtEntry = await grantRefusal(ctx, call, "none");
   if (refusedAtEntry) return refusedAtEntry;
+  // The embedded lifecycle controls do not apply while the bot link points at
+  // a server. Checked before the dialog and again at dispatch.
+  const botLifecycle = await botLifecycleRefusal(desk, call);
+  if (botLifecycle) {
+    await ctx.audit?.record(writeRecord(ctx, call, botLifecycle, { result: "error", confirm: "none" }));
+    return fail(botLifecycle);
+  }
   // A named voice must exist before the dialog is shown: the confirmer is
   // approving exactly the voice and line that will run, never a call that is
   // already known to name nothing.
@@ -2627,9 +2667,10 @@ async function runWriteInner(desk: McpReadDesk, ctx: McpRequestContext, call: Mc
   }
   // A bot config call is checked the same way: the command, timer, or hook
   // exists when it must, a create has room and a reply, and the create-versus-
-  // edit choice is made from the saved rows. The same check runs again at
+  // edit choice is made from the saved rows. A hook's address passes the same
+  // D3 reuse gate an action step's goes through. The same check runs again at
   // dispatch, against the state the dialog left behind.
-  const botPrepared = await prepareBotCall(desk, call);
+  const botPrepared = await prepareBotCall(desk, call, allowNewWebhooks());
   if (botPrepared && !botPrepared.ok) {
     await ctx.audit?.record(writeRecord(ctx, call, botPrepared.message, { result: "error", confirm: "none" }));
     return fail(botPrepared.message);
@@ -2764,7 +2805,17 @@ async function runWriteInner(desk: McpReadDesk, ctx: McpRequestContext, call: Mc
       return fail(poolSaveDispatchRefusal);
     }
     try {
-      const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks(), soundAlertPrepared ?? undefined, askPrepared ?? undefined, boundPollId, duplicateVodDisclosed);
+      const value = await dispatch(
+        desk,
+        call,
+        botPrepared ?? undefined,
+        allowNewWebhooks(),
+        soundAlertPrepared ?? undefined,
+        askPrepared ?? undefined,
+        boundPollId,
+        duplicateVodDisclosed,
+        () => ctx.audit?.exportJson() ?? null,
+      );
       await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, await resultingState(desk, call, value))));
       return ok(publicResult(call, value));
     } catch (err) {
@@ -2815,6 +2866,9 @@ function auditCall(call: McpCall): McpCall {
   // lines are blank in the kept call even though the planner accepted them.
   if (call.tool === "command_save" && call.response !== undefined) return { ...call, response: "" };
   if (call.tool === "timer_save" && call.messages !== undefined) return { ...call, messages: [] };
+  // A hook's address is the one URL this tool carries and the audit never
+  // keeps it: the hook row before and after already names the hook without it.
+  if (call.tool === "hook_save" && call.url !== undefined) return { ...call, url: "" };
   // An Ask profile's two web addresses are blank in the kept call for the same
   // reason a step's address is: the value is the caller's, and the record's
   // before and after rows already say set or not set without it.
@@ -2925,6 +2979,11 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
         // out, and the sentence then says the bot posts as its own account.
         const account = postingAccount(await desk.bot(), call.platform);
         return account ? { postingAccount: account } : {};
+      }
+      case "hook_save": {
+        const prepared = await prepareHookSave(desk, call, allowNewWebhooks);
+        if (!prepared.ok) return { name: call.name ?? "" };
+        return { name: String(prepared.row.name ?? call.name ?? ""), created: prepared.created };
       }
       case "hook_test":
       case "hook_delete": {
@@ -3237,6 +3296,12 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
         const row = savedTimer(botSnapshotRows(read.state, "timers"), call.name);
         return row ? redactBotTimer(row) : null;
       }
+      case "hook_save": {
+        const read = await readBotSnapshot(desk);
+        if (!read.ok) return BEFORE_UNAVAILABLE;
+        const row = savedHook(botSnapshotRows(read.state, "hooks"), call);
+        return row ? redactBotHook(row) : null;
+      }
       case "hook_delete": {
         const read = await readBotSnapshot(desk);
         if (!read.ok) return BEFORE_UNAVAILABLE;
@@ -3283,6 +3348,15 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       case "highlights_preferences_save": {
         const saved = jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
         return redactHighlightsPreferences(saved);
+      }
+      case "highlights_settings_save": {
+        const saved = jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
+        return redactHighlightsSettingsSlice(saved);
+      }
+      case "thumbnail_style_save": {
+        const settings = jsonObject(await must(desk.settings, "The saved settings are not available.")()) ?? {};
+        const key = call.target === "reel" ? "reelThumbnailStyle" : "vodThumbnailStyle";
+        return redactThumbnailStyleProfile(settings[key]);
       }
       case "highlights_run_start":
         return null;
@@ -4043,8 +4117,147 @@ async function prepareHook(desk: McpReadDesk, id: string): Promise<BotPrepared> 
   return { ok: true, created: false, row: existing };
 }
 
+/** The saved hook a hook_save call names by id or by the name the bot matches, or undefined for a create. */
+function savedHook(hooks: readonly Record<string, unknown>[], call: McpHookSaveCall): Record<string, unknown> | undefined {
+  const wanted = (call.name ?? "").trim().toLowerCase();
+  return hooks.find((row) => {
+    if (call.id !== undefined && row.id === call.id) return true;
+    return wanted !== "" && typeof row.name === "string" && row.name.trim().toLowerCase() === wanted;
+  });
+}
+
+/**
+ * The server-side plan for one hook_save call: create or edit, and the full row
+ * the bot's save entry receives. An edit starts from the saved hook and changes
+ * only the fields the call provided, so its secret, keywords, and every other
+ * unprovided field survive. A create builds the app's own defaults; the bot's
+ * normalizer re-checks the name, command, and address, and it alone owns the
+ * final validation (there is no second hook validator here).
+ */
+async function prepareHookSave(desk: McpReadDesk, call: McpHookSaveCall, allowNewWebhooks = false): Promise<BotPrepared> {
+  const read = await readBotSnapshot(desk);
+  if (!read.ok) return read;
+  const hooks = botSnapshotRows(read.state, "hooks");
+  const existing = savedHook(hooks, call);
+  let prepared: BotPrepared;
+  if (existing) {
+    const row: Record<string, unknown> = { ...existing };
+    if (call.name !== undefined) row.name = call.name;
+    if (call.trigger !== undefined) row.trigger = call.trigger;
+    if (call.url !== undefined) row.url = call.url;
+    if (call.enabled !== undefined) row.enabled = call.enabled;
+    if (call.keywords !== undefined) row.keywords = [...call.keywords];
+    if (call.timeoutMs !== undefined) row.timeoutMs = call.timeoutMs;
+    if (call.cooldownSec !== undefined) row.cooldownSec = call.cooldownSec;
+    if (call.userCooldownSec !== undefined) row.userCooldownSec = call.userCooldownSec;
+    if (call.level !== undefined) row.level = call.level;
+    if (call.reply !== undefined) row.reply = call.reply;
+    if (call.allowBroadcaster !== undefined) row.allowBroadcaster = call.allowBroadcaster;
+    if (call.platforms !== undefined) row.platforms = call.platforms;
+    prepared = { ok: true, row, created: false };
+  } else {
+    if (!call.name) return { ok: false, message: "A new hook needs a name." };
+    if (!call.url) return { ok: false, message: "A new hook needs an address." };
+    const trigger = call.trigger ?? commandName(call.name);
+    if (!trigger) return { ok: false, message: "A new hook needs a command such as !ask." };
+    prepared = {
+      ok: true,
+      created: true,
+      row: {
+        ...(call.id === undefined ? {} : { id: call.id }),
+        name: call.name,
+        trigger,
+        url: call.url,
+        enabled: call.enabled ?? false,
+        keywords: call.keywords ? [...call.keywords] : [],
+        timeoutMs: call.timeoutMs ?? 5000,
+        cooldownSec: call.cooldownSec ?? 5,
+        userCooldownSec: call.userCooldownSec ?? 15,
+        level: call.level ?? "everyone",
+        reply: call.reply ?? "none",
+        allowBroadcaster: call.allowBroadcaster ?? false,
+        platforms: call.platforms ?? "all",
+      },
+    };
+  }
+  // D3: the address is judged against the addresses already in use, exactly as
+  // an actions_save webhook step is. Checked before the dialog and again at
+  // dispatch, so a saved address that vanished while the dialog was open is
+  // still refused.
+  const reuse = await hookReuseProblem(desk, hooks, prepared.row, allowNewWebhooks);
+  return reuse ? { ok: false, message: reuse } : prepared;
+}
+
+/**
+ * The D3 reuse gate for one hook_save. The address is fine when it is already
+ * in use: named by a saved rule's webhook step or by a saved hook, the same
+ * `savedWebhookUrls` set the actions gate reads, plus the hook rows this call
+ * started from. An edit that keeps the hook's own address, or names none,
+ * passes. Without the token's new-webhook allowance a genuinely new address
+ * refuses, with the same Settings remedy the actions gate names. The message
+ * never echoes the refused address.
+ */
+async function hookReuseProblem(
+  desk: McpReadDesk,
+  hooks: readonly Record<string, unknown>[],
+  row: Record<string, unknown>,
+  allowNewWebhooks: boolean,
+): Promise<string | null> {
+  if (allowNewWebhooks) return null;
+  const url = typeof row.url === "string" ? row.url.trim() : "";
+  if (!url) return null;
+  // A failed actions read leaves the set narrower, never wider: the same
+  // direction savedWebhookUrls takes for a failed bot read.
+  const actions = await readActionRules(desk);
+  const urls = await savedWebhookUrls(desk, actions.ok ? actions.rules : []);
+  for (const hook of hooks) {
+    const saved = typeof hook.url === "string" ? hook.url.trim() : "";
+    if (saved) urls.add(saved);
+  }
+  if (urls.has(url)) return null;
+  return "A hook can only reuse a web address that is already saved. Add that address to a saved rule or hook, or turn on new webhook addresses for this token in Settings. This assistant cannot introduce new web addresses.";
+}
+
+/** One thumbnail style save: the settings key it writes and the validated profile (null clears it). */
+type ThumbnailStylePrepared =
+  | { ok: true; key: "reelThumbnailStyle" | "vodThumbnailStyle"; profile: ThumbnailStyleProfile | null }
+  | { ok: false; message: string };
+
+/**
+ * Merge one thumbnail style patch over the saved profile and run the app's own
+ * sanitizer, the same one every settings write path uses. The planner already
+ * refused every path-bearing field, so a saved path can only survive from the
+ * base profile, never arrive from the caller's patch.
+ */
+async function prepareThumbnailStyleSave(desk: McpReadDesk, call: McpThumbnailStyleSaveCall): Promise<ThumbnailStylePrepared> {
+  const settings = jsonObject(await must(desk.settings, "The saved settings are not available.")()) ?? {};
+  const key = call.target === "reel" ? "reelThumbnailStyle" : "vodThumbnailStyle";
+  if (call.profile === null) return { ok: true, key, profile: null };
+  const current = jsonObject(settings[key]) as ThumbnailStyleProfile | null;
+  const profile = sanitizeThumbnailStyleProfile(call.profile, current ?? defaultThumbnailStyleProfile());
+  return { ok: true, key, profile };
+}
+
+/**
+ * The embedded lifecycle tools do not apply to a server-connected bot: those
+ * three calls would start or stop a local bot the person is not using, while
+ * the linked server keeps running. A failed link read leaves the call to the
+ * desk's own entry, which is never made when the mode is known to be server.
+ */
+async function botLifecycleRefusal(desk: McpReadDesk, call: McpCall): Promise<string | null> {
+  if (call.tool !== "bot_start" && call.tool !== "bot_stop" && call.tool !== "bot_restart") return null;
+  try {
+    const link = await desk.botLink?.();
+    return jsonObject(link)?.mode === "server"
+      ? "The embedded bot controls do not apply to a server-connected bot. Switch the bot link to embedded in the app first."
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The state-dependent check for one bot config call, or null for a tool this batch does not touch. */
-async function prepareBotCall(desk: McpReadDesk, call: McpCall): Promise<BotPrepared | null> {
+async function prepareBotCall(desk: McpReadDesk, call: McpCall, allowNewWebhooks = false): Promise<BotPrepared | null> {
   switch (call.tool) {
     case "command_save":
       return prepareCommandSave(desk, call);
@@ -4054,6 +4267,8 @@ async function prepareBotCall(desk: McpReadDesk, call: McpCall): Promise<BotPrep
       return prepareTimerSave(desk, call);
     case "timer_set_enabled":
       return prepareTimerToggle(desk, call);
+    case "hook_save":
+      return prepareHookSave(desk, call, allowNewWebhooks);
     case "hook_test":
     case "hook_delete":
       return prepareHook(desk, call.id);
@@ -4113,6 +4328,8 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
     case "timer_save":
     case "timer_set_enabled":
       return botSavedRow(value, "timers", call.name, redactBotTimer);
+    case "hook_save":
+      return botSavedHook(value, call);
     case "hook_delete":
       return null;
     case "sound_timers_save": {
@@ -4169,6 +4386,15 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
       // to the desk's own read if a desk returns a narrower shape.
       const saved = jsonObject(jsonObject(value)?.highlights) ?? jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
       return redactHighlightsPreferences(saved);
+    }
+    case "highlights_settings_save": {
+      const saved = jsonObject(jsonObject(value)?.highlights) ?? jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
+      return redactHighlightsSettingsSlice(saved);
+    }
+    case "thumbnail_style_save": {
+      const key = call.target === "reel" ? "reelThumbnailStyle" : "vodThumbnailStyle";
+      const row = jsonObject(value);
+      return redactThumbnailStyleProfile(row && Object.prototype.hasOwnProperty.call(row, key) ? row[key] : call.profile);
     }
     case "highlights_run_start":
     case "highlights_run_cancel":
@@ -4260,6 +4486,20 @@ function botSavedRow(
   return raw === undefined ? null : show(raw);
 }
 
+/** The saved hook a hook_save left behind, found by id or by the name the bot matches, or null when the snapshot does not carry it. */
+function botSavedHook(value: unknown, call: McpHookSaveCall): McpBotHookRow | null {
+  const rows = jsonObject(value)?.hooks;
+  if (!Array.isArray(rows)) return null;
+  const wanted = (call.name ?? "").trim().toLowerCase();
+  const raw = rows.find((item) => {
+    const row = jsonObject(item);
+    if (!row) return false;
+    if (call.id !== undefined && row.id === call.id) return true;
+    return wanted !== "" && typeof row.name === "string" && row.name.trim().toLowerCase() === wanted;
+  });
+  return raw === undefined ? null : redactBotHook(raw);
+}
+
 /**
  * The account the bot posts as on one platform, read from the bot snapshot
  * the desk already fetches. A platform's own card says which account is
@@ -4336,12 +4576,15 @@ async function dispatch(
   askPrepared?: AskProfilePrepared | null,
   boundPollId: string | null = null,
   duplicateVodDisclosed = false,
+  auditExport?: () => { name: string; text: string } | null,
 ): Promise<unknown> {
   // The highlights state machine, checked again immediately before dispatch:
   // a run may have changed state while the dialog was open, and the final
   // render must still find the review approved.
   const highlightsRefusal = await highlightsPreflight(desk, call);
   if (highlightsRefusal) throw new Error(highlightsRefusal);
+  const botLifecycle = await botLifecycleRefusal(desk, call);
+  if (botLifecycle) throw new Error(botLifecycle);
   switch (call.tool) {
     case "sound_timer_test":
       return must(desk.soundTimerTest, "Sound timers are still starting.")(call.id);
@@ -4452,6 +4695,23 @@ async function dispatch(
       return must(desk.actionsSetEnabled, "Actions are still starting.")(call.enabled);
     case "actions_panic":
       return must(desk.actionsPanic, "Actions are still starting.")();
+    case "bot_start":
+      return must(desk.startEmbeddedBot, "The embedded bot is not available.")();
+    case "bot_stop":
+      return must(desk.stopEmbeddedBot, "The embedded bot is not available.")();
+    case "bot_restart":
+      // Stop then start, in that order, through the same runtime entries the
+      // account desk uses. The start returns the state after both calls.
+      await must(desk.stopEmbeddedBot, "The embedded bot is not available.")();
+      return must(desk.startEmbeddedBot, "The embedded bot is not available.")();
+    case "audit_export": {
+      // The same store audit_recent reads, through the request's own audit
+      // object. No desk method is involved, and nothing is written: the
+      // service already returns the exact name and text its export button uses.
+      const exported = auditExport?.();
+      if (!exported) throw new Error("The audit log is not available.");
+      return exported;
+    }
     case "command_save": {
       const fresh = await prepareCommandSave(desk, call);
       if (!fresh.ok) throw new Error(fresh.message);
@@ -4479,6 +4739,19 @@ async function dispatch(
       const fresh = await prepareTimerToggle(desk, call);
       if (!fresh.ok) throw new Error(fresh.message);
       return must(desk.saveTimer, "The bot is not running.")(fresh.row);
+    }
+    case "hook_save": {
+      // Re-read the saved state at dispatch: the addresses the D3 reuse gate
+      // checks against may have changed while the dialog was open, and the
+      // token's new-webhook allowance may have been turned off.
+      const fresh = await prepareHookSave(desk, call, allowNewWebhooks);
+      if (!fresh.ok) throw new Error(fresh.message);
+      // A call approved as an edit must not become a create, or the other way,
+      // because the saved hook list changed while the dialog was open.
+      if (prepared && prepared.ok && prepared.created !== fresh.created) {
+        throw new Error(fresh.created ? "That hook is not saved." : "That hook is already saved.");
+      }
+      return must(desk.saveHook, "The bot is not running.")(fresh.row);
     }
     case "hook_test": {
       const fresh = await prepareHook(desk, call.id);
@@ -4684,6 +4957,14 @@ async function dispatch(
       if (call.ask !== undefined) input.ask = call.ask;
       return must(desk.saveBlockedWords, "The blocked words cannot be changed.")(input);
     }
+    case "highlights_settings_save": {
+      // The app's own settings save, the same path the UI's highlights patch
+      // lands in. Only the two non-path fields are built into the patch.
+      const highlights: Record<string, unknown> = {};
+      if (call.leadInSkipSec !== undefined) highlights.leadInSkipSec = call.leadInSkipSec;
+      if (call.autoPrepare !== undefined) highlights.autoPrepare = call.autoPrepare;
+      return must(desk.saveSettings, "The settings cannot be changed.")({ highlights });
+    }
     case "highlights_preferences_save":
       // The app's own settings save, the same path the UI's highlights patch
       // lands in. The store's merge caps and stores the text verbatim.
@@ -4777,6 +5058,11 @@ async function dispatch(
       // (rendered state, in-flight claim, reel file, connected provider) and
       // its refusals surface as they are.
       return must(desk.publishHighlightRun, "Highlights is still starting.")(call.runId);
+    case "thumbnail_style_save": {
+      const fresh = await prepareThumbnailStyleSave(desk, call);
+      if (!fresh.ok) throw new Error(fresh.message);
+      return must(desk.saveSettings, "The settings cannot be changed.")({ [fresh.key]: fresh.profile });
+    }
     case "highlights_selection_save": {
       // Resolve the ids again: the shortlist cannot change after it is written,
       // but the check is the same one the preflight ran.
@@ -4860,6 +5146,15 @@ function publicResult(call: McpCall, value: unknown): unknown {
   }
   if (call.tool === "actions_set_enabled") return { ok: true, enabled: call.enabled };
   if (call.tool === "actions_panic") return { ok: true, enabled: false };
+  if (call.tool === "bot_start" || call.tool === "bot_stop" || call.tool === "bot_restart") {
+    return { ok: true, bot: redactBot(value) };
+  }
+  if (call.tool === "audit_export") {
+    // Full fidelity on purpose: the export is the app's own stored log, and
+    // the tool's whole job is to hand that exact text to the caller.
+    const row = jsonObject(value) ?? {};
+    return { ok: true, name: typeof row.name === "string" ? row.name : "", text: typeof row.text === "string" ? row.text : "" };
+  }
   if (call.tool === "redeem_create") {
     const row = redactRedeems([value])[0];
     return row
@@ -4911,6 +5206,10 @@ function publicResult(call: McpCall, value: unknown): unknown {
   if (call.tool === "shoutout_clips_test") {
     const row = jsonObject(value);
     return { ok: true, message: scrubPublicText(typeof row?.message === "string" ? row.message : "", 160) };
+  }
+  if (call.tool === "hook_save") {
+    const hook = botSavedHook(value, call);
+    return hook ? { ok: true, hook } : { ok: true };
   }
   if (call.tool === "hook_test") {
     const row = jsonObject(value);
@@ -4982,6 +5281,21 @@ function publicResult(call: McpCall, value: unknown): unknown {
     // Content the owner's agent maintains: the saved text crosses back in
     // full, with its length, never redacted like a folder value.
     return { ok: true, aiPreferences: call.aiPreferences, characters: call.aiPreferences.length };
+  }
+  if (call.tool === "highlights_settings_save") {
+    const saved = jsonObject(jsonObject(value)?.highlights);
+    const slice = redactHighlightsSettingsSlice(saved);
+    return {
+      ok: true,
+      leadInSkipSec: saved === null ? call.leadInSkipSec ?? 0 : slice.leadInSkipSec,
+      autoPrepare: saved === null ? call.autoPrepare ?? false : slice.autoPrepare,
+    };
+  }
+  if (call.tool === "thumbnail_style_save") {
+    const key = call.target === "reel" ? "reelThumbnailStyle" : "vodThumbnailStyle";
+    const row = jsonObject(value);
+    const saved = row && Object.prototype.hasOwnProperty.call(row, key) ? row[key] : call.profile;
+    return { ok: true, target: call.target, profile: redactThumbnailStyleProfile(saved) };
   }
   if (call.tool === "highlights_run_start" || call.tool === "highlights_run_cancel" || call.tool === "highlights_run_retry" || call.tool === "highlights_compilation_start") {
     const view = redactHighlightsRun(value);
