@@ -1,12 +1,13 @@
 import { brand, readBrandEnv } from "../../../src/shared/brand.ts";
 import { configDir } from "../../../src/shared/paths.ts";
+import { resolveBotBind } from "./bind.ts";
 import { startBot } from "./index.ts";
 import { parsePublicBaseUrl, readConfiguredPublicBase } from "./public-url.ts";
 
 async function main(): Promise<void> {
   const explicitDir = readBrandEnv("BOT_DIR");
   const dir = explicitDir || configDir();
-  const host = readBrandEnv("BOT_BIND") === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1";
+  const host = resolveBotBind(readBrandEnv("BOT_BIND"));
   const explicitPort = readBrandEnv("BOT_PORT");
   const rawPublic = process.env.PUBLIC_BASE_URL || readBrandEnv("PUBLIC_BASE_URL") || readBrandEnv("BOT_PUBLIC_URL") || "";
   const publicUrl = readConfiguredPublicBase();
