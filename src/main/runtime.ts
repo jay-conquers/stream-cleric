@@ -106,6 +106,7 @@ export class Runtime extends RuntimeBot {
     botLink: () => this.botLink(),
     saveCommand: (input) => this.botSaveCommand(input),
     saveTimer: (input) => this.botSaveTimer(input),
+    saveHook: (input) => this.botSaveHook(input),
     deleteHook: (id) => this.botDeleteHook(id),
     testHook: (id) => this.botTestHook(id),
     invokeBotCommand: (input) => this.botInvokeCommand(input),

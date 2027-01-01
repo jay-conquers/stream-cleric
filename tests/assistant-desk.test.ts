@@ -51,6 +51,7 @@ function harness(patch: Partial<AssistantDeskDeps> = {}) {
     botLink: () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
     saveCommand: async (input) => input,
     saveTimer: async (input) => input,
+    saveHook: async (input) => input,
     deleteHook: async () => undefined,
     testHook: async () => ({ ok: true, status: 200, ms: 1, detail: "ok" }),
     invokeBotCommand: async () => null,

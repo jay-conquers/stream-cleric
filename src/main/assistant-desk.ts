@@ -105,6 +105,8 @@ export interface AssistantDeskDeps {
   saveCommand: (input: unknown) => Promise<unknown>;
   /** The same entry `app:bot-save-timer` reaches. */
   saveTimer: (input: unknown) => Promise<unknown>;
+  /** The same entry `app:bot-hook` reaches. */
+  saveHook: (input: unknown) => Promise<unknown>;
   /** The same entry `app:bot-delete-hook` reaches. */
   deleteHook: (id: string) => Promise<unknown>;
   /** The same entry `app:bot-test-hook` reaches. */
@@ -367,6 +369,7 @@ export class AssistantDesk {
       timerDelete: (id) => this.deps.deleteTimer(id),
       saveCommand: (input) => this.deps.saveCommand(input),
       saveTimer: (input) => this.deps.saveTimer(input),
+      saveHook: (input) => this.deps.saveHook(input),
       deleteHook: (id) => this.deps.deleteHook(id),
       testHook: (id) => this.deps.testHook(id),
       invokeBotCommand: (input) => this.deps.invokeBotCommand(input),

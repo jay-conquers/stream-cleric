@@ -267,6 +267,7 @@ export function boundDesk(read: () => McpReadDesk): McpReadDesk {
     timerDelete: (id) => forward(read().timerDelete, id),
     saveCommand: (input) => forward(read().saveCommand, input),
     saveTimer: (input) => forward(read().saveTimer, input),
+    saveHook: (input) => forward(read().saveHook, input),
     deleteHook: (id) => forward(read().deleteHook, id),
     testHook: (id) => forward(read().testHook, id),
     invokeBotCommand: (input) => forward(read().invokeBotCommand, input),

@@ -620,7 +620,7 @@ describe("mcp call policy", () => {
       ["speech", ["speech_settings_set", "ask_profiles_save", "ask_memory_clear"]],
       ["highlights", ["highlights_selection_save", "highlights_preferences_save", "highlights_propose_selection", "highlights_titles_draft", "highlights_review_approve", "highlights_review_reject", "highlights_thumbnail_choose", "highlights_proposal_submit", "highlights_proposal_revise", "highlights_export", "highlights_publish"]],
       ["overlays", ["event_alerts_save", "layouts_scene_map_set", "layouts_create", "layouts_duplicate", "layouts_rename"]],
-      ["botconfig", ["actions_save", "command_save", "command_set_enabled", "timer_save", "timer_set_enabled", "sound_timers_save"]],
+      ["botconfig", ["actions_save", "command_save", "command_set_enabled", "timer_save", "timer_set_enabled", "sound_timers_save", "hook_save"]],
       ["settings", ["volumes_set", "polls_graph_style", "settings_set"]],
       ["safety", ["blocked_terms_set"]],
     ]);

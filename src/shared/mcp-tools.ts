@@ -205,6 +205,7 @@ export const GUARDED_TOOL_NAMES = [
   "timer_save",
   "timer_set_enabled",
   "sound_timers_save",
+  "hook_save",
   "volumes_set",
   "polls_graph_style",
   "settings_set",
@@ -1961,8 +1962,8 @@ export function redactBotHook(input: unknown): McpBotHookRow | null {
   };
 }
 
-/** The five levels a saved command or hook may allow. */
-const HOOK_LEVELS: readonly UserLevel[] = ["everyone", "regular", "sub", "vip", "mod", "broadcaster"];
+/** The six levels a saved command or hook may allow. Exported so the hook planner and the redactor share one list. */
+export const HOOK_LEVELS: readonly UserLevel[] = ["everyone", "regular", "sub", "vip", "mod", "broadcaster"];
 /** The most hooks the bot keeps. Its save entry keeps the first 20. */
 const HOOK_ROWS_MAX = 20;
 /** The most keyword phrases a hook row echoes. The loader keeps the first 20. */

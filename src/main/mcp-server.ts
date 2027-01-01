@@ -78,6 +78,7 @@ import {
   type McpAuditStreamRow,
   type McpAskProfileRow,
   type McpBotCommandRow,
+  type McpBotHookRow,
   type McpBotInvokeAudit,
   type McpBotTimerRow,
   type AuditedReadToolName,
@@ -124,6 +125,7 @@ import {
   type McpCommandSaveCall,
   type McpConfirmDetail,
   type McpEventAlertsSaveCall,
+  type McpHookSaveCall,
   type McpSoundTimerSaveCall,
   type McpTimerSaveCall,
 } from "../shared/mcp-policy";
@@ -412,6 +414,8 @@ export interface McpReadDesk {
   saveCommand?(input: unknown): Promise<unknown>;
   /** Save one bot timer through the same entry the Bot page uses. The row it receives is the full merged row. */
   saveTimer?(input: unknown): Promise<unknown>;
+  /** Save one chat hook through the same entry `app:bot-hook` reaches. The row it receives is the full merged hook. */
+  saveHook?(input: unknown): Promise<unknown>;
   /** Delete one saved chat hook through the same entry the Bot page uses. */
   deleteHook?(id: string): Promise<unknown>;
   /** Send a test request to one saved chat hook through the same entry the Bot page uses. */
@@ -524,6 +528,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   volumes_set: "Set the alert volume, the shoutout volume, or both, as whole percentages.",
   shoutout_clips_test: "Play a test shoutout clip for one Twitch channel on the overlay. Viewers can see and hear it.",
   bot_command_invoke: "Run one saved bot command or built-in bot command on one platform through the bot engine, with a viewer's permissions: nothing runs that needs mod, vip, subscriber, or streamer rights, and moderation commands never run. Cooldowns apply. If the command runs, its reply posts as the account the bot is set to post as on that platform, which can be the channel's own account. Confirmed in the app unless this token opts out.",
+  hook_save: "Create or edit a saved chat hook. Only the fields provided change on an edit. The address goes through the bot's own URL check and is never returned, and a signing secret is neither accepted nor returned. Confirmed in the app unless this token opts out.",
   hook_test: "Send a test request to one saved chat hook. The reply is redacted, and no address or secret is returned.",
   hook_delete: "Delete a saved chat hook. This cannot be undone.",
   polls_start: "Start a chat poll with a question, two to eight options, and a duration. Viewers vote with !a, !b, and so on.",
@@ -2815,6 +2820,9 @@ function auditCall(call: McpCall): McpCall {
   // lines are blank in the kept call even though the planner accepted them.
   if (call.tool === "command_save" && call.response !== undefined) return { ...call, response: "" };
   if (call.tool === "timer_save" && call.messages !== undefined) return { ...call, messages: [] };
+  // A hook's address is the one URL this tool carries and the audit never
+  // keeps it: the hook row before and after already names the hook without it.
+  if (call.tool === "hook_save" && call.url !== undefined) return { ...call, url: "" };
   // An Ask profile's two web addresses are blank in the kept call for the same
   // reason a step's address is: the value is the caller's, and the record's
   // before and after rows already say set or not set without it.
@@ -2925,6 +2933,11 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
         // out, and the sentence then says the bot posts as its own account.
         const account = postingAccount(await desk.bot(), call.platform);
         return account ? { postingAccount: account } : {};
+      }
+      case "hook_save": {
+        const prepared = await prepareHookSave(desk, call);
+        if (!prepared.ok) return { name: call.name ?? "" };
+        return { name: String(prepared.row.name ?? call.name ?? ""), created: prepared.created };
       }
       case "hook_test":
       case "hook_delete": {
@@ -3236,6 +3249,12 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
         if (!read.ok) return BEFORE_UNAVAILABLE;
         const row = savedTimer(botSnapshotRows(read.state, "timers"), call.name);
         return row ? redactBotTimer(row) : null;
+      }
+      case "hook_save": {
+        const read = await readBotSnapshot(desk);
+        if (!read.ok) return BEFORE_UNAVAILABLE;
+        const row = savedHook(botSnapshotRows(read.state, "hooks"), call);
+        return row ? redactBotHook(row) : null;
       }
       case "hook_delete": {
         const read = await readBotSnapshot(desk);
@@ -4043,6 +4062,69 @@ async function prepareHook(desk: McpReadDesk, id: string): Promise<BotPrepared> 
   return { ok: true, created: false, row: existing };
 }
 
+/** The saved hook a hook_save call names by id or by the name the bot matches, or undefined for a create. */
+function savedHook(hooks: readonly Record<string, unknown>[], call: McpHookSaveCall): Record<string, unknown> | undefined {
+  const wanted = (call.name ?? "").trim().toLowerCase();
+  return hooks.find((row) => {
+    if (call.id !== undefined && row.id === call.id) return true;
+    return wanted !== "" && typeof row.name === "string" && row.name.trim().toLowerCase() === wanted;
+  });
+}
+
+/**
+ * The server-side plan for one hook_save call: create or edit, and the full row
+ * the bot's save entry receives. An edit starts from the saved hook and changes
+ * only the fields the call provided, so its secret, keywords, and every other
+ * unprovided field survive. A create builds the app's own defaults; the bot's
+ * normalizer re-checks the name, command, and address, and it alone owns the
+ * final validation (there is no second hook validator here).
+ */
+async function prepareHookSave(desk: McpReadDesk, call: McpHookSaveCall): Promise<BotPrepared> {
+  const read = await readBotSnapshot(desk);
+  if (!read.ok) return read;
+  const hooks = botSnapshotRows(read.state, "hooks");
+  const existing = savedHook(hooks, call);
+  if (existing) {
+    const row: Record<string, unknown> = { ...existing };
+    if (call.name !== undefined) row.name = call.name;
+    if (call.trigger !== undefined) row.trigger = call.trigger;
+    if (call.url !== undefined) row.url = call.url;
+    if (call.enabled !== undefined) row.enabled = call.enabled;
+    if (call.keywords !== undefined) row.keywords = [...call.keywords];
+    if (call.timeoutMs !== undefined) row.timeoutMs = call.timeoutMs;
+    if (call.cooldownSec !== undefined) row.cooldownSec = call.cooldownSec;
+    if (call.userCooldownSec !== undefined) row.userCooldownSec = call.userCooldownSec;
+    if (call.level !== undefined) row.level = call.level;
+    if (call.reply !== undefined) row.reply = call.reply;
+    if (call.allowBroadcaster !== undefined) row.allowBroadcaster = call.allowBroadcaster;
+    if (call.platforms !== undefined) row.platforms = call.platforms;
+    return { ok: true, row, created: false };
+  }
+  if (!call.name) return { ok: false, message: "A new hook needs a name." };
+  if (!call.url) return { ok: false, message: "A new hook needs an address." };
+  const trigger = call.trigger ?? commandName(call.name);
+  if (!trigger) return { ok: false, message: "A new hook needs a command such as !ask." };
+  return {
+    ok: true,
+    created: true,
+    row: {
+      ...(call.id === undefined ? {} : { id: call.id }),
+      name: call.name,
+      trigger,
+      url: call.url,
+      enabled: call.enabled ?? false,
+      keywords: call.keywords ? [...call.keywords] : [],
+      timeoutMs: call.timeoutMs ?? 5000,
+      cooldownSec: call.cooldownSec ?? 5,
+      userCooldownSec: call.userCooldownSec ?? 15,
+      level: call.level ?? "everyone",
+      reply: call.reply ?? "none",
+      allowBroadcaster: call.allowBroadcaster ?? false,
+      platforms: call.platforms ?? "all",
+    },
+  };
+}
+
 /** The state-dependent check for one bot config call, or null for a tool this batch does not touch. */
 async function prepareBotCall(desk: McpReadDesk, call: McpCall): Promise<BotPrepared | null> {
   switch (call.tool) {
@@ -4054,6 +4136,8 @@ async function prepareBotCall(desk: McpReadDesk, call: McpCall): Promise<BotPrep
       return prepareTimerSave(desk, call);
     case "timer_set_enabled":
       return prepareTimerToggle(desk, call);
+    case "hook_save":
+      return prepareHookSave(desk, call);
     case "hook_test":
     case "hook_delete":
       return prepareHook(desk, call.id);
@@ -4113,6 +4197,8 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
     case "timer_save":
     case "timer_set_enabled":
       return botSavedRow(value, "timers", call.name, redactBotTimer);
+    case "hook_save":
+      return botSavedHook(value, call);
     case "hook_delete":
       return null;
     case "sound_timers_save": {
@@ -4258,6 +4344,20 @@ function botSavedRow(
     return typeof row?.name === "string" && row.name.toLowerCase() === wanted;
   });
   return raw === undefined ? null : show(raw);
+}
+
+/** The saved hook a hook_save left behind, found by id or by the name the bot matches, or null when the snapshot does not carry it. */
+function botSavedHook(value: unknown, call: McpHookSaveCall): McpBotHookRow | null {
+  const rows = jsonObject(value)?.hooks;
+  if (!Array.isArray(rows)) return null;
+  const wanted = (call.name ?? "").trim().toLowerCase();
+  const raw = rows.find((item) => {
+    const row = jsonObject(item);
+    if (!row) return false;
+    if (call.id !== undefined && row.id === call.id) return true;
+    return wanted !== "" && typeof row.name === "string" && row.name.trim().toLowerCase() === wanted;
+  });
+  return raw === undefined ? null : redactBotHook(raw);
 }
 
 /**
@@ -4479,6 +4579,16 @@ async function dispatch(
       const fresh = await prepareTimerToggle(desk, call);
       if (!fresh.ok) throw new Error(fresh.message);
       return must(desk.saveTimer, "The bot is not running.")(fresh.row);
+    }
+    case "hook_save": {
+      const fresh = await prepareHookSave(desk, call);
+      if (!fresh.ok) throw new Error(fresh.message);
+      // A call approved as an edit must not become a create, or the other way,
+      // because the saved hook list changed while the dialog was open.
+      if (prepared && prepared.ok && prepared.created !== fresh.created) {
+        throw new Error(fresh.created ? "That hook is not saved." : "That hook is already saved.");
+      }
+      return must(desk.saveHook, "The bot is not running.")(fresh.row);
     }
     case "hook_test": {
       const fresh = await prepareHook(desk, call.id);
@@ -4911,6 +5021,10 @@ function publicResult(call: McpCall, value: unknown): unknown {
   if (call.tool === "shoutout_clips_test") {
     const row = jsonObject(value);
     return { ok: true, message: scrubPublicText(typeof row?.message === "string" ? row.message : "", 160) };
+  }
+  if (call.tool === "hook_save") {
+    const hook = botSavedHook(value, call);
+    return hook ? { ok: true, hook } : { ok: true };
   }
   if (call.tool === "hook_test") {
     const row = jsonObject(value);

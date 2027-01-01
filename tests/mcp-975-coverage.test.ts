@@ -1,0 +1,225 @@
+import http from "node:http";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "../src/main/mcp-server";
+import { McpAudit } from "../src/main/mcp-audit";
+import { McpStore } from "../src/main/mcp-store";
+import { OverlayServer } from "../src/main/server";
+import { confirmSentence, planMcpCall } from "../src/shared/mcp-policy";
+import { tempDir } from "./helpers/tmp";
+import { testAuth } from "./helpers/overlay-auth";
+
+/**
+ * #975 bounded MCP coverage.
+ *
+ * One harness for the five sub-builds: a real McpStore and audit ring, an
+ * OverlayServer with the real /mcp route, and a desk that is either a small
+ * fake or the real SettingsStore where persistence must be proven. Guarded
+ * calls run with the category grants they need and Act without asking, so the
+ * test exercises the planner, dispatch, result redaction, and persistence
+ * without a dialog.
+ */
+
+const servers: OverlayServer[] = [];
+
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((server) => server.stop()));
+});
+
+function baseDesk(over: Partial<McpReadDesk> = {}): McpReadDesk {
+  const desk: Partial<McpReadDesk> = {
+    status: async () => ({
+      platforms: {
+        twitch: { enabled: true, loggedIn: true, login: "ace", live: false },
+        youtube: { enabled: false, loggedIn: false, login: null, live: false },
+        kick: { enabled: false, loggedIn: false, login: null, live: false },
+      },
+      obs: { connected: false },
+      bot: { placement: "in-process" },
+    }),
+    liveValues: async () => ({}),
+    events: async () => [],
+    chat: async () => [],
+    layouts: async () => ({ layouts: [], scenes: [] }),
+    actions: async () => ({ rules: [] }),
+    redeems: async () => [],
+    soundTimers: async () => [],
+    tts: async () => ({ mode: "builtin", paused: false, queueLength: 0 }),
+    bot: async () => ({ commands: [], timers: [], hooks: [] }),
+    botLink: () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
+    polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
+    audit: async () => [],
+    ...over,
+  };
+  return desk as McpReadDesk;
+}
+
+async function start(options: {
+  read: McpReadDesk;
+  grants?: { botconfig?: boolean; highlights?: boolean; safety?: boolean };
+  confirm?: McpConfirmer;
+}): Promise<{ port: number; token: string; store: McpStore; audit: McpAudit; dir: string }> {
+  const dir = tempDir("cleric-mcp-975-");
+  const store = new McpStore(dir);
+  await store.setEnabled(true);
+  const created = await store.create("Cursor");
+  const tokenId = store.state().tokens[0]?.id ?? "";
+  await store.setGrants(tokenId, {
+    botconfig: options.grants?.botconfig === true,
+    highlights: options.grants?.highlights === true,
+    safety: options.grants?.safety === true,
+  });
+  await store.setOptOut(tokenId, { actWithoutAsking: true });
+  const audit = new McpAudit(dir);
+  const log = { info: () => undefined, warn: () => undefined, error: () => undefined } as unknown as ConstructorParameters<typeof OverlayServer>[1];
+  const server = new OverlayServer(() => [], log, { auth: testAuth() });
+  servers.push(server);
+  syncMcpRoute(server, true, createMcpRouteHandler({
+    desk: options.read,
+    tokens: () => store.records(),
+    log,
+    version: "0.48.1",
+    confirm: options.confirm ?? (async () => "allow"),
+    audit,
+  }));
+  const port = await server.start(0);
+  return { port, token: created.secret, store, audit, dir };
+}
+
+function parseBody(body: string): unknown {
+  const trimmed = body.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return JSON.parse(trimmed) as unknown;
+  const data = trimmed.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("");
+  return JSON.parse(data) as unknown;
+}
+
+function toolText(body: unknown): string {
+  const result = body as { result?: { content?: { text?: string }[]; isError?: boolean }; error?: { message?: string } };
+  return result.result?.content?.[0]?.text ?? result.error?.message ?? JSON.stringify(body);
+}
+
+async function callTool(started: Awaited<ReturnType<typeof start>>, name: string, args: unknown = {}): Promise<{ text: string; isError: boolean }> {
+  const payload = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+  const response = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = http.request({
+      hostname: "127.0.0.1",
+      port: started.port,
+      method: "POST",
+      path: "/mcp",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${started.token}`,
+      },
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+    });
+    req.on("error", reject);
+    req.write(payload);
+    req.end();
+  });
+  expect(response.status).toBe(200);
+  const body = parseBody(response.body) as { result?: { isError?: boolean } };
+  return { text: toolText(body), isError: body.result?.isError === true };
+}
+
+/* ---- 4a: hook_save ---- */
+
+describe("4a hook_save", () => {
+  it("plans a create with the app's hook fields and a partial edit by id", () => {
+    const planned = planMcpCall("hook_save", {
+      name: "reader",
+      trigger: "ask",
+      url: "https://hooks.example/in",
+      keywords: ["hey bot"],
+      enabled: true,
+      level: "sub",
+      reply: "chat",
+      allowBroadcaster: true,
+      platforms: "all",
+      timeoutMs: 5000,
+      cooldownSec: 5,
+      userCooldownSec: 15,
+    });
+    expect(planned.ok).toBe(true);
+    if (planned.ok) {
+      expect(planned.call).toEqual({
+        tool: "hook_save",
+        name: "reader",
+        trigger: "ask",
+        url: "https://hooks.example/in",
+        keywords: ["hey bot"],
+        enabled: true,
+        level: "sub",
+        reply: "chat",
+        allowBroadcaster: true,
+        platforms: "all",
+        timeoutMs: 5000,
+        cooldownSec: 5,
+        userCooldownSec: 15,
+      });
+    }
+
+    const edit = planMcpCall("hook_save", { id: "hook-1", enabled: false });
+    expect(edit.ok && edit.call).toEqual({ tool: "hook_save", id: "hook-1", enabled: false });
+  });
+
+  it("refuses a bad level, a bad address, and extra keys", () => {
+    expect(planMcpCall("hook_save", { name: "reader", trigger: "ask", url: "https://hooks.example/in", level: "owner" }).ok).toBe(false);
+    expect(planMcpCall("hook_save", { name: "reader", trigger: "ask", url: "http://evil.example/in" }).ok).toBe(false);
+    expect(planMcpCall("hook_save", { name: "reader", trigger: "ask", url: "https://hooks.example/in", extra: true }).ok).toBe(false);
+    // The secret field is refused: this surface does not write a presence-only secret.
+    expect(planMcpCall("hook_save", { name: "reader", trigger: "ask", url: "https://hooks.example/in", secret: "abc" }).ok).toBe(false);
+  });
+
+  it("saves through the desk, returns the redacted hook, and keeps the address and secret out of the result and audit", async () => {
+    const saveHook = vi.fn(async (input: unknown) => {
+      const row = input as Record<string, unknown>;
+      return { hooks: [{ id: row.id ?? "reader", name: row.name, trigger: row.trigger, url: row.url, secret: "super-secret" }] };
+    });
+    const started = await start({ read: baseDesk({ saveHook }), grants: { botconfig: true } });
+    const reply = await callTool(started, "hook_save", {
+      id: "reader",
+      name: "reader",
+      trigger: "ask",
+      url: "https://hooks.example/in?token=hidden",
+      enabled: true,
+    });
+
+    expect(reply.isError).toBe(false);
+    expect(saveHook).toHaveBeenCalledTimes(1);
+    expect(reply.text).toContain('"id":"reader"');
+    expect(reply.text).toContain('"name":"reader"');
+    expect(reply.text).not.toContain("hooks.example");
+    expect(reply.text).not.toContain("hidden");
+    expect(reply.text).not.toContain("super-secret");
+
+    const entry = started.audit.recent().find((item) => item.tool === "hook_save");
+    expect(entry?.result).toBe("ok");
+    expect(JSON.stringify(entry)).not.toContain("hooks.example");
+    expect(JSON.stringify(entry)).not.toContain("super-secret");
+    expect(entry?.args).toMatchObject({ tool: "hook_save", url: "", name: "reader" });
+  });
+
+  it("names the hook and whether it is a create or an edit in the confirm sentence", () => {
+    const create = confirmSentence("Cursor", { tool: "hook_save", name: "reader", trigger: "ask", url: "https://hooks.example/in" }, "", { name: "reader", created: true });
+    expect(create).toContain("create hook \"reader\"");
+    const edit = confirmSentence("Cursor", { tool: "hook_save", name: "reader" }, "", { name: "reader", created: false });
+    expect(edit).toContain("save changes to hook \"reader\"");
+  });
+
+  it("requires a saved address on create and merges an edit from the saved row", async () => {
+    const savedHook = { id: "reader", name: "reader", trigger: "ask", url: "https://hooks.example/in", enabled: false, level: "everyone", keywords: [] };
+    const saveHook = vi.fn(async (input: unknown) => ({ hooks: [{ ...(input as Record<string, unknown>), url: "https://hooks.example/in", secret: "s" }] }));
+    const started = await start({ read: baseDesk({ bot: async () => ({ hooks: [savedHook] }), saveHook }), grants: { botconfig: true } });
+
+    const edit = await callTool(started, "hook_save", { id: "reader", enabled: true });
+    expect(edit.isError).toBe(false);
+    expect(saveHook.mock.calls[0]?.[0]).toMatchObject({ id: "reader", name: "reader", trigger: "ask", url: "https://hooks.example/in", enabled: true });
+
+    const missing = await callTool(started, "hook_save", { name: "new hook", trigger: "ask" });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toMatch(/address/i);
+  });
+});

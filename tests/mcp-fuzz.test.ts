@@ -84,6 +84,7 @@ const VALID_RAW: Record<string, string> = {
   event_alerts_test: `{"id":"follow"}`,
   volumes_set: `{"alertVolume":50}`,
   shoutout_clips_test: `{"login":"someone"}`,
+  hook_save: `{"name":"reader","trigger":"ask","url":"https://hooks.example/in"}`,
   hook_test: `{"id":"hook-1"}`,
   hook_delete: `{"id":"hook-1"}`,
   bot_command_invoke: `{"platform":"twitch","command":"hi"}`,
@@ -264,6 +265,7 @@ describe("mcp fuzz enumeration sanity", () => {
       "highlights_thumbnail_generate",
       "highlights_titles_draft",
       "hook_delete",
+      "hook_save",
       "hook_test",
       "layout_show",
       "layouts_create",
@@ -367,6 +369,10 @@ describe("extra, case-variant, refused and __proto__ keys", () => {
     const refusedKeys = ["url", "path", "secret", "token", "steps", "rule", "file", "filePath", "authorization", "URL", "Path", "Token"];
     for (const tool of WRITE_TOOLS) {
       for (const key of refusedKeys) {
+        // #975: hook_save is the one tool whose job is to set a hook's address,
+        // so `url` is its own field. A signing secret is still refused, and
+        // every other refused key keeps its floor here.
+        if (tool === "hook_save" && key.toLowerCase() === "url") continue;
         expectRefused(tool, withMember(VALID_RAW[tool] ?? "{}", `${JSON.stringify(key)}:"x"`));
       }
     }

@@ -25,6 +25,7 @@ import type { PlatformTarget, TimerMode, UserLevel } from "./bot-model";
 import {
   ASK_TOOL_NAMES,
   GUARDED_TOOL_NAMES,
+  HOOK_LEVELS,
   LIVE_TOOL_NAMES,
   LOCAL_TOOL_NAMES,
   MCP_CATEGORY_QUERY_MAX,
@@ -74,6 +75,7 @@ import { APPEARANCES } from "./appearance";
 import { NOTICE_KINDS } from "./feed-toggles";
 import { DASHBOARD_PANELS } from "./dashboard";
 import { PLATFORM_CATALOG } from "./platform/selection";
+import { checkHookUrl, redactHookUrl, webhookUrlProblem } from "./hook-url";
 import type { FilterWord } from "./bot-model";
 
 export const MCP_CONFIRM_MS = 60_000;
@@ -174,6 +176,7 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   command_set_enabled: "botconfig",
   timer_save: "botconfig",
   timer_set_enabled: "botconfig",
+  hook_save: "botconfig",
   sound_timers_save: "botconfig",
   sound_timers_delete: "deletes",
   event_alerts_save: "overlays",
@@ -340,6 +343,7 @@ export type McpCall =
   | { tool: "shoutout_clips_test"; login: string }
   | { tool: "command_set_enabled"; name: string; enabled: boolean }
   | { tool: "timer_set_enabled"; name: string; enabled: boolean }
+  | McpHookSaveCall
   | { tool: "hook_test"; id: string }
   | { tool: "hook_delete"; id: string }
   | { tool: "bot_command_invoke"; platform: PlatformName; command: string; args?: string }
@@ -413,6 +417,30 @@ export interface McpCommandSaveCall {
   keywords?: string[];
   /** When true this command is a counter, not a text command. An edit that omits it keeps the saved flag. */
   counter?: boolean;
+  platforms?: PlatformTarget;
+}
+
+/**
+ * One saved chat hook to create or edit. The same partial-merge discipline as
+ * command_save: an edit starts from the saved row and changes only the fields
+ * provided. A create needs a name, a trigger, and an address. The address is
+ * the only URL this tool carries; a signing secret is not a field at all, so
+ * this surface never writes a presence-only secret.
+ */
+export interface McpHookSaveCall {
+  tool: "hook_save";
+  id?: string;
+  name?: string;
+  trigger?: string;
+  url?: string;
+  enabled?: boolean;
+  keywords?: string[];
+  timeoutMs?: number;
+  cooldownSec?: number;
+  userCooldownSec?: number;
+  level?: UserLevel;
+  reply?: "none" | "chat";
+  allowBroadcaster?: boolean;
   platforms?: PlatformTarget;
 }
 
@@ -1020,6 +1048,7 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   // The bot's saves carry reply text and timer lines. They refuse a URL or a
   // path inside that text, which the flat screen only checks at the top level.
   if (name === "command_save") return planCommandSave(row);
+  if (name === "hook_save") return planHookSave(row);
   if (name === "timer_save") return planTimerSave(row);
   if (name === "sound_timers_save") return planSoundTimerSave(row);
   if (name === "event_alerts_save") return planEventAlertsSave(row);
@@ -1399,6 +1428,17 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     }
     case "shoutout_clips_test":
       return `${who} wants to play a test shoutout clip for ${scrubPublicText(call.login, 25)}.`;
+    case "hook_save": {
+      const name = scrubPublicText(detail?.name ?? call.name ?? "", 80) || "a hook";
+      const trigger = call.trigger ? ` for the command "!${scrubPublicText(call.trigger, 40)}"` : "";
+      // The address host and path are shown so the person approving sees where
+      // chat will be sent. A query string is stripped by redactHookUrl, and the
+      // audit's summary scrub removes the address from the stored record.
+      const address = call.url ? ` The hook sends chat to ${redactHookUrl(call.url)}.` : "";
+      return detail?.created === false
+        ? `${who} wants to save changes to hook "${name}"${trigger}.${address}`
+        : `${who} wants to create hook "${name}"${trigger}.${address}`;
+    }
     case "hook_test":
       return `${who} wants to test the hook "${displayOrId(detail?.name, call.id)}".`;
     case "bot_command_invoke": {
@@ -3172,6 +3212,117 @@ function planCommandSave(row: Record<string, unknown>): ActionPlan {
     fields.platforms = parsed.value;
   }
   return { ok: true, call: { tool: "command_save", name, ...fields } };
+}
+
+/** The keys hook_save accepts. `secret` is deliberately absent: this surface never writes a presence-only secret. */
+const HOOK_SAVE_KEYS = [
+  "id",
+  "name",
+  "trigger",
+  "url",
+  "enabled",
+  "keywords",
+  "timeoutMs",
+  "cooldownSec",
+  "userCooldownSec",
+  "level",
+  "reply",
+  "allowBroadcaster",
+  "platforms",
+] as const;
+
+/**
+ * One saved chat hook to create or edit. Shape only: the server decides create
+ * versus edit from the saved hooks by id or name, exactly as the bot's own save
+ * entry does. The address is checked by the same shared URL rule the bot's
+ * normalizer calls, so the planner cannot accept what the save would refuse.
+ * The level uses the shared HOOK_LEVELS list, and no second hook validator is
+ * written here. A create's required name, trigger, and address are left for
+ * the server to judge against the saved list.
+ */
+function planHookSave(row: Record<string, unknown>): ActionPlan {
+  for (const key of Object.keys(row)) {
+    if (!(HOOK_SAVE_KEYS as readonly string[]).includes(key)) return refusedAction();
+  }
+  const fields: Partial<McpHookSaveCall> = {};
+  if (row.id !== undefined) {
+    const id = safeId(row.id);
+    if (id === "refused") return refusedAction();
+    if (id) fields.id = id;
+  }
+  if (row.name !== undefined) {
+    const name = hookName(row.name);
+    if (name === "refused") return refusedAction();
+    if (!name) return incompleteAction("Every hook needs a name.");
+    fields.name = name;
+  }
+  if (row.trigger !== undefined) {
+    const trigger = actionCommand(row.trigger);
+    if (trigger === "refused") return refusedAction();
+    if (!trigger) return incompleteAction("Every hook needs a command such as !ask.");
+    fields.trigger = trigger;
+  }
+  if (row.url !== undefined) {
+    if (typeof row.url !== "string") return refusedAction();
+    const problem = webhookUrlProblem(row.url);
+    if (problem) return incompleteAction(problem);
+    fields.url = checkHookUrl(row.url);
+  }
+  if (row.enabled !== undefined) {
+    if (typeof row.enabled !== "boolean") return refusedAction();
+    fields.enabled = row.enabled;
+  }
+  if (row.allowBroadcaster !== undefined) {
+    if (typeof row.allowBroadcaster !== "boolean") return refusedAction();
+    fields.allowBroadcaster = row.allowBroadcaster;
+  }
+  if (row.reply !== undefined) {
+    if (row.reply !== "none" && row.reply !== "chat") return incompleteAction("Choose whether the hook replies in chat or not.");
+    fields.reply = row.reply;
+  }
+  if (row.keywords !== undefined) {
+    const parsed = botKeywords(row.keywords);
+    if (!parsed.ok) return parsed;
+    fields.keywords = parsed.values;
+  }
+  const timeout = row.timeoutMs;
+  if (timeout !== undefined) {
+    const parsed = botWholeNumber(timeout, 500, 15_000, "Enter a timeout from 500 to 15,000 milliseconds.");
+    if (!parsed.ok) return parsed;
+    fields.timeoutMs = parsed.value;
+  }
+  for (const key of ["cooldownSec", "userCooldownSec"] as const) {
+    if (row[key] === undefined) continue;
+    const parsed = botWholeNumber(row[key], 0, BOT_COOLDOWN_MAX, "Enter a cooldown from 0 to 86,400 seconds.");
+    if (!parsed.ok) return parsed;
+    fields[key] = parsed.value;
+  }
+  if (row.level !== undefined) {
+    if (typeof row.level !== "string" || !(HOOK_LEVELS as readonly string[]).includes(row.level)) {
+      return incompleteAction("Choose a level: everyone, regular, sub, vip, mod, or broadcaster.");
+    }
+    fields.level = row.level as UserLevel;
+  }
+  if (row.platforms !== undefined) {
+    const parsed = botPlatform(row.platforms);
+    if (!parsed.ok) return parsed;
+    fields.platforms = parsed.value;
+  }
+  return { ok: true, call: { tool: "hook_save", ...fields } };
+}
+
+/**
+ * A hook's display name under the bot's own `cleanName` rule: trimmed, one
+ * space between words, 40 characters. A URL or path shape is refused because
+ * the name reaches the confirm sentence and the audit.
+ */
+function hookName(value: unknown): string {
+  if (typeof value !== "string") return "refused";
+  const raw = stripControl(value).trim().replace(/\s+/g, " ");
+  if (!raw) return "";
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return "refused";
+  if (Array.from(raw).length > 40) return "refused";
+  return scrubPublicText(raw, 40);
 }
 
 /**
