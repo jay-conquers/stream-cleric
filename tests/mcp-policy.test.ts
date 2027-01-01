@@ -527,6 +527,31 @@ describe("mcp call policy", () => {
     expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, "ask_reply")).toBe(false);
   });
 
+  it("registers highlights_publish under the highlights grant, the way highlights_export is", () => {
+    // #974: the publish door is a guarded highlights tool. Its class, category,
+    // visibility, and confirmation all come from this registration, not from
+    // the server.
+    expect(GUARDED_TOOL_NAMES).toContain("highlights_publish");
+    expect(toolClass("highlights_publish")).toBe("guarded");
+    expect(toolCategory("highlights_publish")).toBe("highlights");
+    expect(rateBucket("highlights_publish")).toBe("guarded");
+    expect(visibleToolNames(defaultMcpGrants())).not.toContain("highlights_publish");
+    expect(visibleToolNames({ ...defaultMcpGrants(), highlights: true })).toContain("highlights_publish");
+    // The call shape is one run id, like export, and nothing else crosses.
+    const planned = planMcpCall("highlights_publish", { runId: "run-1" });
+    expect(planned).toEqual({ ok: true, call: { tool: "highlights_publish", runId: "run-1" } });
+    if (planned.ok) {
+      expect(confirmSentence("Cursor", planned.call, "", { name: "stream.mp4" }))
+        .toBe("Cursor wants to publish the highlights run \"stream.mp4\" to YouTube. The video posts publicly on your channel.");
+    }
+    // Confirmation policy is the category's: asked by default, skipped by this
+    // category's opt-out or by Act without asking, and untouched by others.
+    expect(confirmationSkipped(defaultMcpOptOut(), "highlights_publish")).toBe(false);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), highlights: true }, "highlights_publish")).toBe(true);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, "highlights_publish")).toBe(true);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), moderation: true }, "highlights_publish")).toBe(false);
+  });
+
   it("lets a moderation opt-out skip a ban and still confirm chat", () => {
     const optOut = { ...defaultMcpOptOut(), moderation: true };
     expect(confirmationSkipped(optOut, "moderate_ban")).toBe(true);
@@ -593,7 +618,7 @@ describe("mcp call policy", () => {
       ["channel", ["stream_update", "chat_send_self", "redeem_create", "redeem_update"]],
       ["deletes", ["redeem_delete", "command_delete", "timer_delete", "actions_delete", "hook_delete", "sound_timers_delete", "layouts_delete", "ask_profiles_delete", "highlights_run_discard", "highlights_pool_remove"]],
       ["speech", ["speech_settings_set", "ask_profiles_save", "ask_memory_clear"]],
-      ["highlights", ["highlights_selection_save", "highlights_preferences_save", "highlights_propose_selection", "highlights_titles_draft", "highlights_review_approve", "highlights_review_reject", "highlights_thumbnail_choose", "highlights_proposal_submit", "highlights_proposal_revise", "highlights_export"]],
+      ["highlights", ["highlights_selection_save", "highlights_preferences_save", "highlights_propose_selection", "highlights_titles_draft", "highlights_review_approve", "highlights_review_reject", "highlights_thumbnail_choose", "highlights_proposal_submit", "highlights_proposal_revise", "highlights_export", "highlights_publish"]],
       ["overlays", ["event_alerts_save", "layouts_scene_map_set", "layouts_create", "layouts_duplicate", "layouts_rename"]],
       ["botconfig", ["actions_save", "command_save", "command_set_enabled", "timer_save", "timer_set_enabled", "sound_timers_save"]],
       ["settings", ["volumes_set", "polls_graph_style", "settings_set"]],

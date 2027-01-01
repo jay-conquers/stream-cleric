@@ -193,6 +193,7 @@ export const GUARDED_TOOL_NAMES = [
   "highlights_proposal_submit",
   "highlights_proposal_revise",
   "highlights_export",
+  "highlights_publish",
   "event_alerts_save",
   "layouts_scene_map_set",
   "layouts_create",

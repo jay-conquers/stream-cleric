@@ -395,7 +395,9 @@ describe("mcp category flags", () => {
       "timeout",
       "delete",
       "unban",
-      "toggle Shield",
+      // #974 dropped the connective "toggle" before Shield to make room for
+      // publish; the Shield power is still named by its own word.
+      "Shield",
       "polls",
       "webhooks",
       "opt-in",
@@ -430,6 +432,7 @@ describe("mcp category flags", () => {
       "approve",
       "reject",
       "export",
+      "publish",
       "picks/titles",
       "no confirmation",
     ];
@@ -441,13 +444,27 @@ describe("mcp category flags", () => {
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant.")).toBe(true);
   });
 
-  it("keeps the P3-3 catalog counts: 38 reads, 8 local, 31 live, and 48 guarded", () => {
+  it("keeps the catalog counts: 38 reads, 8 local, 31 live, and 49 guarded", () => {
     expect(READ_TOOL_NAMES).toHaveLength(38);
     expect(LOCAL_TOOL_NAMES).toHaveLength(8);
     expect(LIVE_TOOL_NAMES).toHaveLength(31);
-    expect(GUARDED_TOOL_NAMES).toHaveLength(48);
-    // 125 across the four classes, plus the two Ask-session tools.
-    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(125);
+    expect(GUARDED_TOOL_NAMES).toHaveLength(49);
+    // 126 across the four classes, plus the two Ask-session tools.
+    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(126);
+  });
+
+  it("states the same catalog counts in the README and the design doc as the code holds", () => {
+    // #974: a new tool moves the class lists, so the two documents that state
+    // the totals must move with them. The expected strings are built from the
+    // lists, so adding a tool without updating either document fails here.
+    const readme = fs.readFileSync("README.md", "utf8");
+    expect(readme).toContain(
+      `${READ_TOOL_NAMES.length} read, ${LOCAL_TOOL_NAMES.length} local, ${LIVE_TOOL_NAMES.length} live, and ${GUARDED_TOOL_NAMES.length} guarded tools`,
+    );
+    const design = fs.readFileSync("docs/design/mcp-server.md", "utf8");
+    expect(design).toContain(
+      `**${READ_TOOL_NAMES.length} Read, ${LOCAL_TOOL_NAMES.length} Local, ${LIVE_TOOL_NAMES.length} Live, and ${GUARDED_TOOL_NAMES.length} Guarded — ${READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length} in all**`,
+    );
   });
 
   it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {

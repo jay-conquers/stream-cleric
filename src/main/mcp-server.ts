@@ -563,6 +563,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   highlights_proposal_submit: "Submit picks or titles for a highlights run as the person's agent, for a step the run is parked waiting on. Read the full transcript with highlights_transcript_read and submit spans by start, end, and reason; on a run with a shortlist you may instead pick moments by candidate id in play order. Give titles and thumbnail lines as text, which is scrubbed and cut to the lengths the reel keeps. The same validation as a model draft applies: 30–90 seconds is a guide, never a rejection. The proposal records the agent as its author, and the person still reviews and approves it in the app. Confirmed in the app unless this token opts out.",
   highlights_proposal_revise: "Replace the picks or titles submitted for a highlights run by the person's agent, while the review is still a draft and that step is still set to the agent. The same validation applies. It refuses over a model's draft or a reassigned step. Confirmed in the app unless this token opts out.",
   highlights_export: "Copy a rendered highlights run's bundle — its reel, the thumbnails that exist, and a title-options file — into the export folder saved in the app. The folder is never an argument and is not reported back. Confirmed in the app unless this token opts out.",
+  highlights_publish: "Publish a highlights run: upload its rendered reel to YouTube through your own connected account and apply the VOD title and thumbnails you chose. Only a rendered run can be published, and the video posts publicly. Confirmed in the app unless this token opts out.",
   highlights_pool_save: "Save a highlights run's current picks to the compilation pool, tagged with the collection ids given. Re-saving a run that already has saved moments replaces them and deletes their copied media, which needs the deletes permission. Confirmed in the app unless this token opts out.",
   highlights_pool_remove: "Remove one saved moment or one named collection from the compilation pool. Removing a moment deletes its copied media; removing a collection keeps the moments and makes them unsorted. This cannot be undone.",
   highlights_compilation_start: "Assemble a compilation from saved moments in the pool, by their entry ids. A moment whose media is unavailable refuses the whole assembly. Confirmed in the app unless this token opts out.",
@@ -3115,7 +3116,8 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
       case "highlights_review_approve":
       case "highlights_review_reject":
       case "highlights_thumbnail_generate":
-      case "highlights_export": {
+      case "highlights_export":
+      case "highlights_publish": {
         const prepared = await readHighlightRun(desk, call.runId);
         return prepared.ok ? { name: prepared.run.sourceName } : {};
       }
@@ -3303,7 +3305,8 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       case "highlights_review_approve":
       case "highlights_review_reject":
       case "highlights_thumbnail_generate":
-      case "highlights_thumbnail_choose": {
+      case "highlights_thumbnail_choose":
+      case "highlights_publish": {
         const prepared = await readHighlightReview(desk, call.runId);
         return prepared.ok ? highlightsReviewAudit(prepared.review) : BEFORE_UNAVAILABLE;
       }
@@ -4193,6 +4196,12 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
       const prepared = await readHighlightReview(desk, call.runId);
       return prepared.ok ? highlightsExportAudit(prepared.review, jsonObject(value)?.bundleName) : null;
     }
+    case "highlights_publish": {
+      // The publish moves the review to `published`. The service answers with
+      // the review view it wrote, so the after row is that view and the before
+      // row above is the state it left.
+      return highlightsReviewAudit(jsonObject(value)?.review);
+    }
     case "highlights_selection_save":
       return { runId: call.runId, pickIds: call.candidateIds };
     case "highlights_propose_selection": {
@@ -4763,6 +4772,11 @@ async function dispatch(
       return must(desk.chooseHighlightsThumbnail, "Highlights is still starting.")(call.runId, call.option);
     case "highlights_export":
       return must(desk.exportHighlightRun, "Highlights is still starting.")(call.runId);
+    case "highlights_publish":
+      // No state check here on purpose: `publishRun` owns every precondition
+      // (rendered state, in-flight claim, reel file, connected provider) and
+      // its refusals surface as they are.
+      return must(desk.publishHighlightRun, "Highlights is still starting.")(call.runId);
     case "highlights_selection_save": {
       // Resolve the ids again: the shortlist cannot change after it is written,
       // but the check is the same one the preflight ran.
@@ -5022,6 +5036,26 @@ function publicResult(call: McpCall, value: unknown): unknown {
     // the plain folder name crosses; the destination never does.
     const bundleName = highlightsBundleName(jsonObject(value)?.bundleName);
     return bundleName ? { ok: true, bundleName } : { ok: true };
+  }
+  if (call.tool === "highlights_publish") {
+    // The service answers with the review it published, plus any note about a
+    // part of the publish it could not finish: a thumbnail that did not set, a
+    // VOD title it skipped, or metadata it kept from an earlier attempt. The
+    // review crosses redacted and each note scrubbed, so a partial failure the
+    // app would show is never a silent success here.
+    const row = jsonObject(value) ?? {};
+    const review = jsonObject(row.review) ? redactHighlightsReview(row.review) : undefined;
+    const note = (input: unknown): string | undefined => scrubPublicText(typeof input === "string" ? input : "", 300) || undefined;
+    const thumbnailError = note(row.thumbnailError);
+    const metadataNote = note(row.metadataNote);
+    const vodTitleNote = note(row.vodTitleNote);
+    return {
+      ok: true,
+      ...(review ? { review } : {}),
+      ...(thumbnailError ? { thumbnailError } : {}),
+      ...(metadataNote ? { metadataNote } : {}),
+      ...(vodTitleNote ? { vodTitleNote } : {}),
+    };
   }
   return { ok: true };
 }
