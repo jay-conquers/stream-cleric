@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.49.0
+
+Dec 31, 2026. The Assistants release. An assistant connected over MCP can now publish a finished highlights run to YouTube, with the highlights permission switched on for its token and the usual in-app confirmation before anything posts. Assistants can also save webhooks, start, stop, and restart the bot, read and change highlights settings such as the lead-in skip and auto-prepare, read and change the Reel and VOD thumbnail style profiles, and export the assistant audit log; the catalog stands at 134 tools, and the standing limits hold: no assistant can administer its own access, and file paths inside thumbnail profiles never cross to the assistant. Token housekeeping gets safer: two tokens can no longer share a name, creating one confirms plainly what happened and shows the secret once with its name attached, and every token line carries a short ID so older tokens can be told apart. The Assistants settings panel itself is fixed too: token cards lay out in a single column again instead of spilling past the edge of the window.
+
 ## 0.48.1
 
 Dec 30, 2026. A patch of fixes from the Dec 30 stream test. Publishing a highlights reel now also applies the title to the source VOD, instead of titling only the reel and leaving the VOD under its stream title. A compilation's review now shows only the clips you picked for it — the full candidate list no longer crowds the review, so what you see is exactly what renders. The thumbnail designer splits into two style profiles, one for the Reel and one for the VOD, and each publish path honors its own. And the chat moderation menu behaves near the bottom of the window: it opens on-screen with every action reachable, long usernames truncate instead of spilling out, and the platform label stays inside the box. The release also clears new high-severity advisories in two bundled dependencies (js-yaml and ws) that were published the same day: the first release run's dependency audit caught them and stopped the build, the patched versions are pinned in, and no audit rule was relaxed to ship.
