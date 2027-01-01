@@ -540,7 +540,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   volumes_set: "Set the alert volume, the shoutout volume, or both, as whole percentages.",
   shoutout_clips_test: "Play a test shoutout clip for one Twitch channel on the overlay. Viewers can see and hear it.",
   bot_command_invoke: "Run one saved bot command or built-in bot command on one platform through the bot engine, with a viewer's permissions: nothing runs that needs mod, vip, subscriber, or streamer rights, and moderation commands never run. Cooldowns apply. If the command runs, its reply posts as the account the bot is set to post as on that platform, which can be the channel's own account. Confirmed in the app unless this token opts out.",
-  hook_save: "Create or edit a saved chat hook. Only the fields provided change on an edit. The address goes through the bot's own URL check and is never returned, and a signing secret is neither accepted nor returned. Confirmed in the app unless this token opts out.",
+  hook_save: "Create or edit a saved chat hook. Only the fields provided change on an edit. Its address can only reuse one already saved in a saved rule or hook; turn on new webhook addresses for this token in Settings to allow a new one. The address goes through the bot's own URL check and is never returned, and a signing secret is neither accepted nor returned. Confirmed in the app unless this token opts out.",
   hook_test: "Send a test request to one saved chat hook. The reply is redacted, and no address or secret is returned.",
   hook_delete: "Delete a saved chat hook. This cannot be undone.",
   polls_start: "Start a chat poll with a question, two to eight options, and a duration. Viewers vote with !a, !b, and so on.",
@@ -2667,9 +2667,10 @@ async function runWriteInner(desk: McpReadDesk, ctx: McpRequestContext, call: Mc
   }
   // A bot config call is checked the same way: the command, timer, or hook
   // exists when it must, a create has room and a reply, and the create-versus-
-  // edit choice is made from the saved rows. The same check runs again at
+  // edit choice is made from the saved rows. A hook's address passes the same
+  // D3 reuse gate an action step's goes through. The same check runs again at
   // dispatch, against the state the dialog left behind.
-  const botPrepared = await prepareBotCall(desk, call);
+  const botPrepared = await prepareBotCall(desk, call, allowNewWebhooks());
   if (botPrepared && !botPrepared.ok) {
     await ctx.audit?.record(writeRecord(ctx, call, botPrepared.message, { result: "error", confirm: "none" }));
     return fail(botPrepared.message);
@@ -2980,7 +2981,7 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
         return account ? { postingAccount: account } : {};
       }
       case "hook_save": {
-        const prepared = await prepareHookSave(desk, call);
+        const prepared = await prepareHookSave(desk, call, allowNewWebhooks);
         if (!prepared.ok) return { name: call.name ?? "" };
         return { name: String(prepared.row.name ?? call.name ?? ""), created: prepared.created };
       }
@@ -4133,11 +4134,12 @@ function savedHook(hooks: readonly Record<string, unknown>[], call: McpHookSaveC
  * normalizer re-checks the name, command, and address, and it alone owns the
  * final validation (there is no second hook validator here).
  */
-async function prepareHookSave(desk: McpReadDesk, call: McpHookSaveCall): Promise<BotPrepared> {
+async function prepareHookSave(desk: McpReadDesk, call: McpHookSaveCall, allowNewWebhooks = false): Promise<BotPrepared> {
   const read = await readBotSnapshot(desk);
   if (!read.ok) return read;
   const hooks = botSnapshotRows(read.state, "hooks");
   const existing = savedHook(hooks, call);
+  let prepared: BotPrepared;
   if (existing) {
     const row: Record<string, unknown> = { ...existing };
     if (call.name !== undefined) row.name = call.name;
@@ -4152,31 +4154,68 @@ async function prepareHookSave(desk: McpReadDesk, call: McpHookSaveCall): Promis
     if (call.reply !== undefined) row.reply = call.reply;
     if (call.allowBroadcaster !== undefined) row.allowBroadcaster = call.allowBroadcaster;
     if (call.platforms !== undefined) row.platforms = call.platforms;
-    return { ok: true, row, created: false };
+    prepared = { ok: true, row, created: false };
+  } else {
+    if (!call.name) return { ok: false, message: "A new hook needs a name." };
+    if (!call.url) return { ok: false, message: "A new hook needs an address." };
+    const trigger = call.trigger ?? commandName(call.name);
+    if (!trigger) return { ok: false, message: "A new hook needs a command such as !ask." };
+    prepared = {
+      ok: true,
+      created: true,
+      row: {
+        ...(call.id === undefined ? {} : { id: call.id }),
+        name: call.name,
+        trigger,
+        url: call.url,
+        enabled: call.enabled ?? false,
+        keywords: call.keywords ? [...call.keywords] : [],
+        timeoutMs: call.timeoutMs ?? 5000,
+        cooldownSec: call.cooldownSec ?? 5,
+        userCooldownSec: call.userCooldownSec ?? 15,
+        level: call.level ?? "everyone",
+        reply: call.reply ?? "none",
+        allowBroadcaster: call.allowBroadcaster ?? false,
+        platforms: call.platforms ?? "all",
+      },
+    };
   }
-  if (!call.name) return { ok: false, message: "A new hook needs a name." };
-  if (!call.url) return { ok: false, message: "A new hook needs an address." };
-  const trigger = call.trigger ?? commandName(call.name);
-  if (!trigger) return { ok: false, message: "A new hook needs a command such as !ask." };
-  return {
-    ok: true,
-    created: true,
-    row: {
-      ...(call.id === undefined ? {} : { id: call.id }),
-      name: call.name,
-      trigger,
-      url: call.url,
-      enabled: call.enabled ?? false,
-      keywords: call.keywords ? [...call.keywords] : [],
-      timeoutMs: call.timeoutMs ?? 5000,
-      cooldownSec: call.cooldownSec ?? 5,
-      userCooldownSec: call.userCooldownSec ?? 15,
-      level: call.level ?? "everyone",
-      reply: call.reply ?? "none",
-      allowBroadcaster: call.allowBroadcaster ?? false,
-      platforms: call.platforms ?? "all",
-    },
-  };
+  // D3: the address is judged against the addresses already in use, exactly as
+  // an actions_save webhook step is. Checked before the dialog and again at
+  // dispatch, so a saved address that vanished while the dialog was open is
+  // still refused.
+  const reuse = await hookReuseProblem(desk, hooks, prepared.row, allowNewWebhooks);
+  return reuse ? { ok: false, message: reuse } : prepared;
+}
+
+/**
+ * The D3 reuse gate for one hook_save. The address is fine when it is already
+ * in use: named by a saved rule's webhook step or by a saved hook, the same
+ * `savedWebhookUrls` set the actions gate reads, plus the hook rows this call
+ * started from. An edit that keeps the hook's own address, or names none,
+ * passes. Without the token's new-webhook allowance a genuinely new address
+ * refuses, with the same Settings remedy the actions gate names. The message
+ * never echoes the refused address.
+ */
+async function hookReuseProblem(
+  desk: McpReadDesk,
+  hooks: readonly Record<string, unknown>[],
+  row: Record<string, unknown>,
+  allowNewWebhooks: boolean,
+): Promise<string | null> {
+  if (allowNewWebhooks) return null;
+  const url = typeof row.url === "string" ? row.url.trim() : "";
+  if (!url) return null;
+  // A failed actions read leaves the set narrower, never wider: the same
+  // direction savedWebhookUrls takes for a failed bot read.
+  const actions = await readActionRules(desk);
+  const urls = await savedWebhookUrls(desk, actions.ok ? actions.rules : []);
+  for (const hook of hooks) {
+    const saved = typeof hook.url === "string" ? hook.url.trim() : "";
+    if (saved) urls.add(saved);
+  }
+  if (urls.has(url)) return null;
+  return "A hook can only reuse a web address that is already saved. Add that address to a saved rule or hook, or turn on new webhook addresses for this token in Settings. This assistant cannot introduce new web addresses.";
 }
 
 /** One thumbnail style save: the settings key it writes and the validated profile (null clears it). */
@@ -4218,7 +4257,7 @@ async function botLifecycleRefusal(desk: McpReadDesk, call: McpCall): Promise<st
 }
 
 /** The state-dependent check for one bot config call, or null for a tool this batch does not touch. */
-async function prepareBotCall(desk: McpReadDesk, call: McpCall): Promise<BotPrepared | null> {
+async function prepareBotCall(desk: McpReadDesk, call: McpCall, allowNewWebhooks = false): Promise<BotPrepared | null> {
   switch (call.tool) {
     case "command_save":
       return prepareCommandSave(desk, call);
@@ -4229,7 +4268,7 @@ async function prepareBotCall(desk: McpReadDesk, call: McpCall): Promise<BotPrep
     case "timer_set_enabled":
       return prepareTimerToggle(desk, call);
     case "hook_save":
-      return prepareHookSave(desk, call);
+      return prepareHookSave(desk, call, allowNewWebhooks);
     case "hook_test":
     case "hook_delete":
       return prepareHook(desk, call.id);
@@ -4702,7 +4741,10 @@ async function dispatch(
       return must(desk.saveTimer, "The bot is not running.")(fresh.row);
     }
     case "hook_save": {
-      const fresh = await prepareHookSave(desk, call);
+      // Re-read the saved state at dispatch: the addresses the D3 reuse gate
+      // checks against may have changed while the dialog was open, and the
+      // token's new-webhook allowance may have been turned off.
+      const fresh = await prepareHookSave(desk, call, allowNewWebhooks);
       if (!fresh.ok) throw new Error(fresh.message);
       // A call approved as an edit must not become a create, or the other way,
       // because the saved hook list changed while the dialog was open.

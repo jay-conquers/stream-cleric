@@ -383,11 +383,17 @@ describe("extra, case-variant, refused and __proto__ keys", () => {
       for (const key of refusedKeys) {
         // #975: hook_save is the one tool whose job is to set a hook's address,
         // so `url` is its own field. A signing secret is still refused, and
-        // every other refused key keeps its floor here.
+        // every other refused key keeps its floor here. The field itself is not
+        // free: the server's D3 reuse gate judges the address against the
+        // addresses already in use, exactly as it does for an action step.
         if (tool === "hook_save" && key.toLowerCase() === "url") continue;
         expectRefused(tool, withMember(VALID_RAW[tool] ?? "{}", `${JSON.stringify(key)}:"x"`));
       }
     }
+    // The exception is a field, not a hole: hook_save's own address plans, and
+    // the server then judges it with the D3 reuse gate before the dialog and
+    // again at dispatch.
+    expect(planMcpCall("hook_save", { name: "reader", trigger: "ask", url: "https://hooks.example/in" }).ok).toBe(true);
     for (const key of refusedKeys) {
       expectRefused(
         "stream_update",

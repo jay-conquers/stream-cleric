@@ -65,6 +65,8 @@ async function start(options: {
   read: McpReadDesk;
   grants?: { botconfig?: boolean; highlights?: boolean; safety?: boolean; settings?: boolean };
   confirm?: McpConfirmer;
+  /** Defaults on so the harness exercises the planner and dispatch without a dialog. */
+  actWithoutAsking?: boolean;
 }): Promise<{ port: number; token: string; store: McpStore; audit: McpAudit; dir: string }> {
   const dir = tempDir("cleric-mcp-975-");
   const store = new McpStore(dir);
@@ -77,7 +79,7 @@ async function start(options: {
     safety: options.grants?.safety === true,
     settings: options.grants?.settings === true,
   });
-  await store.setOptOut(tokenId, { actWithoutAsking: true });
+  if (options.actWithoutAsking !== false) await store.setOptOut(tokenId, { actWithoutAsking: true });
   const audit = new McpAudit(dir);
   const log = { info: () => undefined, warn: () => undefined, error: () => undefined } as unknown as ConstructorParameters<typeof OverlayServer>[1];
   const server = new OverlayServer(() => [], log, { auth: testAuth() });
@@ -188,6 +190,9 @@ describe("4a hook_save", () => {
       return { hooks: [{ id: row.id ?? "reader", name: row.name, trigger: row.trigger, url: row.url, secret: "super-secret" }] };
     });
     const started = await start({ read: baseDesk({ saveHook }), grants: { botconfig: true } });
+    // This call names a brand-new address, so the D3 gate needs the token's
+    // own allowance on. The gate itself is covered in its own block below.
+    await started.store.setAllow(started.store.state().tokens[0]?.id ?? "", { allowNewWebhooks: true });
     const reply = await callTool(started, "hook_save", {
       id: "reader",
       name: "reader",
@@ -230,6 +235,89 @@ describe("4a hook_save", () => {
     const missing = await callTool(started, "hook_save", { name: "new hook", trigger: "ask" });
     expect(missing.isError).toBe(true);
     expect(missing.text).toMatch(/address/i);
+  });
+});
+
+/* ---- 4a: hook_save D3 reuse gate ---- */
+
+describe("4a hook_save D3 reuse gate", () => {
+  const savedAddress = "https://hooks.example/saved";
+  const newAddress = "https://hooks.example/brand-new";
+  const savedHook = { id: "reader", name: "reader", trigger: "ask", url: savedAddress, enabled: false, level: "everyone", keywords: [] };
+  const hooksOnly = async () => ({ hooks: [savedHook] });
+
+  it("refuses a create at a brand-new address with no opt-in, before the dialog and without saving", async () => {
+    const saveHook = vi.fn(async (input: unknown) => ({ hooks: [input] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: baseDesk({ bot: hooksOnly, saveHook }), grants: { botconfig: true }, confirm, actWithoutAsking: false });
+
+    const reply = await callTool(started, "hook_save", { name: "brand new", trigger: "brandnew", url: newAddress });
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toContain("A hook can only reuse a web address that is already saved.");
+    expect(reply.text).toContain("turn on new webhook addresses for this token in Settings");
+    expect(reply.text).not.toContain("hooks.example");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(saveHook).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "hook_save", result: "error", confirm: "none" });
+  });
+
+  it("allows a create that reuses the address a saved hook already uses", async () => {
+    const saveHook = vi.fn(async (input: unknown) => ({ hooks: [input] }));
+    const started = await start({ read: baseDesk({ bot: hooksOnly, saveHook }), grants: { botconfig: true } });
+
+    const reply = await callTool(started, "hook_save", { name: "second reader", trigger: "secondreader", url: savedAddress });
+    expect(reply.isError).toBe(false);
+    expect(saveHook).toHaveBeenCalledTimes(1);
+    expect(saveHook.mock.calls[0]?.[0]).toMatchObject({ name: "second reader", url: savedAddress });
+  });
+
+  it("allows an edit that keeps the hook's own address and refuses an edit that repoints it at a new one", async () => {
+    const saveHook = vi.fn(async (input: unknown) => ({ hooks: [input] }));
+    const started = await start({ read: baseDesk({ bot: hooksOnly, saveHook }), grants: { botconfig: true } });
+
+    const kept = await callTool(started, "hook_save", { id: "reader", url: savedAddress, enabled: true });
+    expect(kept.isError).toBe(false);
+    expect(saveHook.mock.calls[0]?.[0]).toMatchObject({ id: "reader", url: savedAddress, enabled: true });
+
+    saveHook.mockClear();
+    const repointed = await callTool(started, "hook_save", { id: "reader", url: newAddress });
+    expect(repointed.isError).toBe(true);
+    expect(repointed.text).toContain("A hook can only reuse a web address that is already saved.");
+    expect(repointed.text).not.toContain("hooks.example");
+    expect(saveHook).not.toHaveBeenCalled();
+  });
+
+  it("allows a create at a new address when the token may use new webhook addresses", async () => {
+    const saveHook = vi.fn(async (input: unknown) => ({ hooks: [input] }));
+    const started = await start({ read: baseDesk({ bot: hooksOnly, saveHook }), grants: { botconfig: true } });
+    await started.store.setAllow(started.store.state().tokens[0]?.id ?? "", { allowNewWebhooks: true });
+
+    const reply = await callTool(started, "hook_save", { name: "brand new", trigger: "brandnew", url: newAddress });
+    expect(reply.isError).toBe(false);
+    expect(saveHook).toHaveBeenCalledTimes(1);
+    expect(saveHook.mock.calls[0]?.[0]).toMatchObject({ name: "brand new", url: newAddress });
+  });
+
+  it("re-checks the reuse set at dispatch and refuses when the address left it while the dialog was open", async () => {
+    let state: Record<string, unknown> = { hooks: [savedHook] };
+    const saveHook = vi.fn(async (input: unknown) => ({ hooks: [input] }));
+    const confirm = vi.fn<McpConfirmer>(async () => {
+      state = { hooks: [] };
+      return "allow";
+    });
+    const started = await start({
+      read: baseDesk({ bot: async () => state, saveHook }),
+      grants: { botconfig: true },
+      confirm,
+      actWithoutAsking: false,
+    });
+
+    const reply = await callTool(started, "hook_save", { name: "second reader", trigger: "secondreader", url: savedAddress });
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toContain("A hook can only reuse a web address that is already saved.");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(saveHook).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "hook_save", result: "error", confirm: "allowed" });
   });
 });
 
