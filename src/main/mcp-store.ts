@@ -76,6 +76,13 @@ export class McpStore {
     const name = cleanLabel(label);
     if (!name) throw new Error("Type a label for this assistant.");
     if (this.data.tokens.length >= MCP_TOKEN_CAP) throw new Error("Revoke a token before adding another.");
+    // One name, one token. Two live tokens sharing a name cannot be told
+    // apart on the card or in the audit, so a grant edited onto the wrong one
+    // is a real mistake. The comparison is on the cleaned label and ignores
+    // case, which is the way a person reads the two as the same name.
+    if (this.data.tokens.some((token) => sameName(token.label, name))) {
+      throw new Error(`A token named "${name}" already exists. Revoke it or pick a different name.`);
+    }
     const secret = randomBytes(32).toString("base64url");
     const record: McpTokenRecord = {
       id: randomUUID(),
@@ -274,6 +281,15 @@ function flags<T extends Record<string, boolean>>(patch: Partial<T>): Partial<T>
 function cleanLabel(label: string): string {
   const cleaned = label.replace(/[\u0000-\u001f\u007f]/g, "").trim();
   return [...cleaned].slice(0, MCP_LABEL_MAX).join("").trim();
+}
+
+/**
+ * Whether two token labels are the same name. Both sides are already cleaned
+ * when this is asked on create; the case is folded because a person reads
+ * "Muse" and "muse" as one name, and the card shows them the same way.
+ */
+function sameName(left: string, right: string): boolean {
+  return left.toLowerCase() === right.toLowerCase();
 }
 
 function readMcpFile(input: unknown): McpFile {

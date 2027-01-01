@@ -52,6 +52,9 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
   const [label, setLabel] = useState("");
   const [newExpiry, setNewExpiry] = useState("never");
   const [secret, setSecret] = useState("");
+  // The name of the token the reveal is showing. It is what the reveal says was
+  // made, and it goes when Done dismisses the reveal.
+  const [createdLabel, setCreatedLabel] = useState("");
   const [copiedConfig, setCopiedConfig] = useState(false);
   const [clientInfo, setClientInfo] = useState<{ port: number; shimPath: string } | null>(null);
   const { busy, error, run } = useAsyncAction("Could not update the assistant token.");
@@ -190,14 +193,16 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
             if (!bridge) return;
             const known = new Set(state.tokens.map((token) => token.id));
             const next = await bridge.mcpGenerate(label);
+            // Generate takes only a label, so a duration chosen here is applied to the new token right after.
+            const created = next.state.tokens.find((token) => !known.has(token.id));
             // The secret is shown first. It is shown this once, whatever happens to the expiry after it.
             setState(next.state);
             setSecret(next.secret);
-            setLabel("");
+            // The reveal names what was made, from the label the desk kept for it. The typed
+            // name stays in the box too, so a token that was made does not read as a failure.
+            setCreatedLabel(created?.label ?? label);
             setNewExpiry("never");
-            // Generate takes only a label, so a duration chosen here is applied to the new token right after.
             const duration = expiryDuration(newExpiry);
-            const created = next.state.tokens.find((token) => !known.has(token.id));
             if (duration === null || !created) return;
             setState(await bridge.mcpSetExpiry(created.id, Date.now() + duration));
           });
@@ -207,7 +212,7 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
       </button>
       {secret ? (
         <div data-testid="settings-mcp-reveal">
-          <p className="count">Copy this token now. It will not be shown again.</p>
+          <p className="count">{revealNote(createdLabel)}</p>
           <input
             id="settings-mcp-secret"
             data-testid="settings-mcp-secret"
@@ -223,7 +228,11 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
             type="button"
             className="ghost"
             data-testid="settings-mcp-done"
-            onClick={() => setSecret("")}
+            onClick={() => {
+              setSecret("");
+              setCreatedLabel("");
+              setLabel("");
+            }}
           >
             Done
           </button>
@@ -261,7 +270,7 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                     Revoke
                   </button>
                 </div>
-                <p className="count" data-testid={`settings-mcp-last-used-${token.id}`}>{tokenTimes(token, now)}</p>
+                <p className="count" data-testid={`settings-mcp-last-used-${token.id}`}>{tokenTimesLine(token, now)}</p>
                 <ExpiryControl
                   id={`settings-mcp-expiry-${token.id}`}
                   value={expiryChoice(token.expiresAt, now)}
@@ -641,6 +650,28 @@ function tokenTimes(token: McpPublicToken, now: number): string {
   const line = token.createdAt > 0 ? `Created ${localTime(token.createdAt)} · ${used}` : used;
   if (typeof token.expiresAt !== "number" || !Number.isFinite(token.expiresAt) || token.expiresAt <= 0) return line;
   return token.expiresAt <= now ? `${line} · Expired` : `${line} · Expires ${localTime(token.expiresAt)}`;
+}
+
+/**
+ * The token's times line, then the short fragment of its id. A token made
+ * before names had to be unique can share its name with another, and the
+ * fragment is what tells the two cards apart at a glance. The fragment shows
+ * even when the times line has nothing on it.
+ */
+function tokenTimesLine(token: McpPublicToken, now: number): string {
+  const times = tokenTimes(token, now);
+  const fragment = `#${token.id.slice(0, 8)}`;
+  return times ? `${times} · ${fragment}` : fragment;
+}
+
+/**
+ * What the reveal says: the token it made, by the name the desk kept for it,
+ * and then the one warning that the secret is shown this once. A reveal with
+ * no name to show (which the screen does not open) keeps the warning alone.
+ */
+function revealNote(label: string): string {
+  const warning = "Copy this token now. It will not be shown again.";
+  return label ? `Token "${label}" created. ${warning}` : warning;
 }
 
 /** A time in ms as this computer shows it: the date and the time of day. */
