@@ -4,6 +4,7 @@ import { brand, readBrandEnv } from "../../../src/shared/brand.ts";
 import { LOOPBACK_APPROVAL_MESSAGE } from "../../../src/shared/platform/connection-clarity.ts";
 import { secretsMatch } from "../../../src/shared/kick/signature.ts";
 import { redact, redactError } from "../../../src/shared/redact.ts";
+import { formatUrlAuthority } from "./bind.ts";
 import { DomainError } from "./errors.ts";
 import { IMPORT_BODY_LIMIT } from "./import-limits.ts";
 import { classifyIp } from "./hook-guard.ts";
@@ -617,8 +618,9 @@ function jsonContentType(req: http.IncomingMessage): boolean {
 
 function requestTarget(req: http.IncomingMessage, host: string): URL {
   const raw = req.url ?? "/";
-  if (!raw.startsWith("/") || raw.startsWith("//")) return new URL("/invalid", `http://${host}`);
-  return new URL(raw, `http://${host}`);
+  const authority = formatUrlAuthority(host);
+  if (!raw.startsWith("/") || raw.startsWith("//")) return new URL("/invalid", `http://${authority}`);
+  return new URL(raw, `http://${authority}`);
 }
 
 function authorizedLocal(req: http.IncomingMessage, apiKey: string): boolean {

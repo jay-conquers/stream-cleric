@@ -16,3 +16,13 @@ export function resolveBotBind(raw: string | undefined): string {
   const requested = raw?.trim();
   return requested && isIP(requested) ? requested : "127.0.0.1";
 }
+
+/**
+ * Format a bind host as a URL authority. IPv6 literals need brackets in
+ * a URL ("http://[::]:4788"); hostnames and IPv4 literals pass through.
+ * The portal builds request URLs from its bind host, and an unbracketed
+ * "::" makes every one of them throw "Invalid URL".
+ */
+export function formatUrlAuthority(host: string): string {
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+}
