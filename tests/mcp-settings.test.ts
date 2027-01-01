@@ -701,11 +701,11 @@ describe("assistant token categories", () => {
     const line = () => host?.querySelector("[data-testid='settings-mcp-last-used-tok-1']")?.textContent;
 
     await mount(token({ lastUsedAt: null }));
-    expect(line()).toBe(`Created ${shown(1)} · Never`);
+    expect(line()).toBe(`Created ${shown(1)} · Never · #tok-1`);
 
     const used = 1_700_000_000_000;
     await mount(token({ lastUsedAt: used }));
-    expect(line()).toBe(`Created ${shown(1)} · Last used ${shown(used)}`);
+    expect(line()).toBe(`Created ${shown(1)} · Last used ${shown(used)} · #tok-1`);
   });
 
   it("says when a token expires on its date line, or that it has expired, and nothing at all with no expiry", async () => {
@@ -715,10 +715,10 @@ describe("assistant token categories", () => {
 
     const ahead = Date.now() + 30 * day;
     await mount(token({ expiresAt: ahead }));
-    expect(line()).toBe(`Created ${shown(1)} · Never · Expires ${shown(ahead)}`);
+    expect(line()).toBe(`Created ${shown(1)} · Never · Expires ${shown(ahead)} · #tok-1`);
 
     await mount(token({ expiresAt: Date.now() - day }));
-    expect(line()).toBe(`Created ${shown(1)} · Never · Expired`);
+    expect(line()).toBe(`Created ${shown(1)} · Never · Expired · #tok-1`);
   });
 
   it("reads a token as expired once the clock passes its expiry while the screen is open", async () => {
@@ -908,5 +908,149 @@ describe("assistant token categories", () => {
     await generateClick();
     expect(shown()).toBe(secret);
     expect(host?.textContent).toContain("The expiry could not be saved.");
+  });
+});
+
+describe("assistant token creation feedback", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+  /** What the desk refuses Generate with, or empty when it accepts. */
+  let refusal = "";
+  const secret = "shown-once-token-value";
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    refusal = "";
+    delete window.streamCleric;
+  });
+
+  /** A live token as the desk publishes one. */
+  function saved(id: string, label: string, over: Partial<McpPublicToken> = {}): McpPublicToken {
+    return {
+      id,
+      label,
+      createdAt: 1,
+      grants: defaultMcpGrants(),
+      optOut: defaultMcpOptOut(),
+      lastUsedAt: null,
+      expiresAt: null,
+      allowChatAsSelf: false,
+      allowNewWebhooks: false,
+      ...over,
+    };
+  }
+
+  /** Mount the panel on these tokens. Each Generate the desk accepts appends one token with a fresh id. */
+  async function mount(tokens: McpPublicToken[] = []): Promise<void> {
+    let state: McpPublicState = { enabled: true, tokens };
+    let made = 0;
+    window.streamCleric = {
+      mcpState: async () => state,
+      mcpSetEnabled: async () => state,
+      mcpGenerate: async (label: string) => {
+        if (refusal) throw new Error(refusal);
+        made += 1;
+        state = { ...state, tokens: [...state.tokens, saved(`tok-new-${made}`, label)] };
+        return { secret, state };
+      },
+      mcpRevoke: async () => state,
+      mcpSetGrants: async () => state,
+      mcpSetOptOut: async () => state,
+      mcpAudit: async () => [],
+      mcpAuditClear: async () => [],
+    } as unknown as StreamClericApi;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(McpSettings, { overlayPort: 4777 }));
+    });
+  }
+
+  const name = () => host?.querySelector<HTMLInputElement>("#settings-mcp-label");
+  const reveal = () => host?.querySelector("[data-testid='settings-mcp-reveal']");
+  const shown = () => host?.querySelector<HTMLInputElement>("[data-testid='settings-mcp-secret']")?.value;
+  const type = (text: string) => act(async () => {
+    const input = name();
+    if (!input) return;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const generate = () => act(async () => {
+    host?.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-generate']")?.click();
+  });
+  const done = () => act(async () => {
+    host?.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-done']")?.click();
+  });
+
+  it("names the token it made in the reveal, above the secret, and keeps the typed name until Done", async () => {
+    await mount();
+    await type("Muse");
+    await generate();
+
+    // The reveal says what was made, in the panel's own copy, before it shows the secret.
+    expect(reveal()).toBeTruthy();
+    const note = reveal()?.firstElementChild;
+    expect(note?.textContent).toBe('Token "Muse" created. Copy this token now. It will not be shown again.');
+    expect(shown()).toBe(secret);
+    // The typed name stays in the box, so the panel does not look like the Generate failed.
+    expect(name()?.value).toBe("Muse");
+
+    await done();
+    // Done clears the secret, the created name, and the Name box.
+    expect(reveal()).toBeNull();
+    expect(shown()).toBeUndefined();
+    expect(name()?.value).toBe("");
+    expect(host?.textContent).not.toContain('Token "Muse" created.');
+    expect(host?.textContent).not.toContain(secret);
+  });
+
+  it("names the second token it made after the first one was dismissed", async () => {
+    await mount();
+    await type("Muse");
+    await generate();
+    await done();
+    await type("Muse editor");
+    await generate();
+    expect(reveal()?.firstElementChild?.textContent).toBe('Token "Muse editor" created. Copy this token now. It will not be shown again.');
+    expect(name()?.value).toBe("Muse editor");
+    await done();
+    expect(name()?.value).toBe("");
+  });
+
+  it("shows a duplicate name's refusal on the error line, with no reveal and the typed name still in the box", async () => {
+    await mount([saved("tok-1", "Muse")]);
+    refusal = 'A token named "Muse" already exists. Revoke it or pick a different name.';
+    await type("Muse");
+    await generate();
+    // No reveal opened, the secret is nowhere, and the name the person typed is still there to edit.
+    expect(reveal()).toBeNull();
+    expect(shown()).toBeUndefined();
+    expect(name()?.value).toBe("Muse");
+    expect(host?.textContent).toContain(refusal);
+  });
+
+  it("tells two tokens of one name apart by a short id fragment on the times line", async () => {
+    const before = new Date(1).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+    const first = "1d4f4495-1111-4111-8111-111111111111";
+    const second = "be990011-2222-4222-8222-222222222222";
+    // A file written before names had to be unique: two live tokens both called Muse.
+    await mount([saved(first, "Muse"), saved(second, "Muse")]);
+    const line = (id: string) => host?.querySelector(`[data-testid='settings-mcp-last-used-${id}']`)?.textContent;
+    expect(line(first)).toBe(`Created ${before} · Never · #1d4f4495`);
+    expect(line(second)).toBe(`Created ${before} · Never · #be990011`);
+    // Both names still read as they were saved; the fragment is what tells the rows apart.
+    expect([...(host?.querySelectorAll(".mcp-token-head > span") ?? [])].map((span) => span.textContent)).toEqual(["Muse", "Muse"]);
+  });
+
+  it("shows the id fragment on a row even when it has no time to show", async () => {
+    await mount([saved("1d4f4495-1111-4111-8111-111111111111", "Muse", { createdAt: 0 })]);
+    const line = host?.querySelector("[data-testid='settings-mcp-last-used-1d4f4495-1111-4111-8111-111111111111']")?.textContent;
+    // A row with no creation time still reads its last-used part, and the fragment is on it.
+    expect(line).toBe("Never · #1d4f4495");
   });
 });

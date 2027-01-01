@@ -254,6 +254,80 @@ describe("mcp tokens", () => {
   });
 });
 
+describe("mcp token names", () => {
+  /** The one refusal the desk gives a name it already holds. */
+  const duplicate = (name: string): string => `A token named "${name}" already exists. Revoke it or pick a different name.`;
+
+  it("refuses a second token with the same name, names it, and makes nothing", async () => {
+    const dir = tempDir("cleric-mcp-names-");
+    const store = new McpStore(dir);
+    const first = await store.create("Muse");
+    await expect(store.create("Muse")).rejects.toThrow(duplicate("Muse"));
+    // The refusal made no token: the one there is the first, and its secret still matches.
+    expect(store.state().tokens.map((token) => token.label)).toEqual(["Muse"]);
+    expect(tokenAccepted(first.secret, store.records())).toBe(true);
+    const saved = JSON.parse(fs.readFileSync(store.file, "utf8")) as { tokens: unknown[] };
+    expect(saved.tokens).toHaveLength(1);
+  });
+
+  it("compares the cleaned name without regard to case, so Muse, muse, and MUSE are one name", async () => {
+    const dir = tempDir("cleric-mcp-names-case-");
+    const store = new McpStore(dir);
+    const first = await store.create("Muse");
+    await expect(store.create("muse")).rejects.toThrow(duplicate("muse"));
+    await expect(store.create("MUSE")).rejects.toThrow(duplicate("MUSE"));
+    // The cleaning happens first, so spaces and control characters do not make a new name either.
+    await expect(store.create("  muse  ")).rejects.toThrow(duplicate("muse"));
+    await expect(store.create("Mu\u0000se")).rejects.toThrow(duplicate("Muse"));
+    expect(store.state().tokens.map((token) => token.label)).toEqual(["Muse"]);
+    expect(tokenAccepted(first.secret, store.records())).toBe(true);
+  });
+
+  it("accepts a different name after a refusal, and that name is the only one it refuses next", async () => {
+    const dir = tempDir("cleric-mcp-names-next-");
+    const store = new McpStore(dir);
+    await store.create("Muse");
+    await expect(store.create("muse")).rejects.toThrow(duplicate("muse"));
+    const second = await store.create("Muse editor");
+    expect(second.state.tokens.map((token) => token.label)).toEqual(["Muse", "Muse editor"]);
+    expect(tokenAccepted(second.secret, store.records())).toBe(true);
+    await expect(store.create("MUSE EDITOR")).rejects.toThrow(duplicate("MUSE EDITOR"));
+    // Two tokens, as the two creations made, and both names are now taken.
+    expect(store.state().tokens).toHaveLength(2);
+    expect(new McpStore(dir).state().tokens.map((token) => token.label)).toEqual(["Muse", "Muse editor"]);
+  });
+
+  it("loads a file that already holds two tokens of one name and still creates a third, distinct name", async () => {
+    const dir = tempDir("cleric-mcp-names-load-");
+    // A file written before names had to be unique: the two "Muse" tokens the issue describes.
+    writeJson(dir, "mcp.json", {
+      version: 1,
+      enabled: true,
+      tokens: [
+        oldTokenRow({ id: "tok-muse-1", label: "Muse", digest: digestSecret(SECRET_A) }),
+        oldTokenRow({ id: "tok-muse-2", label: "muse", digest: digestSecret(SECRET_B) }),
+      ],
+    });
+    const store = new McpStore(dir);
+    // Loading keeps both rows as they were written. Nothing is dropped or merged, and the file is untouched.
+    expect(store.state().tokens.map((token) => token.label)).toEqual(["Muse", "muse"]);
+    expect(tokenAccepted(SECRET_A, store.records())).toBe(true);
+    expect(tokenAccepted(SECRET_B, store.records())).toBe(true);
+    expect(JSON.parse(fs.readFileSync(store.file, "utf8")).tokens).toHaveLength(2);
+
+    // A name that is already held either way is still refused.
+    await expect(store.create("muse")).rejects.toThrow(duplicate("muse"));
+    // A distinct name is made beside them, and the save keeps all three.
+    const third = await store.create("Muse editor");
+    expect(third.state.tokens.map((token) => token.label)).toEqual(["Muse", "muse", "Muse editor"]);
+    const saved = JSON.parse(fs.readFileSync(store.file, "utf8")) as { version: number; tokens: { id: string; label: string }[] };
+    expect(saved.version).toBe(1);
+    expect(saved.tokens.map((token) => token.label)).toEqual(["Muse", "muse", "Muse editor"]);
+    expect(tokenAccepted(SECRET_A, new McpStore(dir).records())).toBe(true);
+    expect(tokenAccepted(third.secret, new McpStore(dir).records())).toBe(true);
+  });
+});
+
 /** The guarded tools that have shipped in one category. */
 function shippedIn(key: McpCategoryKey): string[] {
   return GUARDED_TOOL_NAMES.filter((name) => toolCategory(name) === key);
