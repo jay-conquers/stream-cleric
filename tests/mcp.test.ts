@@ -453,6 +453,20 @@ describe("mcp category flags", () => {
     expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(126);
   });
 
+  it("states the same catalog counts in the README and the design doc as the code holds", () => {
+    // #974: a new tool moves the class lists, so the two documents that state
+    // the totals must move with them. The expected strings are built from the
+    // lists, so adding a tool without updating either document fails here.
+    const readme = fs.readFileSync("README.md", "utf8");
+    expect(readme).toContain(
+      `${READ_TOOL_NAMES.length} read, ${LOCAL_TOOL_NAMES.length} local, ${LIVE_TOOL_NAMES.length} live, and ${GUARDED_TOOL_NAMES.length} guarded tools`,
+    );
+    const design = fs.readFileSync("docs/design/mcp-server.md", "utf8");
+    expect(design).toContain(
+      `**${READ_TOOL_NAMES.length} Read, ${LOCAL_TOOL_NAMES.length} Local, ${LIVE_TOOL_NAMES.length} Live, and ${GUARDED_TOOL_NAMES.length} Guarded — ${READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length} in all**`,
+    );
+  });
+
   it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {
     const on = nextMcpOptOut(nextMcpOptOut(defaultMcpOptOut(), { [key]: true }), { actWithoutAsking: true });
     expect(on).toEqual({ actWithoutAsking: true, ...eachCategory(true) });
