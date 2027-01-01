@@ -43,6 +43,8 @@ import {
   redactHighlightsRuns,
   redactHighlightsSelection,
   redactHighlightsSettings,
+  redactThumbnailStyleProfile,
+  redactThumbnailStyles,
   redactHighlightsSources,
   redactHighlightsTranscript,
   highlightsBundleName,
@@ -127,6 +129,7 @@ import {
   type McpConfirmDetail,
   type McpEventAlertsSaveCall,
   type McpHookSaveCall,
+  type McpThumbnailStyleSaveCall,
   type McpSoundTimerSaveCall,
   type McpTimerSaveCall,
 } from "../shared/mcp-policy";
@@ -152,6 +155,7 @@ import { localAlertMedia } from "./alert-media";
 import { candidateIdFor } from "./highlights/candidate-id";
 import { formatYmd } from "./highlights/source";
 import { proposalPickCap } from "../shared/highlights-proposal";
+import { defaultThumbnailStyleProfile, sanitizeThumbnailStyleProfile, type ThumbnailStyleProfile } from "../shared/thumbnail-style";
 import type { Logger } from "./logger";
 import { McpAudit, type McpAuditConfirm, type McpAuditDetail, type McpAuditRecord } from "./mcp-audit";
 import { AskSessions } from "./mcp-sessions";
@@ -578,6 +582,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   highlights_proposal_revise: "Replace the picks or titles submitted for a highlights run by the person's agent, while the review is still a draft and that step is still set to the agent. The same validation applies. It refuses over a model's draft or a reassigned step. Confirmed in the app unless this token opts out.",
   highlights_export: "Copy a rendered highlights run's bundle — its reel, the thumbnails that exist, and a title-options file — into the export folder saved in the app. The folder is never an argument and is not reported back. Confirmed in the app unless this token opts out.",
   highlights_publish: "Publish a highlights run: upload its rendered reel to YouTube through your own connected account and apply the VOD title and thumbnails you chose. Only a rendered run can be published, and the video posts publicly. Confirmed in the app unless this token opts out.",
+  thumbnail_style_save: "Save or clear one thumbnail style profile, Reel or VOD. The profile is validated by the app's own thumbnail-style normalizer. A custom font file, the logo image, and a panel image are file paths: this tool never accepts or reports them, so set them in the app. Confirmed in the app unless this token opts out.",
   highlights_pool_save: "Save a highlights run's current picks to the compilation pool, tagged with the collection ids given. Re-saving a run that already has saved moments replaces them and deletes their copied media, which needs the deletes permission. Confirmed in the app unless this token opts out.",
   highlights_pool_remove: "Remove one saved moment or one named collection from the compilation pool. Removing a moment deletes its copied media; removing a collection keeps the moments and makes them unsorted. This cannot be undone.",
   highlights_compilation_start: "Assemble a compilation from saved moments in the pool, by their entry ids. A moment whose media is unavailable refuses the whole assembly. Confirmed in the app unless this token opts out.",
@@ -884,10 +889,21 @@ function buildServer(desk: McpReadDesk, version: string, board: AskBoard, grants
       continue;
     }
     if ((HIGHLIGHTS_READ_TOOL_NAMES as readonly string[]).includes(name)) {
+      // #975: a Highlights read may now sit behind the Highlights grant too
+      // (thumbnail_style_read). Re-check it on every call the way the plain
+      // read branch does, because a session server keeps the tools it opened
+      // with.
+      const categoryRead = toolCategory(name) !== null;
       server.registerTool(
         name,
         { description: readToolDescription(name as ReadToolName), inputSchema: anyArgs },
-        async (args) => toolResult(readHighlightsTool(desk, name as ReadToolName, args ?? {})),
+        async (args) => {
+          if (categoryRead) {
+            const fresh = requestContext.getStore()?.refreshToken() ?? null;
+            if (!fresh || !toolGranted(fresh.grants, name)) return fail(`Tool ${name} not found`);
+          }
+          return toolResult(readHighlightsTool(desk, name as ReadToolName, args ?? {}));
+        },
       );
       continue;
     }
@@ -1247,6 +1263,8 @@ async function readHighlightsTool(desk: McpReadDesk, name: ReadToolName, args: u
       const brains = await readHighlightBrains(desk);
       return redactHighlightsSettings({ ...saved, selectionBrain: brains.selection, titlingBrain: brains.titling });
     }
+    case "thumbnail_style_read":
+      return redactThumbnailStyles(await must(desk.settings, "The saved settings are not available.")());
     default:
       throw new Error("That tool takes arguments.");
   }
@@ -3323,6 +3341,11 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
         const saved = jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
         return redactHighlightsSettingsSlice(saved);
       }
+      case "thumbnail_style_save": {
+        const settings = jsonObject(await must(desk.settings, "The saved settings are not available.")()) ?? {};
+        const key = call.target === "reel" ? "reelThumbnailStyle" : "vodThumbnailStyle";
+        return redactThumbnailStyleProfile(settings[key]);
+      }
       case "highlights_run_start":
         return null;
       case "highlights_pool_save":
@@ -4145,6 +4168,26 @@ async function prepareHookSave(desk: McpReadDesk, call: McpHookSaveCall): Promis
   };
 }
 
+/** One thumbnail style save: the settings key it writes and the validated profile (null clears it). */
+type ThumbnailStylePrepared =
+  | { ok: true; key: "reelThumbnailStyle" | "vodThumbnailStyle"; profile: ThumbnailStyleProfile | null }
+  | { ok: false; message: string };
+
+/**
+ * Merge one thumbnail style patch over the saved profile and run the app's own
+ * sanitizer, the same one every settings write path uses. The planner already
+ * refused every path-bearing field, so a saved path can only survive from the
+ * base profile, never arrive from the caller's patch.
+ */
+async function prepareThumbnailStyleSave(desk: McpReadDesk, call: McpThumbnailStyleSaveCall): Promise<ThumbnailStylePrepared> {
+  const settings = jsonObject(await must(desk.settings, "The saved settings are not available.")()) ?? {};
+  const key = call.target === "reel" ? "reelThumbnailStyle" : "vodThumbnailStyle";
+  if (call.profile === null) return { ok: true, key, profile: null };
+  const current = jsonObject(settings[key]) as ThumbnailStyleProfile | null;
+  const profile = sanitizeThumbnailStyleProfile(call.profile, current ?? defaultThumbnailStyleProfile());
+  return { ok: true, key, profile };
+}
+
 /**
  * The embedded lifecycle tools do not apply to a server-connected bot: those
  * three calls would start or stop a local bot the person is not using, while
@@ -4297,6 +4340,11 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
     case "highlights_settings_save": {
       const saved = jsonObject(jsonObject(value)?.highlights) ?? jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
       return redactHighlightsSettingsSlice(saved);
+    }
+    case "thumbnail_style_save": {
+      const key = call.target === "reel" ? "reelThumbnailStyle" : "vodThumbnailStyle";
+      const row = jsonObject(value);
+      return redactThumbnailStyleProfile(row && Object.prototype.hasOwnProperty.call(row, key) ? row[key] : call.profile);
     }
     case "highlights_run_start":
     case "highlights_run_cancel":
@@ -4948,6 +4996,11 @@ async function dispatch(
       // (rendered state, in-flight claim, reel file, connected provider) and
       // its refusals surface as they are.
       return must(desk.publishHighlightRun, "Highlights is still starting.")(call.runId);
+    case "thumbnail_style_save": {
+      const fresh = await prepareThumbnailStyleSave(desk, call);
+      if (!fresh.ok) throw new Error(fresh.message);
+      return must(desk.saveSettings, "The settings cannot be changed.")({ [fresh.key]: fresh.profile });
+    }
     case "highlights_selection_save": {
       // Resolve the ids again: the shortlist cannot change after it is written,
       // but the check is the same one the preflight ran.
@@ -5169,6 +5222,12 @@ function publicResult(call: McpCall, value: unknown): unknown {
       leadInSkipSec: saved === null ? call.leadInSkipSec ?? 0 : slice.leadInSkipSec,
       autoPrepare: saved === null ? call.autoPrepare ?? false : slice.autoPrepare,
     };
+  }
+  if (call.tool === "thumbnail_style_save") {
+    const key = call.target === "reel" ? "reelThumbnailStyle" : "vodThumbnailStyle";
+    const row = jsonObject(value);
+    const saved = row && Object.prototype.hasOwnProperty.call(row, key) ? row[key] : call.profile;
+    return { ok: true, target: call.target, profile: redactThumbnailStyleProfile(saved) };
   }
   if (call.tool === "highlights_run_start" || call.tool === "highlights_run_cancel" || call.tool === "highlights_run_retry" || call.tool === "highlights_compilation_start") {
     const view = redactHighlightsRun(value);

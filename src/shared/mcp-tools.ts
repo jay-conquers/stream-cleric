@@ -38,6 +38,16 @@ import type { BotInvokeFilter, BotInvokeOutcomeName } from "./bot-invoke";
 import { normalizePlatformTarget, type PlatformTarget } from "./platform/target";
 import { parsePollGraphStyle, type PollGraphStyle } from "./poll-graph";
 import {
+  defaultThumbnailStyleProfile,
+  sanitizeThumbnailStyleProfile,
+  type BundledThumbnailFontId,
+  type ThumbnailFormatStyle,
+  type ThumbnailLineStyle,
+  type ThumbnailLogoStyle,
+  type ThumbnailPanelStyle,
+  type ThumbnailTextStyle,
+} from "./thumbnail-style";
+import {
   POLL_ANNOUNCE_LIMIT,
   POLL_HISTORY_LIMIT,
   POLL_MAX_OPTIONS,
@@ -83,6 +93,7 @@ export const READ_TOOL_NAMES = [
   "highlights_review_read",
   "highlights_pool_read",
   "highlights_settings_read",
+  "thumbnail_style_read",
   "audit_recent",
 ] as const;
 
@@ -103,6 +114,7 @@ export const HIGHLIGHTS_READ_TOOL_NAMES = [
   "highlights_review_read",
   "highlights_pool_read",
   "highlights_settings_read",
+  "thumbnail_style_read",
 ] as const;
 
 export const HIGHLIGHTS_RUN_READ_TOOL_NAMES = [
@@ -195,6 +207,7 @@ export const GUARDED_TOOL_NAMES = [
   "highlights_proposal_revise",
   "highlights_export",
   "highlights_publish",
+  "thumbnail_style_save",
   "event_alerts_save",
   "layouts_scene_map_set",
   "layouts_create",
@@ -312,6 +325,7 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   highlights_review_read: "One run's review view: state, the two title lines, previews and the final reel by file name, the two thumbnail options by option, and, for a run waiting on the user's agent, which steps it waits on and since when. No media bytes and no path.",
   highlights_pool_read: "The compilation pool: saved moments with their source label, range, reason, collection tags, and live availability; each collection; each retained run's label, source names, and availability; and startable sessions. No file path and no media bytes.",
   highlights_settings_read: "The Highlights settings: whether a source folder is set, whether an export folder is set, the whisper model, auto-prepare, the lead-in skip seconds, the AI preferences text, the brain each judgment step uses (none, a model, or the user's agent), and the selection and titling model links as a connection id and model. The two offer-seen flags are not read, and neither folder value ever crosses.",
+  thumbnail_style_read: "The saved Reel and VOD thumbnail style profiles, field by field: the font (a bundled font id, or whether a custom font file is set), the text styling, the logo's placement and whether an image is set, and each format's panel, line layout, and logo corner. A profile with no custom font, logo, or panel image reports a set/not-set flag instead of the path. Null means that format keeps the app's legacy recipe. Set file paths in the app.",
   audit_recent: "Recent MCP audit entries, already redacted. Needs the safety grant. Writes are listed, and so is each chat_recent, events_recent, ask_memory_read, unban_requests_list, and ask_pending read, and each Ask question pushed. Reading it is itself recorded. Other reads are not listed.",
 };
 
@@ -768,6 +782,7 @@ export type McpAuditBefore =
   | McpHighlightsSelectionAudit
   | McpHighlightsPreferencesAudit
   | McpHighlightsSettingsAudit
+  | McpThumbnailStyleProfileView
   | McpHighlightsReviewAudit
   | McpHighlightsExportAudit
   | McpHighlightsProposalAudit
@@ -808,6 +823,7 @@ export type McpAuditAfter =
   | McpHighlightsSelectionAudit
   | McpHighlightsPreferencesAudit
   | McpHighlightsSettingsAudit
+  | McpThumbnailStyleProfileView
   | McpHighlightsReviewAudit
   | McpHighlightsExportAudit
   | McpHighlightsProposalAudit
@@ -3249,6 +3265,96 @@ export function redactHighlightsPool(input: unknown): McpHighlightsPoolRead {
     sessions.push({ sessionId, startedAtMs: wholeNumberOr(session?.startedAtMs, 0), startable: true });
   }
   return { entries, collections, runs, sessions };
+}
+
+/** One format's thumbnail style, path-free. */
+export interface McpThumbnailFormatView {
+  panel: {
+    enabled: boolean;
+    side: ThumbnailPanelStyle["side"];
+    fill: { kind: "color"; color: string } | { kind: "image"; imageSet: boolean };
+    divider: { enabled: boolean; color: string };
+  };
+  lines: { title: ThumbnailLineStyle; subtitle: ThumbnailLineStyle };
+  logoCorner: ThumbnailFormatStyle["logoCorner"];
+}
+
+/**
+ * One thumbnail style profile with every file location reduced to a flag.
+ * The app's own sanitizer rebuilds the profile first, so a planted extra key
+ * cannot survive at any depth.
+ */
+export interface McpThumbnailStyleProfileView {
+  version: number;
+  font: { kind: "bundled"; id: BundledThumbnailFontId } | { kind: "file"; fileSet: boolean };
+  text: ThumbnailTextStyle;
+  logo: {
+    pathSet: boolean;
+    alwaysShow: boolean;
+    corner: ThumbnailLogoStyle["corner"];
+    sizePercent: number;
+    opacity: number;
+    inset: number;
+    anchor: ThumbnailLogoStyle["anchor"];
+    offsetX: number;
+    offsetY: number;
+  };
+  reel: McpThumbnailFormatView;
+  vod: McpThumbnailFormatView;
+}
+
+/** Both saved profiles, path-free. Null means that format keeps the legacy recipe. */
+export interface McpThumbnailStylesRead {
+  reel: McpThumbnailStyleProfileView | null;
+  vod: McpThumbnailStyleProfileView | null;
+}
+
+/** One profile, rebuilt through the app's sanitizer and with every path as a set/not-set flag. */
+export function redactThumbnailStyleProfile(input: unknown): McpThumbnailStyleProfileView | null {
+  if (input === null || input === undefined) return null;
+  const profile = sanitizeThumbnailStyleProfile(input, defaultThumbnailStyleProfile());
+  return {
+    version: profile.version,
+    font: profile.font.kind === "file" ? { kind: "file", fileSet: true } : { kind: "bundled", id: profile.font.id },
+    text: { ...profile.text },
+    logo: {
+      pathSet: profile.logo.path !== null,
+      alwaysShow: profile.logo.alwaysShow,
+      corner: profile.logo.corner,
+      sizePercent: profile.logo.sizePercent,
+      opacity: profile.logo.opacity,
+      inset: profile.logo.inset,
+      anchor: profile.logo.anchor,
+      offsetX: profile.logo.offsetX,
+      offsetY: profile.logo.offsetY,
+    },
+    reel: redactThumbnailFormat(profile.reel),
+    vod: redactThumbnailFormat(profile.vod),
+  };
+}
+
+function redactThumbnailFormat(format: ThumbnailFormatStyle): McpThumbnailFormatView {
+  return {
+    panel: {
+      enabled: format.panel.enabled,
+      side: format.panel.side,
+      fill: format.panel.fill.kind === "image"
+        ? { kind: "image", imageSet: true }
+        : { kind: "color", color: format.panel.fill.color },
+      divider: { ...format.panel.divider },
+    },
+    lines: { title: { ...format.lines.title }, subtitle: { ...format.lines.subtitle } },
+    logoCorner: format.logoCorner,
+  };
+}
+
+/** Both saved thumbnail style profiles, rebuilt path-free. */
+export function redactThumbnailStyles(input: unknown): McpThumbnailStylesRead {
+  const row = jsonObject(input) ?? {};
+  return {
+    reel: redactThumbnailStyleProfile(row.reelThumbnailStyle),
+    vod: redactThumbnailStyleProfile(row.vodThumbnailStyle),
+  };
 }
 
 /** The Highlights settings, with the folder as a presence flag and the offer flags absent. Each brain crosses only as one of the three values. */

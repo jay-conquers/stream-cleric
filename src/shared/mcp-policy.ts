@@ -209,6 +209,7 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   highlights_proposal_revise: "highlights",
   highlights_export: "highlights",
   highlights_publish: "highlights",
+  thumbnail_style_save: "highlights",
   settings_set: "settings",
   blocked_terms_set: "safety",
 };
@@ -225,6 +226,9 @@ const READ_CATEGORY: Partial<Record<(typeof READ_TOOL_NAMES)[number], McpCategor
   // #618 (Jay's ruling): reading the audit is a safety-category power, the
   // same gate blocked_terms_set already sits behind.
   audit_recent: "safety",
+  // #975: a thumbnail style profile is personal design state, so its read
+  // travels with the same Highlights grant as its write.
+  thumbnail_style_read: "highlights",
 };
 
 /**
@@ -400,6 +404,7 @@ export type McpCall =
   | { tool: "highlights_titles_draft"; runId: string }
   | { tool: "highlights_export"; runId: string }
   | { tool: "highlights_publish"; runId: string }
+  | McpThumbnailStyleSaveCall
   | { tool: "highlights_proposal_submit"; runId: string; step: "selection"; candidateIds: string[] }
   | { tool: "highlights_proposal_submit"; runId: string; step: "selection"; spans: McpSelectionSpan[] }
   | { tool: "highlights_proposal_submit"; runId: string; step: "titling"; titles: string[]; reelThumbnailLines: string[]; vodThumbnailLines: string[] }
@@ -634,6 +639,19 @@ export interface McpHighlightsSettingsSaveCall {
   tool: "highlights_settings_save";
   leadInSkipSec?: number;
   autoPrepare?: boolean;
+}
+
+/**
+ * One thumbnail style profile to save or clear (#975). The profile is a
+ * partial patch: the server merges it over the saved profile and runs the
+ * app's own sanitizer. No `path` key is accepted at any depth, so a custom
+ * font file, the logo image, and a panel image stay set in the app. A null
+ * profile clears that format's profile.
+ */
+export interface McpThumbnailStyleSaveCall {
+  tool: "thumbnail_style_save";
+  target: "reel" | "vod";
+  profile: Record<string, unknown> | null;
 }
 
 /**
@@ -1661,6 +1679,12 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       if (call.autoPrepare !== undefined) changes.push(call.autoPrepare ? "turn auto-prepare on" : "turn auto-prepare off");
       return `${who} wants to ${changes.join(" and ")}.`;
     }
+    case "thumbnail_style_save": {
+      const which = call.target === "reel" ? "Reel" : "VOD";
+      return call.profile === null
+        ? `${who} wants to clear the ${which} thumbnail style profile.`
+        : `${who} wants to save the ${which} thumbnail style profile.`;
+    }
     case "highlights_propose_selection":
       // With the agent as the step's brain the call parks the run and calls no
       // model, so the sentence must not speak of a model or of spending.
@@ -2181,6 +2205,57 @@ function planHighlightsSettingsSave(row: Record<string, unknown>): ActionPlan {
 }
 
 /**
+ * One thumbnail style profile save or clear. The target picks the Reel or VOD
+ * profile, and the whole profile is a patch the server merges over the saved
+ * one before the app's sanitizer runs. A null profile clears that format's
+ * profile. File paths are not accepted at any depth: a custom font file, the
+ * logo image, and a panel image are set in the app, and the read reports only
+ * whether one is set.
+ */
+function planThumbnailStyleSave(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "target" && key !== "profile");
+  if (extra.length > 0) return refusedAction();
+  if (row.target !== "reel" && row.target !== "vod") {
+    return incompleteAction("Choose the Reel or VOD thumbnail style profile.");
+  }
+  if (!Object.prototype.hasOwnProperty.call(row, "profile")) {
+    return incompleteAction("Give the profile to save, or null to clear it.");
+  }
+  if (row.profile === null) {
+    return { ok: true, call: { tool: "thumbnail_style_save", target: row.target, profile: null } };
+  }
+  const profile = jsonObject(row.profile);
+  if (!profile) return refusedAction();
+  const pathProblem = thumbnailStylePathProblem(profile);
+  if (pathProblem) return incompleteAction(pathProblem);
+  return { ok: true, call: { tool: "thumbnail_style_save", target: row.target, profile } };
+}
+
+/** The sentence a path-bearing thumbnail profile is refused with, or null when it carries none. */
+function thumbnailStylePathProblem(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const problem = thumbnailStylePathProblem(item);
+      if (problem) return problem;
+    }
+    return null;
+  }
+  const row = value as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(row, "path")) return THUMBNAIL_PATH_REFUSAL;
+  // A file font and an image panel fill are path-bearing modes even when the
+  // caller left the path itself out.
+  if (row.kind === "file" || row.kind === "image") return THUMBNAIL_PATH_REFUSAL;
+  for (const item of Object.values(row)) {
+    const problem = thumbnailStylePathProblem(item);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+const THUMBNAIL_PATH_REFUSAL = "A thumbnail profile's file paths are set in the app; this tool does not accept or report them.";
+
+/**
  * An agent's work for one judgment step (#539): `highlights_proposal_submit`
  * lands it for a step the run is parked on, and `highlights_proposal_revise`
  * replaces the agent's own landed work. Both take the same content, so one
@@ -2369,6 +2444,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
     return planHighlightsRunTool(name, row);
   }
   if (name === "highlights_settings_save") return planHighlightsSettingsSave(row);
+  if (name === "thumbnail_style_save") return planThumbnailStyleSave(row);
   if (name === "highlights_thumbnail_choose") return planHighlightsThumbnailChoose(row);
   if (name === "highlights_selection_save") return planHighlightsSelectionSave(row);
   if (name === "highlights_pool_save") return planHighlightsPoolSave(row);

@@ -8,7 +8,8 @@ import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import { SettingsStore } from "../src/main/settings";
 import { startEmbeddedBot, stopEmbeddedBot } from "../src/main/stages/bot";
-import { redactHighlightsSettings } from "../src/shared/mcp-tools";
+import { SETTINGS_BUCKETS, redactHighlightsSettings } from "../src/shared/mcp-tools";
+import { defaultThumbnailStyleProfile } from "../src/shared/thumbnail-style";
 import type { AppContext } from "../src/main/stages/types";
 import { confirmSentence, planMcpCall } from "../src/shared/mcp-policy";
 import { tempDir } from "./helpers/tmp";
@@ -400,5 +401,124 @@ describe("4c highlights settings", () => {
     // The folder paths are untouched and still absent from the read.
     const read = fs.readFileSync(path.join(dir, "settings.json"), "utf8");
     expect(read).not.toContain("/secret");
+  });
+});
+
+/* ---- 4d: thumbnail style profiles ---- */
+
+describe("4d thumbnail style profiles", () => {
+  const withPaths = () => {
+    const base = defaultThumbnailStyleProfile();
+    return {
+      ...base,
+      font: { kind: "file" as const, path: "/secret/fonts/display.ttf" },
+      logo: { ...base.logo, path: "/secret/logo.png" },
+      reel: { ...base.reel, panel: { ...base.reel.panel, fill: { kind: "image" as const, path: "/secret/panel.png" } } },
+    };
+  };
+
+  it("takes the dedicated-tool route: both keys stay excluded because a profile carries file paths", () => {
+    expect(SETTINGS_BUCKETS.reelThumbnailStyle).toBe("excluded");
+    expect(SETTINGS_BUCKETS.vodThumbnailStyle).toBe("excluded");
+    const profile = withPaths();
+    expect(profile.font.kind).toBe("file");
+    expect(profile.logo.path).toBe("/secret/logo.png");
+    expect(profile.reel.panel.fill.kind).toBe("image");
+  });
+
+  it("reads both profiles with every path reduced to a set/not-set flag", async () => {
+    const started = await start({
+      read: baseDesk({ settings: () => ({ reelThumbnailStyle: withPaths(), vodThumbnailStyle: null }) }),
+      grants: { highlights: true },
+    });
+    const reply = await callTool(started, "thumbnail_style_read");
+    expect(reply.isError).toBe(false);
+    expect(reply.text).not.toContain("/secret");
+    const view = JSON.parse(reply.text) as { reel: Record<string, unknown>; vod: unknown };
+    expect(view.vod).toBeNull();
+    expect(view.reel.font).toEqual({ kind: "file", fileSet: true });
+    expect((view.reel.logo as { pathSet: boolean }).pathSet).toBe(true);
+    expect(((view.reel.reel as { panel: { fill: unknown } }).panel.fill)).toEqual({ kind: "image", imageSet: true });
+  });
+
+  it("plans a patch, a clear, and refuses a path-bearing profile", () => {
+    expect(planMcpCall("thumbnail_style_save", { target: "reel", profile: { text: { fill: "#123456" } } })).toEqual({
+      ok: true,
+      call: { tool: "thumbnail_style_save", target: "reel", profile: { text: { fill: "#123456" } } },
+    });
+    expect(planMcpCall("thumbnail_style_save", { target: "vod", profile: null })).toEqual({
+      ok: true,
+      call: { tool: "thumbnail_style_save", target: "vod", profile: null },
+    });
+    for (const raw of [
+      { profile: { text: { fill: "#123456" } } },
+      { target: "reel" },
+      { target: "reel", profile: { logo: { path: "/secret/logo.png" } } },
+      { target: "reel", profile: { font: { kind: "file", path: "/secret/font.ttf" } } },
+      { target: "reel", profile: { reel: { panel: { fill: { kind: "image", path: "/secret/panel.png" } } } } },
+      { target: "reel", profile: { text: { fill: "#123456" } }, extra: true },
+      { target: "reel", profile: "nope" },
+    ]) {
+      expect(planMcpCall("thumbnail_style_save", raw).ok).toBe(false);
+    }
+  });
+
+  it("names the profile and whether it is a save or a clear in the confirm sentence", () => {
+    expect(confirmSentence("Cursor", { tool: "thumbnail_style_save", target: "reel", profile: { text: { fill: "#123456" } } }))
+      .toContain("save the Reel thumbnail style profile");
+    expect(confirmSentence("Cursor", { tool: "thumbnail_style_save", target: "vod", profile: null }))
+      .toContain("clear the VOD thumbnail style profile");
+  });
+
+  it("persists a profile through the MCP write path across an unrelated save and a reload", async () => {
+    const dir = tempDir("cleric-mcp-975-thumbnail-");
+    const store = new SettingsStore(dir);
+    const started = await start({
+      read: baseDesk({
+        settings: () => store.load(),
+        saveSettings: (patch) => store.update(patch as never, { commit: true, source: "mcp" }),
+      }),
+      grants: { highlights: true, settings: true },
+    });
+
+    const saved = await callTool(started, "thumbnail_style_save", {
+      target: "reel",
+      profile: { text: { fill: "#123456" }, logo: { sizePercent: 30 } },
+    });
+    expect(saved.isError).toBe(false);
+    expect(saved.text).not.toContain('"path":');
+
+    const unrelated = await callTool(started, "settings_set", { slice: "alwaysOnTop", value: true });
+    expect(unrelated.isError).toBe(false);
+
+    const reloaded = new SettingsStore(dir).load();
+    expect(reloaded.reelThumbnailStyle?.text.fill).toBe("#123456");
+    expect(reloaded.reelThumbnailStyle?.logo.sizePercent).toBe(30);
+    expect(reloaded.vodThumbnailStyle).toBeNull();
+    expect(reloaded.alwaysOnTop).toBe(true);
+  });
+
+  it("leaves a saved path in place when an edit changes only non-path fields, and never reports it", async () => {
+    const dir = tempDir("cleric-mcp-975-thumbnail-path-");
+    const store = new SettingsStore(dir);
+    const current = store.load();
+    await store.update({ reelThumbnailStyle: withPaths() }, { commit: true, source: "ui" });
+    expect(new SettingsStore(dir).load().reelThumbnailStyle?.logo.path).toBe("/secret/logo.png");
+
+    const started = await start({
+      read: baseDesk({
+        settings: () => store.load(),
+        saveSettings: (patch) => store.update(patch as never, { commit: true, source: "mcp" }),
+      }),
+      grants: { highlights: true },
+    });
+    const reply = await callTool(started, "thumbnail_style_save", { target: "reel", profile: { text: { fill: "#abcdef" } } });
+    expect(reply.isError).toBe(false);
+    expect(reply.text).not.toContain("/secret");
+    const reloaded = new SettingsStore(dir).load();
+    expect(reloaded.reelThumbnailStyle?.text.fill).toBe("#abcdef");
+    expect(reloaded.reelThumbnailStyle?.logo.path).toBe("/secret/logo.png");
+    expect(reloaded.reelThumbnailStyle?.font.kind).toBe("file");
+    expect(current.reelThumbnailStyle).toBeNull();
   });
 });
