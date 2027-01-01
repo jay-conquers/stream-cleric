@@ -128,8 +128,8 @@ async function callTool(started: Awaited<ReturnType<typeof start>>, name: string
     req.end();
   });
   expect(response.status).toBe(200);
-  const body = parseBody(response.body) as { result?: { isError?: boolean } };
-  return { text: toolText(body), isError: body.result?.isError === true };
+  const body = parseBody(response.body) as { result?: { isError?: boolean }; error?: unknown };
+  return { text: toolText(body), isError: body.result?.isError === true || body.error !== undefined };
 }
 
 /* ---- 4a: hook_save ---- */
@@ -520,5 +520,47 @@ describe("4d thumbnail style profiles", () => {
     expect(reloaded.reelThumbnailStyle?.logo.path).toBe("/secret/logo.png");
     expect(reloaded.reelThumbnailStyle?.font.kind).toBe("file");
     expect(current.reelThumbnailStyle).toBeNull();
+  });
+});
+
+/* ---- 4e: audit_export ---- */
+
+describe("4e audit_export", () => {
+  it("plans audit_export with no arguments and refuses an extra key", () => {
+    expect(planMcpCall("audit_export", {})).toEqual({ ok: true, call: { tool: "audit_export" } });
+    expect(planMcpCall("audit_export", { extra: true }).ok).toBe(false);
+  });
+
+  it("needs the safety grant, like audit_recent", async () => {
+    const started = await start({ read: baseDesk() });
+    const refused = await callTool(started, "audit_export");
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toBe("Tool audit_export not found");
+  });
+
+  it("returns the service's own name and full text without touching the desk or writing a file", async () => {
+    const deskAudit = vi.fn(async () => []);
+    const started = await start({ read: baseDesk({ audit: deskAudit }), grants: { safety: true } });
+    await started.audit.record({
+      label: "Cursor",
+      tool: "chat_send",
+      summary: "sent a seeded line",
+      result: "ok",
+      confirm: "skipped",
+      session: "run-1",
+    });
+
+    const reply = await callTool(started, "audit_export");
+    expect(reply.isError).toBe(false);
+    const exported = JSON.parse(reply.text) as { ok: boolean; name: string; text: string };
+    expect(exported.ok).toBe(true);
+    expect(exported.name).toMatch(/\.json$/);
+    expect(exported.text).toContain("sent a seeded line");
+    expect(exported.text).toContain('"version": 1');
+    expect(deskAudit).not.toHaveBeenCalled();
+  });
+
+  it("names the export in the confirm sentence", () => {
+    expect(confirmSentence("Cursor", { tool: "audit_export" })).toContain("export the full audit log");
   });
 });

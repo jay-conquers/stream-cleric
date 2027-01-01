@@ -622,7 +622,7 @@ describe("mcp call policy", () => {
       ["overlays", ["event_alerts_save", "layouts_scene_map_set", "layouts_create", "layouts_duplicate", "layouts_rename"]],
       ["botconfig", ["actions_save", "command_save", "command_set_enabled", "timer_save", "timer_set_enabled", "sound_timers_save", "hook_save", "bot_start", "bot_stop", "bot_restart"]],
       ["settings", ["volumes_set", "polls_graph_style", "settings_set"]],
-      ["safety", ["blocked_terms_set"]],
+      ["safety", ["blocked_terms_set", "audit_export"]],
     ]);
   });
 

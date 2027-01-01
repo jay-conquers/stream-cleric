@@ -588,6 +588,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   highlights_compilation_start: "Assemble a compilation from saved moments in the pool, by their entry ids. A moment whose media is unavailable refuses the whole assembly. Confirmed in the app unless this token opts out.",
   settings_set: "Change one allowlisted app setting. The value goes through the app's own settings save, so its validation and normalization are the app's. A file path is never accepted.",
   blocked_terms_set: "Replace the shared blocked-word list. Each word goes through the store's own parser and the list is capped at its bounds; Bot, Speech, and Ask project from the one list.",
+  audit_export: "Export the full MCP audit log: the file name and the complete text the app's own export button would save. The call returns the text; it does not save or write a file, and it never clears the log. Needs the safety grant. Confirmed in the app unless this token opts out.",
 };
 
 const noArgs = fromJsonSchema<Record<string, never>>({ type: "object", properties: {} });
@@ -2803,7 +2804,17 @@ async function runWriteInner(desk: McpReadDesk, ctx: McpRequestContext, call: Mc
       return fail(poolSaveDispatchRefusal);
     }
     try {
-      const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks(), soundAlertPrepared ?? undefined, askPrepared ?? undefined, boundPollId, duplicateVodDisclosed);
+      const value = await dispatch(
+        desk,
+        call,
+        botPrepared ?? undefined,
+        allowNewWebhooks(),
+        soundAlertPrepared ?? undefined,
+        askPrepared ?? undefined,
+        boundPollId,
+        duplicateVodDisclosed,
+        () => ctx.audit?.exportJson() ?? null,
+      );
       await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, await resultingState(desk, call, value))));
       return ok(publicResult(call, value));
     } catch (err) {
@@ -4526,6 +4537,7 @@ async function dispatch(
   askPrepared?: AskProfilePrepared | null,
   boundPollId: string | null = null,
   duplicateVodDisclosed = false,
+  auditExport?: () => { name: string; text: string } | null,
 ): Promise<unknown> {
   // The highlights state machine, checked again immediately before dispatch:
   // a run may have changed state while the dialog was open, and the final
@@ -4653,6 +4665,14 @@ async function dispatch(
       // account desk uses. The start returns the state after both calls.
       await must(desk.stopEmbeddedBot, "The embedded bot is not available.")();
       return must(desk.startEmbeddedBot, "The embedded bot is not available.")();
+    case "audit_export": {
+      // The same store audit_recent reads, through the request's own audit
+      // object. No desk method is involved, and nothing is written: the
+      // service already returns the exact name and text its export button uses.
+      const exported = auditExport?.();
+      if (!exported) throw new Error("The audit log is not available.");
+      return exported;
+    }
     case "command_save": {
       const fresh = await prepareCommandSave(desk, call);
       if (!fresh.ok) throw new Error(fresh.message);
@@ -5086,6 +5106,12 @@ function publicResult(call: McpCall, value: unknown): unknown {
   if (call.tool === "actions_panic") return { ok: true, enabled: false };
   if (call.tool === "bot_start" || call.tool === "bot_stop" || call.tool === "bot_restart") {
     return { ok: true, bot: redactBot(value) };
+  }
+  if (call.tool === "audit_export") {
+    // Full fidelity on purpose: the export is the app's own stored log, and
+    // the tool's whole job is to hand that exact text to the caller.
+    const row = jsonObject(value) ?? {};
+    return { ok: true, name: typeof row.name === "string" ? row.name : "", text: typeof row.text === "string" ? row.text : "" };
   }
   if (call.tool === "redeem_create") {
     const row = redactRedeems([value])[0];

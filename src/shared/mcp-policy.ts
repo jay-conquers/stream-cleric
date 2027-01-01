@@ -212,6 +212,7 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   thumbnail_style_save: "highlights",
   settings_set: "settings",
   blocked_terms_set: "safety",
+  audit_export: "safety",
 };
 
 /**
@@ -320,6 +321,7 @@ export type McpCall =
   | { tool: "bot_start" }
   | { tool: "bot_stop" }
   | { tool: "bot_restart" }
+  | { tool: "audit_export" }
   | { tool: "chat_send"; text: string; platforms: PlatformName[] }
   | { tool: "chat_send_self"; text: string; platforms: PlatformName[] }
   | { tool: "chat_pin"; messageId: string; durationSeconds: number | null }
@@ -1505,6 +1507,8 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to stop the embedded bot. Chat, commands, timers, and hooks stop until it is started again.`;
     case "bot_restart":
       return `${who} wants to restart the embedded bot, stopping it and starting it again.`;
+    case "audit_export":
+      return `${who} wants to export the full audit log. This returns the log's complete text; it does not clear or write a file.`;
     case "moderate_delete":
       return target
         ? `${who} wants to delete a message from ${person}${forSnippet}.`
@@ -2391,6 +2395,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
     name === "bot_start" ||
     name === "bot_stop" ||
     name === "bot_restart" ||
+    name === "audit_export" ||
     name === "polls_end" ||
     name === "polls_cancel"
   ) {

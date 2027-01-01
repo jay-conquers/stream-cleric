@@ -227,6 +227,7 @@ export const GUARDED_TOOL_NAMES = [
   "polls_graph_style",
   "settings_set",
   "blocked_terms_set",
+  "audit_export",
 ] as const;
 
 export const ASK_TOOL_NAMES = ["ask_pending", "ask_reply"] as const;
