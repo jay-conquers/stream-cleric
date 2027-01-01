@@ -446,19 +446,20 @@ describe("assistant desk", () => {
 
   it("starts and stops the embedded bot through the same runtime entries and reports the state after", async () => {
     const order: string[] = [];
+    const state = { commands: [{ name: "hi", enabled: true }], timers: [] };
     const startEmbeddedBot = vi.fn(async () => {
       order.push("start");
+      return state;
     });
     const stopEmbeddedBot = vi.fn(async () => {
       order.push("stop");
+      return state;
     });
-    const botState = vi.fn(async () => ({ commands: [{ name: "hi", enabled: true }], timers: [] }));
-    const desk = harness({ startEmbeddedBot, stopEmbeddedBot, botState });
+    const desk = harness({ startEmbeddedBot, stopEmbeddedBot });
 
-    await expect(desk.startEmbeddedBot!()).resolves.toEqual({ commands: [{ name: "hi", enabled: true }], timers: [] });
-    await expect(desk.stopEmbeddedBot!()).resolves.toEqual({ commands: [{ name: "hi", enabled: true }], timers: [] });
+    await expect(desk.startEmbeddedBot!()).resolves.toEqual(state);
+    await expect(desk.stopEmbeddedBot!()).resolves.toEqual(state);
     expect(order).toEqual(["start", "stop"]);
-    expect(botState).toHaveBeenCalledTimes(2);
   });
 
   it("forwards a bot command invocation through the desk with the label the server signed it with", async () => {

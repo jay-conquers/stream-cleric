@@ -6,6 +6,7 @@ import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDes
 import { McpAudit } from "../src/main/mcp-audit";
 import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
+import { botLifecycleState } from "../src/main/runtime-bot";
 import { SettingsStore } from "../src/main/settings";
 import { startEmbeddedBot, stopEmbeddedBot } from "../src/main/stages/bot";
 import { SETTINGS_BUCKETS, redactHighlightsSettings } from "../src/shared/mcp-tools";
@@ -310,6 +311,14 @@ describe("4b bot lifecycle", () => {
     const host: { bot: { close: typeof close } | null } = { bot: null };
     await stopEmbeddedBot({ host } as unknown as AppContext);
     expect(host.bot).toBeNull();
+  });
+
+  it("reports the saved commands and timers when a stopped bot has no live snapshot", async () => {
+    const saved = { commands: [{ name: "hi" }], timers: [{ name: "Soon" }] };
+    await expect(botLifecycleState(async () => ({ live: true }), () => saved)).resolves.toEqual({ live: true });
+    await expect(botLifecycleState(async () => { throw new Error("The local bot is not running."); }, () => saved)).resolves.toBe(saved);
+    await expect(botLifecycleState(async () => { throw new Error("stopped"); }, () => { throw new Error("unreadable"); }))
+      .resolves.toEqual({ commands: [], timers: [] });
   });
 });
 

@@ -105,8 +105,14 @@ export class Runtime extends RuntimeBot {
     testAskText: (id, question, personaId) => this.askTestText(id, question, personaId),
     botState: () => this.botState(),
     botLink: () => this.botLink(),
-    startEmbeddedBot: () => startEmbeddedBot(this.stageContext()),
-    stopEmbeddedBot: () => stopEmbeddedBot(this.stageContext()),
+    startEmbeddedBot: async () => {
+      await startEmbeddedBot(this.stageContext());
+      return this.botLifecycleState();
+    },
+    stopEmbeddedBot: async () => {
+      await stopEmbeddedBot(this.stageContext());
+      return this.botLifecycleState();
+    },
     saveCommand: (input) => this.botSaveCommand(input),
     saveTimer: (input) => this.botSaveTimer(input),
     saveHook: (input) => this.botSaveHook(input),
