@@ -10,7 +10,7 @@ export type EventSubEnvelope =
   | { type: "keepalive" }
   | { type: "reconnect"; url: string }
   | { type: "revocation" }
-  | { type: "notification"; subscriptionType: string | null; body: unknown }
+  | { type: "notification"; messageId: string | null; subscriptionType: string | null; body: unknown }
   | { type: "ignore" };
 
 /** The event object inside a notification body. Missing pieces stay null. */
@@ -45,7 +45,12 @@ export function parseEventSubEnvelope(raw: string): EventSubEnvelope {
   }
   if (messageType === "revocation") return { type: "revocation" };
   if (messageType === "notification") {
-    return { type: "notification", subscriptionType: text(metadata?.subscription_type), body };
+    return {
+      type: "notification",
+      messageId: text(metadata?.message_id),
+      subscriptionType: text(metadata?.subscription_type),
+      body,
+    };
   }
   return { type: "ignore" };
 }

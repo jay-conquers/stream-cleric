@@ -26,6 +26,10 @@ import { UNBAN_REQUESTS_MANAGE_SCOPE, type UnbanRequest } from "../../shared/unb
 import { SHIELD_MODE_MANAGE_SCOPE, SHIELD_MODE_READ_SCOPE } from "../../shared/chat-settings";
 import { EventSubSocket } from "./eventsub-socket";
 
+/** Twitch can replay a notification on reconnect. Keep ids long enough to cover a session. */
+const NOTICE_DEDUPE_MS = 10 * 60_000;
+const NOTICE_DEDUPE_MAX = 1_000;
+
 /**
  * One EventSub socket for the private mod log, chat notices, and follows.
  * Channel point redeems stay on the redeem engine's own socket.
@@ -36,6 +40,8 @@ export class NoticeSocket {
   private hypeTrains: HypeTrainState[] = [];
   private hypeCurrent: string | null = null;
   private lastHypeKey = "";
+  /** EventSub message ids already processed, so a redelivery cannot re-enter the pipeline. */
+  private readonly seenMessageIds = new Map<string, number>();
 
   constructor(
     private readonly deps: {
@@ -150,6 +156,10 @@ export class NoticeSocket {
     }
     if (frame.type !== "notification") return;
     this.socket.arm();
+    if (frame.messageId && this.duplicateNotification(frame.messageId)) {
+      this.deps.log.info("eventsub notification duplicate dropped", { messageId: frame.messageId, type: frame.subscriptionType });
+      return;
+    }
     const type = frame.subscriptionType;
     const body = frame.body;
     const channel = this.deps.channel();
@@ -190,7 +200,10 @@ export class NoticeSocket {
     }
     if (type === "channel.cheer") {
       const message = chatFromCheer(body, channel);
-      if (message) this.deps.onChat(message);
+      if (message) {
+        this.deps.log.info("cheer event received", { user: message.displayName, eventId: message.id, bits: message.amount });
+        this.deps.onChat(message);
+      }
       return;
     }
     if (type === "stream.online" || type === "stream.offline") {
@@ -257,6 +270,21 @@ export class NoticeSocket {
         segments: applyWordEmotes(message.segments, filterWordEmotes(this.deps.emotes(), flags)),
       });
     }
+  }
+
+  /** True when this EventSub message id was already handled. Prunes ids older than ten minutes. */
+  private duplicateNotification(messageId: string, now = Date.now()): boolean {
+    for (const [id, at] of this.seenMessageIds) {
+      if (now - at > NOTICE_DEDUPE_MS) this.seenMessageIds.delete(id);
+    }
+    if (this.seenMessageIds.has(messageId)) return true;
+    this.seenMessageIds.set(messageId, now);
+    while (this.seenMessageIds.size > NOTICE_DEDUPE_MAX) {
+      const oldest = this.seenMessageIds.keys().next().value;
+      if (oldest === undefined) break;
+      this.seenMessageIds.delete(oldest);
+    }
+    return false;
   }
 
   private async subscribeAll(sessionId: string): Promise<void> {

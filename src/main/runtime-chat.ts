@@ -320,7 +320,10 @@ export class RuntimeChat extends RuntimeCore {
     const askOwns = this.ask.owns(placed.message);
     if (!askOwns) {
       this.actionDesk.offerChat(placed.message);
-      this.host.chat?.eventAlerts.offerChat(placed.message);
+      // Alerts dedupe cheer events by their own identity, so a replacement
+      // (an emote-rich copy or the other route's copy) must not reuse the
+      // placed line's id: two genuine cheers keep two ids and both announce.
+      this.host.chat?.eventAlerts.offerChat(message);
     }
     for (const segment of placed.message.segments) {
       if (segment.type === "emote") this.emoteImages.prefetch(segment.url);

@@ -26,6 +26,7 @@ import {
 import { readJson, writePrivateJson } from "../shared/private-file";
 import type { PresentationLock } from "../shared/presentation-lock";
 import { eventFromChatMessage, type StreamEvent } from "../shared/stream-event";
+import { CHEER_DEDUPE_MS } from "../shared/feed-toggles";
 import { ALERT_OVERLAY_OFFLINE } from "../shared/alert-overlay";
 import { readAlertClip } from "./actions/alert-clip";
 import type { AlertMedia } from "./alert-media";
@@ -33,6 +34,10 @@ import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "./tts/setting
 import type { BuiltinSpeech } from "./tts/builtin";
 
 type AlertSpeech = Pick<BuiltinSpeech, "offer">;
+type CheerVia = "irc" | "eventsub";
+
+/** A redelivered notification carries the same id; keep ids long enough for a reconnect replay. */
+const CHEER_ID_DEDUPE_MS = 10 * 60_000;
 
 export interface StreamAlertFrame {
   type: "stream-alert";
@@ -53,6 +58,8 @@ export class EventAlerts {
   private gifts: GiftHold[] = [];
   private giftTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<(event: StreamEvent) => void>();
+  /** Cheers already announced, so a redelivery or the other route cannot announce twice. */
+  private cheerAnnouncements: { id: string; key: string; via: CheerVia | ""; at: number }[] = [];
 
   constructor(
     private readonly deps: {
@@ -95,10 +102,15 @@ export class EventAlerts {
 
   offerChat(message: ChatMessage): void {
     const event = eventFromChatMessage(message);
-    if (event) this.offer(event);
+    if (!event) return;
+    this.offer(event, event.kind === "cheer" ? message.cheerVia ?? "irc" : undefined);
   }
 
-  offer(event: StreamEvent): void {
+  offer(event: StreamEvent, via?: CheerVia): void {
+    if (event.kind === "cheer" && this.duplicateCheer(event, via)) {
+      this.deps.log.info("duplicate cheer alert dropped", { eventId: event.id, user: event.actor.displayName, via: via ?? "" });
+      return;
+    }
     for (const listener of this.listeners) {
       try {
         listener(event);
@@ -113,6 +125,24 @@ export class EventAlerts {
       return;
     }
     this.enqueue(alert, event, alert.kind === "raid" ? alert.raidDelaySec * 1000 : 0);
+  }
+
+  /**
+   * One announcement per cheer event. The event id covers a redelivered
+   * notification; the user-and-bits key covers the same cheer arriving on
+   * both the IRC and EventSub routes. Two cheers on one route keep their
+   * own ids, so a second genuine cheer still announces.
+   */
+  private duplicateCheer(event: StreamEvent, via: CheerVia | undefined, now = Date.now()): boolean {
+    this.cheerAnnouncements = this.cheerAnnouncements.filter((item) => now - item.at <= CHEER_ID_DEDUPE_MS);
+    const key = cheerEventKey(event);
+    const found = this.cheerAnnouncements.find((item) => {
+      if (item.id === event.id) return true;
+      return Boolean(via && item.via && item.via !== via && item.key === key && now - item.at <= CHEER_DEDUPE_MS);
+    });
+    if (found) return true;
+    this.cheerAnnouncements.push({ id: event.id, key, via: via ?? "", at: now });
+    return false;
   }
 
   save(value: unknown): Promise<AlertsFile> {
@@ -260,6 +290,16 @@ export class EventAlerts {
     const text = fillAlertTemplate(alert.template, event);
     const spoken = show && alert.speak ? fillAlertTemplate(alert.speakTemplate, event) : "";
     const chatLine = alert.chat ? fillAlertTemplate(alert.chatTemplate, event) : "";
+    if (show || spoken) {
+      this.deps.log.info("event alert fired", {
+        kind: alert.kind,
+        eventKind: event.kind,
+        eventId: event.id,
+        user: event.actor.displayName,
+        show,
+        speak: spoken !== "",
+      });
+    }
     if (!show && !spoken) {
       this.say(event, chatLine);
       return;
@@ -272,6 +312,12 @@ export class EventAlerts {
       }
       const speech = spoken
         ? new Promise<void>((resolve) => {
+            this.deps.log.info("alert speech enqueued", {
+              kind: alert.kind,
+              eventKind: event.kind,
+              eventId: event.id,
+              user: event.actor.displayName,
+            });
             const result = this.deps.speech.offer({
               platform: event.platform === "donation" ? "twitch" : event.platform,
               user: event.actor.displayName,
@@ -359,4 +405,12 @@ function wait(ms: number): Promise<void> {
     const timer = setTimeout(resolve, ms);
     timer.unref?.();
   });
+}
+
+/** The same key the feed uses for cheer duplicates, read from the stream event. */
+function cheerEventKey(event: StreamEvent): string {
+  const bits = event.amount?.minor ?? 0;
+  if (event.actor.id) return `${event.actor.id}|${bits}`;
+  const text = event.text.toLowerCase().replace(/\s+/g, " ").trim();
+  return `anon|${bits}|${text}`;
 }
