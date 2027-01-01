@@ -185,6 +185,7 @@ export const GUARDED_TOOL_NAMES = [
   "ask_memory_clear",
   "highlights_selection_save",
   "highlights_preferences_save",
+  "highlights_settings_save",
   "highlights_propose_selection",
   "highlights_titles_draft",
   "highlights_review_approve",
@@ -310,7 +311,7 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   highlights_proposal_read: "The run's proposal: proposed picks with reasons, drafted titles and thumbnail lines, and the connection label and model recorded with each. A half the user's agent submitted names the agent instead. No endpoint and no key.",
   highlights_review_read: "One run's review view: state, the two title lines, previews and the final reel by file name, the two thumbnail options by option, and, for a run waiting on the user's agent, which steps it waits on and since when. No media bytes and no path.",
   highlights_pool_read: "The compilation pool: saved moments with their source label, range, reason, collection tags, and live availability; each collection; each retained run's label, source names, and availability; and startable sessions. No file path and no media bytes.",
-  highlights_settings_read: "The Highlights settings: whether a source folder is set, the whisper model, auto-prepare, the AI preferences text, the brain each judgment step uses (none, a model, or the user's agent), and the selection and titling model links as a connection id and model. The two offer-seen flags are not read, and the source folder value never crosses.",
+  highlights_settings_read: "The Highlights settings: whether a source folder is set, whether an export folder is set, the whisper model, auto-prepare, the lead-in skip seconds, the AI preferences text, the brain each judgment step uses (none, a model, or the user's agent), and the selection and titling model links as a connection id and model. The two offer-seen flags are not read, and neither folder value ever crosses.",
   audit_recent: "Recent MCP audit entries, already redacted. Needs the safety grant. Writes are listed, and so is each chat_recent, events_recent, ask_memory_read, unban_requests_list, and ask_pending read, and each Ask question pushed. Reading it is itself recorded. Other reads are not listed.",
 };
 
@@ -766,6 +767,7 @@ export type McpAuditBefore =
   | McpHighlightsRunAudit
   | McpHighlightsSelectionAudit
   | McpHighlightsPreferencesAudit
+  | McpHighlightsSettingsAudit
   | McpHighlightsReviewAudit
   | McpHighlightsExportAudit
   | McpHighlightsProposalAudit
@@ -805,6 +807,7 @@ export type McpAuditAfter =
   | McpHighlightsRunAudit
   | McpHighlightsSelectionAudit
   | McpHighlightsPreferencesAudit
+  | McpHighlightsSettingsAudit
   | McpHighlightsReviewAudit
   | McpHighlightsExportAudit
   | McpHighlightsProposalAudit
@@ -2585,10 +2588,20 @@ export interface McpHighlightsSettingsRead {
   aiPreferences: string;
   selectionModel: { connectionId: string; model: string };
   titlingModel: { connectionId: string; model: string };
+  /** How many seconds to skip at the head of a recording (#934). */
+  leadInSkipSec: number;
+  /** Whether an export folder is saved. The folder value itself stays in the app. */
+  exportFolderSet: boolean;
   /** The brain the selection step uses (#539): none, a model, or the user's agent. Present when the desk said. */
   selectionBrain?: HighlightsBrain;
   /** The brain the titling step uses. Present when the desk said. */
   titlingBrain?: HighlightsBrain;
+}
+
+/** The two non-path fields `highlights_settings_save` writes, as the audit keeps them. */
+export interface McpHighlightsSettingsAudit {
+  leadInSkipSec: number;
+  autoPrepare: boolean;
 }
 
 /** One run the agent's `highlights_pending` resource lists. The recording is a file name; there is no path. */
@@ -3250,6 +3263,8 @@ export function redactHighlightsSettings(input: unknown): McpHighlightsSettingsR
     // Content, not a path or a secret: passed through in full, capped only as
     // a backstop. See the interface comment before changing this.
     aiPreferences: typeof row.aiPreferences === "string" ? row.aiPreferences.slice(0, HIGHLIGHTS_AI_PREFERENCES_MAX) : "",
+    leadInSkipSec: wholeNumberOr(row.leadInSkipSec, 0),
+    exportFolderSet: typeof row.exportFolder === "string" && row.exportFolder.trim() !== "",
     selectionModel: {
       connectionId: publicText(selection?.connectionId, 80),
       model: publicText(selection?.model, 80),
@@ -3268,6 +3283,15 @@ export function redactHighlightsPreferences(input: unknown): McpHighlightsPrefer
   const row = jsonObject(input) ?? {};
   return {
     aiPreferences: scrubPublicText(typeof row.aiPreferences === "string" ? row.aiPreferences : "", HIGHLIGHTS_AI_PREFERENCES_MAX),
+  };
+}
+
+/** The two non-path Highlights fields a save changes, as the audit keeps them. */
+export function redactHighlightsSettingsSlice(input: unknown): McpHighlightsSettingsAudit {
+  const row = jsonObject(input) ?? {};
+  return {
+    leadInSkipSec: wholeNumberOr(row.leadInSkipSec, 0),
+    autoPrepare: row.autoPrepare === true,
   };
 }
 

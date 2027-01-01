@@ -1,10 +1,14 @@
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "../src/main/mcp-server";
 import { McpAudit } from "../src/main/mcp-audit";
 import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
+import { SettingsStore } from "../src/main/settings";
 import { startEmbeddedBot, stopEmbeddedBot } from "../src/main/stages/bot";
+import { redactHighlightsSettings } from "../src/shared/mcp-tools";
 import type { AppContext } from "../src/main/stages/types";
 import { confirmSentence, planMcpCall } from "../src/shared/mcp-policy";
 import { tempDir } from "./helpers/tmp";
@@ -57,7 +61,7 @@ function baseDesk(over: Partial<McpReadDesk> = {}): McpReadDesk {
 
 async function start(options: {
   read: McpReadDesk;
-  grants?: { botconfig?: boolean; highlights?: boolean; safety?: boolean };
+  grants?: { botconfig?: boolean; highlights?: boolean; safety?: boolean; settings?: boolean };
   confirm?: McpConfirmer;
 }): Promise<{ port: number; token: string; store: McpStore; audit: McpAudit; dir: string }> {
   const dir = tempDir("cleric-mcp-975-");
@@ -69,6 +73,7 @@ async function start(options: {
     botconfig: options.grants?.botconfig === true,
     highlights: options.grants?.highlights === true,
     safety: options.grants?.safety === true,
+    settings: options.grants?.settings === true,
   });
   await store.setOptOut(tokenId, { actWithoutAsking: true });
   const audit = new McpAudit(dir);
@@ -304,5 +309,96 @@ describe("4b bot lifecycle", () => {
     const host: { bot: { close: typeof close } | null } = { bot: null };
     await stopEmbeddedBot({ host } as unknown as AppContext);
     expect(host.bot).toBeNull();
+  });
+});
+
+/* ---- 4c: highlights settings slice ---- */
+
+describe("4c highlights settings", () => {
+  it("reports the lead-in skip and whether an export folder is set, without either folder value", () => {
+    const view = redactHighlightsSettings({
+      sourceFolder: "/secret/recordings",
+      exportFolder: "/secret/exports",
+      whisperModel: "base",
+      autoPrepare: true,
+      aiPreferences: "keep it personal",
+      leadInSkipSec: 12,
+    });
+    expect(view.leadInSkipSec).toBe(12);
+    expect(view.exportFolderSet).toBe(true);
+    expect(view.sourceFolderSet).toBe(true);
+    expect(JSON.stringify(view)).not.toContain("/secret");
+  });
+
+  it("plans only the non-path fields: a finite lead-in of at least zero and the auto-prepare toggle", () => {
+    expect(planMcpCall("highlights_settings_save", { leadInSkipSec: 10, autoPrepare: true })).toEqual({
+      ok: true,
+      call: { tool: "highlights_settings_save", leadInSkipSec: 10, autoPrepare: true },
+    });
+    for (const raw of [
+      {},
+      { leadInSkipSec: -1 },
+      { leadInSkipSec: "10" },
+      { leadInSkipSec: Number.POSITIVE_INFINITY },
+      { leadInSkipSec: Number.NaN },
+      { autoPrepare: "yes" },
+      { sourceFolder: "/tmp/x" },
+      { exportFolder: "/tmp/x" },
+      { leadInSkipSec: 10, extra: true },
+    ]) {
+      expect(planMcpCall("highlights_settings_save", raw).ok).toBe(false);
+    }
+    // The app stores whole seconds; a finite fraction is accepted and truncated.
+    expect(planMcpCall("highlights_settings_save", { leadInSkipSec: 1.5 })).toEqual({
+      ok: true,
+      call: { tool: "highlights_settings_save", leadInSkipSec: 1 },
+    });
+  });
+
+  it("saves through the app's settings entry and returns the saved slice", async () => {
+    const saveSettings = vi.fn(async (patch: unknown) => ({
+      highlights: { sourceFolder: "", exportFolder: "", whisperModel: "small", autoPrepare: true, aiPreferences: "", leadInSkipSec: 10 },
+      patch,
+    }));
+    const started = await start({ read: baseDesk({ saveSettings }), grants: { highlights: true } });
+    const reply = await callTool(started, "highlights_settings_save", { leadInSkipSec: 10, autoPrepare: true });
+    expect(reply.isError).toBe(false);
+    expect(saveSettings).toHaveBeenCalledWith({ highlights: { leadInSkipSec: 10, autoPrepare: true } });
+    expect(JSON.parse(reply.text)).toEqual({ ok: true, leadInSkipSec: 10, autoPrepare: true });
+  });
+
+  it("names every field the call changes in the confirm sentence", () => {
+    expect(confirmSentence("Cursor", { tool: "highlights_settings_save", leadInSkipSec: 10, autoPrepare: true }))
+      .toContain("lead-in skip to 10 seconds and turn auto-prepare on");
+    expect(confirmSentence("Cursor", { tool: "highlights_settings_save", autoPrepare: false }))
+      .toContain("turn auto-prepare off");
+  });
+
+  it("keeps the saved values across an unrelated settings save and a reload from disk", async () => {
+    const dir = tempDir("cleric-mcp-975-highlights-");
+    const store = new SettingsStore(dir);
+    const started = await start({
+      read: baseDesk({
+        settings: () => store.load(),
+        highlightsSettings: () => store.load().highlights,
+        saveSettings: (patch) => store.update(patch as never, { commit: true, source: "mcp" }),
+      }),
+      grants: { highlights: true, settings: true },
+    });
+
+    const saved = await callTool(started, "highlights_settings_save", { leadInSkipSec: 42, autoPrepare: true });
+    expect(saved.isError).toBe(false);
+
+    // Save an unrelated slice through the same MCP settings path.
+    const unrelated = await callTool(started, "settings_set", { slice: "alwaysOnTop", value: true });
+    expect(unrelated.isError).toBe(false);
+
+    const reloaded = new SettingsStore(dir).load();
+    expect(reloaded.highlights.leadInSkipSec).toBe(42);
+    expect(reloaded.highlights.autoPrepare).toBe(true);
+    expect(reloaded.alwaysOnTop).toBe(true);
+    // The folder paths are untouched and still absent from the read.
+    const read = fs.readFileSync(path.join(dir, "settings.json"), "utf8");
+    expect(read).not.toContain("/secret");
   });
 });

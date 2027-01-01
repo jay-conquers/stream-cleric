@@ -36,6 +36,7 @@ import {
   redactHighlightsPending,
   redactHighlightsPool,
   redactHighlightsPreferences,
+  redactHighlightsSettingsSlice,
   redactHighlightsProposal,
   redactHighlightsReview,
   redactHighlightsRun,
@@ -570,6 +571,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   highlights_thumbnail_choose: "Persist one of the two generated thumbnail options. The target is the reel or a VOD; a VOD target names the stream by its source key on a compilation. Confirmed in the app unless this token opts out.",
   highlights_selection_save: "Replace a highlights run's ordered picks by candidate id. Unknown ids refuse before the dialog and at dispatch. On a multi-stream run each pick keeps the source its candidate belongs to. Confirmed in the app unless this token opts out.",
   highlights_preferences_save: "Replace the Highlights AI preferences: the free-text style guide the moment-picking and titling prompts follow. The whole text is replaced each call; an empty text clears it. Longer than 10,000 characters refuses rather than truncating. Confirmed in the app unless this token opts out.",
+  highlights_settings_save: "Change the Highlights settings that are not folder paths: the lead-in skip seconds and the auto-prepare toggle. Folder paths are never accepted. Set the source and export folders in the app. Confirmed in the app unless this token opts out.",
   highlights_propose_selection: "Run the selection step of a highlights run. With a model as that step's brain, the model pulls clips straight from the run's transcript and this spends the person's model money. With the person's agent as the brain, the run parks and waits for the agent to read the transcript and submit through highlights_proposal_submit instead; no model is called. With none, the call refuses.",
   highlights_titles_draft: "Run the titling step of a highlights run. With a model as that step's brain, the model drafts titles and thumbnail lines from the current picks and this spends the person's model money. With the person's agent as the brain, the run parks and waits for the agent to submit instead; with none, the call refuses.",
   highlights_proposal_submit: "Submit picks or titles for a highlights run as the person's agent, for a step the run is parked waiting on. Read the full transcript with highlights_transcript_read and submit spans by start, end, and reason; on a run with a shortlist you may instead pick moments by candidate id in play order. Give titles and thumbnail lines as text, which is scrubbed and cut to the lengths the reel keeps. The same validation as a model draft applies: 30–90 seconds is a guide, never a rejection. The proposal records the agent as its author, and the person still reviews and approves it in the app. Confirmed in the app unless this token opts out.",
@@ -3317,6 +3319,10 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
         const saved = jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
         return redactHighlightsPreferences(saved);
       }
+      case "highlights_settings_save": {
+        const saved = jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
+        return redactHighlightsSettingsSlice(saved);
+      }
       case "highlights_run_start":
         return null;
       case "highlights_pool_save":
@@ -4288,6 +4294,10 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
       const saved = jsonObject(jsonObject(value)?.highlights) ?? jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
       return redactHighlightsPreferences(saved);
     }
+    case "highlights_settings_save": {
+      const saved = jsonObject(jsonObject(value)?.highlights) ?? jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
+      return redactHighlightsSettingsSlice(saved);
+    }
     case "highlights_run_start":
     case "highlights_run_cancel":
     case "highlights_run_retry":
@@ -4837,6 +4847,14 @@ async function dispatch(
       if (call.ask !== undefined) input.ask = call.ask;
       return must(desk.saveBlockedWords, "The blocked words cannot be changed.")(input);
     }
+    case "highlights_settings_save": {
+      // The app's own settings save, the same path the UI's highlights patch
+      // lands in. Only the two non-path fields are built into the patch.
+      const highlights: Record<string, unknown> = {};
+      if (call.leadInSkipSec !== undefined) highlights.leadInSkipSec = call.leadInSkipSec;
+      if (call.autoPrepare !== undefined) highlights.autoPrepare = call.autoPrepare;
+      return must(desk.saveSettings, "The settings cannot be changed.")({ highlights });
+    }
     case "highlights_preferences_save":
       // The app's own settings save, the same path the UI's highlights patch
       // lands in. The store's merge caps and stores the text verbatim.
@@ -5142,6 +5160,15 @@ function publicResult(call: McpCall, value: unknown): unknown {
     // Content the owner's agent maintains: the saved text crosses back in
     // full, with its length, never redacted like a folder value.
     return { ok: true, aiPreferences: call.aiPreferences, characters: call.aiPreferences.length };
+  }
+  if (call.tool === "highlights_settings_save") {
+    const saved = jsonObject(jsonObject(value)?.highlights);
+    const slice = redactHighlightsSettingsSlice(saved);
+    return {
+      ok: true,
+      leadInSkipSec: saved === null ? call.leadInSkipSec ?? 0 : slice.leadInSkipSec,
+      autoPrepare: saved === null ? call.autoPrepare ?? false : slice.autoPrepare,
+    };
   }
   if (call.tool === "highlights_run_start" || call.tool === "highlights_run_cancel" || call.tool === "highlights_run_retry" || call.tool === "highlights_compilation_start") {
     const view = redactHighlightsRun(value);

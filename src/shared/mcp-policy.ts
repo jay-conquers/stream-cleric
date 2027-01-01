@@ -44,7 +44,7 @@ import { RESOLUTION_TEXT_MAX, validResolutionText, type UnbanDecision } from "./
 import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "./poll-graph";
 import { foldTitleLine } from "./highlights-review";
 import { MAX_PROPOSED_PICKS, MAX_TITLE_OPTIONS, TITLE_LINE_MAX } from "./highlights-proposal";
-import { HIGHLIGHTS_AI_PREFERENCES_MAX } from "./highlights";
+import { HIGHLIGHTS_AI_PREFERENCES_MAX, HIGHLIGHTS_LEAD_IN_SKIP_MAX } from "./highlights";
 import {
   POLL_DURATION_MAX_SEC,
   POLL_DURATION_MIN_SEC,
@@ -199,6 +199,7 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   ask_memory_clear: "speech",
   highlights_selection_save: "highlights",
   highlights_preferences_save: "highlights",
+  highlights_settings_save: "highlights",
   highlights_propose_selection: "highlights",
   highlights_titles_draft: "highlights",
   highlights_review_approve: "highlights",
@@ -394,6 +395,7 @@ export type McpCall =
   | { tool: "highlights_pool_remove"; collectionId: string }
   | { tool: "highlights_compilation_start"; entryIds: string[] }
   | { tool: "highlights_preferences_save"; aiPreferences: string }
+  | McpHighlightsSettingsSaveCall
   | { tool: "highlights_propose_selection"; runId: string }
   | { tool: "highlights_titles_draft"; runId: string }
   | { tool: "highlights_export"; runId: string }
@@ -621,6 +623,17 @@ export interface McpSettingsSetCall {
   tool: "settings_set";
   slice: SettingsSettableKey;
   value: unknown;
+}
+
+/**
+ * The two non-path Highlights settings `highlights_settings_save` writes: the
+ * lead-in skip in whole seconds and the auto-prepare toggle. Folder paths are
+ * not fields at all; the source and export folders stay set in the app.
+ */
+export interface McpHighlightsSettingsSaveCall {
+  tool: "highlights_settings_save";
+  leadInSkipSec?: number;
+  autoPrepare?: boolean;
 }
 
 /**
@@ -1642,6 +1655,12 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return call.aiPreferences === ""
         ? `${who} wants to clear the Highlights AI preferences.`
         : `${who} wants to set the Highlights AI preferences to "${faithfulDigest(call.aiPreferences, 300)}" (guidance for picking and titling).`;
+    case "highlights_settings_save": {
+      const changes: string[] = [];
+      if (call.leadInSkipSec !== undefined) changes.push(`set the lead-in skip to ${call.leadInSkipSec} seconds`);
+      if (call.autoPrepare !== undefined) changes.push(call.autoPrepare ? "turn auto-prepare on" : "turn auto-prepare off");
+      return `${who} wants to ${changes.join(" and ")}.`;
+    }
     case "highlights_propose_selection":
       // With the agent as the step's brain the call parks the run and calls no
       // model, so the sentence must not speak of a model or of spending.
@@ -2133,6 +2152,35 @@ function planHighlightsPreferencesSave(row: Record<string, unknown>): ActionPlan
 }
 
 /**
+ * The two non-path Highlights settings a save accepts. At least one field is
+ * required. The lead-in skip is a finite number of seconds, zero or more, and
+ * no more than the app's own stored maximum; the app truncates a fraction to
+ * whole seconds, and this layer does the same so the sentence names what will
+ * be stored. The auto-prepare toggle is a boolean. Folder fields are not
+ * accepted at all.
+ */
+function planHighlightsSettingsSave(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "leadInSkipSec" && key !== "autoPrepare");
+  if (extra.length > 0) return refusedAction();
+  const fields: Partial<McpHighlightsSettingsSaveCall> = {};
+  if (row.leadInSkipSec !== undefined) {
+    if (typeof row.leadInSkipSec !== "number" || !Number.isFinite(row.leadInSkipSec) || row.leadInSkipSec < 0) {
+      return incompleteAction("Enter the lead-in skip as a number of seconds, zero or more.");
+    }
+    if (row.leadInSkipSec > HIGHLIGHTS_LEAD_IN_SKIP_MAX) {
+      return incompleteAction(`The lead-in skip is limited to ${HIGHLIGHTS_LEAD_IN_SKIP_MAX.toLocaleString("en-US")} seconds.`);
+    }
+    fields.leadInSkipSec = Math.trunc(row.leadInSkipSec);
+  }
+  if (row.autoPrepare !== undefined) {
+    if (typeof row.autoPrepare !== "boolean") return refusedAction();
+    fields.autoPrepare = row.autoPrepare;
+  }
+  if (Object.keys(fields).length === 0) return incompleteAction("Choose a Highlight setting to change.");
+  return { ok: true, call: { tool: "highlights_settings_save", ...fields } };
+}
+
+/**
  * An agent's work for one judgment step (#539): `highlights_proposal_submit`
  * lands it for a step the run is parked on, and `highlights_proposal_revise`
  * replaces the agent's own landed work. Both take the same content, so one
@@ -2320,6 +2368,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "highlights_run_cancel" || name === "highlights_run_retry" || name === "highlights_run_discard" || name === "highlights_review_render" || name === "highlights_review_approve" || name === "highlights_review_reject" || name === "highlights_propose_selection" || name === "highlights_titles_draft" || name === "highlights_export" || name === "highlights_publish") {
     return planHighlightsRunTool(name, row);
   }
+  if (name === "highlights_settings_save") return planHighlightsSettingsSave(row);
   if (name === "highlights_thumbnail_choose") return planHighlightsThumbnailChoose(row);
   if (name === "highlights_selection_save") return planHighlightsSelectionSave(row);
   if (name === "highlights_pool_save") return planHighlightsPoolSave(row);
