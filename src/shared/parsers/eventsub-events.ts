@@ -131,8 +131,11 @@ export function chatFromCheer(body: unknown, channel: string, now = Date.now()):
   const name = anonymous ? "someone" : clipPlain(event.user_name, 40) || login || "someone";
   const text = clipPlain(event.message, 200);
   const notice = `${name} cheered ${bits} bits`;
+  // The transport message id is the event's stable identity: a redelivery carries
+  // the same one. The event body has no message id of its own.
+  const messageId = asString(asRecord(root?.metadata)?.message_id);
   return {
-    id: `cheer-es-${userId || "anon"}-${bits}-${hashText(`${text}:${now}`)}`,
+    id: messageId ? `cheer-es-${messageId}` : `cheer-es-${userId || "anon"}-${bits}-${hashText(`${text}:${now}`)}`,
     platform: "twitch",
     channel: clipPlain(event.broadcaster_user_login, 25) || channel,
     username: login || name.toLowerCase(),
