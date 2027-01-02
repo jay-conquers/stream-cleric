@@ -659,9 +659,15 @@ function twitchClientSecret(): string {
  * token transport, so only it commits the caller to a token.
  */
 function bearerCredential(req: http.IncomingMessage): string | null {
-  const match = /^Bearer(?:[ \t]+(.*))?$/i.exec(headerValue(req.headers.authorization).trim());
-  if (!match) return null;
-  return (match[1] ?? "").trim();
+  // Parsed by hand, not by regex: the header is uncontrolled input, and a
+  // pattern with two adjacent consumers over the same characters invites
+  // polynomial backtracking on a crafted value (CodeQL js/polynomial-redos).
+  const header = headerValue(req.headers.authorization).trim();
+  const scheme = "bearer";
+  if (header.slice(0, scheme.length).toLowerCase() !== scheme) return null;
+  const rest = header.slice(scheme.length);
+  if (rest !== "" && rest[0] !== " " && rest[0] !== "\t") return null;
+  return rest.trim();
 }
 
 /**
