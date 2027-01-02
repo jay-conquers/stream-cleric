@@ -1,9 +1,10 @@
 import { brand, readBrandEnv } from "../../../src/shared/brand.ts";
+import type { BotEventFrame, BotEventSnapshot, BotStreamState } from "../../../src/shared/bot-events.ts";
 import type { BotPlatform } from "../../../src/shared/platform/bot-platform.ts";
 import { normalizeEnabledIds } from "../../../src/shared/platform/selection.ts";
 import { PlatformRegistry } from "../../../src/shared/platform/registry.ts";
 import { refreshYoutubeAccessToken, youtubeRefreshClient, YOUTUBE_AUTH_IDENTITY, type YoutubeOAuthClient } from "../../../src/shared/platform/youtube-oauth.ts";
-import type { NormalizedChatMessage } from "../../../src/shared/platform/types.ts";
+import type { NormalizedChatMessage, PlatformLiveStatus } from "../../../src/shared/platform/types.ts";
 import { detectLive } from "../../../src/shared/youtube/page-reader.ts";
 import { DomainError, safeError } from "./errors.ts";
 import type { SentLine } from "./chat-hook.ts";
@@ -18,6 +19,7 @@ import { BotChangeLog, VIA_DESK, type BotChange, type BotChangeVia } from "./cha
 import { ModLog } from "./mod-log.ts";
 import type { ChannelTokenBridge } from "./service.ts";
 import { counterAdjustment } from "./engine.ts";
+import { BotEventFeed } from "./bot-events.ts";
 
 /** A counter increment reserved on the durable lane (#815). */
 export interface CounterReservation {
@@ -51,6 +53,8 @@ export class BotState {
   protected giftTimer: ReturnType<typeof setTimeout> | null = null;
   protected bridge: ChannelTokenBridge | null = null;
   protected readonly registry = new PlatformRegistry<BotPlatform>();
+  /** The overlay live-data feed (Wave D). Chat handling writes to it, never waits on it. */
+  protected readonly events = new BotEventFeed();
   /** Null until the desk, or a saved file, names the platforms that should connect. */
   protected enabledPlatforms: readonly string[] | null = null;
 
@@ -174,6 +178,52 @@ export class BotState {
   protected platformAllowed(id: string): boolean {
     if (id === "kick") return this.enabledPlatforms !== null && this.enabledPlatforms.includes(id);
     return this.enabledPlatforms === null || this.enabledPlatforms.includes(id);
+  }
+
+  /** The first frame an SSE consumer receives. */
+  eventSnapshot(): BotEventSnapshot {
+    return this.events.snapshot();
+  }
+
+  /** Frames for one `/api/events` connection. The HTTP layer owns buffering and cleanup. */
+  subscribeEvents(listener: (frame: BotEventFrame) => void): () => void {
+    return this.events.subscribe(listener);
+  }
+
+  /**
+   * The current stream state as far as the bot knows it. One combined reading:
+   * the first allowed platform that is live, else the first with a known flag,
+   * else the first configured one. Fields the bot has not observed are absent.
+   * Viewer counts are absent because the bot does not read them.
+   */
+  protected streamState(): BotStreamState | null {
+    const candidates: { id: BotStreamState["platform"]; platform: BotPlatform; status: PlatformLiveStatus }[] = [];
+    for (const id of ["twitch", "youtube", "kick"] as const) {
+      if (!this.platformAllowed(id)) continue;
+      const platform = this.registry.get(id);
+      if (!platform) continue;
+      candidates.push({ id, platform, status: platform.liveStatus() });
+    }
+    if (candidates.length === 0) return null;
+    const chosen =
+      candidates.find((candidate) => candidate.status.liveKnown !== false && candidate.status.live) ??
+      candidates.find((candidate) => candidate.status.liveKnown !== false) ??
+      candidates[0]!;
+    const facts = chosen.platform.currentFacts();
+    const title = chosen.status.title?.trim() || facts.title.trim();
+    const category = facts.game.trim();
+    const state: BotStreamState = { platform: chosen.id };
+    if (chosen.status.liveKnown !== false) state.live = chosen.status.live;
+    if (title) state.title = title;
+    if (category) state.category = category;
+    // Platform alone is not a known fact; an entirely unknown stream stays absent.
+    if (state.live === undefined && !state.title && !state.category) return null;
+    return state;
+  }
+
+  /** Re-read the stream state and emit a frame only when it changed. */
+  protected noteStreamState(): void {
+    this.events.noteStream(this.streamState());
   }
 
   /** Remember the desk's choice before the first connect, without opening sockets yet. */

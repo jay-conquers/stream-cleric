@@ -1,5 +1,9 @@
 import type { ServerResponse } from "node:http";
 import { ConfigGuard } from "../shared/config-guard";
+import { chatBoxRect, projectChatOverlay, resolvePreset, type OverlayLine } from "../shared/chat-overlay";
+import type { LiveValueKey } from "../shared/live-snapshot";
+import type { StreamEvent } from "../shared/stream-event";
+import type { ChatMessage } from "../shared/types";
 import { registerAlertOverlayConnection } from "./alert-overlay-log";
 import { ActionClips } from "./actions/overlay-sound";
 import { buildChatOverlayPage } from "./chat/page";
@@ -20,7 +24,8 @@ import {
 } from "./overlay-documents";
 import { buildOverlayDocumentPage } from "./overlay-page-builder";
 import { serveLayoutMedia } from "./overlay-media";
-import { buildAlertsPage } from "./redeems/overlay-page";
+import { createOverlayProducer, readChatOverlayFile } from "./overlay-producer";
+import { buildAlertsPage, overlayHelloMessage } from "./redeems/overlay-page";
 import { buildTtsOverlayPage } from "./redeems/combined-overlay";
 import type { OverlayServer } from "./server";
 import { readCardImage } from "./tts/card";
@@ -37,18 +42,19 @@ import { serveWidgetDocument, WidgetHost } from "./widget-host";
  *
  * - documents through the shipped page builders and `authenticateDocument`;
  * - the hosted claim path through the server auth's `verifyClaimTicket`;
- * - widgets through a real `WidgetHost` (its data providers report this
- *   process's state, which has no chat/live producer — empty is honest);
+ * - widgets through a real `WidgetHost` (its data providers report the bot
+ *   feed's chat history and stream state, translated into the desktop's
+ *   shapes; the alert/event slice is still absent);
  * - data-dir statics through `serveLayoutMedia`, `FontLibrary`,
  *   `EmoteImageCache`, and the TTS card reader;
  * - side doors through `server.checkSideDoor`;
- * - sockets through `OverlayServer` itself.
+ * - sockets through `OverlayServer` itself, including the chat page's
+ *   `chat-frame` feed from the bot producer.
  *
  * Routes whose content or effect is produced by a live desktop engine register
  * their full shipped credential gate and then answer 404. They never fake the
- * success that engine would have produced. No content producer registers a
- * socket handler here; live chat/alert data belongs to the desktop runtime and
- * the bot, and wiring it into this process is a separate product wave.
+ * success that engine would have produced. The alert queue and other desktop
+ * producers still belong to later product waves.
  */
 export interface OverlaySurfaceOptions {
   /** The tenant data directory (the same directory the bot runs in). */
@@ -56,27 +62,102 @@ export interface OverlaySurfaceOptions {
   log: Logger;
   /** The version baked into the page builders (the app's release version). */
   version: string;
+  /**
+   * The bot feed client. Omit it and the surface builds the shipped producer
+   * from the hosted env (`STREAMCLERIC_OVERLAY_BOT_URL` and
+   * `STREAMCLERIC_BOT_API_KEY`). Tests pass a fake with the same shape.
+   */
+  producer?: OverlayProducerSource;
 }
 
-export function registerOverlaySurface(server: OverlayServer, options: OverlaySurfaceOptions): void {
+/** What the surface needs from the producer. `OverlayProducer` implements it. */
+export interface OverlayProducerSource {
+  start(): void;
+  stop(): void;
+  recent(): ChatMessage[];
+  recents(): StreamEvent[];
+  lines(): OverlayLine[];
+  live(): Partial<Record<LiveValueKey, string>>;
+  onChat(listener: () => void): () => void;
+  onStream(listener: () => void): () => void;
+}
+
+/**
+ * Register the hosted overlay surface and return its teardown. The caller
+ * stops the server, then calls `close()` so the feed client's socket and
+ * backoff timer go away with the process.
+ */
+export function registerOverlaySurface(server: OverlayServer, options: OverlaySurfaceOptions): { close: () => void } {
   const guard = new ConfigGuard();
   const chat = buildChatOverlayPage(options.version);
   const alerts = buildAlertsPage(options.version);
   const fonts = new FontLibrary(options.dir);
   const emoteImages = new EmoteImageCache({ dir: options.dir, log: options.log });
+  const producer = options.producer ?? createOverlayProducer({ dir: options.dir, log: options.log });
   const widgets = new WidgetHost({
     dir: options.dir,
     guard,
     send: (clientId, event) => server.sendTo(clientId, event),
     // No layout client is owned by this process, so no widget session exists.
     client: () => null,
-    // The overlay process has no chat/live/stream producer. Empty is this
-    // process's real state, not a stub of another process's data.
-    recents: () => [],
-    lines: () => [],
-    live: () => ({}),
+    // The bot feed is the state source. Stream events belong to the alerts
+    // slice, which is not built here; empty is that slice's real state.
+    recents: () => producer.recents(),
+    lines: () => producer.lines(),
+    live: () => producer.live(),
     auth: { signer: () => server.overlayAuth.signer(), hosted: server.overlayAuth.hosted === true },
   });
+  const chatClients = new Map<string, { preset: string }>();
+  let chatTimer: NodeJS.Timeout | null = null;
+
+  const pushChatFrame = (id: string, preset: string, now = Date.now()): void => {
+    const style = resolvePreset(readChatOverlayFile(options.dir), preset);
+    server.sendTo(id, {
+      type: "chat-frame",
+      style,
+      box: chatBoxRect(style.box),
+      lines: projectChatOverlay(producer.recent(), style, now),
+    });
+  };
+  const pushChatToAll = (now = Date.now()): void => {
+    for (const [id, client] of chatClients) pushChatFrame(id, client.preset, now);
+  };
+  // The shipped chat page paints whole frames; the producer owns the fade and
+  // lifetime clock, exactly as the desktop stage does. No clients or no
+  // lifetime means no timer.
+  const ensureChatTick = (): void => {
+    const file = readChatOverlayFile(options.dir);
+    const needsFade =
+      chatClients.size > 0 &&
+      [...chatClients.values()].some((client) => resolvePreset(file, client.preset).lifetimeSeconds > 0);
+    if (!needsFade) {
+      if (chatTimer) clearInterval(chatTimer);
+      chatTimer = null;
+      return;
+    }
+    if (chatTimer) return;
+    chatTimer = setInterval(() => pushChatToAll(), 250);
+    chatTimer.unref?.();
+  };
+  const removeChatOpen = server.onSocketOpen((pathname, info) => {
+    if (pathname !== "/ws/overlay-chat") return;
+    chatClients.set(info.id, { preset: info.preset });
+    server.sendTo(info.id, overlayHelloMessage(options.version, chat.hash));
+    pushChatFrame(info.id, info.preset);
+    ensureChatTick();
+  });
+  const removeChatClose = server.onSocketClose((pathname, info) => {
+    if (pathname !== "/ws/overlay-chat") return;
+    chatClients.delete(info.id);
+    ensureChatTick();
+  });
+  const removeChatFeed = producer.onChat(() => {
+    widgets.syncChat(producer.lines());
+    pushChatToAll();
+    ensureChatTick();
+  });
+  const removeStreamFeed = producer.onStream(() => widgets.notifyLive());
+  producer.start();
 
   const sendPage = (res: ServerResponse, html: string): void => {
     res.writeHead(200, documentResponseHeaders(Buffer.byteLength(html)));
@@ -226,4 +307,17 @@ export function registerOverlaySurface(server: OverlayServer, options: OverlaySu
   // Row 33: the alerts connection report is pure logging, so it is served by
   // the shared registration exactly as on the desktop.
   registerAlertOverlayConnection(server, options.log);
+
+  return {
+    close: () => {
+      removeChatOpen();
+      removeChatClose();
+      removeChatFeed();
+      removeStreamFeed();
+      if (chatTimer) clearInterval(chatTimer);
+      chatTimer = null;
+      chatClients.clear();
+      producer.stop();
+    },
+  };
 }
