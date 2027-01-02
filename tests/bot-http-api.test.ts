@@ -14,6 +14,7 @@ interface Reply {
   status: number;
   headers: http.IncomingHttpHeaders;
   text: string;
+  buffer: Buffer;
   json: any;
 }
 
@@ -32,14 +33,15 @@ function call(port: number, options: { method?: string; path: string; headers?: 
         const chunks: Buffer[] = [];
         res.on("data", (chunk: Buffer) => chunks.push(chunk));
         res.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8");
+          const buffer = Buffer.concat(chunks);
+          const text = buffer.toString("utf8");
           let parsed: unknown = undefined;
           try {
             parsed = JSON.parse(text);
           } catch {
             parsed = undefined;
           }
-          resolve({ status: res.statusCode ?? 0, headers: res.headers, text, json: parsed });
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, text, buffer, json: parsed });
         });
       },
     );
@@ -338,6 +340,55 @@ describe("mod portal", () => {
     const redirected = await call(port, { path: "/portal/login?x=1", host: `127.0.0.1:${port}` });
     expect(redirected.status).toBe(302);
     expect(redirected.headers.location).toBe(`http://localhost:${port}/portal/login?x=1`);
+  });
+
+  it("serves the public web app manifest and embedded icons without a session or bot key", async () => {
+    const { port } = await serve();
+    const manifest = await call(port, { path: "/portal/manifest.webmanifest" });
+    expect(manifest.status).toBe(200);
+    expect(manifest.headers["content-type"]).toBe("application/manifest+json");
+    expect(manifest.headers["cache-control"]).toBe("no-store");
+    expect(manifest.json).toMatchObject({
+      name: "Stream Cleric Bot",
+      short_name: "Stream Cleric Bot",
+      start_url: "/portal",
+      scope: "/portal",
+      display: "standalone",
+    });
+    expect(manifest.json.icons).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ src: "/portal/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" }),
+        expect.objectContaining({ src: "/portal/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" }),
+        expect.objectContaining({ src: "/portal/icon-512-maskable.png", sizes: "512x512", type: "image/png", purpose: "maskable" }),
+      ]),
+    );
+    // The same public answer arrives with a cookie that is not a session.
+    const withBadCookie = await call(port, { path: "/portal/manifest.webmanifest", headers: { Cookie: "stream_cleric_portal=garbage" } });
+    expect(withBadCookie.status).toBe(200);
+    expect(withBadCookie.json).toEqual(manifest.json);
+
+    for (const pathname of ["/portal/icon-192.png", "/portal/icon-512.png", "/portal/icon-512-maskable.png"]) {
+      const icon = await call(port, { path: pathname });
+      expect(icon.status, pathname).toBe(200);
+      expect(icon.headers["content-type"], pathname).toBe("image/png");
+      expect(icon.buffer.subarray(0, 8), pathname).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      expect(icon.buffer.length, pathname).toBeGreaterThan(1000);
+    }
+    expect((await call(port, { path: "/portal/icon-96.png" })).status).toBe(404);
+  });
+
+  it("links the manifest and mobile-web-app metas from the portal page", async () => {
+    const { port } = await serve();
+    const page = await call(port, { path: "/portal" });
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('<link rel="manifest" href="/portal/manifest.webmanifest" />');
+    expect(page.text).toContain('<link rel="apple-touch-icon" href="/portal/icon-192.png" />');
+    expect(page.text).toMatch(/<meta name="theme-color" content="#[0-9A-Fa-f]{6}" \/>/);
+    expect(page.text).toContain('<meta name="mobile-web-app-capable" content="yes" />');
+    expect(page.text).toContain('<meta name="apple-mobile-web-app-capable" content="yes" />');
+    expect(page.text).toContain('<meta name="apple-mobile-web-app-title" content="Stream Cleric Bot" />');
+    expect(page.headers["content-security-policy"]).toContain("manifest-src 'self'");
+    expect(page.headers["content-security-policy"]).toContain("img-src 'self'");
   });
 
   it("keeps a chat hook's webhook URL off the portal snapshot but on the desk's", async () => {

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { brand, readBrandEnv } from "../../../src/shared/brand.ts";
+import { theme } from "../../../src/shared/theme.ts";
 import { LOOPBACK_APPROVAL_MESSAGE } from "../../../src/shared/platform/connection-clarity.ts";
 import { secretsMatch } from "../../../src/shared/kick/signature.ts";
 import { redact, redactError } from "../../../src/shared/redact.ts";
@@ -11,6 +12,7 @@ import { classifyIp } from "./hook-guard.ts";
 import { PORTAL_SCOPES } from "./model.ts";
 import type { BotChangeVia } from "./change-log.ts";
 import { portalPage } from "./portal-page.ts";
+import { PORTAL_ICONS, portalIcon } from "./portal-assets.ts";
 import { actionSayPlatforms } from "./action-say.ts";
 import { PORTAL_SESSION_MS, PortalSessions, type PortalRole, type PortalSession } from "./portal-sessions.ts";
 import type { BotService } from "./service.ts";
@@ -118,6 +120,27 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
     if (method === "GET" && redirectLoopbackPortal(req, res, service.snapshot(port).redirectUri, port)) return;
     if (method === "GET" && (url.pathname === "/health" || url.pathname === "/healthz")) {
       sendJson(res, 200, { ok: true, service: brand.botHealthService });
+      return;
+    }
+    // The portal's installable assets are public on purpose: a browser fetches
+    // the manifest and icons before anyone logs in, so they sit ahead of the
+    // portal session gate and the bot-key gate. They carry no session data.
+    if (method === "GET" && url.pathname === "/portal/manifest.webmanifest") {
+      sendManifest(res, {
+        name: `${brand.displayName} Bot`,
+        short_name: `${brand.displayName} Bot`,
+        start_url: "/portal",
+        scope: "/portal",
+        display: "standalone",
+        background_color: theme.navy,
+        theme_color: theme.bg,
+        icons: PORTAL_ICONS.map(({ path, sizes, purpose }) => ({ src: path, sizes, type: "image/png", purpose })),
+      });
+      return;
+    }
+    const icon = method === "GET" ? portalIcon(url.pathname) : undefined;
+    if (icon) {
+      sendPng(res, icon.bytes);
       return;
     }
     if (method === "GET" && url.pathname === "/portal") {
@@ -915,7 +938,8 @@ function portalCsp(): string {
     "script-src 'unsafe-inline'",
     "style-src 'unsafe-inline'",
     "connect-src 'self'",
-    "img-src 'none'",
+    "manifest-src 'self'",
+    "img-src 'self'",
     "base-uri 'none'",
     "form-action 'self'",
     "frame-ancestors 'none'",
@@ -940,6 +964,25 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
     "Content-Length": Buffer.byteLength(payload),
   });
   res.end(payload);
+}
+
+function sendManifest(res: http.ServerResponse, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(200, {
+    ...baseHeaders(),
+    "Content-Type": "application/manifest+json",
+    "Content-Length": Buffer.byteLength(payload),
+  });
+  res.end(payload);
+}
+
+function sendPng(res: http.ServerResponse, bytes: Buffer): void {
+  res.writeHead(200, {
+    ...baseHeaders(),
+    "Content-Type": "image/png",
+    "Content-Length": bytes.length,
+  });
+  res.end(bytes);
 }
 
 function serverPort(server: http.Server, fallback: number): number {
