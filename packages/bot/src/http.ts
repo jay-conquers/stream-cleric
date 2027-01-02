@@ -20,6 +20,27 @@ interface PendingLogin {
   expiresAt: number;
 }
 
+/** How a portal request carried its session credential. */
+type PortalTransport = "cookie" | "bearer";
+
+/** The portal credential a request presents, and the transport that carried it. */
+interface PortalCredential {
+  transport: PortalTransport;
+  /**
+   * The sealed session value. For a bearer request this is the token itself;
+   * for a cookie request it is the portal cookie. Empty when none was sent.
+   */
+  value: string;
+}
+
+/** What a request's portal credential resolved to. */
+interface PortalAuth {
+  /** The login, or null when nothing verified. */
+  session: PortalSession | null;
+  /** Which transport authenticated the session; null when nothing did. */
+  transport: PortalTransport | null;
+}
+
 const OAUTH_COOKIE = `${brand.portalCookie}_oauth`;
 const DEFAULT_BODY_LIMIT = IMPORT_BODY_LIMIT;
 const DEFAULT_RATE_LIMIT = 600;
@@ -191,7 +212,9 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
     }
     if (method === "POST" && url.pathname === "/portal/logout") {
       const redirect = service.snapshot(port).redirectUri;
-      sessions.delete(openSession(readCookie(req, brand.portalCookie), service.sessionSecret()) ?? "");
+      // Logout revokes whichever credential the caller presented, so a Bearer
+      // client ends its own login instead of walking away from a live session.
+      sessions.delete(openSession(portalCredential(req, brand.portalCookie).value, service.sessionSecret()) ?? "");
       await sessions.whenSaved();
       res.writeHead(302, {
         Location: "/portal",
@@ -201,7 +224,12 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       res.end();
       return;
     }
-    const portalSession = sessions.read(openSession(readCookie(req, brand.portalCookie), service.sessionSecret()) ?? "", now());
+    // The one place a portal session is resolved from a request. Every
+    // consumer below (the /portal/api gate, ownerOnly, authorOnly, the session
+    // routes) sees this result, so both transports reach the same store and
+    // the same role.
+    const portal = resolvePortal(req, brand.portalCookie, service.sessionSecret(), sessions, now());
+    const portalSession = portal.session;
     const local = authorizedLocal(req, service.apiKey());
     const ownerOnly = (): boolean => {
       if (local || portalSession?.role === "owner") return false;
@@ -234,12 +262,19 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       openEventStream(req, res, service, eventStreams);
       return;
     }
-    // A portal write rides the session cookie, which SameSite=Lax does not
-    // stop a cross-origin simple request from sending. Check Origin (or the
-    // Referer when Origin is absent) against the origin the portal sees, and
-    // require a JSON body so a text/plain form cannot reach a handler (#861).
+    // A cookie-borne portal write rides an ambient credential, which
+    // SameSite=Lax does not stop a cross-origin simple request from sending.
+    // Check Origin (or the Referer when Origin is absent) against the origin
+    // the portal sees, and require a JSON body on every transport so a
+    // text/plain form cannot reach a handler (#861).
     if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && url.pathname.startsWith("/portal/api/")) {
-      if (!originMatches(req, service.snapshot(port).redirectUri)) {
+      // A bearer token is not an ambient credential: the browser does not
+      // attach it to another site's request, so a cross-site page cannot ride
+      // one. A cookie is ambient, and that is the whole reason for the split —
+      // a cookie-authenticated write keeps the Origin check exactly, and a
+      // bearer-authenticated write needs none. The JSON content-type rule
+      // below still applies on both transports.
+      if (portal.transport !== "bearer" && !originMatches(req, service.snapshot(port).redirectUri)) {
         sendJson(res, 403, { error: "That request came from another site." });
         return;
       }
@@ -618,12 +653,49 @@ function twitchClientSecret(): string {
   return readBrandEnv("TWITCH_CLIENT_SECRET") || process.env.TWITCH_CLIENT_SECRET || "";
 }
 
-function openSession(cookie: string, secret: string): string | null {
-  if (!secret || cookie.length < 40 || cookie.length > 200) return null;
-  const dot = cookie.lastIndexOf(".");
+/**
+ * The Bearer token on the request, or null when there is no Authorization
+ * header or it names another scheme. Only the Bearer scheme is the portal's
+ * token transport, so only it commits the caller to a token.
+ */
+function bearerCredential(req: http.IncomingMessage): string | null {
+  const match = /^Bearer(?:[ \t]+(.*))?$/i.exec(headerValue(req.headers.authorization).trim());
+  if (!match) return null;
+  return (match[1] ?? "").trim();
+}
+
+/**
+ * The portal credential this request presents. A Bearer header is the sealed
+ * session value a thin web or native client holds; with no Bearer header the
+ * portal cookie is read exactly as before. The two are exclusive on purpose —
+ * presenting a token commits the caller to it (the control plane's 5A
+ * discipline), so a bad token never falls back to a good cookie.
+ */
+function portalCredential(req: http.IncomingMessage, cookieName: string): PortalCredential {
+  const bearer = bearerCredential(req);
+  return bearer === null ? { transport: "cookie", value: readCookie(req, cookieName) } : { transport: "bearer", value: bearer };
+}
+
+/**
+ * The one place a portal session is resolved from a request: the same sealed
+ * session id (`PortalSessions.issue()` returns `id.hmac`) opened from either
+ * transport and read from the same store. One credential, two transports, one
+ * session store — so logout, revoke, and expiry end both at the same moment.
+ */
+function resolvePortal(req: http.IncomingMessage, cookieName: string, secret: string, sessions: PortalSessions, nowMs: number): PortalAuth {
+  const credential = portalCredential(req, cookieName);
+  const id = openSession(credential.value, secret);
+  const session = id === null ? null : sessions.read(id, nowMs);
+  return { session, transport: session === null ? null : credential.transport };
+}
+
+/** Opens the sealed session value (`id.hmac`) into its raw id, or null when it does not verify. */
+function openSession(value: string, secret: string): string | null {
+  if (!secret || value.length < 40 || value.length > 200) return null;
+  const dot = value.lastIndexOf(".");
   if (dot <= 0) return null;
-  const id = cookie.slice(0, dot);
-  const sig = cookie.slice(dot + 1);
+  const id = value.slice(0, dot);
+  const sig = value.slice(dot + 1);
   const expected = crypto.createHmac("sha256", secret).update(id).digest("base64url");
   if (!secretsMatch(sig, expected)) return null;
   return id;
