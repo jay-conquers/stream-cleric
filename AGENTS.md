@@ -15,3 +15,5 @@ Gates are in `collab/CONTEXT.md` under **Gates**: `npm run typecheck`, `npm run 
 Merging pull requests, tagging, and publishing releases are Jay's decisions.
 
 `collab/` stays free of tokens, keys, passwords, and private user data.
+
+Keep the repo root clean: when a wave closes, its briefs, run reports, audits, and one-off design/review records move into `archive/` as part of close-out (see `archive/README.md`). The root holds product files, real documentation, and the live `collab/` channel only.
