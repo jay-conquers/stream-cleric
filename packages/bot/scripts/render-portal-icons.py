@@ -69,11 +69,12 @@ def compose(render: ModuleType, size: int, scale: float) -> bytes:
 def typescript(icons: list[tuple[str, int, str]]) -> str:
     rows = []
     for path, _size, payload in icons:
+        purpose = "maskable" if path.endswith("-maskable.png") else "any"
         rows.append(
             "  {\n"
             f'    path: "{path}",\n'
             f'    sizes: "{_size}x{_size}",\n'
-            f'    purpose: "{"maskable" if path.endswith("-maskable.png") else "any"}",\n'
+            f'    purpose: "{purpose}",\n'
             "    bytes: Buffer.from(\n"
             f'      "{payload}",\n'
             '      "base64",\n'

@@ -31,7 +31,7 @@ export function portalPage(): string {
     section, .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
     label { display: grid; gap: 8px; color: var(--muted); font-size: 13px; }
     input, select, textarea { width: 100%; min-height: 44px; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 10px; padding: 10px 12px; }
-    input[type="checkbox"] { width: 20px; height: 20px; padding: 0; flex: none; accent-color: var(--accent); }
+    input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; padding: 0; flex: none; accent-color: var(--accent); }
     textarea { min-height: 90px; }
     button { min-height: 44px; border-radius: 10px; border: 1px solid ${theme.accentDeep}; background: var(--accent); color: var(--on-accent); font-weight: 700; padding: 10px 16px; cursor: pointer; }
     button.ghost { background: transparent; color: var(--text); border-color: var(--line); font-weight: 500; }
