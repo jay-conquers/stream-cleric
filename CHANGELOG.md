@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.49.1
+
+Jan 2, 2027. A patch of fixes from the New Year's Eve stream and the days around it. Closing the app now quits it for real, and relaunching restores the window or creates a fresh one instead of erroring on a window that is already gone; helper windows no longer keep the app running after the main window closes. A cheer that arrived through both chat and EventSub is now announced once instead of twice. The Shoutout clips volume slider also lives in the Shoutout settings now, where people look for it first. Under the hood, the hosted bot gained a live events feed that the hosted overlay reads chat and stream state from, plus two networking fixes for the bot on hosted machines; in the desktop app the feed stays off unless a bot API key is configured.
+
 ## 0.49.0
 
 Dec 31, 2026. The Assistants release. An assistant connected over MCP can now publish a finished highlights run to YouTube, with the highlights permission switched on for its token and the usual in-app confirmation before anything posts. Assistants can also save webhooks, start, stop, and restart the bot, read and change highlights settings such as the lead-in skip and auto-prepare, read and change the Reel and VOD thumbnail style profiles, and export the assistant audit log; the catalog stands at 134 tools, and the standing limits hold: no assistant can administer its own access, and file paths inside thumbnail profiles never cross to the assistant. Token housekeeping gets safer: two tokens can no longer share a name, creating one confirms plainly what happened and shows the secret once with its name attached, and every token line carries a short ID so older tokens can be told apart. The Assistants settings panel itself is fixed too: token cards lay out in a single column again instead of spilling past the edge of the window.
