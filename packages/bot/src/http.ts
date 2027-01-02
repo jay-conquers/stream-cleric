@@ -24,6 +24,10 @@ const OAUTH_COOKIE = `${brand.portalCookie}_oauth`;
 const DEFAULT_BODY_LIMIT = IMPORT_BODY_LIMIT;
 const DEFAULT_RATE_LIMIT = 600;
 const MAX_PENDING = 64;
+/** A feed connection that lets more than this pile up unsent skips frames until it drains. */
+const EVENT_STREAM_BUFFER_LIMIT = 256_000;
+/** A frame comment keeps proxies from holding an idle feed open. */
+const EVENT_STREAM_KEEPALIVE_MS = 20_000;
 
 export interface HttpOptions {
   host: string;
@@ -49,6 +53,7 @@ function apiPath(url: URL, suffix: string): boolean {
 export async function startHttp(service: BotService, options: HttpOptions): Promise<{ port: number; close: () => Promise<void> }> {
   const pending = new Map<string, PendingLogin>();
   const buckets = new Map<string, number[]>();
+  const eventStreams = new Set<http.ServerResponse>();
   const fetchImpl = options.fetchImpl ?? fetch;
   const bodyLimit = options.bodyLimit ?? DEFAULT_BODY_LIMIT;
   const rateLimit = options.rateLimit ?? DEFAULT_RATE_LIMIT;
@@ -219,6 +224,14 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       }
     } else if (url.pathname.startsWith("/api/") && !local) {
       sendJson(res, 401, { error: "Missing bot API key." });
+      return;
+    }
+    // The overlay bridge (Wave D, chat slice). An exact /api path, so a portal
+    // session never reaches it; the auth gate above is the same bot-key gate
+    // every other /api route uses. The snapshot frame is written before any
+    // subscription, so it is always first.
+    if (method === "GET" && url.pathname === "/api/events") {
+      openEventStream(req, res, service, eventStreams);
       return;
     }
     // A portal write rides the session cookie, which SameSite=Lax does not
@@ -482,10 +495,81 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
     port,
     close: async () => {
       clearInterval(timer);
+      // End every open feed first: an SSE connection has no natural end, and
+      // server.close() waits for it.
+      for (const stream of eventStreams) {
+        try {
+          stream.end();
+        } catch {
+          // Already gone.
+        }
+      }
+      eventStreams.clear();
       service.stop();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+      server.closeAllConnections();
+      await closed;
     },
   };
+}
+
+/**
+ * One `/api/events` connection: the snapshot first, then every feed frame.
+ * Writes never await the bot. A connection that stops draining is skipped
+ * until it catches up, and a closed request tears down its subscription.
+ */
+function openEventStream(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  service: BotService,
+  active: Set<http.ServerResponse>,
+): void {
+  res.writeHead(200, {
+    ...baseHeaders(),
+    "Content-Type": "text/event-stream; charset=utf-8",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  });
+  active.add(res);
+  let closed = false;
+  let unsubscribe: (() => void) | null = null;
+  let keepalive: ReturnType<typeof setInterval> | null = null;
+  const cleanup = (): void => {
+    if (closed) return;
+    closed = true;
+    unsubscribe?.();
+    unsubscribe = null;
+    if (keepalive) clearInterval(keepalive);
+    keepalive = null;
+    active.delete(res);
+  };
+  const write = (frame: unknown): void => {
+    if (closed || res.writableEnded || res.destroyed) return;
+    // Per-connection drop policy: a consumer that has stopped reading skips
+    // frames instead of growing the process. It catches up on its own or the
+    // socket closes; the bot's chat path never waits for either.
+    if (res.writableLength > EVENT_STREAM_BUFFER_LIMIT) return;
+    try {
+      res.write(`data: ${JSON.stringify(frame)}\n\n`);
+    } catch {
+      cleanup();
+    }
+  };
+  write(service.eventSnapshot());
+  if (!closed) unsubscribe = service.subscribeEvents(write);
+  keepalive = setInterval(() => {
+    if (closed || res.writableEnded || res.destroyed) return;
+    if (res.writableLength > EVENT_STREAM_BUFFER_LIMIT) return;
+    try {
+      res.write(": keepalive\n\n");
+    } catch {
+      cleanup();
+    }
+  }, EVENT_STREAM_KEEPALIVE_MS);
+  keepalive.unref?.();
+  req.on("close", cleanup);
+  res.on("close", cleanup);
+  res.on("error", cleanup);
 }
 
 async function finishPortalLogin(service: BotService, clientId: string, verifier: string, code: string, redirect: string, fetchImpl: typeof fetch): Promise<PortalSession> {

@@ -142,6 +142,9 @@ export class BotChat extends BotEditing {
     if (!this.platformAllowed(message.platform)) return;
     const platform = this.registry.get(message.platform);
     if (!platform) return;
+    // The overlay bridge sees the line as it arrives. It stores and fans out
+    // synchronously, so nothing below waits on a slow or dead overlay.
+    this.events.noteChat(message);
     const line: ChatLine = {
       messageId: message.messageId,
       userId: message.user.id,
@@ -152,6 +155,8 @@ export class BotChat extends BotEditing {
       ...(message.replyLogin ? { replyLogin: message.replyLogin } : {}),
     };
     const facts = await platform.factsFor(line.userId);
+    // The platform read above is also where Twitch refreshes its stream state.
+    this.noteStreamState();
     const botUserId = platform.postingIdentity()?.userId ?? "";
     const now = Date.now();
     const chatters = this.rememberChatter(line, now, botUserId);

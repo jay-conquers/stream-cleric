@@ -3,18 +3,21 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Logger } from "../src/shared/logger";
+import type { LiveValueKey } from "../src/shared/live-snapshot";
+import type { ChatMessage } from "../src/shared/types";
 import {
   createHostedOverlayServer,
   createHostedSigner,
   type HostedOverlayConfig,
 } from "../src/main/overlay-hosted";
-import { registerOverlaySurface } from "../src/main/overlay-surface";
+import { registerOverlaySurface, type OverlayProducerSource } from "../src/main/overlay-surface";
 import { createTicketSigner } from "../src/main/overlay-tickets";
 import { RuntimeCore } from "../src/main/runtime-core";
 import type { OverlayServer } from "../src/main/server";
 import { chatBoxRect, defaultPreset } from "../src/shared/chat-overlay";
 import { buildAdoptedLayout } from "../src/shared/overlay-layout";
 import { testSigner } from "./helpers/overlay-auth";
+import { until } from "./helpers/fetch-router";
 import { rawExchange, RawWs } from "./helpers/raw-ws";
 
 const HOSTNAME = "tenant-alpha.overlay.cantriplabs.com";
@@ -94,6 +97,74 @@ async function rawUpgrade(port: number, target: string): Promise<number> {
   );
   const text = data.toString("utf8");
   return Number((text.split("\r\n")[0] ?? "").split(" ")[1] ?? 0);
+}
+
+function textFrames(ws: RawWs): Record<string, unknown>[] {
+  return ws
+    .frames()
+    .filter((frame) => frame.opcode === 0x1)
+    .map((frame) => JSON.parse(frame.payload.toString("utf8")) as Record<string, unknown>);
+}
+
+function fakeProducer(initial: ChatMessage[]): OverlayProducerSource & {
+  started: boolean;
+  stopped: boolean;
+  messages: ChatMessage[];
+  push: (line: ChatMessage) => void;
+  setStream: (state: { live?: boolean; title?: string }) => void;
+  emitStream: () => void;
+} {
+  const chatListeners = new Set<() => void>();
+  const streamListeners = new Set<() => void>();
+  let stream: { live?: boolean; title?: string } = { live: true, title: "Live now" };
+  const state = {
+    started: false,
+    stopped: false,
+    messages: [...initial],
+    start(): void {
+      state.started = true;
+    },
+    stop(): void {
+      state.stopped = true;
+    },
+    recent(): ChatMessage[] {
+      return state.messages.slice();
+    },
+    recents(): [] {
+      return [];
+    },
+    lines() {
+      return [];
+    },
+    live(): Partial<Record<LiveValueKey, string>> {
+      const values: Partial<Record<LiveValueKey, string>> = {};
+      if (stream.live !== undefined) {
+        values.live = stream.live ? "true" : "false";
+        values["twitch.live"] = stream.live ? "true" : "false";
+      }
+      if (stream.title) values.title = stream.title;
+      return values;
+    },
+    onChat(listener: () => void): () => void {
+      chatListeners.add(listener);
+      return () => chatListeners.delete(listener);
+    },
+    onStream(listener: () => void): () => void {
+      streamListeners.add(listener);
+      return () => streamListeners.delete(listener);
+    },
+    push(line: ChatMessage): void {
+      state.messages.push(line);
+      for (const listener of chatListeners) listener();
+    },
+    setStream(next: { live?: boolean; title?: string }): void {
+      stream = next;
+    },
+    emitStream(): void {
+      for (const listener of streamListeners) listener();
+    },
+  };
+  return state;
 }
 
 async function surface(config: HostedOverlayConfig): Promise<{ server: OverlayServer; port: number; dir: string }> {
@@ -251,5 +322,63 @@ describe("F1 hosted overlay surface composition", () => {
     const alerts = createHostedSigner(config).mintSocketTicket("alerts");
     const response = await rawHttp(port, "/overlay/alerts/connection", { "X-Overlay-Ticket": alerts }, "POST");
     expect(response.status).toBe(204);
+  });
+});
+
+describe("F1 hosted overlay chat feed wiring", () => {
+  it("feeds the shipped chat page from the producer and stops it on close", async () => {
+    const config = hostedConfig();
+    const dir = tmpdir();
+    const line: ChatMessage = {
+      id: "m1",
+      platform: "twitch",
+      channel: "42",
+      username: "ace",
+      displayName: "Ace",
+      color: "#ff00aa",
+      badges: [],
+      segments: [{ type: "text", text: "hello" }],
+      plainText: "hello",
+      timestamp: Date.now(),
+      kind: "chat",
+    };
+    const producer = fakeProducer([line]);
+    const server = createHostedOverlayServer(config, () => [], new Logger(null));
+    const surfaceHandle = registerOverlaySurface(server, {
+      dir,
+      log: new Logger(null),
+      version: "0.0.0-test",
+      producer,
+    });
+    servers.push(server);
+    const port = await server.start(0);
+    expect(producer.started).toBe(true);
+
+    const ticket = createHostedSigner(config).mintSocketTicket("chat");
+    const ws = await RawWs.connect(port, `/ws/overlay-chat?ticket=${encodeURIComponent(ticket)}&preset=default`, {
+      host: HOSTNAME,
+      origin: `https://${HOSTNAME}`,
+    });
+    await until(() => textFrames(ws).some((frame) => frame.type === "hello"), "the chat hello");
+    await until(() => textFrames(ws).some((frame) => frame.type === "chat-frame"), "the first chat frame");
+    const first = textFrames(ws).find((frame) => frame.type === "chat-frame");
+    expect(((first?.lines ?? []) as { id: string }[]).map((row) => row.id)).toEqual(["m1"]);
+
+    producer.push({
+      ...line,
+      id: "m2",
+      plainText: "second",
+      segments: [{ type: "text", text: "second" }],
+    });
+    await until(
+      () => textFrames(ws).filter((frame) => frame.type === "chat-frame").length >= 2,
+      "the second chat frame",
+    );
+    const frames = textFrames(ws).filter((frame) => frame.type === "chat-frame");
+    expect(((frames.at(-1)?.lines ?? []) as { id: string }[]).map((row) => row.id)).toEqual(["m1", "m2"]);
+
+    ws.destroy();
+    surfaceHandle.close();
+    expect(producer.stopped).toBe(true);
   });
 });

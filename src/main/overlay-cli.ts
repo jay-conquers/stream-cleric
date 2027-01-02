@@ -56,7 +56,7 @@ async function main(): Promise<void> {
   }
 
   const server = createHostedOverlayServer(config, () => [], log);
-  registerOverlaySurface(server, { dir, log, version: appPackage.version });
+  const surface = registerOverlaySurface(server, { dir, log, version: appPackage.version });
 
   try {
     // The shared brand port the gateway's snapshot matches. `strictPort` comes
@@ -78,11 +78,13 @@ async function main(): Promise<void> {
     closing = true;
     void server.stop().then(
       async () => {
+        surface.close();
         log.info("hosted overlay stopped");
         await log.flush();
         process.exit(0);
       },
       async (err: unknown) => {
+        surface.close();
         log.error("hosted overlay stop failed", { message: errorMessage(err) });
         await log.flush();
         process.exit(0);

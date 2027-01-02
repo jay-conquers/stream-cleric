@@ -251,6 +251,9 @@ export class BotService extends BotChat {
     if (this.stopped) return;
     const now = Date.now();
     const facts = (await this.registry.get("twitch")?.factsFor("")) ?? { ...EMPTY_FACTS };
+    // This read refreshes the Twitch stream status, so the feed notices a
+    // live/offline or title change even while chat is quiet.
+    this.noteStreamState();
     let changed = false;
     const timers = [...this.file.timers];
     for (let index = 0; index < timers.length; index += 1) {
@@ -311,6 +314,7 @@ export class BotService extends BotChat {
     for (const platform of this.registry.list()) {
       if (this.platformAllowed(platform.id)) await platform.open();
     }
+    this.noteStreamState();
   }
 
 
@@ -330,9 +334,11 @@ export class BotService extends BotChat {
     if (!this.platformAllowed(id)) {
       platform.cancelAccountLogin();
       await platform.disconnect();
+      this.noteStreamState();
       return;
     }
     await platform.reconnect();
+    this.noteStreamState();
   }
 
 
