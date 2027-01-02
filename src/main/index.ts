@@ -32,6 +32,7 @@ import { createUpdateSession } from "./update-session";
 import { installSecretCipher, migrateSecretDirectory, osKeyStoreAvailable, secretStorageAvailable, type SecretCipher } from "../shared/secret-vault";
 import { createOverlayRenderer, type OverlayPageSession } from "./highlights/thumbnail-overlay";
 import { thumbnailOverlayHtml } from "./highlights/thumbnail-overlay-page";
+import { createMainWindowLifecycle, type MainWindowLifecycle } from "./window-lifecycle";
 import { OVERLAY_HEIGHT, OVERLAY_WIDTH } from "../shared/thumbnail-overlay-spec";
 
 protocol.registerSchemesAsPrivileged([
@@ -54,6 +55,14 @@ const earlyHost = desktopPathHost();
 let win: BrowserWindow | null = null;
 
 /**
+ * The main window's lifecycle (#980): restore-or-recreate for `second-instance`
+ * and `activate`, guarded reference clearing on close, and closing the
+ * auxiliary windows so a close can actually quit. Built in `boot()` once the
+ * runtime, close prompt, and close guard exist.
+ */
+let windows: MainWindowLifecycle<BrowserWindow> | null = null;
+
+/**
  * Open the hidden page that renders thumbnail overlays (#913). This is the one
  * place the feature touches Electron; the page and the draw-op spec are
  * Electron-free so the same page runs in tests.
@@ -70,6 +79,11 @@ async function openThumbnailOverlayPage(): Promise<OverlayPageSession> {
       sandbox: true,
     },
   });
+  // This hidden window counts as a window for `window-all-closed`. If it is
+  // still open when the desk window closes, the process stays resident with no
+  // visible window (#980), so the lifecycle closes it with the main window.
+  windows?.trackAuxiliary(hidden);
+  hidden.once("closed", () => windows?.forgetAuxiliary(hidden));
   await hidden.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(thumbnailOverlayHtml())}`);
   return {
     execute: (script) => hidden.webContents.executeJavaScript(script, true),
@@ -140,12 +154,6 @@ function linuxStorageBackend(): string | null {
 
 async function boot(): Promise<void> {
   installDesktopShell();
-  app.on("second-instance", () => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
-  });
   await app.whenReady();
   session.defaultSession.setPermissionCheckHandler((_contents, permission) => grantRendererPermission(permission));
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => {
@@ -178,6 +186,24 @@ async function boot(): Promise<void> {
     // Fail-closed: a malformed hosted env throws here, before any server starts.
     hostedOverlay: loadHostedOverlayConfig(),
   });
+  // The lifecycle exists from here on, so the hidden overlay page and the MCP
+  // confirm dialog are tracked as auxiliary windows even if one opens before
+  // the desk window is built. `create` is filled in below, once the close
+  // prompt and close guard exist; no reveal can run before that, because both
+  // event handlers register at the same point.
+  let createMainWindow: (() => BrowserWindow) | null = null;
+  const lifecycle: MainWindowLifecycle<BrowserWindow> = createMainWindowLifecycle<BrowserWindow>({
+    current: () => win,
+    set: (next) => {
+      win = next;
+    },
+    create: () => {
+      if (!createMainWindow) throw new Error("The main window cannot be built yet.");
+      return createMainWindow();
+    },
+    log: runtime.log,
+  });
+  windows = lifecycle;
   if (!secretStorageAvailable()) {
     runtime.log.error("no system key store found; logins are stored as private files only");
   }
@@ -212,7 +238,15 @@ async function boot(): Promise<void> {
     // Same marking the startup watchdog applies to a crash-orphaned run. The
     // service exists by the time a close can arrive: IPC registration built it.
     markInterrupted: () => runtime.highlights().reconcileInterruptedRuns().then(() => undefined),
-    ask: (job) => askCloseWithHighlights(job),
+    ask: (job) => {
+      runtime.log.info("close requested", { reason: "highlights run active", runId: job.runId, step: job.step });
+      return askCloseWithHighlights(job).then((closeAnyway) => {
+        runtime.log.info(closeAnyway ? "close allowed at the highlights prompt" : "close stayed at the highlights prompt", {
+          runId: job.runId,
+        });
+        return closeAnyway;
+      });
+    },
   });
   let closePrompt: ClosePrompt;
   closePrompt = createClosePrompt(() => closeGuard.ask(() => confirmWindowClose(win, () => {
@@ -221,8 +255,19 @@ async function boot(): Promise<void> {
     // the answer.
     closePrompt.allow();
     if (win && !win.isDestroyed()) win.close();
-  })));
-  createWindow(runtime, closePrompt, closeGuard);
+  }, (message, extra) => runtime.log.info(message, extra))));
+  // The second launch and the macOS dock icon share one answer: restore the
+  // live window, or build a fresh one. Both are registered here, after the
+  // runtime, close prompt, and close guard exist, so a recreate can use the
+  // same path boot does.
+  createMainWindow = () => createWindow(runtime, closePrompt, closeGuard, lifecycle);
+  app.on("second-instance", () => {
+    lifecycle.reveal();
+  });
+  app.on("activate", () => {
+    lifecycle.reveal();
+  });
+  lifecycle.attach(createMainWindow());
   // The OS is going down: there is no one to answer a dialog, so the run is
   // marked and the close is allowed. Registered once, after the guard exists.
   powerMonitor.on("shutdown", () => {
@@ -262,7 +307,13 @@ async function boot(): Promise<void> {
       onTimeout: () => {
         runtime.log.error("quit waited too long; exiting anyway", { pending: [...quitPending] });
       },
-      confirm: () => closePrompt.request(),
+      confirm: () => {
+        runtime.log.info("quit asked for close confirmation");
+        return closePrompt.request().then((ok) => {
+          runtime.log.info(ok ? "quit close allowed" : "quit close stayed", {});
+          return ok;
+        });
+      },
     },
   );
   app.on("window-all-closed", () => app.quit());
@@ -454,6 +505,10 @@ function installMcpConfirm(runtime: Runtime): void {
         },
       });
       dialogWin = dialog;
+      // The confirm dialog counts as a window for `window-all-closed`, so the
+      // lifecycle closes it with the main window instead of letting it keep the
+      // process resident with no visible window (#980).
+      windows?.trackAuxiliary(dialog);
       dialog.setMenuBarVisibility(false);
       dialog.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       dialog.webContents.on("will-navigate", (event, url) => {
@@ -470,6 +525,7 @@ function installMcpConfirm(runtime: Runtime): void {
         }
       });
       dialog.on("closed", () => {
+        windows?.forgetAuxiliary(dialog);
         if (dialogWin === dialog) dialogWin = null;
         if (answerer === done) answerer = null;
         done("deny");
@@ -520,8 +576,18 @@ async function askCloseWithHighlights(job: ActiveJob): Promise<boolean> {
 }
 
 /** Ask the open page before the window goes away. A window that is already gone may close. */
-function confirmWindowClose(target: BrowserWindow | null, onLateClose: () => void): Promise<boolean> {
-  if (!target || target.isDestroyed()) return Promise.resolve(true);
+function confirmWindowClose(
+  target: BrowserWindow | null,
+  onLateClose: () => void,
+  log: (message: string, extra?: Record<string, unknown>) => void,
+): Promise<boolean> {
+  if (!target || target.isDestroyed()) {
+    log("close allowed", { reason: "the window is already gone" });
+    return Promise.resolve(true);
+  }
+  // Whether the page answered at all, so a timeout is not reported as a
+  // deliberate "stay". Reset for each ask; the asker itself is reused.
+  let answered: "close" | "stay" | null = null;
   if (closeAskerTarget !== target || !closeAsker) {
     // The old window's asker must not outlive its window: its listener
     // stays on the shared channel, and a late "close" answer meant for
@@ -534,7 +600,12 @@ function confirmWindowClose(target: BrowserWindow | null, onLateClose: () => voi
         target.webContents.send("app:confirm-close");
       },
       listen(onAnswer) {
-        return listenForCloseAnswer((event, answer) => onAnswer(answer, isDeskSender(event)));
+        return listenForCloseAnswer((event, answer) => {
+          const fromDesk = isDeskSender(event);
+          if (fromDesk && (answer === "close" || answer === "stay")) answered = answer;
+          else if (!fromDesk) log("close answer ignored", { reason: "the answer did not come from the desk window" });
+          onAnswer(answer, fromDesk);
+        });
       },
     }, { onLateClose });
     const asker = closeAsker;
@@ -544,15 +615,32 @@ function confirmWindowClose(target: BrowserWindow | null, onLateClose: () => voi
       if (closeAskerTarget === target) closeAskerTarget = null;
     });
   }
-  return closeAsker.ask();
+  answered = null;
+  log("close prompt shown", { reason: "unsaved work may need saving" });
+  return closeAsker.ask().then((ok) => {
+    if (ok) log("close allowed", { reason: "the page allowed the close" });
+    else if (answered === "stay") log("close stayed", { reason: "the page kept the window open" });
+    else log("close stayed", { reason: "the page did not answer before the prompt timed out" });
+    return ok;
+  }, (err: unknown) => {
+    // The asker does not reject today; if it ever does, the close must not
+    // hang without a trace. Report it and allow the close, as the prompt does.
+    log("close allowed", { reason: `the close prompt failed: ${redactError(err)}` });
+    return true;
+  });
 }
 
-function createWindow(runtime: Runtime, closePrompt: ClosePrompt, closeGuard: CloseGuard): void {
+function createWindow(
+  runtime: Runtime,
+  closePrompt: ClosePrompt,
+  closeGuard: CloseGuard,
+  lifecycle: MainWindowLifecycle<BrowserWindow>,
+): BrowserWindow {
   const settings = runtime.settings.load();
   applySavedAppearance(settings.appearance);
   ensureThemeChannel();
   const bounds = settings.windowBounds;
-  win = new BrowserWindow({
+  const created = new BrowserWindow({
     x: bounds?.x,
     y: bounds?.y,
     width: bounds?.width ?? 1180,
@@ -578,28 +666,28 @@ function createWindow(runtime: Runtime, closePrompt: ClosePrompt, closeGuard: Cl
   });
   // Desk IPC answers only this window. The confirm dialog keeps its own
   // sender checks on its two channels.
-  installDeskSender((event) => win !== null && !win.isDestroyed() && event.sender === win.webContents);
-  win.setAlwaysOnTop(settings.alwaysOnTop, "floating");
-  win.once("ready-to-show", () => {
-    win?.show();
+  installDeskSender((event) => !created.isDestroyed() && event.sender === created.webContents);
+  created.setAlwaysOnTop(settings.alwaysOnTop, "floating");
+  created.once("ready-to-show", () => {
+    if (!created.isDestroyed()) created.show();
     void updates?.startup();
   });
-  win.webContents.on("did-finish-load", () => broadcastTheme());
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  created.webContents.on("did-finish-load", () => broadcastTheme());
+  created.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   const blockNavigation = (event: { preventDefault: () => void }, url: string) => {
     const devUrl = readBrandEnv("RENDERER_URL");
     if (url.startsWith(`${brand.protocol}://app/`)) return;
     if (devUrl && url.startsWith(devUrl)) return;
     event.preventDefault();
   };
-  win.webContents.on("will-navigate", blockNavigation);
-  win.webContents.on("will-redirect", blockNavigation);
+  created.webContents.on("will-navigate", blockNavigation);
+  created.webContents.on("will-redirect", blockNavigation);
   const crashBreaker = new RendererCrashBreaker();
-  win.webContents.on("render-process-gone", () => {
-    if (!win || win.isDestroyed()) return;
+  created.webContents.on("render-process-gone", () => {
+    if (created.isDestroyed()) return;
     const wasStopped = crashBreaker.stopped;
     if (crashBreaker.recordCrash()) {
-      void win.loadURL(`${brand.protocol}://app/index.html`);
+      void created.loadURL(`${brand.protocol}://app/index.html`);
       return;
     }
     if (!wasStopped) {
@@ -608,19 +696,19 @@ function createWindow(runtime: Runtime, closePrompt: ClosePrompt, closeGuard: Cl
       );
     }
   });
-  win.webContents.on("console-message", (event) => {
+  created.webContents.on("console-message", (event) => {
     const level = "level" in event ? String(event.level) : "";
     const message = "message" in event ? String(event.message) : "";
     if (level === "warning" || level === "error") runtime.log.error("renderer", { level, message });
   });
   const devUrl = readBrandEnv("RENDERER_URL");
-  if (!app.isPackaged && devUrl) void win.loadURL(devUrl);
-  else void win.loadURL(`${brand.protocol}://app/index.html`);
+  if (!app.isPackaged && devUrl) void created.loadURL(devUrl);
+  else void created.loadURL(`${brand.protocol}://app/index.html`);
 
   let timer: NodeJS.Timeout | undefined;
   const remember = () => {
-    if (!win || win.isDestroyed()) return;
-    void runtime.settings.update({ windowBounds: win.getBounds() }).catch((err: unknown) => {
+    if (created.isDestroyed()) return;
+    void runtime.settings.update({ windowBounds: created.getBounds() }).catch((err: unknown) => {
       runtime.log.error("could not save the window position", { message: redactError(err) });
     });
   };
@@ -628,15 +716,35 @@ function createWindow(runtime: Runtime, closePrompt: ClosePrompt, closeGuard: Cl
     if (timer) clearTimeout(timer);
     timer = setTimeout(remember, 400);
   };
-  win.on("resize", schedule);
-  win.on("move", schedule);
-  bindWindowClose(win, closePrompt);
+  created.on("resize", schedule);
+  created.on("move", schedule);
+  // The close path's trace: one line when a close arrives, and one when the
+  // prompt has allowed it (the close `bindWindowClose` retries). A close that
+  // is held or dropped always leaves a line behind, so a swallowed close is
+  // visible in the app log.
+  created.on("close", () => {
+    if (closePrompt.allowed()) runtime.log.info("main window close allowed");
+    else runtime.log.info("main window close requested");
+  });
+  bindWindowClose(created, closePrompt);
+  // The main window is gone, so the desk is done: clear the reference (only if
+  // it is still this window) and close the auxiliary windows, so
+  // `window-all-closed` can run and the normal quit drain can start. Without
+  // this the app stays resident with no visible window (#980).
+  created.on("closed", () => {
+    const result = lifecycle.handleClosed(created);
+    runtime.log.info("main window closed", {
+      clearedReference: result.released,
+      auxiliaryWindowsClosed: result.auxiliaryClosed,
+    });
+  });
   // Windows ends a session without a window close, so no dialog can be shown.
   // Mark the run and allow the window to go, exactly as the OS shutdown path does.
-  win.on("session-end", () => {
+  created.on("session-end", () => {
     closeGuard.noteOsShutdown();
     closePrompt.allow();
   });
+  return created;
 }
 
 function registerAppProtocol(): void {
