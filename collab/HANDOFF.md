@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2027-01-02 — Muse — Root tidy: 131 process artifacts archived in-repo (PR #992, merged `b9e9cde2`)
+
+- **What changed:** PR #992 (squash `b9e9cde2`) moved the closed-wave paperwork out of the repo root with `git mv` (all renames 100%, no content changes): 123 briefs/run reports/audits/notes to `archive/waves/`, `DESIGN-P3-3.md` + `FW6-SPLIT-REVIEW.md` + `MUTATION.md` to `archive/design/`, and 5 socket-auth records from `docs/` to `archive/socket-auth/`. Root tracked entries: 145 → 19. New `archive/README.md` states the standing rule and `AGENTS.md` carries it in brief: when a wave closes, its paperwork moves into `archive/` as part of close-out; the root holds product files, real documentation, and the live `collab/` channel only (Jay's rule, 2027-01-02).
+- **Left in place, on purpose:** `RUN-REPORT.md` stays at root because `src/shared/whisper-release.ts` cites it in a comment ("See RUN-REPORT.md for the commands"); move it in whatever wave repoints that comment. `docs/design/socket-auth.md` stays in docs/ (it is the design doc, not a process record; its prose citation of the ember review now resolves to `archive/socket-auth/socket-auth-ember-review.md`). Three untracked Phase 5 leftovers (`BRIEF-PHASE5B-BOT.md`, `BRIEF-PHASE5D-PORTAL.md`, `PR-PHASE5B-body.md`) were outside the PR and remain untracked at root.
+- **Verification:** pre-move grep found no references to any moved path in code, package.json scripts, CI workflows, or build configs (remaining mentions are prose in this log, `collab/WIP.md`, and two docs). PR CI green: all 13 checks passed; one `macos-latest` failure in the phase3-f1 SIGTERM-forwarding test on the first run was a timing flake and passed on rerun.
+- **Do not undo:** do not move archive contents back to the root; new wave paperwork goes to `archive/` at close-out, not the root.
+
+---
+
 ## 2027-01-02 — Flash — Phase 5 W5D: bot portal PWA installability + tap-target polish (branch `wave/phase5d-portal-pwa`, not merged)
 
 - **Branch `wave/phase5d-portal-pwa` from main `6a1831a3` (W5B merged). Not pushed, no PR** (coordinator audits first). Detail: `RUN-REPORT-PHASE5D.md`; WIP commit `14024d75`.
