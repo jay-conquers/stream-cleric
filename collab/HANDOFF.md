@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2027-01-01 — Muse coordinator — #980 main window lifecycle fixed (PR #988, merged abe31c85)
+
+- **What changed:** the main window reference in `src/main/index.ts` was never cleared on close, and auxiliary windows (the hidden thumbnail-overlay page, reused for the life of the process; the MCP confirm dialog) could keep the process resident after the desk window closed — so `window-all-closed` never fired, the app sat windowless, and `second-instance` threw `Object has been destroyed` on the stale reference. The fix adds `src/main/window-lifecycle.ts` (Electron-free, `close-prompt.ts` pattern): guarded reference clearing on `closed`, one restore-or-recreate `reveal` shared by `second-instance` and `activate`, and auxiliary windows closed with the main window so close means quit through the existing `bindQuitFlush` drain. `createWindow` now returns the window and its listeners use the local window object. Close-path logging added at the wiring points in `index.ts` only (close requested/stayed/allowed with reasons); `close-prompt.ts` and `close-guard.ts` unchanged. Full detail: `RUN-REPORT-980.md`.
+- **Verified:** new suites `tests/window-lifecycle.test.ts` (10) + `tests/window-lifecycle-wiring.test.ts` (3), stash-proof failing on the pre-fix tree. Local gates: typecheck + typecheck:packages clean, lint 0 errors / 136 warnings (ratchet, none added), suite 4,712 passed / 1 failed (standing-waived macOS `widget-registry` timeout). CI on PR #988: windows + ubuntu suites, all builds, CodeQL/Semgrep/Socket green; the `macos-latest` test job is red on main itself with the same environment-sensitive failures (`phase3-f1-overlay-entry` SIGTERM forwarding, `rvc-runtime` download-progress timeout) — pre-existing, untouched by this PR.
+- **Do not undo:** `win` must stay owned by the lifecycle (attach/handleClosed); auxiliary windows must stay tracked, or the resident-windowless state returns. The close prompt latch is deliberately NOT reset on recreate (see RUN-REPORT-980.md departure 4).
+- **Next:** rides the next release; no version bump in the PR, per convention.
+
+---
+
 ## 2027-01-01 — Flash — #983 Shoutout clips volume slider mirrored into the Shoutout settings (branch `wave/983-shoutout-volume-mirror`, not merged)
 
 - **Branch `wave/983-shoutout-volume-mirror`, commit `cd2d4a99`. Not pushed, no PR** (coordinator audits first).
