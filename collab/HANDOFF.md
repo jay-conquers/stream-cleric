@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2027-01-02 — Flash — Phase 5 W5B: bot portal session from a Bearer token beside the cookie (branch `wave/phase5b-bot-token-auth`, not merged)
+
+- **Branch `wave/phase5b-bot-token-auth` from main `923a9d91`. Not pushed, no PR** (coordinator audits first). Detail: `RUN-REPORT-PHASE5B.md`.
+- **What changed:** the bot portal's session now resolves from `Authorization: Bearer <sealed session value>` as well as the portal cookie, the bot half of parity item 4 (5A was the control-plane half). One resolution site in `packages/bot/src/http.ts` (`resolvePortal` → `portalCredential` → the unchanged `openSession` → the unchanged `PortalSessions.read`), so `/portal/api/*`'s gate, `ownerOnly`, `authorOnly`, the session routes and the change-record `via` all see one result. A present Bearer header commits the caller to it — an invalid token never falls back to a valid cookie beside it; a header naming another scheme is not the token transport, so cookie resolution is byte-for-byte the old behavior (deliverable 1's wording). `/portal/logout` opens the same credential, so a Bearer client's logout revokes its own session. The token transport is tracked as `"cookie" | "bearer"` and the mutating-write CSRF split keys off it: bearer writes skip `originMatches` (a bearer token is not ambient), cookie writes keep the #861 check exactly, and the JSON content-type rule applies to both. No second store, no token table, no format change.
+- **Verified:** 9 tests added to `tests/bot-http-api.test.ts` (`describe("portal bearer token transport")`, the file's existing harness; `serve` gained an optional `now` for the expiry case). Stash proof: 8 of 9 fail with `http.ts` reverted (the "no credential/malformed header" one is refusals only). typecheck + typecheck:packages clean, lint exit 0 at 136 warnings / 0 errors (ratchet, none added), bot/portal suites 348/348, architecture 11/11, full suite 4,732 passed / 0 failed on the pre-cosmetic tree; final tree 4,730/4,732 with only the known macOS `widget-registry` Puppeteer timeout (standing waiver) and an `rvc-runtime` download-progress timeout (passes in isolation).
+- **Environment note:** the root typecheck was red at branch base because `fast-check` (a declared devDependency) was missing from `node_modules` — 25 `error TS` lines in `highlights-shortlist` / `property-*`. `npm install` restored it; no tracked file changed. If you see those errors again, it is the install, not the code.
+- **Do not undo:** the bearer path must not read the cookie when a Bearer header is present; the Origin exemption must key off the transport that actually authenticated, not off the route; the portal credential must never reach `authorizedLocal` and the bot key must never reach `openSession` as a portal session. `BRIEF-PHASE5D-PORTAL.md` (portal PWA) is queued and touches `http.ts` + `portal-page.ts` — it branches after this one merges.
+
+---
+
 ## 2027-01-02 — Muse — v0.49.1 patch release published
 
 - Jay ordered the tag on Jan 2 (voice call). Bump commit 4964096f (6 files, same shape as the 0.48.1 and 0.49.0 bumps), tag v0.49.1 on it. Release run 53268025927: gate, windows, appimage, macos, and publish all green on the first try; the gate dependency audit passed with no new pins needed.

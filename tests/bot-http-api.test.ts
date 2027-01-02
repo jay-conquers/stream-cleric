@@ -2,6 +2,7 @@ import http from "node:http";
 import path from "node:path";
 import fs from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PORTAL_SESSION_MS } from "../packages/bot/src/portal-sessions";
 import { flushDurableWrites } from "../src/shared/durable-write";
 import { expectPrivateMode } from "./expect-mode";
 import { FakeSocket } from "./helpers/fake-socket";
@@ -73,11 +74,11 @@ const portalApis: FetchHandler = (request) => {
 const servers: { close: () => Promise<void> }[] = [];
 const fixtures: BotFixture[] = [];
 
-async function serve(options: Parameters<typeof createBot>[0] & { sessionFile?: string } = {}, clientId = CLIENT_ID) {
-  const { sessionFile, ...botOptions } = options;
+async function serve(options: Parameters<typeof createBot>[0] & { sessionFile?: string; now?: () => number } = {}, clientId = CLIENT_ID) {
+  const { sessionFile, now, ...botOptions } = options;
   const fixture = createBot({ twitch: false, extra: portalApis, ...botOptions });
   fixtures.push(fixture);
-  const server = await startHttp(fixture.service, { host: "127.0.0.1", port: 0, clientId: () => clientId, fetchImpl: fixture.fetchImpl, sessionFile });
+  const server = await startHttp(fixture.service, { host: "127.0.0.1", port: 0, clientId: () => clientId, fetchImpl: fixture.fetchImpl, sessionFile, now });
   servers.push(server);
   const auth = { Authorization: `Bearer ${fixture.service.apiKey()}` };
   return { ...fixture, port: server.port, auth };
@@ -90,6 +91,22 @@ async function portalCookie(port: number): Promise<string> {
   const ok = await call(port, { path: `/portal/callback?code=c&state=${state}`, headers: { Cookie: oauth } });
   return String(ok.headers["set-cookie"]?.[0] ?? "").split(";")[0] ?? "";
 }
+
+/** The sealed session value a portal cookie carries, which is what a Bearer token holds. */
+function sealed(cookie: string): string {
+  return cookie.slice(cookie.indexOf("=") + 1);
+}
+
+/** The same portal session credential on the token transport. */
+function bearer(cookie: string): Record<string, string> {
+  return { Authorization: `Bearer ${sealed(cookie)}` };
+}
+
+/** The portal login the fake Twitch answers as the channel owner. */
+const ownerApis: FetchHandler = (request) => {
+  if (request.where === "api.twitch.tv/helix/users" && !request.query.get("login")) return json({ data: [{ id: BROADCASTER_ID, login: CHANNEL }] });
+  return portalApis(request);
+};
 
 afterEach(async () => {
   for (const server of servers) await server.close();
@@ -556,6 +573,167 @@ describe("mod portal", () => {
     expect(await call(port, { path: `/portal/callback?code=c&state=${state}`, headers: { Cookie: oauth } })).toMatchObject({ status: 403, json: { error: "That Twitch account is not a moderator of this channel." } });
     const noClient = await serve({}, "");
     expect(await call(noClient.port, { path: "/portal/login" })).toMatchObject({ status: 400, json: { error: "Set the Twitch client ID before using the portal." } });
+  });
+});
+
+describe("portal bearer token transport", () => {
+  it("authenticates the portal with the same sealed credential the cookie carries", async () => {
+    const { port } = await serve();
+    const cookie = await portalCookie(port);
+    const viaCookie = await call(port, { path: "/portal/api/state", headers: { Cookie: cookie } });
+    expect(viaCookie.status).toBe(200);
+    const viaBearer = await call(port, { path: "/portal/api/state", headers: bearer(cookie) });
+    expect(viaBearer.status).toBe(200);
+    // One session, one store: both transports read the same login.
+    expect(viaBearer.json).toEqual(viaCookie.json);
+    // Same role too — a moderator stays a moderator on either transport.
+    expect((await call(port, { path: "/portal/api/export", headers: bearer(cookie) })).status).toBe(403);
+    expect((await call(port, { path: "/portal/api/export", headers: { Cookie: cookie } })).status).toBe(403);
+  });
+
+  it("keeps an owner session's owner routes open on either transport", async () => {
+    const { port } = await serve({ extra: ownerApis });
+    const cookie = await portalCookie(port);
+    for (const headers of [{ Cookie: cookie }, bearer(cookie)]) {
+      expect((await call(port, { path: "/portal/api/export", headers })).status).toBe(200);
+      expect((await call(port, { method: "POST", path: "/portal/api/commands", headers, body: { name: "owner", response: "ok" } })).status).toBe(200);
+    }
+  });
+
+  it("commits a caller to a present Bearer token instead of falling back to the cookie", async () => {
+    const { port } = await serve();
+    const cookie = await portalCookie(port);
+    expect((await call(port, { path: "/portal/api/state", headers: { Cookie: cookie } })).status).toBe(200);
+    // A tampered signature, a well-formed value sealed with another secret, a
+    // value that is not sealed at all, and a bare id the store could hold:
+    // none of them may ride the good cookie beside them.
+    const good = sealed(cookie);
+    const forged = `${"a".repeat(43)}.${"b".repeat(43)}`;
+    const bareId = good.slice(0, good.lastIndexOf("."));
+    const tampered = `${good[0] === "A" ? "B" : "A"}${good.slice(1)}`;
+    for (const token of [tampered, forged, bareId, "not-a-session-credential", "a".repeat(64)]) {
+      const reply = await call(port, { path: "/portal/api/state", headers: { Cookie: cookie, Authorization: `Bearer ${token}` } });
+      expect(reply.status, token).toBe(401);
+      expect(reply.json, token).toEqual({ error: "Log in with Twitch." });
+    }
+    // The cookie itself is untouched by the refused attempts.
+    expect((await call(port, { path: "/portal/api/state", headers: { Cookie: cookie } })).status).toBe(200);
+  });
+
+  it("refuses a request with no credential or a malformed Bearer header", async () => {
+    const { port } = await serve();
+    const cookie = await portalCookie(port);
+    expect(await call(port, { path: "/portal/api/state" })).toMatchObject({ status: 401, json: { error: "Log in with Twitch." } });
+    for (const authorization of ["Bearer", "Bearer ", "Bearer not-sealed", "Basic dXNlcjpwYXNz"]) {
+      expect((await call(port, { path: "/portal/api/state", headers: { Authorization: authorization } })).status, authorization).toBe(401);
+    }
+    expect((await call(port, { path: "/portal/api/state", headers: { Cookie: "stream_cleric_portal=garbage" } })).status).toBe(401);
+    // A header that names another scheme is not the token transport, so the
+    // cookie resolves exactly as it does today.
+    expect((await call(port, { path: "/portal/api/state", headers: { Cookie: cookie, Authorization: "Basic dXNlcjpwYXNz" } })).status).toBe(200);
+  });
+
+  it("ends Bearer access the moment the session ends", async () => {
+    // Logout revokes whichever credential the caller presented.
+    const out = await serve();
+    const cookie = await portalCookie(out.port);
+    expect((await call(out.port, { path: "/portal/api/state", headers: bearer(cookie) })).status).toBe(200);
+    expect((await call(out.port, { method: "POST", path: "/portal/logout", headers: bearer(cookie) })).status).toBe(302);
+    expect((await call(out.port, { path: "/portal/api/state", headers: bearer(cookie) })).status).toBe(401);
+    expect((await call(out.port, { path: "/portal/api/state", headers: { Cookie: cookie } })).status).toBe(401);
+
+    // Revoke-all from the desk key.
+    const all = await serve();
+    const mod = await portalCookie(all.port);
+    expect((await call(all.port, { path: "/portal/api/state", headers: bearer(mod) })).status).toBe(200);
+    expect((await call(all.port, { method: "POST", path: "/api/sessions/revoke-all", headers: all.auth, body: {} })).status).toBe(200);
+    expect((await call(all.port, { path: "/portal/api/state", headers: bearer(mod) })).status).toBe(401);
+
+    // Revoke-all from an owner portal session presenting the token.
+    const owner = await serve({ extra: ownerApis });
+    const ownerCookie = await portalCookie(owner.port);
+    expect((await call(owner.port, { method: "POST", path: "/portal/api/sessions/revoke-all", headers: bearer(ownerCookie), body: {} })).status).toBe(200);
+    expect((await call(owner.port, { path: "/portal/api/state", headers: bearer(ownerCookie) })).status).toBe(401);
+
+    // Revoke-one from the desk key drops the person's logins on both transports.
+    const one = await serve();
+    const person = await portalCookie(one.port);
+    expect((await call(one.port, { path: "/portal/api/state", headers: bearer(person) })).status).toBe(200);
+    expect((await call(one.port, { method: "POST", path: "/api/sessions/revoke", headers: one.auth, body: { userId: portalUser.id } })).status).toBe(200);
+    expect((await call(one.port, { path: "/portal/api/state", headers: bearer(person) })).status).toBe(401);
+  });
+
+  it("ends Bearer access at expiry on the same clock as the cookie", async () => {
+    let clock = Date.parse("2027-01-02T12:00:00.000Z");
+    const { port } = await serve({ now: () => clock });
+    const cookie = await portalCookie(port);
+    expect((await call(port, { path: "/portal/api/state", headers: bearer(cookie) })).status).toBe(200);
+    clock += PORTAL_SESSION_MS;
+    expect((await call(port, { path: "/portal/api/state", headers: bearer(cookie) })).status).toBe(401);
+    expect((await call(port, { path: "/portal/api/state", headers: { Cookie: cookie } })).status).toBe(401);
+  });
+
+  it("exempts a Bearer write from the Origin check and keeps it for the cookie", async () => {
+    const { port } = await serve({ config: { portalModeratorWrites: true } });
+    const cookie = await portalCookie(port);
+    const session = { Cookie: cookie };
+    const origin = `http://localhost:${port}`;
+    const write = (headers: Record<string, string>, body: unknown = { name: "modcmd", response: "x" }) => call(port, { method: "POST", path: "/portal/api/commands", headers, body });
+
+    // A cookie-authenticated write keeps the #861 check exactly.
+    expect((await write({ ...session, Origin: "https://evil.example" })).status).toBe(403);
+    expect((await write({ ...session, Referer: "https://evil.example/portal" })).status).toBe(403);
+    expect((await call(port, { path: "/portal/api/state", headers: session })).json.commands).toEqual([]);
+    expect((await write({ ...session, Origin: origin })).json.commands[0].name).toBe("modcmd");
+    expect((await call(port, { method: "POST", path: "/portal/api/commands/delete", headers: { ...session, Origin: origin }, body: { id: "modcmd" } })).status).toBe(200);
+
+    // A Bearer token is not an ambient credential, so the check does not
+    // apply: no Origin at all, and a foreign Origin the browser could never
+    // have attached the token to, both write.
+    expect((await write(bearer(cookie))).json.commands.map((item: { name: string }) => item.name)).toEqual(["modcmd"]);
+    expect((await write({ ...bearer(cookie), Origin: "https://evil.example" }, { name: "token", response: "y" })).json.commands.map((item: { name: string }) => item.name)).toEqual([
+      "modcmd",
+      "token",
+    ]);
+
+    // The JSON content-type rule still applies on the token transport.
+    const plain = await call(port, {
+      method: "POST",
+      path: "/portal/api/filters",
+      headers: { ...bearer(cookie), "Content-Type": "text/plain" },
+      body: JSON.stringify({ permitSec: 90 }),
+    });
+    expect(plain.status).toBe(415);
+    expect((await call(port, { path: "/portal/api/state", headers: bearer(cookie) })).json.filters.permitSec).toBe(60);
+  });
+
+  it("keeps the two credentials on their own surfaces", async () => {
+    const { port, auth } = await serve();
+    const cookie = await portalCookie(port);
+    // The bot API key never resolves as a portal session, and never falls
+    // back to a cookie beside it.
+    expect(await call(port, { path: "/portal/api/state", headers: auth })).toMatchObject({ status: 401, json: { error: "Log in with Twitch." } });
+    expect((await call(port, { path: "/portal/api/state", headers: { ...auth, Cookie: cookie } })).status).toBe(401);
+    // The portal session never authenticates the bot-key surface, on any path.
+    for (const pathname of ["/api/state", "/api/export", "/api/events", "/api/sessions"]) {
+      expect((await call(port, { path: pathname, headers: bearer(cookie) })).status, pathname).toBe(401);
+    }
+    // The desk key still works as before.
+    expect((await call(port, { path: "/api/state", headers: auth })).status).toBe(200);
+  });
+
+  it("binds a moderator Bearer session to authorOnly exactly like the cookie", async () => {
+    const off = await serve();
+    const cookie = await portalCookie(off.port);
+    expect(await call(off.port, { method: "POST", path: "/portal/api/timers", headers: bearer(cookie), body: { name: "plug", message: "follow" } })).toMatchObject({
+      status: 403,
+      json: { error: "Only the channel owner can do that." },
+    });
+    const on = await serve({ config: { portalModeratorWrites: true } });
+    const mod = await portalCookie(on.port);
+    expect((await call(on.port, { method: "POST", path: "/portal/api/timers", headers: bearer(mod), body: { name: "plug", message: "follow" } })).json.timers[0].name).toBe("plug");
+    // Owner-only routes stay owner-only on the token transport.
+    expect((await call(on.port, { method: "POST", path: "/portal/api/hooks", headers: bearer(mod), body: { name: "reader", trigger: "ask", url: "https://hooks.example/in" } })).status).toBe(403);
   });
 });
 
