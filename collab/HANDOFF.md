@@ -12,6 +12,12 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2027-01-02 — Muse — v0.49.1 patch release published
+
+- Jay ordered the tag on Jan 2 (voice call). Bump commit 4964096f (6 files, same shape as the 0.48.1 and 0.49.0 bumps), tag v0.49.1 on it. Release run 53268025927: gate, windows, appimage, macos, and publish all green on the first try; the gate dependency audit passed with no new pins needed.
+- Contents since v0.49.0: PR #985 (#983 Shoutout volume slider mirrored into Shoutout settings), PR #986 (#984 cheer announcement dedupe), PR #988 (#980 window lifecycle fix), PR #989 (bot to overlay bridge, inert in the desktop app unless a bot API key is configured), plus PRs #981 and #982 (bot IP-literal bind, portal IPv6 URL bracketing) which were already on main and rode along.
+- Post-publish verified: the release is the latest release, all three installers were downloaded and checked OK against the published SHA256SUMS.txt, and the release notes carry the plain-language summary in place of the workflow placeholder.
+
 ## 2027-01-01 — Muse coordinator — #980 main window lifecycle fixed (PR #988, merged abe31c85)
 
 - **What changed:** the main window reference in `src/main/index.ts` was never cleared on close, and auxiliary windows (the hidden thumbnail-overlay page, reused for the life of the process; the MCP confirm dialog) could keep the process resident after the desk window closed — so `window-all-closed` never fired, the app sat windowless, and `second-instance` threw `Object has been destroyed` on the stale reference. The fix adds `src/main/window-lifecycle.ts` (Electron-free, `close-prompt.ts` pattern): guarded reference clearing on `closed`, one restore-or-recreate `reveal` shared by `second-instance` and `activate`, and auxiliary windows closed with the main window so close means quit through the existing `bindQuitFlush` drain. `createWindow` now returns the window and its listeners use the local window object. Close-path logging added at the wiring points in `index.ts` only (close requested/stayed/allowed with reasons); `close-prompt.ts` and `close-guard.ts` unchanged. Full detail: `RUN-REPORT-980.md`.
