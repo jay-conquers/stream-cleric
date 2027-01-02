@@ -7,6 +7,15 @@ export function portalPage(): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="${theme.bg}" />
+  <link rel="manifest" href="/portal/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/portal/icon-192.png" />
+  <meta name="application-name" content="${brand.displayName} Bot" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="${brand.displayName} Bot" />
+  <meta name="format-detection" content="telephone=no" />
   <title>${brand.displayName} mod portal</title>
   <style>
     :root { color-scheme: dark; --bg:${theme.bg}; --card:${theme.bgRaise}; --line:${theme.line}; --text:${theme.text}; --muted:${theme.muted}; --accent:${theme.accent}; --on-accent:${theme.onAccent}; --link:${theme.link}; --focus:${theme.focus}; }
@@ -17,21 +26,31 @@ export function portalPage(): string {
     h2 { margin: 0 0 8px; font-size: 16px; }
     p { color: var(--muted); }
     a { color: var(--link); }
+    #login { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
     a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
     section, .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
-    label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
-    input, select, textarea { width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 10px; padding: 8px 10px; }
-    input[type="checkbox"] { width: 16px; height: 16px; padding: 0; flex: none; accent-color: var(--accent); }
+    label { display: grid; gap: 8px; color: var(--muted); font-size: 13px; }
+    input, select, textarea { width: 100%; min-height: 44px; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 10px; padding: 10px 12px; }
+    input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; padding: 0; flex: none; accent-color: var(--accent); }
     textarea { min-height: 90px; }
-    button { border-radius: 10px; border: 1px solid ${theme.accentDeep}; background: var(--accent); color: var(--on-accent); font-weight: 700; padding: 8px 12px; cursor: pointer; }
+    button { min-height: 44px; border-radius: 10px; border: 1px solid ${theme.accentDeep}; background: var(--accent); color: var(--on-accent); font-weight: 700; padding: 10px 16px; cursor: pointer; }
     button.ghost { background: transparent; color: var(--text); border-color: var(--line); font-weight: 500; }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
-    label.row { align-items: center; justify-content: flex-start; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+    label.row { min-height: 44px; align-items: center; justify-content: flex-start; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-    li { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+    ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+    li { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
     .err { color: #ff8d97; }
-    @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+    @media (max-width: 800px) {
+      main { padding: 20px 16px 88px; gap: 18px; }
+      section, .card { padding: 16px; }
+      label { gap: 10px; }
+      .grid { grid-template-columns: 1fr; gap: 18px; }
+      .row { gap: 14px; }
+      ul { gap: 14px; }
+      li { padding-bottom: 14px; }
+      #f-save { position: sticky; bottom: 12px; z-index: 1; width: 100%; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); }
+    }
   </style>
 </head>
 <body>

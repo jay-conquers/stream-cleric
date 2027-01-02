@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2027-01-02 — Flash — Phase 5 W5D: bot portal PWA installability + tap-target polish (branch `wave/phase5d-portal-pwa`, not merged)
+
+- **Branch `wave/phase5d-portal-pwa` from main `6a1831a3` (W5B merged). Not pushed, no PR** (coordinator audits first). Detail: `RUN-REPORT-PHASE5D.md`; WIP commit `14024d75`.
+- **Routes:** `GET /portal/manifest.webmanifest` (`application/manifest+json`) plus `GET /portal/icon-192.png`, `/portal/icon-512.png`, and `/portal/icon-512-maskable.png` (`image/png`). All four are matched ahead of the portal session gate and the bot-key gate, so they answer with no credential or a garbage cookie. Manifest: name/short_name “Stream Cleric Bot”, start_url/scope `/portal`, standalone, `theme_color` `#0E1630` (`theme.bg`), `background_color` `#14224C` (`theme.navy`).
+- **Icons:** `packages/bot/scripts/render-portal-icons.py` composites `build/brand/icon-1024.png` (shield) onto `theme.navy` at 192/512 (86% shield width) and 512 maskable (68%), then writes `packages/bot/src/portal-assets.ts` as base64 `Buffer.from(..., "base64")` data. No runtime file read, no new dependency. Wave 5C was not present in this checkout, so the repo's canonical shield mark is the source.
+- **Page/CSS:** manifest link, `theme-color`, Apple touch icon, and mobile-web-app metas added. Inputs/selects/textareas/buttons now have `min-height: 44px` (were ~39.75px computed), checkboxes 16→20px inside 44px rows, login link 44px. Phone spacing widened (label 6→10px, `.row`/`ul` 8→14px, `li` bottom 8→14px, grid gap 12→18px, section padding 14→16px), and `#f-save` is sticky at `bottom: 12px` only at ≤800px. Colors/typography/sections and the inline script are unchanged.
+- **CSP:** added `manifest-src 'self'` and changed `img-src 'none'` to `img-src 'self'`; required for the manifest/icons to load.
+- **Verified:** two new tests in `tests/bot-http-api.test.ts` (manifest fields/content type/public access, icon PNG magic bytes, page metas/CSP); bot/portal/phase-2 suites 19 files / 348 tests green. `tests/overlay-pages.test.ts` portal hash pin updated `2d3f070c…` → `77cec88f…` because the served HTML intentionally changed. Full suite 4,733 passed / 1 failed (pre-existing macOS `phase3-f1-overlay-entry` SIGTERM-forwarding case; passes alone 11/11). typecheck + typecheck:packages clean; lint exit 0 at 136 warnings / 0 errors (ratchet, none added).
+- **Do not undo:** the manifest/icons must stay public and ahead of both auth gates; the icons stay embedded (no file reads); no service worker for the portal in this wave. If 5C later standardizes different icon renders, update the generator source and rerun it rather than hand-editing `portal-assets.ts`.
+
+---
+
 ## 2027-01-02 — Flash — Phase 5 W5B: bot portal session from a Bearer token beside the cookie (branch `wave/phase5b-bot-token-auth`, not merged)
 
 - **Branch `wave/phase5b-bot-token-auth` from main `923a9d91`. Not pushed, no PR** (coordinator audits first). Detail: `RUN-REPORT-PHASE5B.md`.
